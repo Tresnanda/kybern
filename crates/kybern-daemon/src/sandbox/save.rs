@@ -187,7 +187,12 @@ async fn without_logins(mut files: Vec<SourceFile>, scratch: PathBuf) -> Result<
     tokio::task::spawn_blocking(move || {
         for (number, file) in files.iter_mut().enumerate() {
             let copy = scratch.join(format!("hidden-{number}"));
-            if let Some(size) = leave_out::hide_logins_in(&file.path, file.size, &copy)? {
+            // A database (Antigravity's conversation) breaks when text in it gets shorter.
+            let hidden = match file.rel.ends_with(".db") {
+                true => leave_out::mask_logins_in(&file.path, file.size, &copy)?,
+                false => leave_out::hide_logins_in(&file.path, file.size, &copy)?,
+            };
+            if let Some(size) = hidden {
                 (file.path, file.size) = (copy, size);
             }
         }

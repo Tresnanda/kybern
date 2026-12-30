@@ -118,6 +118,20 @@ pub trait SandboxService: Send + Sync {
     /// Ask the service not to put the box to sleep for this long. Returns until when it will not; the answer can be
     /// sooner than asked for ([`Capabilities::keep_awake`]).
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<DateTime<Utc>>;
+    /// Make the disk of an awake box `gb` large in all, without a restart ([`Capabilities::grow_disk`]). Never smaller.
+    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
+        let _ = (id, gb);
+        Err(ServiceError::new(ServiceErrorKind::Unsupported, "this service can't grow a disk"))
+    }
+}
+
+/// A disk that grows while its box runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskGrowth {
+    /// The largest disk Kybern asks for, in GB.
+    pub most_gb: u32,
+    /// What a GB more costs while it exists, in millionths of the size's currency. `None`: the service doesn't say.
+    pub micros_per_gb_hour: Option<i64>,
 }
 
 /// What a service can do, for callers that must act on the difference.
@@ -145,6 +159,8 @@ pub struct Capabilities {
     /// itself ([`super::probe`]). `None`: it doesn't ask, and without the home machine a box stays awake only for as long
     /// as the last [`SandboxService::keep_awake`] said.
     pub activity_probe: Option<&'static str>,
+    /// [`SandboxService::grow_disk`] works. `None`: a box keeps the disk it was made with.
+    pub grow_disk: Option<DiskGrowth>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,7 +422,7 @@ impl ServiceError {
                 ProblemKind::NotFound,
                 subjects::BOX_GONE,
                 format!("This sandbox no longer exists at {service}"),
-                "The conversation is kept on this computer.".to_string(),
+                "The conversation is kept.".to_string(),
             ),
             K::NotOurs => (
                 ProblemKind::InvalidInput,

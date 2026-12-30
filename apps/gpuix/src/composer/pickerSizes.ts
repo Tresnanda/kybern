@@ -1,5 +1,7 @@
 // The measurements the two-column pickers share (`PickerPanel.tsx`), apart from the view so the pure models can use them.
 export const RAIL_WIDTH = 152
+/** What the model picker's rail grows by when its rows end in the mark of a sign-in, so "Claude Code" stays whole. */
+export const SIGN_IN_MARK_ROOM = 12
 /** The pane right of the rail. */
 export const PANE_WIDTH = 300
 /** The rail, the pane and the popover's 2 px border. */

@@ -25,6 +25,8 @@ pub enum TicketKind {
     Video { path: PathBuf, mime: &'static str },
     /// The same ticket in the box of a sandbox thread, for a folder (`files`) or a server there (`crate::sandbox::http`).
     Box { files: bool },
+    /// The same ticket for a video in the box of a sandbox thread.
+    BoxVideo { mime: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +134,7 @@ impl PreviewTickets {
 
     /// Whether a ticket is one of a box, without sliding its expiry.
     pub fn is_box(&self, ticket: &str) -> bool {
-        self.lock().get(ticket).is_some_and(|entry| matches!(entry.info.kind, TicketKind::Box { .. }))
+        self.lock().get(ticket).is_some_and(|entry| matches!(entry.info.kind, TicketKind::Box { .. } | TicketKind::BoxVideo { .. }))
     }
 
     /// The ports of the live `Proxy` tickets, without sliding their expiry: a preview forward on one of them is in use
@@ -144,7 +146,7 @@ impl PreviewTickets {
             .filter(|entry| self.live(entry, now))
             .filter_map(|entry| match entry.info.kind {
                 TicketKind::Proxy { port } => Some(port),
-                TicketKind::Files { .. } | TicketKind::Video { .. } | TicketKind::Box { .. } => None,
+                TicketKind::Files { .. } | TicketKind::Video { .. } | TicketKind::Box { .. } | TicketKind::BoxVideo { .. } => None,
             })
             .collect()
     }

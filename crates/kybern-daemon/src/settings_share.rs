@@ -96,7 +96,7 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     thread_cleanup => PerMachine,
     // Each machine keeps its own MCP servers and sign-ins (MCP gateway D5), keyed by its own project and thread ids.
     mcp_gateway => PerMachine,
-    // Service keys live in this machine's secret store.
+    // Kept in step by an exchange of its own (`sandbox::shared`), where the stricter answer counts at first.
     sandboxes => PerMachine,
 });
 

@@ -1333,6 +1333,7 @@ mod tests {
             model: None,
             effort: None,
             backgrounded: kind != RuntimeTaskKind::Agent,
+            left_running: false,
             last_tool_name: None,
             usage: None,
             stats: RuntimeTaskStats::default(),

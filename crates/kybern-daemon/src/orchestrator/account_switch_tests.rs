@@ -129,6 +129,20 @@ async fn a_limit_offers_the_account_with_most_room_and_switches_only_on_a_tap() 
 }
 
 #[tokio::test]
+async fn a_limit_in_a_sandbox_never_waits_for_or_offers_an_account_of_this_machine() {
+    let fixture = Fixture::new();
+    let thread = codex_accounts(&fixture);
+    set_limits(&fixture, "default", vec![five_hours(100.0, 3600)]);
+    set_limits(&fixture, "work", vec![five_hours(10.0, 3600)]);
+    fixture.store.thread_set_sandbox(thread.id, Some(&ThreadSandbox::starting("instabox", chrono::Utc::now()))).unwrap();
+
+    fixture.orchestrator.recover_limited_turn(thread.id).await.unwrap();
+    assert!(fixture.orchestrator.pending_wait(thread.id).unwrap().is_none());
+    let state = fixture.orchestrator.thread_target(thread.id).unwrap();
+    assert_eq!((state.quota_limited, state.suggested_account), (false, None));
+}
+
+#[tokio::test]
 async fn a_wait_survives_a_restart_continues_on_its_own_account_and_stop_cancels_it() {
     let fixture = Fixture::new();
     let thread = codex_accounts(&fixture);

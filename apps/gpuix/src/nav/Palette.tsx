@@ -31,7 +31,7 @@ import { SPACE_COPY, inSpace } from '../../../../packages/kybern-client/src/spac
 import { switchSpace, useCurrentSpaceId } from '../spaces/current.ts'
 import { openSpaceEditor } from '../spaces/ui.ts'
 import { useSpaces } from '../spaces/store.ts'
-import { useSandboxesOn } from '../sandboxes/store.ts'
+import { useSandboxesPage } from '../sandboxes/store.ts'
 import { SpaceLogo } from '../spaces/SpaceLogo.tsx'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { N } from './glyphs.ts'
@@ -106,7 +106,7 @@ function PaletteDialog() {
   const rowRefs = useRef(new Map<number, PublicInstance>())
   const close = () => setNav({ paletteOpen: false })
 
-  const sandboxesOn = useSandboxesOn()
+  const sandboxesOn = useSandboxesPage()
   const groups = useMemo(() => {
     const kbd = (keys: string[]) => <Kbd keys={keys} />
     const projectName = (id: string) => (isFreeChatProject(id) ? 'Free chat' : (projects.find((p) => p.id === id)?.name ?? ''))

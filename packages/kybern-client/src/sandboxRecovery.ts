@@ -5,8 +5,8 @@ import { describeSandboxProblem, SANDBOX_GITHUB_SUBJECT, SANDBOX_RETRY_ACTION, S
 import { deleteSandboxCopy, namedThreads, sandboxServiceName } from "./sandboxes.ts";
 import { SANDBOX_SUBJECTS, type JsonValue, type Problem, type SandboxDeleteParams, type SandboxGetResult, type SandboxLost, type SandboxUnsavedWork, type Thread, type ThreadId, type ThreadSandbox } from "./types.ts";
 
-/** What only somebody in Kybern on the thread's own computer can fix: turning sandboxes on, a service's connection, a sign-in. */
-const FIXED_THERE: ReadonlySet<string> = new Set([
+/** What a person fixes in Kybern on a computer. The settings, services and sign-ins are the same on all of their computers. */
+const FIXED_IN_KYBERN: ReadonlySet<string> = new Set([
   SANDBOX_SUBJECTS.off,
   SANDBOX_SUBJECTS.notConnected,
   SANDBOX_SUBJECTS.keyRefused,
@@ -16,7 +16,11 @@ const FIXED_THERE: ReadonlySet<string> = new Set([
   SANDBOX_SIGN_IN_SUBJECT,
   SANDBOX_GITHUB_SUBJECT,
 ]);
-export const sandboxFixedThere = (subject: string | undefined): boolean => subject !== undefined && FIXED_THERE.has(subject);
+/** Where to fix `subject` when this client can't: a computer's GitHub login is its own, and a phone fixes none of these. */
+export function sandboxFixPlace(subject: string | undefined, computer: string | undefined, phone = false): string | null {
+  if (subject === SANDBOX_GITHUB_SUBJECT && computer) return `Do this in Kybern on ${computer}.`;
+  return phone && subject !== undefined && FIXED_IN_KYBERN.has(subject) ? "Do this in Kybern on your computer." : null;
+}
 
 /** The daemon writes about the computer it runs on. From another one, or from a phone, that computer has a name. */
 export const onSandboxComputer = (text: string, computer: string | undefined): string =>
@@ -35,37 +39,37 @@ export interface SandboxFailure {
 
 /**
  * A sandbox that didn't start or is gone while a message waits for it. `computer` is where the thread lives when that isn't the
- * computer the person is at; what has to be fixed there is then said, not offered. `fixed`: that was done since, so nothing is
+ * computer the person is at. What this client can't fix is said, not offered (`sandboxFixPlace`). `fixed`: that was done since, so nothing is
  * wrong any more and only starting it is left.
  */
-export function sandboxFailure(problem: Problem | null | undefined, { waiting, computer, fixed = false }: { waiting: boolean; computer?: string; fixed?: boolean }): SandboxFailure {
+export function sandboxFailure(problem: Problem | null | undefined, { waiting, computer, fixed = false, phone = false }: { waiting: boolean; computer?: string; fixed?: boolean; phone?: boolean }): SandboxFailure {
   const cause: Problem = problem ?? { kind: "internal", title: "The sandbox couldn’t start" };
   const view = describeSandboxProblem(cause);
   const fixes = sandboxFixes(cause);
-  const there = !!computer && sandboxFixedThere(cause.subject);
+  const elsewhere = sandboxFixPlace(cause.subject, computer, phone);
   // The daemon's sentence may say it already.
   const said = waiting ? /\bmessages? (?:is|are|and [a-z ]+ are) kept\b/i.test(view.body) : true;
-  const body = [onSandboxComputer(view.body, computer), there ? `Do this in Kybern on ${computer}.` : "", said ? "" : "Your message is kept."].filter(Boolean).join(" ");
+  const body = [onSandboxComputer(view.body, computer), elsewhere, said ? "" : "Your message is kept."].filter(Boolean).join(" ");
   return {
     view: fixed
       ? { ...view, kind: "offline", title: "The sandbox hasn’t started yet", body: waiting ? "Your message is kept." : "", detail: "" }
       : { ...view, title: onSandboxComputer(view.title, computer), body },
-    fix: there || fixed ? null : (fixes.find((action) => action.id !== SANDBOX_RETRY_ACTION && action.id !== SANDBOX_RUN_HERE_ACTION) ?? null),
+    fix: elsewhere || fixed ? null : (fixes.find((action) => action.id !== SANDBOX_RETRY_ACTION && action.id !== SANDBOX_RUN_HERE_ACTION) ?? null),
     again: fixes.find((action) => action.id === SANDBOX_RETRY_ACTION)!,
     runHere: { ...fixes.find((action) => action.id === SANDBOX_RUN_HERE_ACTION)!, label: runHereLabel(computer) },
   };
 }
 
 /** `sandbox.run_here` was refused because some work is only in the sandbox: what to ask before it is left there. */
-export function leaveUnsavedAsk(error: unknown, computer?: string): { title: string; body: string; keep: string; confirm: string } | null {
+export function leaveUnsavedAsk(error: unknown): { title: string; body: string; keep: string; confirm: string } | null {
   const problem = problemOf(error);
   if (problem?.subject !== SANDBOX_SUBJECTS.unsaved) return null;
   return {
-    title: `Run ${computer ? `on ${computer}` : "here"} without the latest work?`,
+    title: "Go on without the latest work?",
     // With the time of the last save, which only the daemon knows.
-    body: onSandboxComputer(describeSandboxProblem(problem).body, computer),
+    body: describeSandboxProblem(problem).body,
     keep: "Cancel",
-    confirm: "Run without it",
+    confirm: "Go on without it",
   };
 }
 
@@ -78,12 +82,12 @@ function shownTime(at: string): string | null {
 }
 
 /** What a vanished sandbox took along, for a thread where nothing waits; `null` when nothing was lost. */
-export function sandboxLostCopy(sandbox: Pick<ThreadSandbox, "service">, lost: SandboxGetResult["lost"], computer?: string): { title: string; body: string } | null {
+export function sandboxLostCopy(sandbox: Pick<ThreadSandbox, "service">, lost: SandboxGetResult["lost"]): { title: string; body: string } | null {
   if (!lost?.work_lost) return null;
   const since = lost.since ? shownTime(lost.since) : null;
   return {
     title: `This sandbox no longer exists at ${sandboxServiceName(sandbox.service)}`,
-    body: onSandboxComputer(since ? `What the agent did after ${since} is lost. Everything before that is saved on this computer.` : "Nothing was saved on this computer yet, so what the agent did there is lost.", computer),
+    body: since ? `What the agent did after ${since} is lost. Everything before that is saved.` : "Nothing was saved yet, so what the agent did there is lost.",
   };
 }
 
@@ -116,29 +120,30 @@ export interface DeleteSandboxAsk {
 
 /**
  * What to ask before a sandbox is deleted. Its work is saved first; when that was asked for already and still waits, the work can't
- * be saved, and the question is whether to delete it without. `title` finds a thread's title; `computer` as in `sandboxFailure`.
+ * be saved, and the question is whether to delete it without. `known` finds a thread's title, for a daemon that sends none.
  */
 export function deleteSandboxAsk(
   thread: Pick<Thread, "id" | "sandbox">,
-  found: Pick<SandboxGetResult, "threads" | "unsaved" | "unsaved_work" | "deleting">,
-  title: (id: ThreadId) => string | undefined,
-  computer = "this computer",
+  found: Pick<SandboxGetResult, "threads" | "titles" | "unsaved" | "unsaved_work" | "deleting">,
+  known: (id: ThreadId) => string | undefined,
 ): DeleteSandboxAsk {
+  // Agents aren't in a client's lists.
+  const title = (id: ThreadId) => found.titles?.[id] ?? known(id);
   const threads = found.threads.length ? found.threads : [thread.id];
   const params: SandboxDeleteParams = { thread_id: thread.id, threads };
   const name = thread.sandbox?.name;
   const lost = found.unsaved_work ?? [];
-  if (!found.deleting || !lost.length) return { ...deleteSandboxCopy(threads.map((id) => title(id) ?? ""), found.unsaved.length, computer, name), params };
+  if (!found.deleting || !lost.length) return { ...deleteSandboxCopy(threads.map((id) => title(id) ?? ""), found.unsaved.length, name), params };
   const since = ({ saved_at }: SandboxUnsavedWork) => (saved_at ? shownTime(saved_at) : null);
   const only = threads.length === 1 ? lost[0] : undefined;
   const after = only && since(only);
   return {
     title: `Delete ${name ?? "this sandbox"} without saving?`,
     body: !only
-      ? [`This isn’t saved on ${computer} and will be lost:`, ...lost.map((work) => `${namedThreads([title(work.thread_id) ?? ""])} ${since(work) ? `after ${since(work)}` : "from the start"}`)].join("\n")
+      ? ["This isn’t saved and will be lost:", ...lost.map((work) => `${namedThreads([title(work.thread_id) ?? ""])} ${since(work) ? `after ${since(work)}` : "from the start"}`)].join("\n")
       : after
-        ? `What the agent did after ${after} isn’t saved on ${computer} and will be lost.`
-        : `Nothing is saved on ${computer} yet, so everything the agent did will be lost.`,
+        ? `What the agent did after ${after} isn’t saved and will be lost.`
+        : "Nothing is saved yet, so everything the agent did will be lost.",
     confirm: "Delete without saving",
     params: { ...params, without_saving: lost },
   };

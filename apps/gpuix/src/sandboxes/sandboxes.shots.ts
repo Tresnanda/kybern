@@ -9,6 +9,9 @@ import { launchFixture } from '../requests/harness.ts'
 import { agentScenes } from './agents.scenes.ts'
 import { costScenes } from './cost.scenes.ts'
 import { signInScenes } from './signIns.scenes.ts'
+import { modelScenes } from './models.scenes.ts'
+import { workScenes } from './work.scenes.ts'
+import { ownerScenes } from './owner.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -40,9 +43,11 @@ async function run(theme: string, env: Record<string, string>, steps: (tools: To
   }
   try {
     await a.getByTestId('app-ready').waitFor({ timeoutMs: 60_000 })
+    // Seen from another machine (`SANDBOX_OWNER`), the thread to open is in the merged list only: open it from the sidebar.
+    if ((env.SANDBOX_OWNER ?? process.env.SANDBOX_OWNER) && env.SANDBOX_THREAD) { await tools.click(`thread-${env.SANDBOX_THREAD}`); await a.mouse.move({ x: 640, y: 20 }) }
     await steps(tools)
   } catch (error) {
-    await a.screenshot({ path: path.join(out, `failed-${theme}.png`) }).catch(() => {})
+    await a.screenshot({ path: path.join(out, `failed-${current}${tag}-${theme}.png`) }).catch(() => {})
     console.error(f.diagnostics())
     throw error
   } finally { await f.close(); rmSync(scratch, { recursive: true, force: true }) }
@@ -421,9 +426,22 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await click('model-picker')
     await shot('model-picker')
   }),
+  /** Seen from another machine: this computer's Kybern is from before sandboxes, and Studio PC keeps threads in them. */
+  'owner-old-here': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1' }, async ({ a, page, shot }) => {
+    await page('rail-sandboxes')
+    await a.getByTestId('sandbox-row-approve').waitFor({ timeoutMs: 15_000 })
+    assert.equal(await a.getByTestId('sandboxes-new').count(), 0, 'this computer starts none')
+    await shot('owner-old-here')
+  }),
   starting: (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'starting' }, async ({ a, shot }) => {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
     await shot('thread-starting')
+  }),
+  /** Skills on their way with a count, and two messages that wait: one line, no clock, the second message queued. */
+  'starting-skills': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'starting', SANDBOX_STEP: 'copying_skills', SANDBOX_PROGRESS: '40/190', SANDBOX_QUEUED: '2' }, async ({ a, shot, text }) => {
+    await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('sandbox-line'), /Copying your skills… 40 of 190/)
+    await shot('thread-starting-skills')
   }),
   /** The page and the first sheet without a pointer. */
   keyboard: (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, shot }) => {
@@ -458,10 +476,17 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run), ownerScenes(run))
 const wanted = process.argv.slice(2)
+/** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
+const failed: string[] = []
+/** The scene that runs, for the name of the picture of its failure. */
+let current = ''
 const release = acquirePreviewUiLock()
 try {
-  for (const theme of themes) for (const [name, scene] of Object.entries(SCENES)) if (!wanted.length || wanted.includes(name)) await scene(theme)
-  console.log(`PASS sandboxes: captures in ${out}`)
+  for (const theme of themes) for (const [name, scene] of Object.entries(SCENES)) if (!wanted.length || wanted.includes(name)) {
+    current = name
+    try { await scene(theme) } catch (error) { if (!process.env.SANDBOX_KEEP_GOING) throw error; failed.push(`${name}-${theme}: ${(error as Error).message.split('\n')[0]}`) }
+  }
+  if (failed.length) { console.error(`FAIL sandboxes:\n${failed.join('\n')}`); process.exitCode = 1 } else console.log(`PASS sandboxes: captures in ${out}`)
 } finally { release() }

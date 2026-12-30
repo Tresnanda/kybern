@@ -135,7 +135,16 @@ impl BoxLogins {
         }
         match login {
             SandboxAgentLogin::ApiKey { variable, key } => {
+                // Codex reads no variable: its driver signs it in, so no command it runs finds the key in its environment.
+                if agent == ProviderKind::Codex {
+                    env.insert(kybern_drivers::codex::KEY_LOGIN_ENV.into(), key.0);
+                    return Ok(None);
+                }
                 env.insert(variable, key.0);
+                // agy uses a key only when told to; else it asks for a Google sign-in nobody can give in a box.
+                if agent == ProviderKind::Antigravity {
+                    env.insert(kybern_drivers::antigravity::KEY_LOGIN_ENV.into(), "1".into());
+                }
                 Ok(None)
             }
             SandboxAgentLogin::Token { .. } => {

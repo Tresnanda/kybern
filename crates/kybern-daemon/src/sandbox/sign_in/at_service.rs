@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::super::service::{BoxCommand, BoxInfo, Capabilities, SandboxService, ServiceError, ServiceErrorKind};
 use super::super::{services, worker};
-use super::{github, prefers};
+use super::{github, prefer_in, prefers};
 use crate::state::AppState;
 
 /// How long "the service has none" counts when only a look into a box said so.
@@ -44,6 +44,8 @@ const KNOWN: &str = "sign_ins";
 const IN_BOX: &str = "service_sign_ins";
 /// In the `data` of a box: when an agent's sign-in at the service was refused there, in milliseconds.
 const ENDED: &str = "service_sign_ins_ended";
+/// In the `data` of a box: the sign-in the user chose for an agent when the box was made, by agent.
+const CHOSEN: &str = "sign_in_from";
 
 fn known(store: &Store, service: &str) -> Option<Known> {
     serde_json::from_value(store.sandbox_service(service).ok()??.data.get(KNOWN)?.clone()).ok()
@@ -89,10 +91,14 @@ pub async fn refresh(state: &AppState, service: &dyn SandboxService) {
         Ok(Some(there)) => {
             Known { agents: can.iter().map(|agent| (*agent, there.contains(agent))).collect(), told: true, at: state.sandboxes.now() }
         }
-        answer => {
-            if let Err(error) = answer {
-                tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not ask a service for its agent sign-ins");
-            }
+        // The service says that it can't tell: what it said before doesn't count any more, nor for another day. A create
+        // asks again.
+        Ok(None) => match known(&state.store, service.id()) {
+            Some(before) if before.told => Known { agents: BTreeMap::new(), told: false, at: state.sandboxes.now() },
+            _ => return,
+        },
+        Err(error) => {
+            tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not ask a service for its agent sign-ins");
             match known(&state.store, service.id()) {
                 Some(before) if before.told => Known { told: false, ..before },
                 _ => return,
@@ -109,11 +115,17 @@ pub async fn refresh(state: &AppState, service: &dyn SandboxService) {
 /// A new box showed which of `asked` the service has.
 fn seen(state: &AppState, service: &str, asked: &BTreeSet<ProviderKind>, there: &BTreeSet<ProviderKind>) {
     let mut now = known(&state.store, service).unwrap_or_default();
-    // What the service said itself is better than what one box shows.
     if now.told {
-        return;
+        // What the service said itself is better than what one box lacks, but a box that has a sign-in proves it there.
+        let proved: Vec<_> = there.iter().copied().filter(|agent| now.agents.get(agent) == Some(&false)).collect();
+        if proved.is_empty() {
+            return;
+        }
+        now.agents.extend(proved.into_iter().map(|agent| (agent, true)));
+        now.told = false;
+    } else {
+        now.agents.extend(asked.iter().map(|agent| (*agent, there.contains(agent))));
     }
-    now.agents.extend(asked.iter().map(|agent| (*agent, there.contains(agent))));
     now.at = state.sandboxes.now();
     if let Err(error) = learn(state, service, now) {
         tracing::warn!(target: "kybern::sandbox", %error, "could not keep what a new box showed about a service's agent sign-ins");
@@ -136,13 +148,13 @@ pub fn held_back(state: &AppState, service: &dyn SandboxService, project: Option
     service.capabilities().sign_ins_bring_others && github::turned_off(state, project)
 }
 
-/// The agents a new box of `project` should be signed in to by its service.
-pub async fn wanted(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> BTreeSet<ProviderKind> {
+/// The agents the new box of `row` should be signed in to by its service.
+pub async fn wanted(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> BTreeSet<ProviderKind> {
     let can = service.capabilities();
-    if held_back(state, service, Some(project)) {
+    if held_back(state, service, Some(row.project_id)) {
         return BTreeSet::new();
     }
-    let automatic: Vec<_> = can.service_sign_ins.iter().copied().filter(|agent| prefers(state, *agent) == Automatic).collect();
+    let automatic: Vec<_> = can.service_sign_ins.iter().copied().filter(|agent| prefer_in(state, *agent, row) == Automatic).collect();
     if automatic.is_empty() {
         return BTreeSet::new();
     }
@@ -153,11 +165,33 @@ pub async fn wanted(state: &AppState, service: &dyn SandboxService, project: Pro
     automatic.into_iter().filter(|agent| asks_anyway || has(state, service, *agent) != Some(false)).collect()
 }
 
+/// Whether new boxes of `project` at `service` are made as copies of its prepared box. One that gets sign-ins of the
+/// service is made empty, since a copy never has them ([`super::give::ask_service`]); when that the service has them is
+/// not known yet, it may well be a copy.
+pub async fn copied(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> bool {
+    // As the settings say it: a choice for one box is only known with that box.
+    let row = SandboxBoxRow::new(service.id(), project, "", state.sandboxes.now());
+    let wanted = wanted(state, service, &row).await;
+    !wanted.iter().any(|agent| has(state, service, *agent) == Some(true))
+}
+
 // ---- one box ----
 
 /// The agents whose sign-in at the service this box has. `None`: nobody looked yet.
 pub fn in_box(row: &SandboxBoxRow) -> Option<BTreeSet<ProviderKind>> {
     serde_json::from_value(row.data.get(IN_BOX)?.clone()).ok()
+}
+
+/// The sign-in the user chose for `agent` in this box. `None`: the settings say it.
+pub fn chosen(row: &SandboxBoxRow, agent: ProviderKind) -> Option<SandboxSignInFrom> {
+    serde_json::from_value(row.data.get(CHOSEN)?.get(agent.as_str())?.clone()).ok()
+}
+
+pub fn choose(row: &mut SandboxBoxRow, agent: ProviderKind, from: SandboxSignInFrom) {
+    if !row.data[CHOSEN].is_object() {
+        row.data[CHOSEN] = serde_json::json!({});
+    }
+    row.data[CHOSEN][agent.as_str()] = serde_json::json!(from);
 }
 
 /// Find out what a new box really has, once, and keep it with the box. Before its daemon starts, so that the daemon and
@@ -187,7 +221,7 @@ pub async fn look(state: &AppState, service: &dyn SandboxService, row: &SandboxB
     };
     // Whether it was asked for some: one made without them says nothing about the service.
     if info.service_sign_ins.as_ref().is_none_or(|there| !there.is_empty()) {
-        let asked = can.into_iter().filter(|agent| there.contains(agent) || prefers(state, *agent) == Automatic).collect();
+        let asked = can.into_iter().filter(|agent| there.contains(agent) || prefer_in(state, *agent, row) == Automatic).collect();
         seen(state, service.id(), &asked, &there);
     }
     let there = serde_json::to_value(&there).unwrap_or_default();
@@ -207,7 +241,8 @@ fn look_command(agents: &BTreeSet<ProviderKind>) -> BoxCommand {
             ProviderKind::Codex => (None, ".codex/auth.json"),
             ProviderKind::Opencode => (Some(OPENCODE_KEY), ".local/share/opencode/auth.json"),
             ProviderKind::Pi => (None, ".pi/agent/auth.json"),
-            _ => continue,
+            // No service signs these in: a pi or OpenCode sign-in there is not one of Oh My Pi's.
+            ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => continue,
         };
         let variables = crate::provider_accounts::credential_keys(*agent).iter().copied().chain(more);
         let values: Vec<_> = variables.map(|name| format!("\"${name}\"")).collect();
@@ -216,7 +251,7 @@ fn look_command(agents: &BTreeSet<ProviderKind>) -> BoxCommand {
     BoxCommand::new(["sh", "-c", &script])
 }
 
-/// What signs OpenCode in to its own service. Kybern stores no such key.
+/// What signs OpenCode in to its own service.
 pub const OPENCODE_KEY: &str = "OPENCODE_API_KEY";
 
 /// The agent's sign-in at the service was refused in this box, or works.
@@ -275,5 +310,27 @@ pub fn start(state: &AppState, service: &dyn SandboxService) -> Option<SandboxSt
         None
     } else {
         Some(SandboxStart::Fast)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ProviderKind::{ClaudeCode, Codex};
+
+    #[tokio::test]
+    async fn a_box_that_has_a_sign_in_proves_it_over_what_the_service_said() {
+        let dir = crate::network::testutil::TempDir::new("sandbox-told");
+        let state = AppState::initialize_in_memory(&crate::config::Paths::resolve(Some(dir.path().join("data"))).unwrap()).unwrap();
+        state.store.sandbox_service_put(&services::connect::new_row("instabox")).unwrap();
+        let none = Known { agents: [(ClaudeCode, false), (Codex, false)].into(), told: true, at: state.sandboxes.now() };
+        learn(&state, "instabox", none.clone()).unwrap();
+        // A box without them says nothing against the service.
+        seen(&state, "instabox", &[ClaudeCode, Codex].into(), &BTreeSet::new());
+        assert_eq!(known(&state.store, "instabox").unwrap(), none);
+        // One that got Claude Code's proves that one, and no more.
+        seen(&state, "instabox", &[ClaudeCode, Codex].into(), &[ClaudeCode].into());
+        let now = known(&state.store, "instabox").unwrap();
+        assert_eq!((now.agents[&ClaudeCode], now.agents[&Codex], now.told), (true, false, false));
     }
 }

@@ -212,10 +212,28 @@ exec sleep 600
 
 // ---- what fits which agent ----
 
+#[test]
+fn oh_my_pi_runs_in_sandboxes_with_an_api_key_of_its_own() {
+    assert!(SANDBOX_AGENTS.contains(&ProviderKind::Omp));
+    for agent in SANDBOX_AGENTS {
+        assert!(!methods(agent).is_empty(), "{agent:?}");
+        assert!(!methods(agent).contains(&SandboxSignInMethod::ApiKey) || !key_variables(agent).is_empty(), "{agent:?}");
+        // Cursor's SDK has code of its own.
+        assert!(agent == ProviderKind::Cursor || crate::sandbox::agent_apps::installer(agent).is_some(), "{agent:?}");
+    }
+    assert_eq!(methods(ProviderKind::Omp), [SandboxSignInMethod::ApiKey]);
+    let key = Credential::ApiKey { variable: "OPENROUTER_API_KEY".into(), key: SecretText("sk-or-v1-made-up".into()) };
+    assert!(key.fits(ProviderKind::Omp));
+    // A service that signs pi or OpenCode in has no sign-in for Oh My Pi.
+    for kind in crate::sandbox::services::kinds() {
+        assert!(!kind.connect("key").capabilities().service_sign_ins.contains(&ProviderKind::Omp), "{}", kind.name());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_claude_subscription_goes_to_claude_code_only() {
     let Some((_cluster, a)) = one().await else { return };
-    for agent in [ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi] {
+    for agent in [ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi, ProviderKind::Omp] {
         for variable in key_variables(agent) {
             let params = json!({ "agent": agent, "variable": variable, "key": token("subscription") });
             let refused = call::<SandboxSignInSetKey>(&a, params).await.unwrap_err().problem().unwrap();
@@ -230,7 +248,7 @@ async fn a_claude_subscription_goes_to_claude_code_only() {
         write(&store_of(&a), agent, &Record { version: 1, credential, prefer: Default::default() }, &SecretSource::Local).unwrap();
         asks_to_sign_in(&for_box(&a.state, agent, &a_box("any", &[])).await.unwrap_err(), agent);
     }
-    // Codex has neither, and Claude Code itself takes a real API key.
+    // Codex takes neither, and Claude Code itself takes a real API key.
     assert!(call::<SandboxSignInSetKey>(&a, json!({ "agent": "codex", "key": token("subscription") })).await.is_err());
     call::<SandboxSignInSetKey>(&a, json!({ "agent": "claude-code", "key": "sk-ant-api03-made-up" })).await.unwrap();
 }
@@ -452,6 +470,42 @@ async fn each_agent_process_in_a_shared_box_gets_only_its_own_sign_in() {
     asks_to_sign_in(&crate::problem::typed(&error).unwrap(), ProviderKind::Cursor);
 }
 
+/// Antigravity's Google login renews itself wherever it is, so a box only ever gets a Gemini API key, which agy is told
+/// to use.
+#[tokio::test]
+async fn antigravity_runs_on_a_key_in_a_box_and_never_on_an_account() {
+    use kybern_drivers::antigravity::{API_KEY_ENV, KEY_LOGIN_ENV};
+    let (logins, _) = in_a_box();
+    let key = SandboxAgentLogin::ApiKey { variable: API_KEY_ENV.into(), key: SecretText("made-up-key".into()) };
+    logins.give(ProviderKind::Antigravity, BoxAgentSignIn::Login { login: key });
+    let mut env = std::collections::BTreeMap::new();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Antigravity, &mut env).await.unwrap(), None);
+    assert_eq!((env[API_KEY_ENV].as_str(), env[KEY_LOGIN_ENV].as_str()), ("made-up-key", "1"));
+    assert!(kybern_drivers::antigravity::key_login(&env));
+
+    assert_eq!(super::methods(ProviderKind::Antigravity), [SandboxSignInMethod::ApiKey]);
+    assert!(!Credential::Account { key: None, instance: "default".into() }.fits(ProviderKind::Antigravity));
+}
+
+/// Codex reads no variable: the driver signs it in, and what Codex runs must not find the key.
+#[tokio::test]
+async fn codex_gets_an_api_key_through_its_driver_and_opencode_its_own_services() {
+    use kybern_drivers::codex::KEY_LOGIN_ENV;
+    let (logins, _) = in_a_box();
+    let key = |variable: &str| BoxAgentSignIn::Login {
+        login: SandboxAgentLogin::ApiKey { variable: variable.into(), key: SecretText("made-up-key".into()) },
+    };
+    logins.give(ProviderKind::Codex, key("OPENAI_API_KEY"));
+    let mut env = Default::default();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Codex, &mut env).await.unwrap(), None);
+    assert_eq!((env[KEY_LOGIN_ENV].as_str(), env["OPENAI_API_KEY"].as_str()), ("made-up-key", ""));
+
+    logins.give(ProviderKind::Opencode, key("OPENCODE_API_KEY"));
+    let mut env = Default::default();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Opencode, &mut env).await.unwrap(), None);
+    assert_eq!((env["OPENCODE_API_KEY"].as_str(), env["OPENAI_API_KEY"].as_str()), ("made-up-key", ""));
+}
+
 #[tokio::test]
 async fn threads_that_share_a_refused_login_ask_for_a_new_one_once() {
     use kybern_drivers::login_lend::{RenewReason, lookup, unregister};
@@ -511,7 +565,7 @@ async fn a_key_is_checked_kept_and_given_without_showing_it() {
     let Some((_cluster, a)) = one().await else { return };
     let answer = |headers: HeaderMap| async move {
         let sent = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
-        if [sent("authorization"), sent("x-api-key")].iter().any(|key| key.ends_with("made-up-good")) {
+        if [sent("authorization"), sent("x-api-key"), sent("x-goog-api-key")].iter().any(|key| key.ends_with("made-up-good")) {
             StatusCode::OK
         } else {
             StatusCode::UNAUTHORIZED
@@ -527,7 +581,16 @@ async fn a_key_is_checked_kept_and_given_without_showing_it() {
     assert!(!serde_json::to_string(&refused).unwrap().contains("made-up-bad"));
     assert_eq!(sign_in(&a, ProviderKind::Cursor).await.status, SandboxSignInStatus::SignedOut);
 
-    for (agent, variable) in [("cursor", "CURSOR_API_KEY"), ("opencode", "OPENROUTER_API_KEY"), ("pi", "ANTHROPIC_API_KEY")] {
+    let refused = call::<SandboxSignInSetKey>(&a, json!({ "agent": "antigravity", "key": "made-up-bad" })).await.unwrap_err();
+    assert_eq!(refused.problem().unwrap().title.as_deref(), Some("That key was refused"), "Google's header is checked too");
+    for (agent, variable) in [
+        ("cursor", "CURSOR_API_KEY"),
+        ("opencode", "OPENROUTER_API_KEY"),
+        ("opencode", "OPENCODE_API_KEY"),
+        ("pi", "ANTHROPIC_API_KEY"),
+        ("antigravity", "GEMINI_API_KEY"),
+        ("codex", "OPENAI_API_KEY"),
+    ] {
         let params = json!({ "agent": agent, "variable": variable, "key": " made-up-good\n" });
         let saved = call::<SandboxSignInSetKey>(&a, params).await.unwrap();
         assert_eq!(saved["source"], json!({ "kind": "api_key", "variable": variable }));

@@ -195,7 +195,7 @@ pub async fn for_box(state: &AppState, project_id: ProjectId) -> (BoxGitParams, 
         },
     };
     let push_through_home = push::path(github.is_some(), project.origin.as_deref()) == push::PushPath::ThroughHome;
-    (BoxGitParams { author_name, author_email, github, push_through_home }, problem)
+    (BoxGitParams { author_name, author_email, github, push_through_home, sessions: None }, problem)
 }
 
 /// Whether the user turned the GitHub login off: for `project`, or for all sandboxes.

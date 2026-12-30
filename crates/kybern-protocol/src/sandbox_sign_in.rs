@@ -11,11 +11,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::methods::{Empty, Method};
 use crate::rpc::Problem;
-use crate::{BorrowedLogin, ProjectId, ProviderKind, Scope};
+use crate::{BorrowedLogin, ProjectId, ProviderKind, ProviderModel, Scope};
 
 /// The agents a sandbox can run, in the order they are offered.
-pub const SANDBOX_AGENTS: [ProviderKind; 5] =
-    [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi];
+pub const SANDBOX_AGENTS: [ProviderKind; 7] = [
+    ProviderKind::ClaudeCode,
+    ProviderKind::Codex,
+    ProviderKind::Cursor,
+    ProviderKind::Opencode,
+    ProviderKind::Pi,
+    ProviderKind::Omp,
+    ProviderKind::Antigravity,
+];
 
 /// `ProblemAction.id`: open the sandbox sign-in of the agent in `params.agent`.
 pub const SANDBOX_SIGN_IN_ACTION: &str = "sandbox_sign_in";
@@ -77,6 +84,16 @@ pub enum SandboxSignInPreference {
     Kybern,
 }
 
+/// One of the two sign-ins an agent can have in a sandbox. It names the source and never carries anything secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxSignInFrom {
+    /// The one the user has at the sandbox service.
+    Service,
+    /// The one Kybern keeps for sandboxes.
+    Kybern,
+}
+
 /// Whose sign-in an agent uses in a new sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -122,6 +139,28 @@ pub struct SandboxSignIn {
     /// Every connected sandbox service that can run this agent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<SandboxServiceSignIn>,
+    /// The models the agent's driver offered in the last sandbox that said, with the sign-in it has now; the same shape
+    /// as `ProviderStatus::models`. Absent until a sandbox reported them: asking never wakes or makes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ProviderModel>>,
+    /// The id in `models` that the agent uses when none is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// The same by sign-in, for a client that offers both ([`crate::SandboxRequest::sign_in`]). Only while Kybern and a
+    /// service each have one: two accounts can have different models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models_by: Vec<SandboxSignInModels>,
+}
+
+/// What an agent offered in a sandbox with one of its sign-ins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxSignInModels {
+    /// With the sign-in at this service. Absent: with Kybern's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub models: Vec<ProviderModel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -360,6 +399,10 @@ pub struct BoxGitParams {
     /// The box has no login for the project's origin, so its pushes there are made by the home machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_through_home: bool,
+    /// Changes when the home machine's settings for new sessions did. As with a changed login, idle sessions end, and
+    /// the next message starts them anew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<String>,
 }
 
 /// The user's GitHub login, for one host.

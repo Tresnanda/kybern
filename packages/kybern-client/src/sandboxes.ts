@@ -40,6 +40,24 @@ export const sandboxServiceName = (id: string): string => sandboxServiceFacts(id
 /** The folder a thread works in: in its sandbox when it has one, where `cwd` is no folder at all. */
 export const threadFolder = (thread: Pick<Thread, "cwd" | "sandbox">): string => (thread.sandbox ? thread.sandbox.checkout ?? "" : thread.cwd);
 
+/** Why the sandbox's own files and changes can't be read now; `null` while it is up. */
+export function sandboxClosed(sandbox: Pick<ThreadSandbox, "stage"> | null | undefined): { title: string; detail: string } | null {
+  switch (sandbox?.stage) {
+    case "asleep":
+      return { title: "The sandbox is asleep", detail: "Reply in the thread to wake it." };
+    case "starting":
+      return { title: "The sandbox is starting", detail: "This shows up when it runs." };
+    case "deleted":
+      return { title: "The sandbox is deleted", detail: "Reply in the thread to continue in a new one." };
+    case "saving":
+      return { title: "The sandbox is saving", detail: "This shows up when it runs again." };
+    case "failed":
+      return { title: "The sandbox isn’t running", detail: "Open the thread to see why." };
+    default:
+      return null;
+  }
+}
+
 /** The host name a browser on this computer opens a sandbox's pages under, one per sandbox. Browsers share cookies between all
  *  ports of `127.0.0.1`, so an untrusted page there could read and set those of the person's other local pages. */
 export const sandboxHost = (thread: Pick<Thread, "id" | "sandbox">): string =>
@@ -68,9 +86,14 @@ export function shortSandboxName(name: string, most: number): string {
 export const deleteSandboxLabel = (sandbox: Pick<ThreadSandbox, "name">): string => `Delete ${shortSandboxName(sandbox.name || "sandbox", 24)}…`;
 
 /** The one live line while a sandbox starts or wakes. */
-export function sandboxStartingLine(sandbox: Pick<ThreadSandbox, "step" | "slow_start">, agent: ProviderKind): string {
+export function sandboxStartingLine(sandbox: Pick<ThreadSandbox, "step" | "slow_start" | "progress">, agent: ProviderKind): string {
   const name = providerDisplayName(agent);
   switch (sandbox.step) {
+    case "copying_skills": {
+      // The count only once there is one: "0 of 190" says nothing a moving line doesn't.
+      const { done = 0, total = 0 } = sandbox.progress ?? {};
+      return done > 0 && done < total ? `Copying your skills… ${done} of ${total}` : "Copying your skills…";
+    }
     case "waking":
       return "Waking the sandbox…";
     case "preparing_box":
@@ -142,7 +165,7 @@ export interface SandboxThreadState {
 }
 
 /** Where a sandbox thread is on the page; `null` when it isn't on it (no sandbox, or none any more). */
-export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "provider">): SandboxThreadState | null {
+export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "provider" | "delegation">): SandboxThreadState | null {
   const sandbox = thread.sandbox;
   if (!sandbox || thread.status === "archived") return null;
   if (thread.status === "awaiting-approval") return { group: "needs", word: "Waiting for your answer", urgent: true };
@@ -150,7 +173,8 @@ export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "
     case "failed":
       return { group: "needs", word: "Couldn’t start", urgent: true };
     case "starting":
-      return { group: "working", word: sandboxStartingLine({ step: sandbox.step }, thread.provider.kind).replace(/…$/, ""), urgent: false };
+      // No agent runs yet: the line in the thread says which part is under way.
+      return { group: "working", word: "Starting", urgent: false };
     case "saving":
       return { group: "working", word: "Saving", urgent: false };
     case "working":
@@ -158,6 +182,8 @@ export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "
     case "asleep":
       return { group: "asleep", urgent: false };
     case "idle":
+      // An agent reports to the thread that started it; only its sandbox is still there.
+      if (thread.delegation) return { group: "working", word: "Awake", urgent: false };
       return thread.status === "failed" ? { group: "needs", word: "Stopped with a problem", urgent: true } : { group: "needs", word: "Finished", urgent: false };
     case "deleted":
       return null;
@@ -180,15 +206,14 @@ export function namedThreads(titles: readonly string[], most = 3): string {
   return parts.length < 2 ? parts[0] ?? "" : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
-/** What "Delete sandbox" says: the sandbox's name, every thread it is about, and what becomes of the work. `computer` is where the
- *  thread's home is, for a client that isn't on it. */
-export function deleteSandboxCopy(titles: readonly string[], unsaved: number, computer = "this computer", name?: string | null): { title: string; body: string; confirm: string } {
+/** What "Delete sandbox" says: the sandbox's name, every thread it is about, and what becomes of the work. */
+export function deleteSandboxCopy(titles: readonly string[], unsaved: number, name?: string | null): { title: string; body: string; confirm: string } {
   const several = titles.length > 1;
   return {
     title: name ? `Delete ${name}?` : several ? `Delete the sandbox of ${titles.length} threads?` : "Delete this sandbox?",
     body: [
       several ? `${namedThreads(titles)} run in it.` : `${namedThreads(titles)} runs in it.`,
-      unsaved ? `Kybern saves ${several ? "their" : "its"} work on ${computer} first.` : `The ${several ? "conversations" : "conversation"} and the saved work stay on ${computer}.`,
+      unsaved ? `Kybern saves ${several ? "their" : "its"} work first.` : `The ${several ? "conversations" : "conversation"} and the saved work are kept.`,
       "Reply to continue in a new sandbox.",
     ].join(" "),
     confirm: "Delete sandbox",
@@ -202,8 +227,8 @@ export function disconnectServiceCopy(service: string, titles: readonly string[]
     body: !titles.length
       ? `Kybern keeps a sandbox ready there for the next thread and can’t delete it after this. Delete it at ${service}.`
       : titles.length === 1
-        ? `Kybern can’t wake or delete the sandbox of ${namedThreads(titles)} after this, so delete it first if you don’t need it. The conversation and saved work stay here.`
-        : `Kybern can’t wake or delete the sandboxes of ${namedThreads(titles)} after this, so delete the ones you don’t need first. Conversations and saved work stay here.`,
+        ? `Kybern can’t wake or delete the sandbox of ${namedThreads(titles)} after this, so delete it first if you don’t need it. The conversation and saved work are kept.`
+        : `Kybern can’t wake or delete the sandboxes of ${namedThreads(titles)} after this, so delete the ones you don’t need first. Conversations and saved work are kept.`,
     confirm: `Disconnect ${service}`,
   };
 }
@@ -250,6 +275,7 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   TOGETHER_API_KEY: "Together",
   DEEPSEEK_API_KEY: "DeepSeek",
   CURSOR_API_KEY: "Cursor",
+  OPENCODE_API_KEY: "OpenCode",
 };
 /** Whose key a variable holds, for a person. */
 export const keyVariableName = (variable: string): string => KEY_NAMES[variable] ?? variable;
@@ -269,3 +295,11 @@ export function sandboxSetupCardInput(approval: Pick<ApprovalRequest, "tool_name
   const input = approval.input as unknown as SandboxSetupCardInput | null;
   return input && typeof input === "object" && Array.isArray(input.steps) ? input : null;
 }
+
+/** The env files a project normally runs with, in any folder: only these start ticked on the env files card. Any other
+ *  (`.env.production`, `.env.keys`, …) is left for the person to tick, so a reflex Enter never sends secrets. */
+const USUAL_ENV_FILES: ReadonlySet<string> = new Set([".env", ".env.local", ".env.development", ".env.development.local"]);
+export const isUsualEnvFile = (path: string): boolean => USUAL_ENV_FILES.has(path.slice(path.lastIndexOf("/") + 1));
+
+/** What the env files card ticks at first, whatever the daemon marked: an older one marked every file. */
+export const defaultEnvFiles = (input: Pick<SandboxEnvCardInput, "env_files">): string[] => input.env_files.map((file) => file.path).filter(isUsualEnvFile);

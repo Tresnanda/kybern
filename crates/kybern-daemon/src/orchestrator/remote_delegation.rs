@@ -445,6 +445,7 @@ impl Orchestrator {
                 started_at: now,
                 completed_at: None,
                 parent_notified: true,
+                waits_on_user: None,
             },
             completed_at_from_target: false,
             created_at: now,
@@ -583,6 +584,9 @@ impl Orchestrator {
         if child.stop_requested {
             object.insert("stop_pending".into(), json!(true));
         }
+        if let Some(request) = &info.waits_on_user {
+            object.insert("waits_on_user".into(), json!({ "kind": request.kind, "summary": request.summary }));
+        }
         view
     }
 
@@ -640,6 +644,9 @@ impl Orchestrator {
         };
         self.inner.delegation.changed.notify_waiters();
         self.publish_remote_child(&updated);
+        if updated.state.is_terminal() {
+            self.delegation_look(updated.parent_thread_id);
+        }
         Ok(Some(updated))
     }
 
@@ -684,6 +691,7 @@ impl Orchestrator {
                 return false;
             }
             change(child);
+            child.info.waits_on_user = None;
             child.info.completed_at.get_or_insert_with(Utc::now);
             child.info.parent_notified = !notify_parent;
             true
@@ -1060,7 +1068,13 @@ impl Orchestrator {
         let Some(hub) = self.remote_hub() else { return };
         let Ok(children) = self.inner.store.remote_children_of(parent) else { return };
         for child in children.into_iter().filter(|child| child.target == target && child.remote_thread_id == Some(thread)) {
-            let params = PeerDelegationGetParams { task_id: child.task_id, since_seq: None, wait_ms: None };
+            let params = PeerDelegationGetParams {
+                task_id: child.task_id,
+                since_seq: None,
+                wait_ms: None,
+                follow_requests: false,
+                known_request: None,
+            };
             let Ok(value) = hub.call(target, PeerDelegationGet::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await else {
                 continue;
             };
@@ -1172,7 +1186,13 @@ impl Orchestrator {
     }
 
     async fn follow_poll(&self, hub: &dyn RemoteHub, child: &RemoteChild) -> Follow {
-        let params = PeerDelegationGetParams { task_id: child.task_id, since_seq: Some(child.last_seq), wait_ms: Some(FOLLOW_WAIT_MS) };
+        let params = PeerDelegationGetParams {
+            task_id: child.task_id,
+            since_seq: Some(child.last_seq),
+            wait_ms: Some(FOLLOW_WAIT_MS),
+            follow_requests: true,
+            known_request: child.info.waits_on_user.as_ref().map(|request| request.request_id),
+        };
         match hub.call(&child.target, PeerDelegationGet::NAME, serde_json::to_value(params).unwrap_or(Value::Null)).await {
             Ok(value) => match serde_json::from_value::<PeerDelegationView>(value) {
                 Ok(view) => self.apply_view(child, view),
@@ -1227,6 +1247,7 @@ impl Orchestrator {
             info.branch = view.branch.clone();
             info.head_commit = view.head_commit.clone();
             info.diffstat = view.diffstat;
+            info.waits_on_user = view.waits_on_user.clone();
         };
         if !terminal {
             let _ = self.remote_update(child.task_id, |child| {
@@ -1464,6 +1485,7 @@ impl Orchestrator {
             started_at: now,
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
         };
         let thread = Thread {
             id: child_id,
@@ -1595,7 +1617,8 @@ impl Orchestrator {
         }
     }
 
-    /// `peer.delegation.get`: the child's state, waiting up to `wait_ms` for it to end.
+    /// `peer.delegation.get`: the child's state, waiting up to `wait_ms` for it to end, or to wait on the user for something
+    /// that the caller doesn't know of.
     async fn serve_delegation_get(&self, from: &str, params: PeerDelegationGetParams) -> Result<PeerDelegationView, RpcError> {
         let wait = Duration::from_millis(params.wait_ms.unwrap_or(0).min(FOLLOW_WAIT_MS));
         let deadline = tokio::time::Instant::now() + wait;
@@ -1605,9 +1628,13 @@ impl Orchestrator {
             notified.as_mut().enable();
             let thread = self.owned_child(from, params.task_id)?;
             let running = thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running);
-            if !running || wait.is_zero() || tokio::time::timeout_at(deadline, notified).await.is_err() {
+            let asks = || {
+                let request = self.waits_for_other_machine(&thread).map(|request| request.request_id);
+                params.follow_requests && request != params.known_request
+            };
+            if !running || wait.is_zero() || asks() || tokio::time::timeout_at(deadline, notified).await.is_err() {
                 // One more read so a result saved at the boundary is not missed.
-                return Ok(delegation_view(&self.owned_child(from, params.task_id)?));
+                return Ok(self.delegation_view_for(&self.owned_child(from, params.task_id)?));
             }
         }
     }
@@ -1621,7 +1648,15 @@ impl Orchestrator {
                 tracing::debug!(thread_id = %thread.id, %error, "stopped agent had no live session to interrupt");
             }
         }
-        Ok(delegation_view(&self.owned_child(from, params.task_id)?))
+        Ok(self.delegation_view_for(&self.owned_child(from, params.task_id)?))
+    }
+
+    fn delegation_view_for(&self, thread: &Thread) -> PeerDelegationView {
+        let mut view = delegation_view(thread);
+        if view.status == DelegationStatus::Running {
+            view.waits_on_user = self.waits_for_other_machine(thread);
+        }
+        view
     }
 
     /// The child `task_id` that machine `from` started; anything else is "not found", so one machine
@@ -1792,6 +1827,7 @@ fn delegation_view(thread: &Thread) -> PeerDelegationView {
         diffstat: info.diffstat,
         started_at: info.started_at,
         completed_at: info.completed_at,
+        waits_on_user: None,
         last_seq: thread.last_seq,
     }
 }

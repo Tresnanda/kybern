@@ -274,10 +274,7 @@ fn down(service: &dyn SandboxService, error: ServiceError) -> Down {
 fn pin_identity(state: &AppState, row: &SandboxBoxRow, identity: &str) -> Result<(), Box<Problem>> {
     let refuse = |detail: &str| {
         Err(unreachable(detail)
-            .with_copy(
-                "This sandbox isn't the one Kybern set up",
-                "Kybern stopped using it, and the conversation is kept on this computer.",
-            )
+            .with_copy("This sandbox isn't the one Kybern set up", "Kybern stopped using it, and the conversation is kept.")
             .into())
     };
     match &row.identity {
@@ -421,6 +418,7 @@ fn fail(orchestrator: &Orchestrator, handle: &BoxHandle, problem: &Problem) {
         place.ready.send_replace(Ready::Failed(problem.clone().into()));
         // One that works in the box goes on there; only what waits here is lost to its parent.
         if place::has_waiting(orchestrator.store(), place.thread_id) {
+            orchestrator.sandbox_agent_signed_out(place.thread_id, &problem);
             orchestrator.sandbox_child_stopped(place.thread_id, words(&problem), true);
         }
     }
@@ -523,7 +521,7 @@ pub fn gone(state: &AppState, box_id: Uuid, how: Gone) {
     // Before the stage: who sees that the sandbox is gone finds the reason.
     match how {
         Gone::Deleted => lost.iter().for_each(|thread| {
-            let text = "The sandbox was deleted without saving. What the agent did after the last save on this computer is lost.";
+            let text = "The sandbox was deleted without saving. What the agent did after the last save is lost.";
             state.orchestrator.sandbox_notice(*thread, text.into(), None);
         }),
         Gone::Vanished => losses.iter().for_each(|loss| recover::tell_loss(state, box_id, loss)),

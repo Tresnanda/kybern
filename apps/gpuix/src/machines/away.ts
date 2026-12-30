@@ -57,3 +57,11 @@ export function useMachineLive(machineId: string | undefined): boolean {
   const subscribe = useCallback((listener: () => void) => machineId ? machineHub().onMachinesChanged(listener) : never(), [machineId])
   return useSyncExternalStore(subscribe, () => machineLive(machineId))
 }
+
+/** The machines that can be reached now, as a render input like {@link useMachineLive}: for a read that asks all of them. */
+export function useLiveMachines(): string {
+  return useSyncExternalStore((listener) => machineHub().onMachinesChanged(listener), () => liveMachines())
+}
+
+export const liveMachines = (hub: Pick<ReturnType<typeof machineHub>, 'connections'> = machineHub()): string =>
+  hub.connections().filter((connection) => LIVE.has(connection.status)).map((connection) => connection.record.machineId).sort().join(' ')

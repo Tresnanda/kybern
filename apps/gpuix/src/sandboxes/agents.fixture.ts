@@ -19,7 +19,12 @@ const all: Agent[] = [
   { id: 'agent-perf', title: 'Measure how fast the pages load', provider: 'opencode', model: 'claude-opus-5-6', box: 'box-tests', service: 'instabox', minutes: 4 },
   { id: 'agent-audit', title: 'List every place that reads the old cart', provider: 'claude-code', model: 'claude-opus-5-6', box: 'box-notes', service: 'boat', minutes: 22, done: true, role: 'research' },
 ]
+/** `SANDBOX_ASKS=approval|question|three`: requests of the agents, answered in the lead chat; `env|env-none`: the project's env files card on it. */
+const ASKS = process.env.SANDBOX_ASKS ?? ''
+const asking: Record<string, string[]> = { approval: ['agent-pay'], question: ['agent-pay'], three: ['agent-pay', 'agent-e2e', 'agent-perf'] }
 let agents = KIND === 'one' ? all.filter((agent) => ['agent-e2e', 'agent-audit'].includes(agent.id)) : KIND === 'settled' ? all.map((agent) => ({ ...agent, done: true, asks: false })) : KIND === 'starting' ? all.map((agent) => (agent.done ? agent : { ...agent, box: null })) : all
+
+if (ASKS) agents = agents.map((agent) => ({ ...agent, asks: (asking[ASKS] ?? []).includes(agent.id) }))
 
 const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
 const child = (agent: Agent) => ({
@@ -50,7 +55,7 @@ export function stopAgents() {
   return { stopped }
 }
 
-export const leadThread = { id: LEAD, project_id: 'web', title: 'Rebuild the checkout', provider: { kind: 'claude-code', instance: 'default' }, permission_mode: 'supervised', status: CARD ? 'awaiting-approval' : KIND === 'settled' ? 'idle' : 'running', cwd: '/fixture/acme-web', pinned: false, created_at: ago(40), updated_at: ago(1), last_seq: 8 } as unknown as Thread
+export const leadThread = { id: LEAD, project_id: 'web', title: 'Rebuild the checkout', provider: { kind: 'claude-code', instance: 'default' }, permission_mode: 'supervised', status: CARD || ASKS.startsWith('env') ? 'awaiting-approval' : KIND === 'settled' ? 'idle' : 'running', cwd: '/fixture/acme-web', pinned: false, created_at: ago(40), updated_at: ago(1), last_seq: 8 } as unknown as Thread
 
 const BODY = `## What changed
 
@@ -65,7 +70,28 @@ I ran the unit tests and the browser tests against a copy of the shop with 40 sa
 ## Still open
 
 The old cart endpoint is not removed. Two reports still read it, and they belong to another team.`
+const request = (id: string, thread_id: string, minutes: number, tool_name: string, summary: string, input: unknown) => ({ id, thread_id, turn_id: `${thread_id}-t`, tool_call_id: `call-${id}`, tool_name, summary, suggestions: [], created_at: ago(minutes), input })
+const wallets = { questions: [{ question: 'Which wallets should the checkout offer first?', header: 'Wallets', multiSelect: false, options: [{ label: 'Apple Pay and Google Pay', description: 'Both, where the browser has them' }, { label: 'Apple Pay only' }, { label: 'Google Pay only' }] }] }
+let requests = [
+  ...(ASKS === 'approval' || ASKS === 'three' ? [request('ask-pay', 'agent-pay', 3, 'Bash', 'pnpm add @stripe/stripe-js', { command: 'pnpm add @stripe/stripe-js', description: 'Add the Stripe client for the wallet buttons' })] : []),
+  ...(ASKS === 'question' ? [request('ask-pay', 'agent-pay', 3, 'AskUserQuestion', wallets.questions[0]!.question, wallets)] : []),
+  ...(ASKS === 'three' ? [request('ask-e2e', 'agent-e2e', 2, 'AskUserQuestion', wallets.questions[0]!.question, { questions: [{ question: 'Should the browser tests run against staging or a local copy?', header: 'Tests', multiSelect: false, options: [{ label: 'A local copy', description: 'Seeded with the 40 saved carts' }, { label: 'Staging' }] }] }), request('ask-perf', 'agent-perf', 1, 'Bash', 'npx lighthouse http://localhost:3000/checkout', { command: 'npx lighthouse http://localhost:3000/checkout --output json' })] : []),
+]
+/** The agents' requests that still wait (`approvals.list`). */
+export const agentRequests = () => requests
+/** An answer: the request goes, and its agent works again. Returns the agent, or nothing for another request. */
+export function answerAgentRequest(id: string): Thread | undefined {
+  const asked = requests.find((item) => item.id === id)
+  if (!asked) return undefined
+  requests = requests.filter((item) => item.id !== id)
+  agents = agents.map((agent) => (agent.id === asked.thread_id && !requests.some((item) => item.thread_id === agent.id) ? { ...agent, asks: false } : agent))
+  return agentThreads().find((thread) => thread.id === asked.thread_id)
+}
+
+const ENV_FILES = ASKS === 'env-none' ? [{ path: '.env.production', size: 1204 }, { path: 'apps/web/.env.staging', size: 410 }] : [{ path: '.env', size: 812 }, { path: '.env.production', size: 1204 }, { path: 'apps/web/.env.local', size: 240 }, { path: 'apps/web/.env.staging', size: 410 }]
+
 export const leadCards = (): unknown[] => {
+  if (ASKS.startsWith('env')) return [request('card', LEAD, 1, 'kybern_sandbox_env_files', 'Copy env files to Boat?', { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', env_files: ENV_FILES.map((file) => ({ ...file, allowed: false })) })]
   const card = (tool_name: string, summary: string, input: unknown) => [{ id: 'card', thread_id: LEAD, turn_id: 'lead-t', tool_name, summary, suggestions: [], created_at: ago(1), input }]
   if (CARD === 'agents') return card('kybern_sandbox_agents', 'Let agents use sandboxes for acme-web?', { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', max_sandboxes: 5, max_cpus: 16 })
   if (CARD === 'pull') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Move the checkout to the new cart API', body: BODY, branch: 'kybern/4f2a91c3-77aa-4c1d-9b2e-0123456789ab', base: 'main', draft: false })

@@ -37,7 +37,9 @@ import type {
   ProviderKind,
   ProviderModel,
   ProviderStatus,
+  SandboxSignInFrom,
 } from '../../../../packages/kybern-client/src/types.ts'
+import type { SandboxSignInRows } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { Icon } from '../icons.tsx'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { FONT_UI } from '../theme.ts'
@@ -51,7 +53,7 @@ import { useFooterFit } from './footerWidth.tsx'
 import { ModelRail } from './ModelRail.tsx'
 import { revealItem } from './listReveal.ts'
 import { listRowStyle, PickerPanel, SectionHeader } from './PickerPanel.tsx'
-import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANE_WIDTH, PANEL_HEIGHT, PANEL_WIDTH, RAIL_WIDTH, ROW_HEIGHT, ROW_RADIUS } from './pickerSizes.ts'
+import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANE_WIDTH, PANEL_HEIGHT, PANEL_WIDTH, RAIL_WIDTH, ROW_HEIGHT, ROW_RADIUS, SIGN_IN_MARK_ROOM } from './pickerSizes.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { G } from './glyphs.ts'
 import { CheckMark, muted, PickerItem, PickerMenu, PopupLayer, popoverStyle } from './Menu.tsx'
@@ -84,6 +86,13 @@ type ListEntry = { kind: 'header'; key: string; block: Block } | { kind: 'row'; 
 export interface ModelPickerProps {
   /** The thread runs on another machine: its tabs list only the agents installed there and mark the signed-out ones. */
   machineName?: string
+  /** The thread runs in a sandbox: `providers` are the agents that run there, with no accounts, and their models are the last
+   *  list a sandbox reported. */
+  inSandbox?: boolean
+  /** In a sandbox: the agents that wait for a sign-in, which they ask for when the message is sent. */
+  sandboxSignInsMissing?: readonly ProviderKind[]
+  /** In a sandbox: the agents that can sign in either way there, or whose sign-in was chosen. */
+  sandboxSignIns?: SandboxSignInRows
   provider: ProviderInstance
   providers: ProviderStatus[]
   instances?: Partial<Record<ProviderKind, string>>
@@ -99,7 +108,7 @@ export interface ModelPickerProps {
   onRegisterOpen?: (open: () => void) => (() => void) | void
   onModelChange: (model: string, effort: string | undefined) => Promise<boolean>
   onEffortChange: (effort: string) => Promise<boolean>
-  onProviderChange: (provider: ProviderInstance, choice?: { model?: string; effort?: string; pinAccount?: boolean }) => Promise<boolean>
+  onProviderChange: (provider: ProviderInstance, choice?: { model?: string; effort?: string; pinAccount?: boolean; signIn?: SandboxSignInFrom }) => Promise<boolean>
   accounts: AccountSummary[]
   accountFollowsDefaults?: boolean
   /** The thread already ran and keeps its account whatever the defaults become (`keepsAccount`). */
@@ -138,7 +147,7 @@ export function ModelPicker(props: ModelPickerProps) {
       enabled={enabled}
       testId="model-picker"
       panelTestId="model-picker-panel"
-      width={props.canPickModel ? PANEL_WIDTH : RAIL_WIDTH + 2}
+      width={(props.canPickModel ? PANEL_WIDTH : RAIL_WIDTH + 2) + (Object.keys(props.sandboxSignIns ?? {}).length ? SIGN_IN_MARK_ROOM : 0)}
       {...(props.side ? { side: props.side } : {})}
       {...(props.priority !== undefined ? { priority: props.priority } : {})}
       trigger={(
@@ -173,6 +182,9 @@ function ModelPickerPanel({
   onAccountChange,
   onReload,
   machineName,
+  inSandbox,
+  sandboxSignInsMissing,
+  sandboxSignIns,
   close,
 }: ModelPickerProps & { close: () => void }) {
   const t = useTheme()
@@ -375,8 +387,10 @@ function ModelPickerPanel({
         canPickProvider,
         starredView: showFavorites,
         ...(machineName ? { machineName } : {}),
+        ...(sandboxSignInsMissing ? { sandboxSignInsMissing } : {}),
+        ...(sandboxSignIns ? { sandboxSignIns } : {}),
       }),
-    [accountInstance, accounts, canPickProvider, machineName, provider.kind, provider.instance, providers, showFavorites],
+    [accountInstance, accounts, canPickProvider, machineName, sandboxSignInsMissing, sandboxSignIns, provider.kind, provider.instance, providers, showFavorites],
   )
   const follow = followLine({ accounts, current: { kind: provider.kind, instance: accountInstance ?? provider.instance }, followsDefaults: accountFollowsDefaults, kept: accountKept })
 
@@ -397,12 +411,20 @@ function ModelPickerPanel({
       void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('agents'))
       return
     }
-    if (tab.needsSignIn) {
+    // In a sandbox the agent is chosen now; its sign-in opens when the message is sent (`sandboxes/choice.ts` `readyToSend`).
+    if (tab.needsSignIn && !tab.signInOnSend) {
       if (tab.signedOutOn) return
       close()
       // Antigravity's own login is the machine's terminal login: signed in from Accounts, where it is asked for as that.
       if (tab.kind === 'antigravity' && tab.instance === 'default') void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('accounts'))
       else showDialog({ kind: 'account', provider: tab.kind, instance: tab.instance })
+      return
+    }
+    if (tab.signIn && !(tab.signIn.selected && tab.kind === provider.kind)) {
+      setView('all')
+      resetList()
+      await onProviderChange({ kind: tab.kind, instance: tab.instance }, { signIn: tab.signIn.from })
+      focusInput()
       return
     }
     if (tab.kind === provider.kind) {
@@ -466,7 +488,8 @@ function ModelPickerPanel({
         <Label color={muted(t, 0.5)} size={13}>{`Showing ${SEARCH_RESULT_LIMIT} of ${results.length}. Add a word to narrow the list.`}</Label>
       </div>
     )])
-  if (!showFavorites && catalog.length === 0 && !query.trim())
+  // A sandbox that hasn't reported its models yet has only the agent's default: nothing to reload here.
+  if (!showFavorites && catalog.length === 0 && !query.trim() && !inSandbox)
     notes.push(['note:empty', (
       <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 8 }}>
         <Label color={muted(t, 0.6)} size={13} lineHeight={17.875} style={{ flexShrink: 1, minWidth: 0 }}>

@@ -4,14 +4,18 @@
 //! Kybern's for an agent. Within one box that never changes by itself: only something the user does after a refusal makes
 //! its agent go on with Kybern's ([`for_box`]).
 //!
+//! Somebody who has both can choose one for a new sandbox (`SandboxRequest.sign_in`). It is kept with the box and with its
+//! threads, comes before the setting, and the other one never takes over by itself.
+//!
 //! They are separate from the user's accounts. Making, using or removing one never touches a normal login, and no
 //! harness folder is written.
 //!
 //! | Agent | What a box gets |
 //! | --- | --- |
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
-//! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. |
-//! | Cursor, OpenCode, Pi | An API key. |
+//! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. Or an OpenAI API key. |
+//! | Cursor, OpenCode, Pi, Oh My Pi | An API key. |
+//! | Antigravity | A Gemini API key. `agy` takes no short-lived token from outside, and its Google login renews itself in the box: that one never goes there. |
 //!
 //! * **Stored** as one sealed record per agent in the secret store (`sandbox.sign_in.<agent>`), and shared with the
 //!   user's other machines ([`share`]) so any of them can own a sandbox thread.
@@ -168,6 +172,7 @@ fn change(state: &AppState, agent: ProviderKind, edit: impl FnOnce(&mut Record))
         record.version = Utc::now().timestamp_millis().max(before + 1);
         write(&store, agent, &record, &SecretSource::Local)?;
     }
+    state.orchestrator.sandbox_sign_in_changed(agent);
     share::send_soon(state);
     state.sandboxes.sign_ins_changed();
     Ok(())
@@ -201,8 +206,12 @@ fn ensure_agent(agent: ProviderKind) -> Result<(), RpcError> {
 fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
-        ProviderKind::Codex => vec![SandboxSignInMethod::Account],
-        _ => vec![SandboxSignInMethod::ApiKey],
+        ProviderKind::Codex => vec![SandboxSignInMethod::Account, SandboxSignInMethod::ApiKey],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
+            vec![SandboxSignInMethod::ApiKey]
+        }
+        // Not in `SANDBOX_AGENTS`: nothing signs them in.
+        ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
     }
 }
 
@@ -210,10 +219,20 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
 fn key_variables(agent: ProviderKind) -> &'static [&'static str] {
     match agent {
         ProviderKind::ClaudeCode => &["ANTHROPIC_API_KEY"],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi => crate::provider_accounts::credential_keys(agent),
-        _ => &[],
+        ProviderKind::Codex => &["OPENAI_API_KEY"],
+        ProviderKind::Opencode => &OPENCODE_KEYS,
+        ProviderKind::Cursor | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
+            crate::provider_accounts::credential_keys(agent)
+        }
+        ProviderKind::GrokBuild | ProviderKind::Acp => &[],
     }
 }
+
+/// The makers' keys OpenCode takes, and the one of OpenCode's own service.
+static OPENCODE_KEYS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let makers = crate::provider_accounts::credential_keys(ProviderKind::Opencode);
+    makers.iter().copied().chain([at_service::OPENCODE_KEY]).collect()
+});
 
 /// A Claude sign-in rather than an API key.
 fn is_subscription(key: &str) -> bool {
@@ -224,6 +243,19 @@ fn is_subscription(key: &str) -> bool {
 
 fn prefers(state: &AppState, agent: ProviderKind) -> SandboxSignInPreference {
     record_of(state, agent).map(|record| record.prefer).unwrap_or_default()
+}
+
+/// The same in one box, where the user can have chosen something else when it was made.
+fn prefer_in(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> SandboxSignInPreference {
+    chosen_or(prefers(state, agent), agent, row)
+}
+
+fn chosen_or(setting: SandboxSignInPreference, agent: ProviderKind, row: &SandboxBoxRow) -> SandboxSignInPreference {
+    match at_service::chosen(row, agent) {
+        Some(SandboxSignInFrom::Service) => SandboxSignInPreference::Automatic,
+        Some(SandboxSignInFrom::Kybern) => SandboxSignInPreference::Kybern,
+        None => setting,
+    }
 }
 
 fn record_of(state: &AppState, agent: ProviderKind) -> Result<Record> {
@@ -239,11 +271,36 @@ pub async fn for_box(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow)
 /// Whether the service's own sign-in is what `agent` uses in this box, unless Kybern's is missing now. After it was
 /// refused there, anything the user did to Kybern's since then is their choice to go on with that one.
 fn uses_service(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
-    has_service(record, agent, row) && at_service::ended_at(row, agent).is_none_or(|ended| record.version <= ended)
+    has_service(record, agent, row) && !answered(record, agent, row)
+}
+
+/// The service's own was refused or missing there, and the user did something to Kybern's since.
+fn answered(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
+    at_service::ended_at(row, agent).is_some_and(|ended| record.version > ended)
+}
+
+/// The user chose the service's sign-in for this box, which came without it.
+fn wants_missing(row: &SandboxBoxRow, agent: ProviderKind) -> bool {
+    at_service::chosen(row, agent) == Some(SandboxSignInFrom::Service)
+        && at_service::in_box(row).is_none_or(|there| !there.contains(&agent))
+}
+
+/// Whether the user goes on with Kybern's after the service's own, which they had chosen, was missing.
+async fn kyberns_took_over(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
+    answered(&record_of(state, agent).unwrap_or_default(), agent, row) && own(state, agent, false).await.is_ok()
 }
 
 fn has_service(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
-    record.prefer == SandboxSignInPreference::Automatic && at_service::in_box(row).is_some_and(|there| there.contains(&agent))
+    chosen_or(record.prefer, agent, row) == SandboxSignInPreference::Automatic
+        && at_service::in_box(row).is_some_and(|there| there.contains(&agent))
+}
+
+/// Whether the agent of a thread in a box signs in with an API key the user gave Kybern for sandboxes.
+pub fn uses_own_key(state: &AppState, thread: &Thread) -> bool {
+    let agent = thread.provider.kind;
+    let Ok(Some((row, _))) = state.store.sandbox_box_of(thread.id) else { return false };
+    let Ok(record) = record_of(state, agent) else { return false };
+    matches!(record.credential, Some(Credential::ApiKey { .. })) && !uses_service(&record, agent, &row)
 }
 
 /// A box asks for the sign-in of `asked` again, because it was refused, is about to end, or the box daemon started
@@ -272,9 +329,14 @@ async fn resolve(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow, ren
     if uses_service(&record, agent, row) {
         return Ok(BoxAgentSignIn::Service);
     }
+    let missing = || not_there(state, agent, row, "the sandbox has no sign-in of the service for this agent".into());
+    if wants_missing(row, agent) && !answered(&record, agent, row) {
+        return Err(Box::new(missing().await));
+    }
     match own(state, agent, renewing).await {
         Ok(login) => Ok(BoxAgentSignIn::Login { login }),
         Err(_) if has_service(&record, agent, row) => Ok(BoxAgentSignIn::Service),
+        Err(_) if wants_missing(row, agent) => Err(Box::new(missing().await)),
         Err(missing) => Err(Box::new(missing.problem(agent, other_way(state, agent, row).as_ref()))),
     }
 }
@@ -311,7 +373,8 @@ pub enum GithubSwitch {
 
 fn other_way(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> Option<OtherWay> {
     let service = state.sandboxes.service(&row.service).ok()?;
-    let can = service.capabilities().service_sign_ins.contains(&agent) && prefers(state, agent) == SandboxSignInPreference::Automatic;
+    let can =
+        service.capabilities().service_sign_ins.contains(&agent) && prefer_in(state, agent, row) == SandboxSignInPreference::Automatic;
     if !can {
         return None;
     }
@@ -403,7 +466,7 @@ fn sign_in_action(agent: ProviderKind) -> ProblemAction {
     ProblemAction::new(SANDBOX_SIGN_IN_ACTION, "Sign in").with_params(json!({ "agent": agent.as_str() }))
 }
 
-/// The hint: signing in here (`here`), and what else would help at the service itself.
+/// The hint: signing in with Kybern (`here`), and what else would help at the service itself.
 fn or_there(agent: ProviderKind, here: &str, other: &OtherWay) -> String {
     let name = agent.display_name();
     let OtherWay { service, too_late, held_back } = other;
@@ -424,7 +487,7 @@ fn or_there(agent: ProviderKind, here: &str, other: &OtherWay) -> String {
 fn signed_out(agent: ProviderKind, detail: impl Into<String>, other: Option<&OtherWay>) -> Problem {
     let name = agent.display_name();
     let hint = match other {
-        Some(other) => or_there(agent, "Sign in here once for every sandbox", other),
+        Some(other) => or_there(agent, "Sign in once for every sandbox", other),
         None => "Sign in once, and every sandbox uses it.".into(),
     };
     Problem::new(ProblemKind::SignedOut, detail)
@@ -436,7 +499,7 @@ fn signed_out(agent: ProviderKind, detail: impl Into<String>, other: Option<&Oth
 fn ended(agent: ProviderKind, detail: impl Into<String>, other: Option<&OtherWay>) -> Problem {
     let name = agent.display_name();
     let hint = match other {
-        Some(other) => format!("{} Your work is safe.", or_there(agent, "Sign in here again", other)),
+        Some(other) => format!("{} Your work is safe.", or_there(agent, "Sign in again", other)),
         None => "Sign in again to continue; the work in the sandbox is safe.".into(),
     };
     Problem::new(ProblemKind::SignedOut, detail)
@@ -453,7 +516,7 @@ fn ended_at_service(agent: ProviderKind, service: &str, ours: bool, detail: impl
         true => {
             (format!("Go on with Kybern's sign-in, or sign in again at {service} and send your message again."), "Use Kybern's sign-in")
         }
-        false => (format!("Sign in to {name} here, or sign in again at {service}. Then send your message again."), "Sign in"),
+        false => (format!("Sign in to {name}, or sign in again at {service}. Then send your message again."), "Sign in"),
     };
     let mut params = json!({ "agent": agent.as_str(), "service_ended": service });
     if ours {
@@ -463,6 +526,25 @@ fn ended_at_service(agent: ProviderKind, service: &str, ours: bool, detail: impl
         .with_subject(sandbox_subjects::AGENT_SIGNED_OUT)
         .with_copy(format!("{name}'s sign-in at {service} has ended"), hint)
         .with_action(ProblemAction::new(SANDBOX_SIGN_IN_ACTION, label).with_params(params))
+}
+
+/// The service's sign-in was chosen for this box and isn't there. Kybern's doesn't take its place unasked.
+async fn not_there(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow, detail: String) -> Problem {
+    let service = state.sandboxes.service(&row.service).map_or_else(|_| row.service.clone(), |service| service.name().into());
+    let ours = own(state, agent, false).await.is_ok();
+    let problem = ended_at_service(agent, &service, ours, detail.as_str());
+    let here = if ours { "Go on with Kybern's sign-in" } else { "Sign in here" };
+    match other_way(state, agent, row) {
+        Some(other) if other.held_back.is_some() => {
+            problem.with_copy(format!("{} can't use its sign-in at {service}", agent.display_name()), or_there(agent, here, &other))
+        }
+        // A sandbox gets them when it is made or never.
+        _ if row.service_box_id.is_some() => {
+            let title = problem.title.clone().unwrap_or_default();
+            problem.with_copy(title, format!("{here}, or sign in again at {service} and start a new sandbox."))
+        }
+        _ => problem,
+    }
 }
 
 /// A turn of `agent` in this box ended: with `failed`, or well. When its sign-in was refused and that was the service's
@@ -514,6 +596,9 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
         key_variables: key_variables(agent).iter().map(|variable| variable.to_string()).collect(),
         prefer: record.prefer,
         services: Vec::new(),
+        models: None,
+        default_model: None,
+        models_by: Vec::new(),
     };
     match &record.credential {
         Some(Credential::SetupToken { expires_at, .. }) => {
@@ -541,7 +626,21 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
         _ => {}
     }
     sign_in.services = at_service::at_services(state, agent, sign_in.status == SandboxSignInStatus::SignedIn);
+    if let Some(known) = super::models::known(state, agent, record.version) {
+        (sign_in.models, sign_in.default_model) = (Some(known.models), known.default_model);
+    }
+    if sign_in.status == SandboxSignInStatus::SignedIn {
+        let there: Vec<_> = sign_in.services.iter().filter(|at| at.service_has == Some(true)).map(|at| at.service.as_str()).collect();
+        if !there.is_empty() {
+            sign_in.models_by = super::models::by_sign_in(state, agent, record.version, &there);
+        }
+    }
     sign_in
+}
+
+/// The version of `agent`'s record here, which changes with every change to its sign-in or preference.
+pub(super) fn version_of(state: &AppState, agent: ProviderKind) -> i64 {
+    record_of(state, agent).map(|record| record.version).unwrap_or_default()
 }
 
 /// Whether an account of this machine can be lent: signed in with a subscription here, or borrowed from another machine.
@@ -586,7 +685,7 @@ pub async fn dispatch(state: &AppState, method: &str, params: Value) -> Result<V
         SandboxSignInRemove::NAME => {
             let agent = parse::<SandboxSignInRemove>(params)?.agent;
             ensure_agent(agent)?;
-            // Codex would go on with this machine's account, so taking it away has to be remembered.
+            // Codex would go on with this machine's account, so taking its sign-in away has to be remembered.
             let left = (agent == ProviderKind::Codex).then_some(Credential::Off);
             change(state, agent, |record| record.credential = left).map_err(not_saved)?;
             answer::<SandboxSignInRemove>(view(state, agent).await)
@@ -636,7 +735,7 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
     let name = agent.display_name();
     let variables = key_variables(agent);
     let Some(usual) = variables.first() else {
-        return Err(refused_key(format!("{name} doesn't take an API key here"), "Sandboxes use the ChatGPT account on this computer."));
+        return Err(refused_key(format!("{name} doesn't take an API key in sandboxes"), "Sign in to it another way."));
     };
     // A setup token is known by its own form, whichever kind of key it was pasted as.
     let pasted = (agent == ProviderKind::ClaudeCode).then(|| claude_credential(&params.key.0)).flatten();
@@ -674,7 +773,9 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
     if key.is_empty() || key.len() > 4096 || !key.chars().all(|c| c.is_ascii_graphic()) {
         return Err(refused_key("That doesn't look like an API key".into(), "Copy the whole key and paste it again."));
     }
-    if state.sandbox_sign_ins.keys.refused(variable, key).await {
+    // A key for another address than the maker's means nothing to the maker.
+    let elsewhere = state.orchestrator.sandbox_address(agent).is_some();
+    if !elsewhere && state.sandbox_sign_ins.keys.refused(variable, key).await {
         return Err(refused_key("That key was refused".into(), "Check that it is still active, or make a new one."));
     }
     let credential = Credential::ApiKey { variable: variable.to_string(), key: SecretText(key.to_string()) };
@@ -686,10 +787,11 @@ async fn use_account(state: &AppState, params: SandboxSignInAccountParams) -> Re
     let agent = params.agent;
     ensure_agent(agent)?;
     if agent != ProviderKind::Codex {
-        let hint = if agent == ProviderKind::ClaudeCode {
-            "Sign in for sandboxes instead, so your normal sign-in stays as it is."
-        } else {
-            "Add an API key instead."
+        let hint = match agent {
+            ProviderKind::ClaudeCode => "Sign in for sandboxes instead, so your normal sign-in stays as it is.",
+            // agy takes no short-lived token, and the login that renews itself would be readable by everything in a box.
+            ProviderKind::Antigravity => "A Google login can't be lent to a sandbox safely. Add a Gemini API key instead.",
+            _ => "Add an API key instead.",
         };
         return Err(refused_key(format!("Sandboxes can't use an account of {}", agent.display_name()), hint));
     }

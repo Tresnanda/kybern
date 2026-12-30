@@ -449,6 +449,10 @@ export interface Thread {
 
 /** `DaemonInfo.features`: threads can run in a sandbox (`ThreadsCreateParams.sandbox`) once `Settings.sandboxes.enabled` is on. */
 export const SANDBOXES_FEATURE = "sandboxes.v1";
+/** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
+export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
+/** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
+export type SandboxSignInFrom = "service" | "kybern";
 /** What the sandbox service last said about the box. */
 export type SandboxBoxState = "starting" | "awake" | "asleep" | "gone";
 /** Where a sandbox thread is in its life. Threads that share a box are asleep, starting or failed together. A reply wakes an `asleep` one and starts a `deleted` one again. */
@@ -460,11 +464,16 @@ export type SandboxStep =
   | "preparing_box"
   | "connecting"
   | "copying_project"
+  | "copying_skills"
   | "installing_agent"
   | "setting_up"
   | "signing_in"
   | "restoring"
   | "starting_agent";
+export interface SandboxProgress {
+  done: number;
+  total: number;
+}
 export interface ThreadSandbox {
   /** The service's id, such as `instabox` or `boat`. Show an unknown one by its id. */
   service: string;
@@ -480,12 +489,16 @@ export interface ThreadSandbox {
   stage: SandboxStage;
   /** While `stage` is `starting`. */
   step?: SandboxStep | null;
+  /** How far `step` is, when it has a real count, such as 40 of 190 skills. */
+  progress?: SandboxProgress | null;
   /** While `stage` is `failed`. */
   problem?: Problem | null;
   /** When `stage` began. */
   since: DateTime;
   /** Its box was made from nothing, because no copy has the service's own agent sign-ins. So starting it takes longer. */
   slow_start?: boolean;
+  /** The sign-in the person chose for the agent when the sandbox was made. Absent: nobody chose. */
+  sign_in?: SandboxSignInFrom;
 }
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
@@ -494,6 +507,9 @@ export interface SandboxRequest {
   box_id?: string;
   /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
   size?: string;
+  /** Which of the agent's two sign-ins the new box uses, whatever the settings say. Not together with `box_id`. Only for a
+   *  daemon with `SANDBOX_SIGN_IN_CHOICE_FEATURE`. */
+  sign_in?: SandboxSignInFrom;
 }
 /** Whose API key a sandbox service has. */
 export interface SandboxAccount {
@@ -650,6 +666,8 @@ export interface SandboxServiceDisconnectResult {
 export interface SandboxGetResult {
   /** Every thread in the same sandbox: "Delete sandbox" is about all of them. Empty: it has none now. */
   threads: ThreadId[];
+  /** Their titles, agents' included. Absent from an older daemon. */
+  titles?: { [thread: ThreadId]: string };
   /** The threads with work that isn't saved on this computer yet. */
   unsaved: ThreadId[];
   /** The same threads, with the time after which nothing was saved. Show it before deleting without saving. */
@@ -874,6 +892,7 @@ export const SANDBOX_SUBJECTS = {
   rateLimited: "sandbox_rate_limited",
   boxGone: "sandbox_box_gone",
   boxUnavailable: "sandbox_box_unavailable",
+  leftByRemoved: "sandbox_left_by_removed",
   projectHasBoxes: "sandbox_project_has_boxes",
   agentSignedOut: "sandbox_agent_signed_out",
   agentNotInstalled: "sandbox_agent_not_installed",
@@ -884,7 +903,7 @@ export const SANDBOX_SUBJECTS = {
   unreachable: "sandbox_unreachable",
   unsupported: "sandbox_unsupported",
 } as const;
-/** Sandboxes on this machine. On by default; older daemons leave it out. */
+/** Sandboxes, the same on all of the user's machines. On by default; older daemons leave it out. */
 export interface SandboxSettings {
   enabled?: boolean;
   /** Sandboxes get the user's GitHub login. Absent: when there is one. Change it with `sandbox.github.set`. */
@@ -983,6 +1002,19 @@ export interface SandboxSignIn {
   prefer?: SandboxSignInPreference;
   /** Every connected service that can run this agent. */
   services?: SandboxServiceSignIn[];
+  /** The models the agent offered in the last sandbox that said, with the sign-in it has now. Absent until a sandbox reported them. */
+  models?: ProviderModel[];
+  /** The id in `models` that the agent uses when none is chosen. */
+  default_model?: string;
+  /** The same by sign-in, while Kybern and a service each have one. */
+  models_by?: SandboxSignInModels[];
+}
+/** What an agent offered in a sandbox with one of its sign-ins. */
+export interface SandboxSignInModels {
+  /** With the sign-in at this service. Absent: with Kybern's. */
+  service?: string;
+  models: ProviderModel[];
+  default_model?: string;
 }
 /** A browser sign-in for sandboxes while it runs, and for a few minutes after. */
 export interface SandboxSignInFlow {
@@ -1081,6 +1113,19 @@ export interface DelegationInfo {
   completed_at?: DateTime | null;
   /** Whether the delegating parent has been handed this outcome. Absent on old rows (treated as true). */
   parent_notified?: boolean;
+  /**
+   * For an agent on another machine (`RemoteChild.info`): what it, or an agent below it, waits on the user for. A local
+   * agent's requests are in its own thread.
+   */
+  waits_on_user?: WaitsOnUser | null;
+}
+
+/** A request of a delegated agent that waits for the user. */
+export interface WaitsOnUser {
+  request_id: Uuid;
+  kind: PendingRequestKind;
+  /** The question, or the request's one-line summary. */
+  summary: string;
 }
 
 export type ThreadMessagePurpose = "task" | "message" | "question" | "reply" | "warning";
@@ -1430,6 +1475,8 @@ export interface RuntimeTask {
   model?: string | null;
   effort?: string | null;
   backgrounded: boolean;
+  /** A background process that only serves others (a dev server at rest): its agent isn't waiting for it. */
+  left_running?: boolean;
   last_tool_name?: string | null;
   usage?: Usage | null;
   /** The task's tokens for its current unit of work (a subagent's latest turn). */
@@ -1843,7 +1890,7 @@ export interface HtmlSnapshotResult { key: string; width: number; height: number
 /** A web page a command in the agent's session tried to open (`BROWSER`, `xdg-open`, `open`, … run `kybern open-url`).
  *  It waits as a row in the thread on every client until someone opens it there (`openExternal`) or dismisses it;
  *  nothing opens it by itself. `callback` is set when the page returns to a loopback port on the agent's machine. */
-export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machine_id?: MachineId | null; machine_name?: string | null; opener?: string | null; callback?: LoginHandoff | null }
+export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machine_id?: MachineId | null; machine_name?: string | null; opener?: string | null; callback?: LoginHandoff | null; in_sandbox?: boolean }
 export type BrowserOpenOutcome = "opened" | "dismissed";
 export interface BrowserOpenResolution { outcome: BrowserOpenOutcome; opened_on?: string | null; at: DateTime }
 export type TranscriptEntry =
@@ -2776,6 +2823,8 @@ export interface ThreadsListParams {
   include_subagents?: boolean;
   /** Only the direct subagent and delegated children of this thread (implies `include_subagents`). */
   parent_thread_id?: ThreadId;
+  /** Only threads with a sandbox, delegated children included. An older daemon ignores it. */
+  in_sandbox?: boolean;
   /** Also return the hidden threads that record tool calls other machines made here; left out by default. */
   include_inbound?: boolean;
   /**
@@ -5118,6 +5167,8 @@ export interface FilesListResult {
 
 export interface FilesReadParams {
   project_id: ProjectId;
+  /** The thread whose file tab asks: refused for one in a sandbox, whose files are only there. */
+  thread_id?: ThreadId;
   path: string;
   max_bytes?: number;
   /** A `version` from an earlier read: an unchanged file returns `unchanged` with no content. */
@@ -5134,6 +5185,8 @@ export interface ThreadFileReadParams {
 /** Replace an existing text file (atomically). `expected_version` makes a newer file on disk a CONFLICT error. */
 export interface FilesWriteParams {
   project_id: ProjectId;
+  /** See `FilesReadParams.thread_id`. */
+  thread_id?: ThreadId;
   path: string;
   content: string;
   expected_version?: string;
@@ -6185,6 +6238,8 @@ export interface PeerDelegationView {
   diffstat?: DiffStat | null;
   started_at: DateTime;
   completed_at?: DateTime | null;
+  /** What the child, or an agent below it, waits on the user for. */
+  waits_on_user?: WaitsOnUser | null;
   last_seq: number;
 }
 
@@ -6732,7 +6787,7 @@ export interface Methods {
   "outbox.cancel": [{ id: Uuid }, OutboxItem];
   "outbox.enqueue": [{ target: MachineId; operation: OutboxOp }, OutboxItem];
   "peer.delegate": [PeerDelegateParams, PeerDelegateResult];
-  "peer.delegation.get": [{ task_id: Uuid; since_seq?: number | null; wait_ms?: number | null }, PeerDelegationView];
+  "peer.delegation.get": [{ task_id: Uuid; since_seq?: number | null; wait_ms?: number | null; follow_requests?: boolean; known_request?: Uuid | null }, PeerDelegationView];
   "peer.delegation.cancel": [{ task_id: Uuid }, PeerDelegationView];
   "peer.git.bundle": [PeerGitBundleParams, { received: number }];
   "peer.git.import": [PeerGitImportParams, { commit: string; imported_ref: string }];
@@ -6746,6 +6801,7 @@ export interface Methods {
   "box.save": [BoxSaveParams, BoxJobResult];
   "box.restore": [BoxRestoreParams, BoxJobResult];
   "box.leave": [{ thread_id: ThreadId }, {}];
+  "box.redirect": [{ thread_id: ThreadId; port: number; path_and_query: string }, LoginCallbackResult];
   "box.activity": [{}, BoxActivityResult];
   "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
   "sandbox.sleep": [{ thread_id: ThreadId }, {}];

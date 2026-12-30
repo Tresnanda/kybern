@@ -18,7 +18,8 @@ import { prependThreadHistory, type Block } from '../../../../packages/kybern-cl
 import { EARLIER_HISTORY_PAGE, historyPageShowedNothing, historyTop } from '../../../../packages/kybern-client/src/historyPaging.ts'
 import type { ApprovalDecision, Diff, Thread, ThreadEvent, ThreadId, TurnId } from '../../../../packages/kybern-client/src/types.ts'
 import { useNav } from '../nav/store.ts'
-import { machineOfThreadId, threadClient, getPaneIds, getThreadSession, primeThreadHistory, takeThreadHistory, reloadPaneThread, getThreadOpen, setThreadOpen, getFocusedPaneId, getPane, getPaneState, onThreadEvent, subscribe, useApp, usePaneAccess, usePaneId } from '../state.ts'
+import { surfacedApproval, answeredWith } from '../requests/surfaced.ts'
+import { machineOfThreadId, requireThreadClient, threadClient, getPaneIds, getThreadSession, primeThreadHistory, takeThreadHistory, reloadPaneThread, getThreadOpen, setThreadOpen, getFocusedPaneId, getPane, getPaneState, onThreadEvent, subscribe, useApp, usePaneAccess, usePaneId } from '../state.ts'
 import { readClipboardText as readSystemClipboardText, writeClipboardText } from '../platform/os.ts'
 
 export type ToolBlock = Extract<Block, { kind: 'tool' }>
@@ -108,7 +109,14 @@ export function readClipboardText(): Promise<string> {
 // ---- approvals and questions ----
 
 export async function respondApproval(id: string, decision: ApprovalDecision) {
-  await rpc(approvalThread(id)).call('approvals.respond', { approval_id: id, ...decision })
+  const own = approvalThread(id)
+  // A delegated agent's request shown in the thread it works for is answered on the agent's own machine.
+  const away = own ? undefined : surfacedApproval(id)
+  const client = requireThreadClient(own ?? away?.threadId, away?.machineId)
+  // "Allow for this project" answers the same card of its other agents too. One that is gone meanwhile needs nothing.
+  const others = answeredWith(id, decision)
+  await client.call('approvals.respond', { approval_id: id, ...decision })
+  await Promise.all(others.map((other) => client.call('approvals.respond', { approval_id: other, ...decision }).catch(() => {})))
 }
 
 /** As `respondApproval`, for a card answered away from its thread (the schedule editor answering a proposal). */

@@ -501,6 +501,13 @@ pub async fn diff_against_base(cwd: &Path, base: &str) -> Result<String> {
     run(cwd, "git", &["diff", "--no-color", "--stat", "-p", &merge_base]).await
 }
 
+/// What `commit` has that the base branch doesn't, in a checkout that has the commit but isn't on it. The commit can come
+/// from a sandbox: its files choose no program that runs here.
+pub async fn diff_of_commit(cwd: &Path, base: &str, commit: &str) -> Result<String> {
+    let merge_base = run(cwd, "git", &["merge-base", &format!("origin/{base}"), commit]).await?;
+    run(cwd, "git", &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "-p", &merge_base, commit]).await
+}
+
 pub async fn default_base(cwd: &Path) -> String {
     default_base_with("gh", cwd).await
 }
@@ -538,6 +545,15 @@ pub async fn pr_create_with(gh: &str, cwd: &Path, title: &str, body: &str, base:
     parse_pr(&serde_json::from_str::<Value>(&json)?).ok_or_else(|| anyhow!("could not read the created pull request"))
 }
 
+/// The open pull request of a branch on the remote, which needs no checkout of it.
+pub async fn open_pr_of(gh: &str, cwd: &Path, head: &str) -> Result<Option<PullRequest>> {
+    let fields = "number,title,url,state,headRefName,baseRefName,isDraft,author,updatedAt,isCrossRepository";
+    let json = run(cwd, gh, &["pr", "list", "--head", head, "--state", "open", "--json", fields]).await?;
+    let found: Vec<Value> = serde_json::from_str(&json)?;
+    // A fork can have a branch of the same name.
+    Ok(found.iter().find(|pr| pr["isCrossRepository"] != true).and_then(parse_pr))
+}
+
 /// Open a pull request for a branch that is on the remote already and isn't the one checked out, or find the open one it
 /// has. Also says whether that one was there before.
 pub async fn pr_create_from(
@@ -549,14 +565,8 @@ pub async fn pr_create_from(
     base: &str,
     draft: bool,
 ) -> Result<(PullRequest, bool)> {
-    let open = async || -> Result<Option<PullRequest>> {
-        let fields = "number,title,url,state,headRefName,baseRefName,isDraft,author,updatedAt,isCrossRepository";
-        let json = run(cwd, gh, &["pr", "list", "--head", head, "--state", "open", "--json", fields]).await?;
-        let found: Vec<Value> = serde_json::from_str(&json)?;
-        // A fork can have a branch of the same name.
-        Ok(found.iter().find(|pr| pr["isCrossRepository"] != true).and_then(parse_pr))
-    };
-    if let Some(pr) = open().await? {
+    let branch = head;
+    if let Some(pr) = open_pr_of(gh, cwd, branch).await? {
         return Ok((pr, true));
     }
     // With `=` a value that starts with a dash stays a value. The body goes through stdin: it can be long.
@@ -566,7 +576,7 @@ pub async fn pr_create_from(
         args.push("--draft");
     }
     run_stdin(cwd, gh, &args, body).await?;
-    open().await?.map(|pr| (pr, false)).ok_or_else(|| anyhow!("could not read the created pull request"))
+    open_pr_of(gh, cwd, branch).await?.map(|pr| (pr, false)).ok_or_else(|| anyhow!("could not read the created pull request"))
 }
 
 /// Replace a pull request's description (`gh pr edit <n> --body-file -`).

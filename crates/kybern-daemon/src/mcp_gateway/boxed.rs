@@ -27,6 +27,7 @@ use super::mux::is_answer;
 use super::relay::{Incoming, MAX_REQUEST_BYTES, SESSION_HEADER, empty, forwarded_request_header, refuse, rpc_error, serve_peer};
 use super::resolve::ResolvedServer;
 use super::{Binding, McpRuntime};
+use crate::orchestrator::sandbox_settings::SandboxAgentSettings;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
 use crate::state::AppState;
@@ -69,6 +70,8 @@ pub struct Session {
     pub guide: bool,
     /// The names of the servers.
     pub servers: Vec<String>,
+    #[serde(default)]
+    pub(crate) settings: SandboxAgentSettings,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,7 +105,7 @@ const OWN_NETWORK: [&str; 11] =
     ["local", "localhost", "internal", "intranet", "private", "corp", "home", "lan", "home.arpa", "test", "ts.net"];
 
 /// Whether `host` is a server that anybody can reach. The apps show the same rule (`sandboxAgents.ts`, `onTheInternet`).
-fn on_the_internet(host: &str) -> bool {
+pub(crate) fn on_the_internet(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if !host.contains('.') || crate::previews::is_local_or_private_host(&host) {
         return false;
@@ -158,7 +161,12 @@ pub async fn answer(state: &AppState, thread_id: ThreadId, request: Request) -> 
         Request::Session => {
             let guide = state.settings.get().tell_agents_about_kybern;
             let servers = servers(state, thread)?.into_iter().map(|server| server.route).collect();
-            serde_json::to_value(Session { guide, servers })
+            let own_key = crate::sandbox::sign_in::uses_own_key(state, thread);
+            let settings = state.orchestrator.sandbox_settings(thread, own_key).await.unwrap_or_else(|error| {
+                tracing::warn!(target: "kybern::sandbox", thread_id = %thread.id, %error, "a sandbox session starts without this machine's settings");
+                Default::default()
+            });
+            serde_json::to_value(Session { guide, servers, settings })
         }
         Request::Call(call) => {
             let reply = tokio::time::timeout(ANSWER, serve(state, thread, call)).await;
@@ -320,7 +328,7 @@ pub async fn session(home: &HomeLine, thread_id: ThreadId) -> Session {
         }
         failed => {
             tracing::warn!(target: "kybern::mcp", ?failed, "the home machine didn't say what the session has");
-            Session { guide: true, servers: Vec::new() }
+            Session { guide: true, ..Default::default() }
         }
     }
 }

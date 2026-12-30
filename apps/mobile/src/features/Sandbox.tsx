@@ -40,16 +40,17 @@ export function SandboxNoticeRow({ threadId, block }: { threadId: string; block:
 
 const NO_QUEUE: QueuedMessage[] = [];
 
-/** Messages that wait for the thread's sandbox stand in the conversation; the rest of the queue stays in its tray. */
+/** The first message that waits for the thread's sandbox stands in the conversation; the rest stay in the queue's tray. */
 export function useSandboxWaiting(thread: Thread | null | undefined, queued: readonly QueuedMessage[], pending: readonly PendingSend[]) {
   const id = thread?.id;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const project = useMemo(() => createWaitingSends(), [id]);
   const waits = waitsForSandbox(thread);
   const waiting = waits ? queued : NO_QUEUE;
+  const after = useMemo(() => (waits ? queued.slice(1) : queued), [waits, queued]);
   return {
     pending: project(waiting, pending, thread?.sandbox?.since ?? ""),
-    queued: waits ? NO_QUEUE : queued,
+    queued: after,
     line: sandboxWaitLine(thread, waiting.length > 0),
     hasWaiting: waiting.length > 0,
   };
@@ -85,7 +86,7 @@ async function runThere(thread: Thread, leaveUnsaved = false) {
   try {
     await rpc("sandbox.run_here", { thread_id: thread.id, ...(leaveUnsaved ? { leave_unsaved: true } : {}) });
   } catch (e) {
-    const ask = leaveUnsaved ? null : leaveUnsavedAsk(e, computer);
+    const ask = leaveUnsaved ? null : leaveUnsavedAsk(e);
     if (ask) return confirm({ title: ask.title, message: ask.body, confirm: ask.confirm, onConfirm: () => void runThere(thread, true) });
     failedToast(e, `run it on ${computer}`, { params: { thread_id: thread.id } });
   }
@@ -146,7 +147,7 @@ async function askDelete(thread: Thread) {
 }
 
 function ask(thread: Thread, found: SandboxGetResult) {
-  const question = deleteSandboxAsk(thread, found, titleOf, computerName(computerOf(thread.id)));
+  const question = deleteSandboxAsk(thread, found, titleOf);
   confirm({ title: question.title, message: question.body, confirm: question.confirm, onConfirm: () => void remove(thread, question.params) });
 }
 

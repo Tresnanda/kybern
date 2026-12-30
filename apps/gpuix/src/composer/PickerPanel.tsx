@@ -111,8 +111,8 @@ export function RailRowContent({ lead, color, children }: { lead: ReactNode; col
 }
 
 /** The rail's column: `bordered` draws the hairline where the pane begins. */
-export function railStyle(ink: (alpha: number) => string, bordered: boolean): StyleDesc {
-  return { display: 'flex', flexDirection: 'column', width: RAIL_WIDTH, flexShrink: 0, padding: RAIL_PAD, gap: RAIL_GAP, ...(bordered ? { borderRightWidth: 1, borderColor: ink(0.07) } : {}) }
+export function railStyle(ink: (alpha: number) => string, bordered: boolean, room = 0): StyleDesc {
+  return { display: 'flex', flexDirection: 'column', width: RAIL_WIDTH + room, flexShrink: 0, padding: RAIL_PAD, gap: RAIL_GAP, ...(bordered ? { borderRightWidth: 1, borderColor: ink(0.07) } : {}) }
 }
 
 /** A list row's box: the current choice keeps a soft fill, the row under the pointer or the keys a lighter one. */

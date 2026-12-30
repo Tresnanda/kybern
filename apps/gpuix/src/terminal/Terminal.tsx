@@ -1,5 +1,6 @@
 import { readClipboardText } from '../platform/os.ts'
 import { shellExecutableLabel } from './title.ts'
+import { terminalAgentClis } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance, type EventPayload } from '@gpuix/react'
 import type { TerminalInfo, TerminalOutputNotification, TerminalExitedNotification, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
@@ -65,6 +66,7 @@ function shortTitle(raw: string) {
 
 interface Tab { info: TerminalInfo; title: string; kind: string }
 export function TerminalPane({ threadId, width }: { threadId: string; width: number }) {
+  const sandboxed = useApp((s) => !!(s.open.thread?.id === threadId ? s.open.thread : s.threads.find((thread) => thread.id === threadId))?.sandbox)
   const t = useTheme()
   const connected = useApp(s => s.status === 'open')
   const [tabs, setTabs] = useState<TerminalInfo[]>([])
@@ -133,6 +135,8 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
     if (/^(zsh|bash|sh|fish)$/.test(tab.title)) return tab.cwd.split('/').filter(Boolean).at(-1) || 'Terminal'
     return shellExecutableLabel(tab.title) ?? (tab.title || (index ? `Terminal ${index + 1}` : 'Terminal'))
   }
+  // A sandbox has its own agents, not this computer's installs.
+  const clis = terminalAgentClis(providers, sandboxed)
   return <div testId="dock-terminal" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
     <div style={{ display: 'flex', alignItems: 'center', minHeight: 36, gap: 4, paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4, flexShrink: 0 }}>
       {/* The kit strip at the sm size (ADE-55 §2.7). In a thread, each session is its own tab beside the chat; this pane hosts several. */}
@@ -144,8 +148,8 @@ export function TerminalPane({ threadId, width }: { threadId: string; width: num
         <Menu align="end" testId="terminal-cli" width={208} trigger={() => <SidebarIconButton icon={DOCK_ICONS.terminal} size="sm" label="Open an agent CLI" tooltip="Open an agent CLI" tooltipSide="bottom" />}>
           <MenuLabel>Open in a new tab</MenuLabel>
           <MenuItem id="shell" icon={DOCK_ICONS.terminal} label="Shell" onSelect={() => void create()} />
-          {providers.some(p => p.available && p.binary_path) && <><MenuSeparator /><MenuLabel>Agent CLIs in this environment</MenuLabel></>}
-          {providers.filter(p => p.available && p.binary_path).map(p => <MenuItem key={p.kind} id={p.kind} iconNode={<ProviderMark kind={p.kind} size={14} />} label={p.display_name} onSelect={() => void create([p.binary_path!], p.kind)} />)}
+          {clis.length > 0 && <><MenuSeparator /><MenuLabel>Agent CLIs in this environment</MenuLabel></>}
+          {clis.map(p => <MenuItem key={p.kind} id={p.kind} iconNode={<ProviderMark kind={p.kind} size={14} />} label={p.display_name} onSelect={() => void create([p.binary_path!], p.kind)} />)}
         </Menu>
         <div style={{ opacity: current ? 1 : 0.45 }}><SidebarIconButton icon={DOCK_ICONS.trash} size="sm" label="Close active terminal tab" tooltip="Close terminal" tooltipSide="bottom" testId={current ? `terminal-close-${current.id}` : undefined} onClick={() => { if (current) void close(current.id) }} /></div>
       </div>

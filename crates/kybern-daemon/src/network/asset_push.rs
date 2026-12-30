@@ -32,19 +32,22 @@ use crate::orchestrator::remote_delegation::{CallFailure, Delivery, RemoteHub};
 use crate::sandbox::link::{Link, LinkError};
 use crate::state::AppState;
 
-/// The attachments `message` names that this machine holds: their records and files.
+/// The attachments and pictures of elements that `message` names that this machine holds: their records and files.
 fn held(state: &AppState, message: &UserMessage) -> Vec<(AssetInfo, PathBuf)> {
     let mut seen = std::collections::HashSet::new();
     message
         .parts
         .iter()
         .filter_map(|part| match part {
-            ContentPart::Attachment { asset_id, .. } if seen.insert(*asset_id) => {
-                let info = state.store.asset_get(*asset_id).ok().flatten()?;
-                let path = state.paths.assets.join(asset_id.to_string());
-                path.is_file().then_some((info, path))
-            }
+            ContentPart::Attachment { asset_id, .. } => Some(*asset_id),
+            ContentPart::Mention { path, .. } => crate::chips::anchor_picture(path),
             _ => None,
+        })
+        .filter(|asset_id| seen.insert(*asset_id))
+        .filter_map(|asset_id| {
+            let info = state.store.asset_get(asset_id).ok().flatten()?;
+            let path = state.paths.assets.join(asset_id.to_string());
+            path.is_file().then_some((info, path))
         })
         .collect()
 }

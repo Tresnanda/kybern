@@ -51,7 +51,11 @@ export function waitsForSandbox(thread: Pick<Thread, "sandbox"> | null | undefin
   return !!thread?.sandbox && !UP.has(thread.sandbox.stage);
 }
 
-/** Bubbles for messages that wait at the daemon. The same message keeps the same object, so its row never redraws. */
+/**
+ * Bubbles for messages that wait at the daemon. Only the first stands in the conversation, under the
+ * starting line; the others stay in the queue after it, so no turn of the conversation looks under
+ * way before the agent is. The same message keeps the same object, so its row never redraws.
+ */
 export function createWaitingSends() {
   let known = new Map<string, { item: QueuedMessage; send: PendingSend }>();
   let last: readonly PendingSend[] = [];
@@ -61,10 +65,12 @@ export function createWaitingSends() {
       return pending;
     }
     const next = new Map<string, { item: QueuedMessage; send: PendingSend }>();
-    // One this phone just sent already stands there under the same id.
+    const [first, ...later] = queued;
+    const after = new Set(later.map((item) => item.id));
+    // One this phone just sent already stands there under the same id; a later one waits in the queue, unless it failed.
     const own = new Set(pending.map((send) => send.id));
-    const list: PendingSend[] = [...pending];
-    for (const item of queued) {
+    const list: PendingSend[] = pending.filter((send) => !after.has(send.id) || send.state === "failed");
+    for (const item of [first]) {
       if (own.has(item.id)) continue;
       const before = known.get(item.id);
       const entry =
@@ -98,14 +104,14 @@ export const computerName = (computer?: string): string => computer ?? "your com
 
 /** What the phone says and offers for a sandbox that failed. What has to be fixed on the computer is said, never a button. */
 export function failedSandbox(thread: Pick<Thread, "sandbox">, { waiting, computer }: { waiting: boolean; computer?: string }): { problem: ProblemModel; again: string; runThere: string } {
-  const { view, again, runHere } = sandboxFailure(thread.sandbox?.problem, { waiting, computer: computerName(computer) });
+  const { view, again, runHere } = sandboxFailure(thread.sandbox?.problem, { waiting, computer: computerName(computer), phone: true });
   const { kind, subject, title, body, detail } = view;
   return { problem: { kind, ...(subject ? { subject } : {}), ...sandboxLook(subject ?? "", kind), title, body, actions: [], detail }, again: again.label, runThere: runHere.label };
 }
 
 /** What went with a sandbox that vanished; `null` when nothing was lost. */
 export function lostSandbox(sandbox: ThreadSandbox, lost: SandboxGetResult["lost"], computer?: string): { problem: ProblemModel; runThere: string } | null {
-  const copy = sandboxLostCopy(sandbox, lost, computerName(computer));
+  const copy = sandboxLostCopy(sandbox, lost);
   return copy && { problem: { kind: "not_found", tone: "warning", icon: "exclamationmark.triangle", ...copy, actions: [], detail: "" }, runThere: runHereLabel(computerName(computer)) };
 }
 
@@ -116,23 +122,7 @@ export const offersDelete = (thread: Pick<Thread, "sandbox">): boolean => !!thre
 
 // ---- its files ----
 
-/** Why the sandbox's own files and changes can't be read now; `null` while it is up. */
-export function sandboxClosed(sandbox: Pick<ThreadSandbox, "stage"> | null | undefined): { title: string; detail: string } | null {
-  switch (sandbox?.stage) {
-    case "asleep":
-      return { title: "The sandbox is asleep", detail: "Reply in the thread to wake it." };
-    case "starting":
-      return { title: "The sandbox is starting", detail: "This shows up when it runs." };
-    case "deleted":
-      return { title: "The sandbox is deleted", detail: "Reply in the thread to continue in a new one." };
-    case "saving":
-      return { title: "The sandbox is saving", detail: "This shows up when it runs again." };
-    case "failed":
-      return { title: "The sandbox isn’t running", detail: "Open the thread to see why." };
-    default:
-      return null;
-  }
-}
+export { sandboxClosed } from "../../../../packages/kybern-client/src/sandboxes.ts";
 
 // ---- the cards ----
 
@@ -147,7 +137,6 @@ export const setupCardAnswer = (input: SandboxSetupCardInput): SandboxCardAnswer
   decision: "submit",
   response: { steps: input.steps.map(({ name, run }) => ({ name, run })) },
 });
-export const envCopyLabel = (files: number): string => (files === 1 ? "Copy 1 file" : `Copy ${files} files`);
 
 /** A pull request's own headings as bold lines, so that none of them outweighs its title on the card. Code keeps its `#`. */
 export const quietHeadings = (body: string): string =>

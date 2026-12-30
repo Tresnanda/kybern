@@ -576,6 +576,8 @@ expression: scopes
   - "machine:settings"
 - - peer.accounts.sync
   - "machine:settings"
+- - peer.sandboxes.sync
+  - "machine:settings"
 - - peer.groups.sync
   - "machine:settings"
 - - peer.groups.bundle
@@ -681,6 +683,8 @@ expression: scopes
 - - box.restore
   - "orchestration:operate"
 - - box.leave
+  - "orchestration:operate"
+- - box.redirect
   - "orchestration:operate"
 - - box.activity
   - "orchestration:operate"

@@ -133,4 +133,11 @@ describe('Run on', () => {
     expect(settledTarget({ service: 'boat', boxId: 'gone' }, offers, boxes, { sizes: { boat: 'l' } })).toEqual({ service: 'boat', size: 'l' })
     expect(settledTarget({ service: 'gone', size: 's' }, offers, boxes, none)).toEqual({ service: 'boat', size: 'm' })
   })
+
+  test('a sandbox another machine keeps is joined there', () => {
+    const boxes = joinableSandboxes([thread('here', 'idle', 1), thread('there', 'idle', 2)], 'web', (item) => (item.id === 'there' ? 'studio' : undefined))
+    expect(boxes.map((box) => [box.boxId, box.home])).toEqual([['box-there', 'studio'], ['box-here', undefined]])
+    expect(settledTarget({ service: 'boat', boxId: 'box-there' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'box-there', home: 'studio' })
+    expect(settledTarget({ service: 'boat', boxId: 'box-here' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'box-here' })
+  })
 })

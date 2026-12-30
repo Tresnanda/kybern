@@ -380,7 +380,9 @@ fn linux_connection_owned_by(pid: u32, peer: std::net::SocketAddr) -> Option<boo
     let table = std::fs::read_to_string("/proc/net/tcp").ok()?;
     let inode = table.lines().skip(1).find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        (fields.get(1) == Some(&local.as_str())).then(|| fields.get(9).map(|inode| inode.to_string())).flatten()
+        // A connection that ended lately keeps its row, without a socket, and the port can have a new one already.
+        let inode = fields.get(9).filter(|inode| **inode != "0")?;
+        (fields.get(1) == Some(&local.as_str())).then(|| inode.to_string())
     });
     let Some(inode) = inode else { return Some(false) };
     let target = format!("socket:[{inode}]");

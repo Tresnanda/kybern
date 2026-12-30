@@ -3,7 +3,7 @@
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
-import { requireThreadClient } from '../state.ts'
+import { machineOfThreadId, requireThreadClient } from '../state.ts'
 import { refreshSandboxes } from './store.ts'
 
 export async function useKybernsSignIn(agent: ProviderKind, threadId: string | undefined, again: (() => void) | undefined) {
@@ -11,5 +11,5 @@ export async function useKybernsSignIn(agent: ProviderKind, threadId: string | u
     await requireThreadClient(threadId).call('sandbox.sign_ins.prefer', { agent, prefer: 'kybern' })
   } catch (error) { return toastProblem(error, { action: `use Kybern’s ${PROVIDER_LABEL[agent] ?? agent} sign-in` }) }
   again?.()
-  void refreshSandboxes()
+  void refreshSandboxes(false, threadId ? machineOfThreadId(threadId) : undefined)
 }

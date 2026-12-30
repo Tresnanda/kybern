@@ -961,3 +961,33 @@ async fn clients_see_a_remote_childs_record_and_hear_it_settle() {
     let listed = p.a.state.orchestrator.remote_children_list(p.parent.id).unwrap();
     assert_eq!((listed[0].state, listed[0].completed_at_from_target), (RemoteChildState::Completed, true));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_agent_on_another_machine_waits_for_reaches_its_parent_and_its_row() {
+    let Some(p) = Pair::new().await else { return };
+    let started = p.delegate(json!({ "task": "Ship the build", "title": "Shipper" })).await;
+    let task_id = task_id_of(&started);
+    let agent = p.agent("Ship the build").await;
+    let (waited, ()) = tokio::join!(
+        p.tool("kybern_agent_wait", json!({ "timeout_ms": 60_000 })),
+        child_asks(&agent, "a1", "Bash", json!({ "command": "rm -rf build" }))
+    );
+    let waited = waited.unwrap();
+    assert_eq!(waited["waits_on_user"], json!([{ "agent": "Shipper", "kind": "approval", "summary": "Question" }]), "{waited}");
+    assert_eq!(waited["agents"][0]["waits_on_user"]["kind"], "approval", "{waited}");
+    let badge = || crate::rpc::pending_request_kinds(&p.a.state.store).unwrap().1.get(&p.parent.id).copied();
+    assert_eq!(badge(), Some(PendingRequestKind::Approval), "the parent's row says that an agent waits");
+
+    let child = p.child_on_b(task_id).unwrap();
+    let card = p.b.state.store.approvals_pending(Some(child.id)).unwrap().remove(0);
+    p.b.state.orchestrator.respond_approval(card.id, ApprovalDecision::AllowOnce).await.unwrap();
+    eventually(|| async { p.row(task_id).info.waits_on_user.is_none().then_some(()) }).await;
+    assert_eq!(badge(), None);
+
+    // A question can't be answered from here either, and an end leaves nothing waiting.
+    child_asks(&agent, "q1", "AskUserQuestion", json!({ "questions": [{ "question": "Deploy where?", "options": [{ "label": "Prod" }] }] })).await;
+    let asked = eventually(|| async { p.row(task_id).info.waits_on_user }).await;
+    assert_eq!((asked.kind, asked.summary.as_str()), (PendingRequestKind::Question, "Deploy where?"));
+    p.tool("kybern_agent_cancel", json!({ "task_id": task_id })).await.unwrap();
+    assert_eq!((p.row(task_id).info.waits_on_user, badge()), (None, None));
+}

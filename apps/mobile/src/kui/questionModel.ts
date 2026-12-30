@@ -52,6 +52,14 @@ export function revealAt(height: number, view: Omit<ListView, "scroll">): number
   return Math.round(view.header + Math.max(12, (room - height) / 2));
 }
 
+/** Where the list has to scroll for a card to be seen whole; null when it is already. One taller than the room shows its top. */
+export function revealOffset(card: { top: number; height: number }, view: ListView): number | null {
+  const from = view.scroll + view.header;
+  const to = view.scroll + view.height - view.footer;
+  if (card.top >= from && card.top + card.height <= to) return null;
+  return Math.max(0, card.top - revealAt(card.height, view));
+}
+
 type Asked = Pick<ApprovalRequest, "id" | "thread_id">;
 
 /**

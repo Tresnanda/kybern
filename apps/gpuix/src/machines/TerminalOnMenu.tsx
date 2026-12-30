@@ -1,4 +1,4 @@
-// "New terminal on…" (U4): one row per other machine that can open a shell now. Nothing renders with a single machine.
+// "New terminal on…" (U4): one row per other machine that can open a shell now. Nothing renders without one.
 import { terminalMachines } from '../../../../packages/kybern-client/src/machineUtilities.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { MenuSub, MenuItem } from '../nav/overlay.tsx'
@@ -11,8 +11,9 @@ import { openTerminalOn } from './utilities.ts'
 
 export function TerminalOnMenu({ threadId, leaf }: { threadId: string; leaf?: string }) {
   const machines = useMachines()
-  const own = useApp((s) => s.threads.find((thread) => thread.id === threadId)?.machineId) ?? machineHub().localMachineId
-  const targets = terminalMachines(machines, own)
+  const thread = useApp((s) => s.threads.find((thread) => thread.id === threadId))
+  // A plain terminal of a sandbox thread opens in its sandbox, so every machine is another one, the computer included.
+  const targets = terminalMachines(machines, thread?.sandbox ? null : thread?.machineId ?? machineHub().localMachineId)
   if (!targets.length) return null
   return <MenuSub id="terminal-on" label="New terminal on…" icon={DOCK_ICONS.terminal} testId="terminal-on" width={216}>
     {targets.map((machine) => <MenuItem key={machine.machineId} id={`terminal-on-${machine.machineId}`} testId={`terminal-on-${machine.machineId}`} iconNode={<MachineBadge glyph={glyphOfMachine(machine.machineId)} size={16} />} label={machine.name}

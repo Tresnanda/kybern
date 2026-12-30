@@ -6,8 +6,9 @@ import {
   type SandboxGroup, type SandboxThreadState,
 } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
+import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
-import type { ProjectId, ProviderKind, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { MachineId, ProjectId, ProviderKind, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 // ---- the page ----
 
@@ -96,25 +97,13 @@ export function canStart(services: readonly SandboxServiceInfo[], signIns: reado
 
 const throughService = (signIn: SandboxSignIn, service: string) => signIn.services?.find((entry) => entry.service === service)?.through
 
-/**
- * What stops `agent` from running in a sandbox now: this version can't, or nobody signed in to it, neither in Kybern nor at
- * the service. What only the daemon can decide stops nothing: a service that can't say what it has (`service_has` absent), and
- * one that has a sign-in which the GitHub switch keeps out, since a project can have its own switch.
- */
-export function agentBlocker(agent: ProviderKind | undefined, signIns: readonly SandboxSignIn[], service?: string): 'unsupported' | 'signed_out' | null {
-  if (!agent || !signIns.length) return null
-  const entry = signIns.find((item) => item.agent === agent)
-  if (!entry) return 'unsupported'
-  if (entry.status === 'signed_in') return null
-  const there = entry.services?.find((item) => item.service === service)
-  return there && (there.through !== 'nobody' || (there.service_has !== false && entry.prefer !== 'kybern')) ? null : 'signed_out'
-}
+export { agentBlocker }
 
 // ---- Run on ----
 
 /** Where the next chat runs when it isn't a computer: a new sandbox, or one that is there (`boxId`). Without a `size` the
  *  service's sizes aren't known yet, and it gives its usual one. */
-export interface SandboxTarget { service: string; size?: string; boxId?: string }
+export interface SandboxTarget { service: string; size?: string; boxId?: string; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
 
 /** A connected service and what it offers; no sizes while they aren't known yet. */
 export interface SandboxOffer { service: string; name: string; sizes: readonly SandboxSizeInfo[] }
@@ -145,6 +134,8 @@ function newSandbox(offer: SandboxOffer, wanted: string | undefined): SandboxTar
 export interface ExistingSandbox {
   boxId: string
   service: string
+  /** The machine that keeps it; unset for this computer. */
+  home?: MachineId
   /** Its own name; the title of what is in it on a daemon that gives it none. */
   name: string
   /** What its agents do now. */
@@ -157,9 +148,10 @@ export interface ExistingSandbox {
 
 const CAN_JOIN: ReadonlySet<SandboxStage> = new Set(['starting', 'working', 'idle', 'asleep'])
 
-/** The project's sandboxes a new thread can join, asleep ones included, with what is in them. Newest first. */
-export function joinableSandboxes(threads: readonly Thread[], projectId: ProjectId | null | undefined): ExistingSandbox[] {
-  const boxes = new Map<string, Thread[]>()
+/** The project's sandboxes a new thread can join, asleep ones included, with what is in them. Newest first. `homeOf` is the machine
+ *  that keeps a thread, unset for this computer. */
+export function joinableSandboxes<T extends Thread>(threads: readonly T[], projectId: ProjectId | null | undefined, homeOf: (thread: T) => MachineId | undefined = () => undefined): ExistingSandbox[] {
+  const boxes = new Map<string, T[]>()
   for (const thread of threads) {
     const box = thread.sandbox?.box_id
     if (!box || thread.project_id !== projectId || thread.status === 'archived') continue
@@ -172,7 +164,8 @@ export function joinableSandboxes(threads: readonly Thread[], projectId: Project
       const title = latest.title || 'Untitled'
       const name = there.find((thread) => thread.sandbox!.name)?.sandbox!.name
       const size = there.find((thread) => thread.sandbox!.size)?.sandbox!.size
-      return { at: since, box: { boxId, service, name: name || title, state: joinState(there), ...(name ? { title } : {}), ...(size ? { size } : {}) } }
+      const home = homeOf(latest)
+      return { at: since, box: { boxId, service, ...(home ? { home } : {}), name: name || title, state: joinState(there), ...(name ? { title } : {}), ...(size ? { size } : {}) } }
     })
     .sort((a, b) => b.at.localeCompare(a.at))
     .map(({ box }) => box)
@@ -187,7 +180,8 @@ function joinState(there: readonly Thread[]): string {
 
 /** The target as it still stands: a sandbox that is gone or closing becomes a new one, and so does a size nobody offers. */
 export function settledTarget(target: SandboxTarget, offers: readonly SandboxOffer[], existing: readonly ExistingSandbox[], last: LastSandbox): SandboxTarget | null {
-  if (target.boxId && existing.some((box) => box.boxId === target.boxId)) return { service: target.service, boxId: target.boxId }
+  const joined = target.boxId ? existing.find((box) => box.boxId === target.boxId) : undefined
+  if (joined) return { service: target.service, boxId: joined.boxId, ...(joined.home ? { home: joined.home } : {}) }
   const offer = offers.find((item) => item.service === target.service)
   return offer ? newSandbox(offer, target.size ?? last.sizes[offer.service]) : defaultSandbox(offers, last)
 }

@@ -1,9 +1,10 @@
 // The parts of a request card (Direction B, "Option list"): the header, the wells that show what is being asked, the numbered
 // rows and the hint line. Every request kind, approval or form, is built from these, so they read as one family.
 // Spec and tokens: `.kybern-artifacts/ade-approval-design/` (spec.md, motion.md, src/req.css).
+import { RequestOwnerScope } from './Owner.tsx'
 import { FencedMarkdown } from '../transcript/markdown.tsx'
 import type { StyleDesc } from '@gpuix/react'
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useGpuixRequired } from '@gpuix/react'
 import { Icon, ICONS } from '../icons.tsx'
 import { Collapse, SCALE } from '../motion/kit.tsx'
@@ -28,7 +29,7 @@ import { basename } from '../shared/lib/format.ts'
 import { splitChecklistPreview } from '../../../../packages/kybern-client/src/agentItemTools.ts'
 import { clampRows, commandRows, shellTokens, type CodeRow, type TokenKind } from './shell.ts'
 import type { CardModel, DiffLine, DiffSpec, GrantLine, Part, WellSpec } from './model.ts'
-import { registerCardFocus, someoneIsTyping } from './ui.ts'
+import { registerAgentCard, registerCardFocus, someoneIsTyping } from './ui.ts'
 import { isOtherCommand, isPrimary, isPrimaryChord } from '../platform/keys.ts'
 
 /** The colours of the card's parts: Direction C's ink and accent alphas, with the glass and light variants of the well. */
@@ -77,11 +78,18 @@ export const GLYPHS: Record<CardModel['glyph'], string> = {
 export function CardShell({ testId, onKey, children, stealFocus = true, cmdKeys, onPointerEnter, onPointerLeave, onFocusIn, onPointerDown, onFocusChange, onWidth }: { testId: string; onKey?: (event: { key?: string; modifiers?: { cmd?: boolean; alt?: boolean; ctrl?: boolean; shift?: boolean } }) => boolean | void; children: ReactNode; stealFocus?: boolean; /** ⌘ keys besides ⌘E that reach `onKey` (⌘C copies a sign-in code). */ cmdKeys?: string[]; onPointerEnter?: () => void; onPointerLeave?: () => void; /** A key or click landed in the card (pauses a countdown). */ onFocusIn?: () => void; /** A click landed in or outside the card: a row's focus ring hides until the next key, as `:focus-visible` would. */ onPointerDown?: () => void; /** The root itself gained or lost keyboard focus. */ onFocusChange?: (focused: boolean) => void; /** The card's own width, after the first paint and on every resize. */ onWidth?: (width: number) => void }) {
   const renderer = useGpuixRequired()
   const root = useRef<import('@gpuix/react').PublicInstance | null>(null)
+  const away = useContext(RequestOwnerScope)
   // GPUIX reports no focus event for a programmatic focus: the card says so itself when it takes focus, answers a key, or loses a click.
   const focusChange = useRef(onFocusChange)
   focusChange.current = onFocusChange
+  const keys = useRef(onKey)
+  keys.current = onKey
   useEffect(() => {
-    return registerCardFocus(() => { if (root.current) { renderer.focusElement?.(root.current.id); focusChange.current?.(true) } })
+    const focus = () => { if (root.current) { renderer.focusElement?.(root.current.id); focusChange.current?.(true) } }
+    const stops = [registerCardFocus(focus)]
+    // A delegated agent's card stands above the main thread's composer, which stays: it hands its keys over while it is empty.
+    if (away) stops.push(registerAgentCard(away.shownIn, { id: away.requestId, key: (key) => !!keys.current?.({ key }), focus }))
+    return () => { for (const stop of stops) stop() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
@@ -115,6 +123,14 @@ export function CardShell({ testId, onKey, children, stealFocus = true, cmdKeys,
       {children}
     </div>
   )
+}
+
+/** Whether a field that comes with a card may take focus: a delegated agent's card leaves it where it is, as the composer stays. */
+export function useArrivalFocus(): boolean {
+  const renderer = useGpuixRequired()
+  const away = !!useContext(RequestOwnerScope)
+  const [free] = useState(() => !away || (!someoneIsTyping() && renderer.getFocusedElementId?.() == null))
+  return free
 }
 
 /** ⌘E (Ctrl+E off macOS) toggles a clamped well from anywhere in the window while it is on screen. */

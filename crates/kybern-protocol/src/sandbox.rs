@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::rpc::{Problem, RpcError};
 use crate::sandbox_agents::SandboxAgentSettings;
 use crate::sandbox_cost::{SandboxLost, SandboxMonthlyLimit};
+use crate::sandbox_sign_in::SandboxSignInFrom;
 use crate::{PermissionMode, ProjectId, ProviderKind, ThreadId, ThreadStatus};
 
 /// `Problem.subject` of sandbox failures, so clients can word them (`packages/kybern-client/src/problems.ts`).
@@ -23,6 +24,8 @@ pub mod sandbox_subjects {
     pub const OFF: &str = "sandbox_off";
     /// The service isn't connected on this machine.
     pub const NOT_CONNECTED: &str = "sandbox_not_connected";
+    /// A machine that was removed had sandboxes at the service.
+    pub const LEFT_BY_REMOVED: &str = "sandbox_left_by_removed";
     /// The service refused the API key.
     pub const KEY_REFUSED: &str = "sandbox_key_refused";
     pub const KEY_EXPIRED: &str = "sandbox_key_expired";
@@ -57,6 +60,8 @@ pub mod sandbox_subjects {
     pub const UNREACHABLE: &str = "sandbox_unreachable";
     /// Kybern can't do this for a thread that runs in a sandbox.
     pub const UNSUPPORTED: &str = "sandbox_unsupported";
+    /// The disk of a sandbox is almost full and can't grow.
+    pub const DISK_FULL: &str = "sandbox_disk_full";
 }
 
 /// `ProblemAction.id`: open Settings → Sandboxes; `params.service` names the service it is about, when there is one.
@@ -123,12 +128,27 @@ pub enum SandboxStep {
     PreparingBox,
     Connecting,
     CopyingProject,
+    // The user's skills; [`ThreadSandbox::progress`] counts them while that takes a while.
+    CopyingSkills,
     // The box came without the thread's agent.
     InstallingAgent,
     SettingUp,
     SigningIn,
     Restoring,
     StartingAgent,
+}
+
+/// A step this version doesn't know is none: the thread then says that its sandbox is starting.
+fn known_step<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxStep>, D::Error> {
+    let step = Option::<Value>::deserialize(deserializer)?;
+    Ok(step.and_then(|step| serde_json::from_value(step).ok()))
+}
+
+/// How much of a [`SandboxStep`] is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxProgress {
+    pub done: u32,
+    pub total: u32,
 }
 
 /// The sandbox record of a thread (`Thread.sandbox`). Only the home machine's daemon writes it.
@@ -153,9 +173,12 @@ pub struct ThreadSandbox {
     /// What the service last said about the box.
     pub state: SandboxBoxState,
     pub stage: SandboxStage,
-    /// While `stage` is `starting`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// While `stage` is `starting`. One a newer daemon names reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_step")]
     pub step: Option<SandboxStep>,
+    /// How far `step` is, when it has a real count, such as 40 of 190 skills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<SandboxProgress>,
     /// While `stage` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
@@ -165,6 +188,10 @@ pub struct ThreadSandbox {
     /// longer: the project's setup steps run in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slow_start: bool,
+    /// The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the
+    /// thread in every sandbox it gets. Absent: nobody chose, so it is the one the settings say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SandboxSignInFrom>,
 }
 
 impl ThreadSandbox {
@@ -179,9 +206,11 @@ impl ThreadSandbox {
             state: SandboxBoxState::Starting,
             stage: SandboxStage::Starting,
             step: Some(SandboxStep::CreatingBox),
+            progress: None,
             problem: None,
             since: now,
             slow_start: false,
+            sign_in: None,
         }
     }
 }
@@ -197,6 +226,11 @@ pub struct SandboxRequest {
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// Which of the agent's two sign-ins the new box uses, whatever the settings say; the other one never takes over by
+    /// itself. Absent: the one the settings say. Not together with `box_id`: a box keeps what it has. Needs
+    /// `sandbox.sign_in_choice.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SandboxSignInFrom>,
 }
 
 /// Sandboxes on this machine (Settings → Sandboxes).
@@ -295,6 +329,8 @@ pub enum BoxRequestKind {
     Push,
     /// Renew the agent's short-lived sign-in.
     RenewSignIn,
+    /// Show the user a web page that a program there wants to open. Only they open it.
+    OpenPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -337,6 +373,9 @@ pub struct SandboxGetResult {
     /// Every thread in the same sandbox, this one included. "Delete sandbox" is about all of them. Empty when the
     /// thread has no sandbox now; its next message makes one.
     pub threads: Vec<ThreadId>,
+    /// The titles of `threads`: a client lists no agents, and the question names them. Absent from an older daemon.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<ThreadId, String>,
     /// The threads with work that isn't saved on this computer yet.
     pub unsaved: Vec<ThreadId>,
     /// The same threads, with the time after which nothing was saved: what deleting the sandbox without saving would
@@ -460,10 +499,29 @@ pub struct BoxLeaveParams {
     pub thread_id: ThreadId,
 }
 
+/// `box.redirect`: the browser came back from a page that a program in the box had asked to open (`open_page`). The box
+/// hands the request to that program, on its own loopback `port`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxRedirectParams {
+    pub thread_id: ThreadId,
+    pub port: u16,
+    /// The path and query alone.
+    pub path_and_query: String,
+}
+
 /// `box.activity`: what uses each thread's checkout besides turns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BoxActivityResult {
     pub threads: Vec<BoxThreadActivity>,
+    /// The disk with the box's work folder. Absent from an older box daemon, or when it can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<BoxDisk>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxDisk {
+    pub free_bytes: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -473,4 +531,20 @@ pub struct BoxThreadActivity {
     pub previews: u32,
     /// Background tasks of the agent.
     pub jobs: u32,
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_a_newer_daemon_names_reads_as_none() {
+        let mut sandbox = serde_json::to_value(ThreadSandbox::starting("boat", Utc::now())).unwrap();
+        sandbox["step"] = "copying_skills".into();
+        sandbox["progress"] = serde_json::json!({ "done": 40, "total": 190 });
+        let read: ThreadSandbox = serde_json::from_value(sandbox.clone()).unwrap();
+        assert_eq!((read.step, read.progress), (Some(SandboxStep::CopyingSkills), Some(SandboxProgress { done: 40, total: 190 })));
+        sandbox["step"] = "warming_up".into();
+        assert_eq!(serde_json::from_value::<ThreadSandbox>(sandbox).unwrap().step, None);
+    }
 }

@@ -22,6 +22,8 @@ import { Platform, View } from "react-native";
 import { KeyboardAvoidingView, KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApprovalPanel, AsyncQuestions } from "../../src/features/Approvals";
+import { SummonedCard } from "../../src/features/SummonedCard";
+import { useSurfacedRequests } from "../../src/state/surfaced";
 import { Composer, ComposerBottomSpace, useKeyboardSettle } from "../../src/features/Composer";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { ArchivedBar } from "../../src/features/ArchivedBar";
@@ -409,6 +411,8 @@ export default function ThreadScreen() {
   const agents = useAgents(thread, snapshot.tasks, { active: focused });
   const { held, resolved: heldResolved } = useHeldMessages(thread?.id, thread?.last_seq ?? 0);
   const senderName = useSenderName(agents.children);
+  // Requests of the agents this thread started, at any depth: answered here, one at a time after the thread's own.
+  const surfaced = useSurfacedRequests(id, agents.children);
   const subagent = isSubagentThread(thread);
   const subagentWorking = !!thread && subagent && subagentThreadPhase(thread) === "working";
   useFocusEffect(
@@ -436,16 +440,14 @@ export default function ThreadScreen() {
     ),
     [id, focused, expansions, toggleWork],
   );
-  const showQuestion = useCallback(
-    (key: string, approvalId: string) => {
-      touched.current = true;
-      userScrolled.current = true;
-      setFollowing(false);
-      // The list has stopped following by the next frame.
-      requestAnimationFrame(() => void reveal(key, approvalId).then(() => setFollowing(nearEnd.current)));
-    },
-    [reveal],
-  );
+  const moveList = useCallback((go: () => Promise<unknown> | undefined) => {
+    touched.current = true;
+    userScrolled.current = true;
+    setFollowing(false);
+    // The list has stopped following by the next frame.
+    requestAnimationFrame(() => void Promise.resolve(go()).then(() => setFollowing(nearEnd.current)));
+  }, []);
+  const showQuestion = useCallback((key: string, approvalId: string) => moveList(() => reveal(key, approvalId)), [moveList, reveal]);
   const jump = useCallback(() => {
     arriving.current = true;
     setFollowing(true);
@@ -839,6 +841,18 @@ export default function ThreadScreen() {
                     .map((a) => (
                       <ApprovalPanel key={a.id} approval={a} />
                     ))}
+                  {!subagent && surfaced[0] && (
+                    <SummonedCard
+                      key={surfaced[0].approval.id}
+                      threadId={id}
+                      request={surfaced[0]}
+                      list={list}
+                      header={headerHeight}
+                      footer={footerHeight}
+                      ready={focused && settled && !holding}
+                      moveList={moveList}
+                    />
+                  )}
                   {thread?.sandbox && <SandboxEnded thread={thread} waiting={sandboxed.hasWaiting} />}
                   <ThreadPanels thread={thread} />
                   {snapshot.pendingQuestions?.map((q) => (

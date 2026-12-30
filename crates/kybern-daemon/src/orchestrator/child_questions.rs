@@ -12,6 +12,10 @@
 //! - the parent may read it with `kybern_pending_questions` and answer it with
 //!   `kybern_answer_question`. The first answer wins, the user's or the
 //!   agent's, and the record names the agent that answered.
+//!
+//! Everything else a child waits for is the user's alone. Its parent can't answer that, but it can say so: the agent
+//! tools show it as `waits_on_user`, and a blocking wait returns early on it, once. It never wakes a parent that rests:
+//! the user sees the request on the parent's row in Kybern already.
 
 use std::time::Duration;
 
@@ -30,6 +34,11 @@ pub(crate) const ANSWER_TOOL: &str = "kybern_answer_question";
 pub(crate) fn is_tool(name: &str) -> bool {
     matches!(name, LIST_TOOL | ANSWER_TOOL)
 }
+
+/// What a wait that ended on a child's question tells the caller.
+const QUESTION_NOTE: &str = "An agent is waiting on a question. Answer it with kybern_answer_question if the answer follows from your task or the user's instructions; otherwise tell the user it is waiting in Kybern.";
+/// What a wait that ended on a request for the user tells the caller.
+const USER_NOTE: &str = "An agent is waiting for the user, and only they can answer. Tell them what it needs and that they can answer it in Kybern, then end your turn; Kybern wakes you with the result.";
 
 /// Longest option preview a delegating agent reads, in characters.
 const PREVIEW_CHARS: usize = 600;
@@ -99,7 +108,7 @@ struct AgentAnswer {
     answers: Vec<String>,
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max { text.to_owned() } else { text.chars().take(max).collect::<String>() + "…" }
 }
 
@@ -251,6 +260,8 @@ impl Orchestrator {
     /// stored event; it returns at once and does its work in a task.
     pub(super) fn track_child_question(&self, event: &ThreadEvent) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        // Whoever waits for an agent, here or on another machine, looks at what it waits for.
+        self.inner.delegation.changed.notify_waiters();
         match &event.payload {
             EventPayload::ApprovalRequested { approval } | EventPayload::UserInputRequested { approval } if approval.agent_answerable() => {
                 let (this, approval) = (self.clone(), approval.clone());
@@ -335,28 +346,102 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Questions waiting below these delegations, for a wait that returns early. They count as delivered. Empty unless one
-    /// of them is new to the caller: a parent that left a question to the user and waits again must not wake on it again.
-    pub(super) fn waiting_questions(&self, threads: &[Thread]) -> Vec<Value> {
-        let (mut out, mut fresh) = (Vec::new(), false);
+    /// What waits below these delegations, for a wait that returns early. It counts as delivered. Empty unless part of it is
+    /// new to the caller: a parent that left a question to the user and waits again must not wake on it again.
+    pub(super) fn waiting_requests(&self, threads: &[Thread], remote: &[RemoteChild]) -> WaitingRequests {
+        let mut waiting = WaitingRequests::default();
+        let mut fresh = false;
+        let mut is_new = |id| fresh |= self.inner.delegation.questions.lock().unwrap_or_else(|error| error.into_inner()).inline.insert(id);
         for thread in threads {
-            let mut below = vec![thread.clone()];
-            below.extend(self.delegation_descendants(thread.id).unwrap_or_default());
-            for child in below {
-                for approval in self.inner.store.approvals_pending(Some(child.id)).unwrap_or_default() {
-                    if approval.agent_answerable() {
-                        fresh |=
-                            self.inner.delegation.questions.lock().unwrap_or_else(|error| error.into_inner()).inline.insert(approval.id);
-                        out.push(question_view(&child, &approval));
-                    }
+            for (child, approval) in self.requests_below(thread) {
+                if approval.agent_answerable() {
+                    is_new(approval.id);
+                    waiting.questions.push(question_view(&child, &approval));
                 }
             }
+            if let Some(request) = self.waits_on_user(thread) {
+                is_new(request.request_id);
+                waiting.user.push(user_view(&thread.title, &request));
+            }
         }
-        if !fresh {
-            out.clear();
+        for child in remote {
+            if let Some(request) = &child.info.waits_on_user {
+                is_new(request.request_id);
+                waiting.user.push(user_view(&child.title, request));
+            }
         }
-        out
+        if fresh { waiting } else { WaitingRequests::default() }
     }
+
+    /// The requests that wait in a thread and in the agents below it on this machine, its own first.
+    fn requests_below(&self, thread: &Thread) -> Vec<(Thread, ApprovalRequest)> {
+        let below = self.delegation_descendants(thread.id).unwrap_or_default();
+        let of = |thread: Thread| {
+            let waiting = self.inner.store.approvals_pending(Some(thread.id)).unwrap_or_default();
+            waiting.into_iter().map(move |approval| (thread.clone(), approval)).collect::<Vec<_>>()
+        };
+        std::iter::once(thread.clone()).chain(below).flat_map(of).collect()
+    }
+
+    /// What an agent, or one below it, waits for that only the user can answer.
+    pub(super) fn waits_on_user(&self, thread: &Thread) -> Option<WaitsOnUser> {
+        let requests = self.requests_below(thread);
+        if let Some((_, approval)) = requests.iter().find(|(_, approval)| !approval.agent_answerable()) {
+            return Some(waits_for(approval));
+        }
+        let below = self.delegation_descendants(thread.id).unwrap_or_default();
+        std::iter::once(thread.id)
+            .chain(below.iter().map(|child| child.id))
+            .flat_map(|id| self.inner.store.remote_children_of(id).unwrap_or_default())
+            .filter(|child| !child.state.is_terminal())
+            .find_map(|child| child.info.waits_on_user)
+    }
+
+    /// The same for the machine that delegated `thread` here. Nobody there can answer anything, questions included.
+    pub(super) fn waits_for_other_machine(&self, thread: &Thread) -> Option<WaitsOnUser> {
+        let question = || self.requests_below(thread).first().map(|(_, approval)| waits_for(approval));
+        self.waits_on_user(thread).or_else(question)
+    }
+}
+
+/// What a wait that ended early found.
+#[derive(Default)]
+pub(super) struct WaitingRequests {
+    /// Questions the caller may answer.
+    pub(super) questions: Vec<Value>,
+    /// Requests only the user can answer.
+    pub(super) user: Vec<Value>,
+}
+
+impl WaitingRequests {
+    pub(super) fn is_empty(&self) -> bool {
+        self.questions.is_empty() && self.user.is_empty()
+    }
+
+    /// Say it in a tool's response.
+    pub(super) fn tell(&self, response: &mut Value) {
+        let mut notes = Vec::new();
+        if !self.questions.is_empty() {
+            response["has_pending_question"] = json!(true);
+            response["pending_questions"] = json!(self.questions);
+            notes.push(QUESTION_NOTE);
+        }
+        if !self.user.is_empty() {
+            response["waits_on_user"] = json!(self.user);
+            notes.push(USER_NOTE);
+        }
+        response["note"] = json!(notes.join(" "));
+    }
+}
+
+fn waits_for(approval: &ApprovalRequest) -> WaitsOnUser {
+    let question = approval.user_input_questions().into_iter().map(|question| question.question).find(|text| !text.trim().is_empty());
+    let summary = clip(question.as_deref().unwrap_or(&approval.summary), 200);
+    WaitsOnUser { request_id: approval.id, kind: approval.pending_kind(), summary }
+}
+
+fn user_view(title: &str, request: &WaitsOnUser) -> Value {
+    json!({ "agent": title, "kind": request.kind, "summary": request.summary })
 }
 
 /// Agents often send `answers` as a JSON string, or as a `{question: label or [labels]}` map; read both as the list form.

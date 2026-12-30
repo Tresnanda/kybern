@@ -94,6 +94,17 @@ expression: schema_for!(PeerDelegationView)
       ],
       "format": "date-time"
     },
+    "waits_on_user": {
+      "description": "What the child, or an agent below it, waits on the user for.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WaitsOnUser"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "last_seq": {
       "description": "Sequence of the child thread's last event.",
       "type": "integer",
@@ -201,6 +212,36 @@ expression: schema_for!(PeerDelegationView)
         "files",
         "additions",
         "deletions"
+      ]
+    },
+    "WaitsOnUser": {
+      "description": "A request of a delegated agent that waits for the user.",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/PendingRequestKind"
+        },
+        "summary": {
+          "description": "The question, or the request's one-line summary.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "kind",
+        "summary"
+      ]
+    },
+    "PendingRequestKind": {
+      "description": "Whether a waiting request asks the user to answer or to approve.",
+      "type": "string",
+      "enum": [
+        "approval",
+        "question"
       ]
     }
   }

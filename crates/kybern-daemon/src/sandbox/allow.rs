@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::calls::{Asked, Kind, Told};
 use crate::mcp_gateway::boxed;
+use crate::orchestrator::browser_open::OpenPage;
 use crate::orchestrator::sandbox_tools::ToolCall;
 use crate::state::AppState;
 
@@ -57,7 +58,7 @@ pub async fn answer(state: &AppState, box_id: Uuid, request: BoxRequest) -> Resu
     if place.is_none_or(|place| place.left_at.is_some()) {
         return refused("this thread isn't in this sandbox");
     }
-    if matches!(request.kind, BoxRequestKind::Tool | BoxRequestKind::Mcp) {
+    if matches!(request.kind, BoxRequestKind::Tool | BoxRequestKind::Mcp | BoxRequestKind::OpenPage) {
         let thread = state.store.thread_get(thread_id).map_err(RpcError::internal)?;
         if thread.is_none_or(|thread| thread.status == ThreadStatus::Archived) {
             return refused("this thread is archived");
@@ -100,6 +101,11 @@ pub async fn answer(state: &AppState, box_id: Uuid, request: BoxRequest) -> Resu
                 Ok(Box::pin(async move { boxed::answer(&state, thread_id, new).await }) as futures::future::BoxFuture<'static, _>)
             };
             told(state.sandboxes.calls.answer(box_id, thread_id, asked, run).await)
+        }
+        BoxRequestKind::OpenPage => {
+            count(state, box_id, Kind::Question)?;
+            let page: OpenPage = read(request.params)?;
+            Ok(state.orchestrator.show_page_of_sandbox(thread_id, page).await.to_json())
         }
         BoxRequestKind::Push => super::push::answer(state, box_id, &request).await,
         BoxRequestKind::RenewSignIn => {

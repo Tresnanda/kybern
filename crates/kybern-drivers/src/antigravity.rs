@@ -70,6 +70,26 @@ pub const NEEDS_ACP: &str =
 pub const ACP_DIDNT_START: &str = "agy acp didn't start or answer initialize; only Full access runs without it.";
 /// Set to `1` in the Antigravity environment to always use `-p` (one process per turn, Full access only).
 pub const PRINT_MODE_ENV: &str = "KYBERN_ANTIGRAVITY_PRINT_MODE";
+/// Set to `1` by Kybern where a session signs in with the Gemini API key in [`API_KEY_ENV`] instead of a Google
+/// account: a sandbox's sign-in. Elsewhere a key in the environment changes nothing, as before.
+pub const KEY_LOGIN_ENV: &str = "KYBERN_ANTIGRAVITY_KEY_LOGIN";
+/// The key agy reads for the Gemini Developer API.
+pub const API_KEY_ENV: &str = "GEMINI_API_KEY";
+/// `--settings` for one run of `agy -p`, `agy models` or a title (agy 1.5.8 and newer): talk to the Gemini API with the
+/// key. Never saved, so the profile's own settings stay as they are.
+const KEY_SETTINGS: &str = r#"{"modelProvider":"gemini"}"#;
+/// `agy acp`'s auth method for the key; ACP doesn't read `--settings`.
+const KEY_AUTH_METHOD: &str = "gemini-api-key";
+
+/// Whether this environment signs agy in with a Gemini API key ([`KEY_LOGIN_ENV`]).
+pub fn key_login(env: &BTreeMap<String, String>) -> bool {
+    forced_print(env.get(KEY_LOGIN_ENV)) && env.get(API_KEY_ENV).is_some_and(|key| !key.trim().is_empty())
+}
+
+/// The global arguments that go before everything else in a run that isn't `agy acp`.
+fn key_args(env: &BTreeMap<String, String>) -> Vec<std::ffi::OsString> {
+    if key_login(env) { vec!["--settings".into(), KEY_SETTINGS.into()] } else { Vec::new() }
+}
 
 /// How long SIGINT gets before SIGTERM. SIGKILL follows after
 /// [`crate::process_tree::TERMINATE_GRACE`].
@@ -283,7 +303,7 @@ impl AntigravityDriver {
             return models;
         }
         let mut command = Command::new(binary).no_window();
-        command.arg("models").envs(&context.env).stdin(std::process::Stdio::null());
+        command.args(key_args(&context.env)).arg("models").envs(&context.env).stdin(std::process::Stdio::null());
         account::print_home(&mut command, &context.env);
         crate::no_browser::quiet(&mut command, &context.env);
         if let Some(cwd) = context.cwd.as_deref().filter(|cwd| cwd.is_dir()) {
@@ -361,7 +381,7 @@ impl AntigravityDriver {
 /// `agy` does. Used when its login is somewhere Kybern cannot read.
 pub async fn signed_in_by_models(binary: &Path, context: &ProbeContext) -> bool {
     let mut command = Command::new(binary).no_window();
-    command.arg("models").envs(&context.env).stdin(std::process::Stdio::null());
+    command.args(key_args(&context.env)).arg("models").envs(&context.env).stdin(std::process::Stdio::null());
     account::print_home(&mut command, &context.env);
     crate::no_browser::quiet(&mut command, &context.env);
     match tokio::time::timeout(MODELS_TIMEOUT, crate::process_tree::output(&mut command)).await {
@@ -543,7 +563,14 @@ impl AgentDriver for AntigravityDriver {
         let work_dir = scratch.work_dir();
         std::fs::create_dir_all(&work_dir)?;
         let mut command = Command::new(&bin).no_window();
-        command.current_dir(&work_dir).args(["--output-format", "stream-json", "--input-format", "stream-json", "--mode", "plan"]);
+        command.current_dir(&work_dir).args(key_args(env)).args([
+            "--output-format",
+            "stream-json",
+            "--input-format",
+            "stream-json",
+            "--mode",
+            "plan",
+        ]);
         command.arg("--log-file").arg(scratch.log_file()).arg("-p=").envs(env);
         account::print_home(&mut command, env);
         let child = NdjsonChild::spawn(command)?;
@@ -592,6 +619,7 @@ impl AgentDriver for AntigravityDriver {
         if state == Acp::Ready {
             let flavor = acp::AgyAcp::new(
                 account::agy_home(&env),
+                key_login(&env),
                 config.native_tool_bridge.as_ref(),
                 config.mcp_gateway.as_ref(),
                 config.cwd.clone(),
@@ -896,7 +924,7 @@ impl AgentSession for Session {
         };
         let (model, effort) = turn_model(state.model.as_deref(), state.effort.as_deref(), &self.run.families);
         let mut command = Command::new(&self.run.binary).no_window();
-        command.current_dir(&self.run.cwd).args(turn_args(
+        command.current_dir(&self.run.cwd).args(key_args(&self.run.env)).args(turn_args(
             model.as_deref(),
             effort.as_deref(),
             state.conversation.as_deref(),

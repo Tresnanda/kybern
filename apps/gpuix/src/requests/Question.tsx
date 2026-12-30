@@ -32,7 +32,7 @@ import type { Theme } from '../theme.ts'
 import { githubSyntax, markdownTheme, syntaxProfile } from '../transcript/kit.tsx'
 import { captureWindow, uploadImage, uploadImageFile } from './attach.ts'
 import { openScreenRecordingSettings, screenRecordingGranted } from '../pick/screenRecording.ts'
-import { CardShell, DigitKey, ExpandLink, HintText, Hints, Kbd, OptionList, OptionRow, RequestHeader, useCardTokens, useExpandShortcut, Well } from './Card.tsx'
+import { CardShell, DigitKey, ExpandLink, HintText, Hints, Kbd, OptionList, OptionRow, RequestHeader, useCardTokens, useArrivalFocus, useExpandShortcut, Well } from './Card.tsx'
 import { focusCard } from './ui.ts'
 import { keyboardAnswer } from './Panel.tsx'
 import { DeadlineHint, usePauseController } from './Deadline.tsx'
@@ -280,6 +280,9 @@ function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [cursor, setCursor] = useState(() => specs[0] ? arrival(specs[0]) : 0)
   // A question with no options is its field, open from the start.
+  const arrivalFocus = useArrivalFocus()
+  // The person opened the answer's field themselves, so it takes the keyboard.
+  const [opened, setOpened] = useState(false)
   const [editing, setEditing] = useState(() => !!specs[0] && hasField(specs[0]) && !specs[0].options.length)
   const [expanded, setExpanded] = useState(false)
   const [width, setWidth] = useState(0)
@@ -325,6 +328,7 @@ function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }
   }
   const openField = () => {
     if (!q || fieldRow < 0) return
+    setOpened(true)
     setCursor(fieldRow)
     setEditing(true)
     // In single choice the typed answer replaces the picked one.
@@ -421,7 +425,7 @@ function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }
 
   const field = q && fieldRow >= 0 && (
     <TextArea
-      label="Your answer" testId="question-answer" bare autoFocus value={custom[q.id] ?? ''} placeholder="Type your answer" minRows={1} maxRows={4}
+      label="Your answer" testId="question-answer" bare autoFocus={arrivalFocus || opened} value={custom[q.id] ?? ''} placeholder="Type your answer" minRows={1} maxRows={4}
       style={{ fontSize: 13, fontWeight: 400 }} disabled={busy}
       interceptKeys={['enter', 'escape']}
       onChange={(v) => { pause.touch(); setCustom((current) => ({ ...current, [q.id]: v })) }}

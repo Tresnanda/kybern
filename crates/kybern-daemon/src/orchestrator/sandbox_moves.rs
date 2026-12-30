@@ -5,6 +5,7 @@ use kybern_store::{BoxThreadRow, SandboxBoxRow};
 
 use super::*;
 use crate::sandbox::names;
+use crate::sandbox::sign_in::at_service;
 
 fn note_key(thread_id: ThreadId) -> String {
     format!("sandbox_note:{thread_id}")
@@ -21,7 +22,7 @@ impl Orchestrator {
             return Ok(());
         }
         let thread = store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
-        anyhow::ensure!(thread.sandbox.is_some(), "the thread has no sandbox");
+        let sign_in = thread.sandbox.as_ref().ok_or_else(|| anyhow!("the thread has no sandbox"))?.sign_in;
         let places = store.sandbox_places_of(thread_id)?;
         let last = places.first().ok_or_else(|| sandbox::SandboxRefusal(crate::sandbox::box_gone()))?;
         let old = store.sandbox_box(last.box_id)?.ok_or_else(|| sandbox::SandboxRefusal(crate::sandbox::box_gone()))?;
@@ -30,6 +31,9 @@ impl Orchestrator {
         let mut row = SandboxBoxRow::new(&old.service, old.project_id, names::for_replacement(store, &old)?, now);
         row.size = old.size.clone();
         row.data["project_dir"] = old.data["project_dir"].clone();
+        if let Some(from) = sign_in {
+            at_service::choose(&mut row, thread.provider.kind, from);
+        }
         // It takes the place of the one that is gone, for the limits on agents too. Its name was the caller's.
         row.agent_created = old.agent_created;
         row.data["price"] = old.data["price"].clone();
@@ -51,6 +55,7 @@ impl Orchestrator {
                 box_id: Some(row.id),
                 name: names::shown(&row.name),
                 size: row.size.clone(),
+                sign_in,
                 ..ThreadSandbox::starting(&row.service, now)
             }));
             true
@@ -65,7 +70,7 @@ impl Orchestrator {
         let sandboxes = &self.inner.sandboxes;
         // No new box while it moves.
         let _one = sandboxes.reviving();
-        self.sandbox_cards_drop(seen.id, "The thread runs on this computer now.")?;
+        self.sandbox_cards_drop(seen.id, "The thread left its sandbox.")?;
         let settings = self.inner.settings.get();
         let thread = {
             let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;
@@ -125,8 +130,19 @@ impl Orchestrator {
     }
 
     /// In a box: the agent reads `note` before the thread's first message.
+    /// In a sandbox: skills arrived. A session that started before takes them in at its next turn.
+    pub(crate) fn skills_arrived(&self) {
+        self.inner.skills_arrived.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Add to what the agent is told before its next message. The same note twice is told once.
     pub(crate) fn sandbox_tell(&self, thread_id: ThreadId, note: &str) -> Result<()> {
-        self.inner.store.meta_set(&note_key(thread_id), note)
+        let notes = match self.sandbox_note(thread_id) {
+            Some(before) if before.contains(note) => return Ok(()),
+            Some(before) => format!("{before}\n\n{note}"),
+            None => note.to_string(),
+        };
+        self.inner.store.meta_set(&note_key(thread_id), &notes)
     }
 
     /// The note that waits for the thread's next message.

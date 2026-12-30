@@ -36,6 +36,8 @@ mod crashes;
 mod kept;
 #[path = "left_tests.rs"]
 mod left_behind;
+#[path = "person_tests.rs"]
+mod person;
 #[cfg(unix)]
 #[path = "prepare_tests.rs"]
 mod prepared;
@@ -45,8 +47,14 @@ mod probed;
 #[cfg(unix)]
 #[path = "recover_tests.rs"]
 mod recovered;
+#[cfg(unix)]
+#[path = "skills_tests.rs"]
+mod skilled;
 #[path = "tools_tests.rs"]
 mod tools;
+#[cfg(unix)]
+#[path = "versions_tests.rs"]
+mod versions;
 
 struct World {
     service: Arc<FakeService>,
@@ -65,7 +73,7 @@ impl Drop for World {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -77,7 +85,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-fn repository(dir: &Path) {
+pub(super) fn repository(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     git(dir, &["init", "-q", "-b", "main"]);
     git(dir, &["config", "core.autocrlf", "false"]);
@@ -360,6 +368,32 @@ async fn a_client_of_the_home_machine_works_with_a_thread_in_a_box() {
         assert!(live.contains(kind), "{kind} is missing from {live:?}");
     }
     world.same_as_box(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_that_runs_in_a_box_shows_how_many_lines_it_changed() {
+    let world = World::new().await;
+    let task = world.call("tasks.items.create", json!({ "scope": "project", "project_id": world.project.id, "title": "Take notes" })).await;
+    let id = world.thread("say ready").await;
+    let thread = world.says(id, "ready").await.thread;
+    // As when its agent claims the task.
+    let task_id = task["id"].as_str().unwrap().parse().unwrap();
+    world.home.state.store.task_run_start(task_id, id, &thread.provider, None, &[]).unwrap();
+    world.home.state.orchestrator.track_task_thread(id);
+    world.send(id, "write notes.txt from the box").await;
+    let measured = async {
+        loop {
+            let got = world.call("tasks.items.get", json!({ "id": task["id"] })).await;
+            let diff = got.pointer("/task/runs/0/diff").or_else(|| got.pointer("/runs/0/diff")).cloned().unwrap_or_default();
+            // The checkpoint of the turn before, which changed nothing, may still come in.
+            if diff["files"].as_u64() > Some(0) {
+                return diff;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let measured = tokio::time::timeout(WAIT, measured).await.expect("the run is measured");
+    assert_eq!(measured, json!({ "added": 1, "removed": 0, "files": 1 }));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1119,4 +1153,27 @@ async fn an_attachment_goes_along_to_the_box() {
     let there = world.service.daemon(world.box_of(id).await).await.unwrap();
     assert_eq!(media(&there, id), media(&world.home.state, id));
     world.same_as_box(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_in_a_box_reads_what_a_chip_names() {
+    let world = World::new().await;
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    let note = world.call("notes.create", json!({ "scope": "global", "title": "Plan", "body": "Ship on Friday." })).await;
+    let chip = |path: String| json!({ "type": "mention", "name": "x", "path": path });
+    let mut parts = vec![json!({ "type": "text", "text": "say two\n" }), chip("kybern://computer".into())];
+    parts.push(chip(format!("kybern://note/{}", note["id"].as_str().unwrap())));
+    parts.push(json!({ "type": "thread_reference", "thread_id": Uuid::now_v7(), "title": "Other work" }));
+    let message = json!({ "parts": parts });
+    world.call("queue.add", json!({ "id": Uuid::now_v7(), "thread_id": id, "message": message })).await;
+    let got = world.says(id, "two").await;
+    let heard = world.service.script.asked().pop().unwrap();
+    assert!(heard.contains("Ship on Friday."), "{heard}");
+    assert!(heard.contains("sandbox can't do") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
+    let kept = got.transcript.iter().rev().find_map(|entry| match entry {
+        TranscriptEntry::User { message, .. } => Some(serde_json::to_value(message).unwrap()),
+        _ => None,
+    });
+    assert_eq!(kept.unwrap(), message);
 }

@@ -12,21 +12,23 @@ import { failedToast } from "../ui/failedToast";
 import { ErrorBanner, type Fix } from "../ui/Problem";
 
 const providerOf = (snapshot: ThreadState) => snapshot.thread?.provider;
+const boxedOf = (snapshot: ThreadState) => !!snapshot.thread?.sandbox;
 
 /** The failed turn as a Problem banner, or `fallback` (the agent's text sorted by its words) when the daemon did not name the cause. */
 export function TurnProblemLine({ threadId, turnId, error, problem, fallback }: { threadId: string; turnId: string; error: string; problem?: Problem; fallback: ReactNode }) {
   const fixes = useKybernsSignIn(threadId, turnId, problem);
   const provider = useThreadValue(threadId, providerOf);
+  const boxed = useThreadValue(threadId, boxedOf);
   const model = useMemo<ProblemModel | null>(() => {
     if (!problem || !provider) return null;
     // Something about the thread's sandbox: fixed in Kybern on the computer the thread belongs to.
     if (problem.subject?.startsWith("sandbox_"))
       return { ...problemModel(Object.assign(new Error(problem.detail ?? error), { data: { problem } }), { action: "run the agent", machine: machineNameFor({ thread_id: threadId }) }), actions: [] };
-    const view = describeTurnFailure({ error, problem }, { provider: provider.kind, instance: provider.instance, machine: activeEnvironment()?.name, phone: true });
+    const view = describeTurnFailure({ error, problem }, { provider: provider.kind, instance: provider.instance, machine: activeEnvironment()?.name, phone: true, ...(boxed ? { sandbox: true } : {}) });
     if (!view) return null;
     const { tone, icon } = problemLook(view.kind);
     return { kind: view.kind, subject: view.subject, tone, icon, title: view.title, body: view.body, actions: [], detail: view.detail };
-  }, [error, problem, provider, threadId]);
+  }, [error, problem, provider, boxed, threadId]);
   return model ? <ErrorBanner error={model} fixes={fixes} /> : <>{fallback}</>;
 }
 

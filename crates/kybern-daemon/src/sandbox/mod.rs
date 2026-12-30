@@ -17,7 +17,9 @@ pub mod box_mode;
 mod box_push;
 pub mod box_work;
 pub mod calls;
+pub mod chips;
 pub mod cost;
+pub mod disk;
 #[cfg(test)]
 // Some of its helpers are for tests that need Unix.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -32,6 +34,7 @@ mod leave_out;
 pub mod left;
 pub mod life;
 pub mod link;
+pub mod models;
 pub mod names;
 pub mod place;
 mod power_loss;
@@ -39,6 +42,7 @@ pub mod prepare;
 mod probe;
 pub mod project;
 pub mod project_files;
+pub mod pull_request;
 pub mod push;
 pub mod recover;
 mod runs_programs;
@@ -47,6 +51,7 @@ pub mod save;
 pub mod service;
 pub mod services;
 pub mod setup;
+pub mod shared;
 pub mod sign_in;
 pub mod sizes;
 pub mod skills;
@@ -189,22 +194,28 @@ impl Drop for Waiter<'_> {
     }
 }
 
-/// Whether an agent has a sign-in for a box.
-type HasSignIn = Box<dyn Fn(ProviderKind, SandboxBoxRow) -> futures::future::BoxFuture<'static, Result<(), Box<Problem>>> + Send + Sync>;
+/// Whether each of these agents has a sign-in for a box, in their order.
+type HasSignIns =
+    Box<dyn Fn(Vec<ProviderKind>, SandboxBoxRow) -> futures::future::BoxFuture<'static, Vec<Result<(), Box<Problem>>>> + Send + Sync>;
 
 type OpenService = Box<dyn Fn(&str) -> Result<Arc<dyn SandboxService>, ServiceError> + Send + Sync>;
+
+#[cfg(test)]
+type TestKinds = Arc<dyn Fn() -> Vec<Box<dyn service::SandboxServiceKind>> + Send + Sync>;
 
 /// The boxes this machine works with, and the services they are at.
 pub struct Sandboxes {
     /// What gets boxes ready for their projects.
     pub preparing: prepare::Preparing,
     pub costs: cost::Costs,
+    /// What the user's machines tell each other about them.
+    pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
     pub calls: calls::Calls,
     timing: RwLock<SandboxTiming>,
     /// Opens the account connected at a service, with the key this machine has now.
     open: OnceLock<OpenService>,
-    has_sign_in: OnceLock<HasSignIn>,
+    has_sign_ins: OnceLock<HasSignIns>,
     /// Held while an agent's sandbox is chosen and its thread gets its place there, so that limits hold and several
     /// agents that start at once get the same one.
     pub choosing: tokio::sync::Mutex<()>,
@@ -229,12 +240,20 @@ pub struct Sandboxes {
     naming: Mutex<()>,
     /// Held while a failed thread is tried again or moves to this machine: it does one of them.
     pub moving: tokio::sync::Mutex<()>,
+    /// The services whose key is being checked in the background, and whether a new key arrived meanwhile.
+    checking: Mutex<HashMap<String, bool>>,
+    /// The services, as tests have them.
+    #[cfg(test)]
+    kinds: Mutex<Option<TestKinds>>,
     /// Time that tests let pass.
     #[cfg(test)]
     passed: Mutex<chrono::Duration>,
     /// Free space on the disk, as tests want it.
     #[cfg(test)]
     pub free: Mutex<Option<u64>>,
+    /// In a box: what it says about its disk, as tests want it.
+    #[cfg(test)]
+    pub box_disk: Mutex<Option<BoxDisk>>,
 }
 
 impl Default for Sandboxes {
@@ -244,10 +263,11 @@ impl Default for Sandboxes {
         Self {
             preparing: Default::default(),
             costs: Default::default(),
+            shared: Default::default(),
             calls: Default::default(),
             timing: RwLock::default(),
             open: OnceLock::new(),
-            has_sign_in: OnceLock::new(),
+            has_sign_ins: OnceLock::new(),
             choosing: Default::default(),
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
@@ -261,10 +281,15 @@ impl Default for Sandboxes {
             reviving: Mutex::default(),
             naming: Mutex::default(),
             moving: Default::default(),
+            checking: Mutex::default(),
+            #[cfg(test)]
+            kinds: Mutex::default(),
             #[cfg(test)]
             passed: Mutex::default(),
             #[cfg(test)]
             free: Mutex::default(),
+            #[cfg(test)]
+            box_disk: Mutex::default(),
         }
     }
 }
@@ -276,6 +301,17 @@ impl Sandboxes {
     pub fn connect_service(&self, service: Arc<dyn SandboxService>) {
         write(&self.services).insert(service.id().to_string(), service);
         self.look_again();
+    }
+
+    /// Check keys with these services in place of the real ones.
+    #[cfg(test)]
+    pub fn use_kinds(&self, kinds: TestKinds) {
+        *lock(&self.kinds) = Some(kinds);
+    }
+
+    #[cfg(test)]
+    pub fn test_kinds(&self) -> Option<Vec<Box<dyn service::SandboxServiceKind>>> {
+        lock(&self.kinds).as_ref().map(|kinds| kinds())
     }
 
     pub fn set_timing(&self, timing: SandboxTiming) {
@@ -313,19 +349,57 @@ impl Sandboxes {
         }
     }
 
-    /// The services with a connected account.
-    pub fn connected(&self, store: &Store) -> anyhow::Result<Vec<String>> {
-        let mut ids: std::collections::BTreeSet<String> =
-            self.services.read().unwrap_or_else(|poisoned| poisoned.into_inner()).keys().cloned().collect();
-        ids.extend(store.sandbox_services()?.into_iter().map(|row| row.service));
-        Ok(ids.into_iter().collect())
+    /// Whether `id` has a connected account: this machine has its key, also one another machine sent and nobody
+    /// checked here yet. The one test every caller uses; what the store knows about the account doesn't count.
+    pub fn is_connected(&self, id: &str) -> bool {
+        self.service(id).is_ok()
+    }
+
+    /// The services with a connected account ([`Self::is_connected`]), in the order clients list them.
+    pub fn connected(&self) -> Vec<String> {
+        self.accounts().iter().map(|service| service.id().to_string()).collect()
+    }
+
+    /// A check of `service`'s key is to start. False when one runs already: that one checks once more when it ends.
+    pub fn start_check(&self, service: &str) -> bool {
+        let mut checking = lock(&self.checking);
+        match checking.get_mut(service) {
+            Some(again) => {
+                *again = true;
+                false
+            }
+            None => {
+                checking.insert(service.to_string(), false);
+                true
+            }
+        }
+    }
+
+    /// A check of `service`'s key ended. True when it is to run once more.
+    pub fn check_again(&self, service: &str) -> bool {
+        let mut checking = lock(&self.checking);
+        match checking.get_mut(service) {
+            Some(again) if *again => {
+                *again = false;
+                true
+            }
+            _ => {
+                checking.remove(service);
+                false
+            }
+        }
     }
 
     /// Whether `agent` could sign in in this box, or in one that would be made for it. The problem says what is missing.
     pub async fn has_sign_in(&self, agent: ProviderKind, row: SandboxBoxRow) -> Result<(), Box<Problem>> {
-        match self.has_sign_in.get() {
-            Some(ask) => ask(agent, row).await,
-            None => Err(unreachable("sandboxes aren't running yet").into()),
+        self.have_sign_ins(vec![agent], row).await.pop().unwrap_or_else(|| Err(unreachable("sandboxes aren't running yet").into()))
+    }
+
+    /// The same for several agents, with one question to the service. Empty before sandboxes run.
+    pub async fn have_sign_ins(&self, agents: Vec<ProviderKind>, row: SandboxBoxRow) -> Vec<Result<(), Box<Problem>>> {
+        match self.has_sign_ins.get() {
+            Some(ask) => ask(agents, row).await,
+            None => Vec::new(),
         }
     }
 
@@ -468,6 +542,8 @@ impl Sandboxes {
     /// A sign-in for sandboxes or the GitHub login changed here, or a thread stopped using its box: tell the boxes that
     /// are connected, and try the threads again that wait for a sign-in. The others learn it when they connect.
     pub fn sign_ins_changed(&self) {
+        // Whether new sandboxes are copies of a prepared box can have changed with them.
+        self.preparing.sign_ins_changed();
         for handle in lock(&self.boxes).values() {
             let mut waits = false;
             for place in handle.places() {
@@ -534,13 +610,14 @@ impl Sandboxes {
 pub async fn run(state: AppState) {
     let Some(mut unborn) = lock(&state.sandboxes.unborn).take() else { return };
     let weak = Arc::downgrade(&state.inner);
-    let _ = state.sandboxes.has_sign_in.set(Box::new(move |agent, row| {
+    let _ = state.sandboxes.has_sign_ins.set(Box::new(move |agents, row| {
         let weak = weak.clone();
         Box::pin(async move {
-            let Some(inner) = weak.upgrade() else { return Err(unreachable("the daemon stops").into()) };
-            sign_in::give::could_sign_in(&AppState { inner }, agent, &row).await
+            let Some(inner) = weak.upgrade() else { return Vec::new() };
+            sign_in::give::could_sign_in(&AppState { inner }, &agents, &row).await
         })
     }));
+    services::connect::check_at_start(&state);
     match state.store.sandbox_boxes() {
         Ok(boxes) => {
             for row in boxes {
@@ -557,6 +634,7 @@ pub async fn run(state: AppState) {
         Err(error) => tracing::error!(target: "kybern::sandbox", %error, "could not read the sandboxes"),
     }
     let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(shared::run(state.clone()));
     let mut settings = state.settings.subscribe();
     let mut limit = state.settings.get().sandboxes.monthly_limit;
     loop {
@@ -651,7 +729,7 @@ fn starting() -> Problem {
 }
 
 pub fn off() -> Problem {
-    Problem::new(ProblemKind::Permission, "sandboxes are turned off on this machine")
+    Problem::new(ProblemKind::Permission, "sandboxes are turned off")
         .with_subject(sandbox_subjects::OFF)
         .with_copy("Sandboxes are turned off", "Turn them on in Settings → Sandboxes, then try again.")
         .with_action(settings_action("Open Settings"))
@@ -699,7 +777,7 @@ pub fn box_gone() -> Problem {
 pub fn unsupported(detail: impl Into<String>) -> Problem {
     Problem::new(ProblemKind::InvalidInput, detail)
         .with_subject(sandbox_subjects::UNSUPPORTED)
-        .with_copy("This isn't possible in a sandbox yet", "Use a thread that runs on this computer for it.")
+        .with_copy("This isn't possible in a sandbox yet", "Use a thread without a sandbox for it.")
 }
 
 pub fn retry_action() -> ProblemAction {

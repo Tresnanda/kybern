@@ -11,7 +11,8 @@ import {
   type TerminalInfo,
   type TerminalOutputNotification,
 } from "../state/protocol";
-import { errorText, rpc, threadMachine, useThreadConnection } from "../state/runtime";
+import { terminalAgentClis } from "../../../../packages/kybern-client/src/sandboxAgentChoice";
+import { errorText, knownThread, rpc, threadMachine, useThreadConnection } from "../state/runtime";
 import { useProviders } from "../state/machineProviders";
 import { ownerClient } from "../state/machineRequests";
 import {
@@ -72,8 +73,8 @@ export function Terminal({ threadId, initialTerminalId, connectorLogin = false, 
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [hit, setHit] = useState({ index: 0, total: 0 });
-  // Agent CLIs installed on the computer open as their own terminal tab (desktop parity).
-  const clis = providers.filter((p) => p.available && p.binary_path);
+  // Agent CLIs installed on the computer open as their own terminal tab (desktop parity). A sandbox has its own.
+  const clis = terminalAgentClis(providers, !!knownThread(threadId)?.sandbox);
   // What a new tab can run: each CLI with its agent's mark.
   const cliItems: MenuItem[] = clis.map((p) => ({
     title: p.display_name,

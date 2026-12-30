@@ -394,10 +394,24 @@ async fn a_name_that_is_taken_is_no_missing_sign_in() {
 }
 
 #[tokio::test]
-async fn only_a_workspaces_key_says_which_sign_ins_there_are() {
+async fn only_a_shared_workspaces_key_says_which_sign_ins_there_are() {
     let fake = Fake::start().await;
     let service = InstaboxKind::at(&fake.base).connect(KEY);
-    fake.on("GET /v1/me", [(200, json!({ "id": "u1", "login": "someone" })), (200, json!({ "id": "o1", "login": "team", "orgId": "o1" }))]);
-    assert_eq!(service.agent_sign_ins().await.unwrap(), None);
-    assert_eq!(service.agent_sign_ins().await.unwrap(), Some(Default::default()));
+    let org = |kind: &str, personal: bool| json!({ "id": "org_1", "name": "Personal", "tier": "pro", "kind": kind, "personal": personal });
+    fake.on(
+        "GET /v1/me",
+        [
+            // A key approved in the browser: made in the person's own org, which it names.
+            (200, json!({ "login": "someone", "orgId": "org_1", "org": org("personal", true) })),
+            // A key of a workspace to share acts for nobody.
+            (200, json!({ "login": "team", "orgId": "org_2", "org": org("workspace", false) })),
+            // An older server without `org`: whatever `orgId` is, it doesn't tell.
+            (200, json!({ "login": "someone", "orgId": "org_1" })),
+            (200, json!({ "login": "someone" })),
+        ],
+    );
+    assert_eq!(service.agent_sign_ins().await.unwrap(), None, "a personal key");
+    assert_eq!(service.agent_sign_ins().await.unwrap(), Some(Default::default()), "a workspace key");
+    assert_eq!(service.agent_sign_ins().await.unwrap(), None, "an older server with orgId");
+    assert_eq!(service.agent_sign_ins().await.unwrap(), None, "an older server");
 }

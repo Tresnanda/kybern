@@ -1482,6 +1482,7 @@ async fn harness_updates_wait_for_turns_and_block_new_sends_during_installation(
         model: None,
         effort: None,
         backgrounded: true,
+        left_running: false,
         last_tool_name: None,
         usage: None,
         stats: RuntimeTaskStats::default(),

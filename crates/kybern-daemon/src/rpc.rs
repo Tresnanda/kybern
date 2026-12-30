@@ -93,6 +93,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::FILES_THREAD_ROOT_V1.to_string());
                     features.push(kybern_protocol::features::KYBERN_UI_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOXES_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOX_SIGN_IN_CHOICE_V1.to_string());
                     features
                 },
             };
@@ -1172,7 +1173,7 @@ async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         HtmlPreview::NAME => {
             let p: HtmlPreviewParams = parse(params)?;
             state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
-            ok(crate::visuals::preview(&state.paths, p).await.map_err(bad)?)
+            ok(crate::visuals::preview(&state.paths, state.box_home.is_some(), p).await.map_err(bad)?)
         }
         PreviewOpen::NAME => {
             let p: PreviewOpenParams = parse(params)?;
@@ -1268,7 +1269,7 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         McpIcon::NAME => ok(crate::mcp_gateway::icons::icon(state, parse(params)?).await),
         SandboxServicesList::NAME => ok(crate::sandbox::services::connect::list(state, parse(params)?).await?),
         SandboxServiceConnect::NAME => ok(crate::sandbox::services::connect::connect(state, parse(params)?).await?),
-        SandboxServiceDisconnect::NAME => ok(crate::sandbox::services::connect::disconnect(state, parse(params)?)?),
+        SandboxServiceDisconnect::NAME => ok(crate::sandbox::services::connect::disconnect(state, parse(params)?).await?),
         SandboxConnectStart::NAME => ok(crate::sandbox::services::browser::start(state, parse(params)?)?),
         SandboxConnectGet::NAME => ok(state.sandbox_connects.get(&parse::<SandboxConnectFlowParams>(params)?.id)?),
         SandboxConnectCancel::NAME => ok(state.sandbox_connects.cancel(&parse::<SandboxConnectFlowParams>(params)?.id).await?),
@@ -1761,12 +1762,13 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         BoxSave::NAME => ok(crate::sandbox::box_work::save(state, parse(params)?).await?),
         BoxRestore::NAME => ok(crate::sandbox::box_work::restore(state, parse(params)?).await?),
         BoxLeave::NAME => ok(crate::sandbox::box_work::leave(state, parse(params)?).await?),
+        BoxRedirect::NAME => ok(crate::sandbox::box_work::redirect(parse(params)?).await?),
         BoxActivity::NAME => ok(crate::sandbox::box_work::activity(state)?),
         SandboxGet::NAME => ok(crate::sandbox::keep::get(state, parse(params)?)?),
         SandboxSleep::NAME => ok(crate::sandbox::keep::sleep(state, parse(params)?)?),
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
-        SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?)?),
+        SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?).await?),
         SandboxRetry::NAME => ok(crate::sandbox::recover::retry(state, parse(params)?).await?),
         SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
         _ => Err(RpcError::method_not_found(method)),
@@ -1919,7 +1921,7 @@ fn write_error(e: anyhow::Error) -> RpcError {
 }
 
 /// A `gh` call's failure: `friendly`'s words, with the `Problem` a client recovers by as `data.problem`.
-fn gh_bad(e: anyhow::Error) -> RpcError {
+pub(crate) fn gh_bad(e: anyhow::Error) -> RpcError {
     match crate::github::friendly_problem(e) {
         (message, Some(problem)) => gh_error(message, &problem),
         (message, None) => bad(anyhow::anyhow!(message)),
@@ -1937,7 +1939,7 @@ fn gh_error(message: String, problem: &kybern_protocol::rpc::Problem) -> RpcErro
 }
 
 /// `gh_available` said no.
-fn gh_missing() -> RpcError {
+pub(crate) fn gh_missing() -> RpcError {
     let problem = crate::github::gh_problem(crate::github::GhErrorKind::GhMissing, "gh --version: program not found".into());
     gh_error(crate::github::GH_MISSING.to_string(), &problem)
 }
@@ -2039,6 +2041,8 @@ fn threads_list(state: &AppState, p: ThreadsListParams) -> Result<ThreadsListRes
     // Subagent and delegated threads are opt-in: older clients must never list one as a normal thread.
     if let Some(parent) = p.parent_thread_id {
         threads.retain(|thread| (thread.subagent.is_some() || thread.delegation.is_some()) && thread.parent_thread_id == Some(parent));
+    } else if p.in_sandbox {
+        threads.retain(|thread| thread.sandbox.is_some());
     } else if !p.include_subagents {
         // A child another machine delegated here has no parent on this machine, so it lists as a thread of its own;
         // clients nest it under the thread that started it (`Thread::origin`).
@@ -2249,19 +2253,31 @@ pub(crate) async fn thread_find(state: &AppState, p: ThreadsFindParams) -> Resul
     Ok(ThreadsFindResult { hits: found.hits, truncated: found.truncated, through_seq })
 }
 
-fn pending_request_kinds(store: &kybern_store::Store) -> anyhow::Result<(PendingKinds, PendingKinds)> {
+/// What each thread waits for itself, and what the agents below it wait for.
+pub(crate) fn pending_request_kinds(store: &kybern_store::Store) -> anyhow::Result<(PendingKinds, PendingKinds)> {
     let mut own = PendingKinds::new();
     let mut below = PendingKinds::new();
+    let parent_of = |id| -> anyhow::Result<Option<ThreadId>> {
+        Ok(store.thread_get(id)?.filter(|thread| thread.delegation.is_some()).and_then(|thread| thread.parent_thread_id))
+    };
+    let mut told = Vec::new();
     for approval in store.approvals_pending(None)? {
         let kind = approval.pending_kind();
         own.entry(approval.thread_id).or_insert(kind);
-        let mut cursor = store.thread_get(approval.thread_id)?;
+        told.push((parent_of(approval.thread_id)?, kind));
+    }
+    // What agents on other machines wait for, as those machines said.
+    for child in store.remote_children_active()?.into_iter().filter(|child| !child.state.is_terminal()) {
+        if let Some(request) = child.info.waits_on_user {
+            told.push((Some(child.parent_thread_id), request.kind));
+        }
+    }
+    for (mut next, kind) in told {
         for _ in 0..16 {
-            let Some(thread) = cursor.filter(|thread| thread.delegation.is_some()) else { break };
-            let Some(parent) = thread.parent_thread_id else { break };
+            let Some(parent) = next else { break };
             let entry = below.entry(parent).or_insert(kind);
             *entry = (*entry).max(kind);
-            cursor = store.thread_get(parent)?;
+            next = parent_of(parent)?;
         }
     }
     Ok((own, below))

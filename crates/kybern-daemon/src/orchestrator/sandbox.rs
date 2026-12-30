@@ -8,6 +8,7 @@ use super::delegation::TurnOutcome;
 use super::*;
 use crate::sandbox::life::Event;
 use crate::sandbox::names;
+use crate::sandbox::sign_in::at_service;
 
 /// A checked event of a box, on its way into the home thread.
 pub struct BoxEvent {
@@ -98,6 +99,13 @@ impl Orchestrator {
             );
         }
         if let Some(id) = request.box_id {
+            if request.sign_in.is_some() {
+                return unsupported(
+                    "a sign-in is chosen for a new sandbox, not for one that exists",
+                    "This sandbox already has its sign-in",
+                    "Join it without choosing one, or start a new sandbox.",
+                );
+            }
             let row = self.inner.store.sandbox_box(id)?;
             let Some(row) = row.filter(|row| row.closing_at.is_none() && row.deleted_at.is_none()) else {
                 return refuse(box_unavailable(JoinRefusal::Going));
@@ -164,24 +172,29 @@ impl Orchestrator {
             note(&mut place);
             place
         };
-        let (box_id, state, size, name) = match request.box_id {
+        let agent = thread.provider.kind;
+        let (box_id, state, size, name, sign_in) = match request.box_id {
             Some(id) => {
                 let row = store.sandbox_box(id)?.ok_or_else(|| SandboxRefusal(box_unavailable(JoinRefusal::Going)))?;
                 let project_dir = crate::sandbox::box_project_dir(&row).unwrap_or_else(|| crate::sandbox::project_dir(project));
                 let place = place(id, crate::sandbox::joined_checkout(thread.id, &project_dir));
                 store.sandbox_box_join(&place)?.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
-                (id, row.state, row.size, row.name)
+                let sign_in = at_service::chosen(&row, agent);
+                (id, row.state, row.size, row.name, sign_in)
             }
             None => {
                 let _naming = self.inner.sandboxes.naming();
                 let mut row = SandboxBoxRow::new(&request.service, project.id, names::for_new(store, &project.name)?, now);
                 row.size = request.size.clone();
+                if let Some(from) = request.sign_in {
+                    at_service::choose(&mut row, agent, from);
+                }
                 let project_dir = crate::sandbox::project_dir(project);
                 row.data["project_dir"] = project_dir.clone().into();
                 new_box(&mut row);
                 // The thread a box is made for works in the project's folder itself, where everything is set up.
                 store.sandbox_box_insert(&row, &place(row.id, project_dir))?;
-                (row.id, row.state, row.size, row.name)
+                (row.id, row.state, row.size, row.name, request.sign_in)
             }
         };
         let step = match state {
@@ -195,6 +208,7 @@ impl Orchestrator {
             size,
             state,
             step: Some(step),
+            sign_in,
             ..ThreadSandbox::starting(&request.service, now)
         };
         thread.sandbox = Some(Box::new(sandbox));
@@ -305,6 +319,12 @@ impl Orchestrator {
             self.after_emit(stored, task_order);
             let turn_id = stored.turn_id.unwrap_or_default();
             let ended = match &stored.payload {
+                // The agent goes on by itself, with new work to save.
+                EventPayload::TurnResumed => {
+                    self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
+                    self.delegation_resumed(event.thread_id);
+                    None
+                }
                 EventPayload::TurnStarted { message_id, .. } => {
                     self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
                     self.messaging_turn_started(event.thread_id, turn_id, *message_id);
@@ -313,7 +333,12 @@ impl Orchestrator {
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
                     Some(TurnOutcome::Completed { stop_reason: *stop_reason, terminal_message_id: *terminal_message_id })
                 }
-                EventPayload::TurnFailed { error, .. } => Some(TurnOutcome::Failed(error.clone())),
+                EventPayload::TurnFailed { error, problem, .. } => {
+                    if let Some(problem) = problem {
+                        self.sandbox_agent_signed_out(event.thread_id, problem);
+                    }
+                    Some(TurnOutcome::Failed(error.clone()))
+                }
                 _ => None,
             };
             if let Some(outcome) = ended {
@@ -323,6 +348,8 @@ impl Orchestrator {
             }
             if matches!(stored.payload, EventPayload::TurnCompleted { .. }) {
                 self.maybe_generate_title(&current);
+                let (this, thread) = (self.clone(), current.clone());
+                tokio::spawn(async move { this.link_sandbox_pull_requests(&thread, turn_id, "gh").await });
             }
         }
         Ok(outcome)
@@ -412,13 +439,99 @@ impl Orchestrator {
             )
             .into());
         }
-        self.update_sandbox(thread.id, |thread| {
+        let chosen = self.admitted_selection(thread)?;
+        let after = self.update_sandbox(thread.id, |thread| {
             thread.model = target.model.filter(|model| !model.is_empty());
             thread.effort = target.effort.filter(|effort| !effort.is_empty());
             true
         })?;
+        self.keep_sandbox_choice(chosen, thread, after)?;
         self.inner.sandboxes.choice_changed(thread.id);
         Ok(())
+    }
+
+    /// Another effort was chosen while the row shows a model the box reported: the model's choice stays.
+    fn keep_sandbox_choice(&self, chosen: Option<SessionTarget>, before: &Thread, after: Option<Thread>) -> Result<()> {
+        let (Some(chosen), Some(after)) = (chosen, after) else { return Ok(()) };
+        // One the picker lists by its exact name was picked as such.
+        let listed = self.models_here(after.project_id, after.provider.kind).iter().any(|model| Some(&model.id) == after.model.as_ref());
+        if before.model != after.model || listed {
+            return Ok(());
+        }
+        self.record_admitted(&after, &SessionTarget { effort: after.effort.clone(), ..chosen })
+    }
+
+    /// The copy of a message for an agent in a sandbox: what it names on this machine is written out, under the rules of
+    /// [`Self::provider_message`]. The box does the rest itself.
+    pub(crate) fn message_for_sandbox(&self, message: &UserMessage) -> Option<UserMessage> {
+        let items = self.expand_items(message, true);
+        let about = |part: &ContentPart| match part {
+            ContentPart::ThreadReference { title, .. } => {
+                Some(format!("[the Kybern thread \"{title}\", which can't be read from this sandbox]"))
+            }
+            ContentPart::Mention { path, .. } if path == crate::computer::MENTION_PATH => Some(
+                "[@Computer] The user asked you to use apps on their computer, which an agent in a sandbox can't do. \
+Tell them so; a thread on their own machine can."
+                    .to_string(),
+            ),
+            _ => None,
+        };
+        let copy = items.as_ref().unwrap_or(message);
+        if !copy.parts.iter().any(|part| about(part).is_some()) {
+            return items;
+        }
+        let parts = copy.parts.iter().map(|part| about(part).map_or_else(|| part.clone(), |text| ContentPart::Text { text })).collect();
+        Some(UserMessage { parts })
+    }
+
+    /// This machine's last catalog of an agent for the project. Nothing is probed here.
+    fn models_here(&self, project_id: ProjectId, kind: ProviderKind) -> Vec<ProviderModel> {
+        let statuses = self.inner.provider_catalogs.last_known(&project_id.to_string()).map(|(statuses, _)| statuses).unwrap_or_default();
+        statuses.into_iter().find(|status| status.kind == kind).map(|status| status.models).unwrap_or_default()
+    }
+
+    /// The model a box is asked for: exactly the one that the choice stands for on this machine, where the person made
+    /// it. The agent in the box can be of another version, with other models behind the same names and as its default.
+    pub(crate) fn sandbox_model(&self, thread: &Thread) -> Result<Option<String>> {
+        let chosen = self.admitted_selection(thread)?.map_or_else(|| thread.model.clone(), |selected| selected.model);
+        // The others name exact models only, and choose their default by the sign-in they have.
+        if !matches!(thread.provider.kind, ProviderKind::ClaudeCode | ProviderKind::Codex) {
+            return Ok(chosen);
+        }
+        let models = self.models_here(thread.project_id, thread.provider.kind);
+        let meant = match &chosen {
+            Some(chosen) => models.into_iter().find(|model| &model.id == chosen),
+            None => models.into_iter().find(|model| model.is_default),
+        };
+        Ok(match meant {
+            // `default` is a name only Claude Code itself knows.
+            Some(ProviderModel { resolved_id: Some(exact), .. }) => Some(exact),
+            Some(model) if thread.provider.kind == ProviderKind::Codex => Some(model.id),
+            _ => chosen,
+        })
+    }
+
+    /// A session in the box says which model it runs. The thread shows that one when it isn't what was chosen, and the
+    /// choice is kept: it is what the next session is asked for.
+    pub(crate) fn sandbox_runs_model(&self, thread: &Thread, runs: String) -> Result<()> {
+        let base = |model: &str| model.split('[').next().unwrap_or_default().to_string();
+        let chosen = self.admitted_selection(thread)?.map_or_else(|| thread.model.clone(), |selected| selected.model);
+        let as_meant = self.sandbox_model(thread)?.is_some_and(|meant| base(&meant) == base(&runs));
+        let shown = if as_meant { chosen.clone() } else { Some(runs) };
+        if shown == thread.model {
+            return Ok(());
+        }
+        let after = self.update_sandbox(thread.id, |thread| {
+            thread.model = shown;
+            true
+        })?;
+        match after {
+            Some(after) if !as_meant => {
+                let chosen = SessionTarget { provider: after.provider.clone(), model: chosen, effort: after.effort.clone() };
+                self.record_admitted(&after, &chosen)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The part of `threads.update` that a box follows. The rest is the home machine's own.
@@ -427,7 +540,9 @@ impl Orchestrator {
         if model.is_none() && effort.is_none() && mode.is_none() {
             return Ok(());
         }
-        self.update_sandbox(params.thread_id, |thread| {
+        let before = self.inner.store.thread_get(params.thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        let chosen = self.admitted_selection(&before)?;
+        let after = self.update_sandbox(params.thread_id, |thread| {
             if let Some(model) = model {
                 thread.model = (!model.is_empty()).then_some(model);
             }
@@ -437,6 +552,7 @@ impl Orchestrator {
             thread.permission_mode = mode.unwrap_or(thread.permission_mode);
             true
         })?;
+        self.keep_sandbox_choice(chosen, &before, after)?;
         self.inner.sandboxes.choice_changed(params.thread_id);
         Ok(())
     }
@@ -490,11 +606,12 @@ impl Orchestrator {
 
     /// Its work is saved, then its place in the box goes, and with the last thread the box (`crate::sandbox::keep`).
     pub(super) fn sandbox_archived(&self, thread: &Thread) {
+        // A project's question can be asked on a thread outside any sandbox: the topmost one its agents work for.
+        if let Err(error) = self.sandbox_cards_drop(thread.id, "The thread was archived.") {
+            tracing::warn!(thread_id = %thread.id, %error, "could not close the questions of an archived thread");
+        }
         if thread.sandbox.is_some() {
             self.sandbox_rests(thread.id);
-            if let Err(error) = self.sandbox_cards_drop(thread.id, "The thread was archived.") {
-                tracing::warn!(thread_id = %thread.id, %error, "could not close the questions of an archived thread");
-            }
             // The box forgets the sign-in of an agent that no other thread there uses.
             self.inner.sandboxes.sign_ins_changed();
             self.inner.sandboxes.tell_box_of(thread.id, Event::Archived(thread.id));

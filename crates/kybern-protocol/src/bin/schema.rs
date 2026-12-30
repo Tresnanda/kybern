@@ -388,6 +388,7 @@ fn main() {
     method::<NetworkCachedLists>(&mut methods);
     method::<PeerPreferencesSync>(&mut methods);
     method::<PeerAccountsSync>(&mut methods);
+    method::<PeerSandboxesSync>(&mut methods);
     method::<PeerGroupsSync>(&mut methods);
     method::<PeerGroupBundle>(&mut methods);
     method::<PeerListSnapshot>(&mut methods);
@@ -442,6 +443,7 @@ fn main() {
     method::<BoxSave>(&mut methods);
     method::<BoxRestore>(&mut methods);
     method::<BoxLeave>(&mut methods);
+    method::<BoxRedirect>(&mut methods);
     method::<BoxActivity>(&mut methods);
     method::<SandboxGet>(&mut methods);
     method::<SandboxSleep>(&mut methods);

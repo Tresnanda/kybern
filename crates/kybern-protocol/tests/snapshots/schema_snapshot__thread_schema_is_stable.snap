@@ -641,6 +641,17 @@ expression: schema_for!(Thread)
           "description": "Whether the delegating parent has been handed this outcome (delivered,\nsteered or queued). Cleared when the delegation reaches a terminal state\nand set once its `AgentResultItem` is out, so a restart can re-send an\noutcome that was still waiting in the debounce window. Rows written\nbefore this field existed read as `true`: nothing is re-sent.",
           "type": "boolean",
           "default": true
+        },
+        "waits_on_user": {
+          "description": "For an agent on another machine: what it, or an agent below it, waits on the user for, as that machine last said.\nA local agent's requests are in its own thread.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitsOnUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -790,6 +801,36 @@ expression: schema_for!(Thread)
           "type": "string",
           "const": "kept"
         }
+      ]
+    },
+    "WaitsOnUser": {
+      "description": "A request of a delegated agent that waits for the user.",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/PendingRequestKind"
+        },
+        "summary": {
+          "description": "The question, or the request's one-line summary.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "kind",
+        "summary"
+      ]
+    },
+    "PendingRequestKind": {
+      "description": "Whether a waiting request asks the user to answer or to approve.",
+      "type": "string",
+      "enum": [
+        "approval",
+        "question"
       ]
     },
     "ThreadMember": {
@@ -1102,10 +1143,21 @@ expression: schema_for!(Thread)
           "$ref": "#/$defs/SandboxStage"
         },
         "step": {
-          "description": "While `stage` is `starting`.",
+          "description": "While `stage` is `starting`. One a newer daemon names reads as none.",
           "anyOf": [
             {
               "$ref": "#/$defs/SandboxStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "description": "How far `step` is, when it has a real count, such as 40 of 190 skills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxProgress"
             },
             {
               "type": "null"
@@ -1131,6 +1183,17 @@ expression: schema_for!(Thread)
         "slow_start": {
           "description": "Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes\nlonger: the project's setup steps run in it.",
           "type": "boolean"
+        },
+        "sign_in": {
+          "description": "The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the\nthread in every sandbox it gets. Absent: nobody chose, so it is the one the settings say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxSignInFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1204,11 +1267,32 @@ expression: schema_for!(Thread)
         "preparing_box",
         "connecting",
         "copying_project",
+        "copying_skills",
         "installing_agent",
         "setting_up",
         "signing_in",
         "restoring",
         "starting_agent"
+      ]
+    },
+    "SandboxProgress": {
+      "description": "How much of a [`SandboxStep`] is done.",
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "done",
+        "total"
       ]
     },
     "Problem": {
@@ -1349,6 +1433,21 @@ expression: schema_for!(Thread)
       "required": [
         "id",
         "label"
+      ]
+    },
+    "SandboxSignInFrom": {
+      "description": "One of the two sign-ins an agent can have in a sandbox. It names the source and never carries anything secret.",
+      "oneOf": [
+        {
+          "description": "The one the user has at the sandbox service.",
+          "type": "string",
+          "const": "service"
+        },
+        {
+          "description": "The one Kybern keeps for sandboxes.",
+          "type": "string",
+          "const": "kybern"
+        }
       ]
     }
   }

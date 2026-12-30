@@ -11,6 +11,7 @@
 //! | Codex | `YYYY/MM/DD/rollout-…-<id>.jsonl` | `sessions` |
 //! | Pi, OMP | `<folder>/…_<id>.jsonl` | `sessions` |
 //! | OpenCode | `<id>.json`, written by `opencode export` and read by `opencode import` | nothing: a file of its own |
+//! | Antigravity | `conversations/<id>.db`, a consistent copy of its SQLite database ([`super::agy_conversation`]) | `~/.gemini/antigravity-cli` |
 //!
 //! The others keep a conversation in databases shared with every other one, so they start again from a hand-off
 //! note ([`can_move`]). Checked with real binaries: Codex 0.174 resumes from the rollout file alone in an empty
@@ -35,7 +36,15 @@ pub struct ConversationFile {
 
 /// Whether this harness can continue a conversation from its files.
 pub fn can_move(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp)
+    matches!(
+        kind,
+        ProviderKind::ClaudeCode
+            | ProviderKind::Codex
+            | ProviderKind::Opencode
+            | ProviderKind::Pi
+            | ProviderKind::Omp
+            | ProviderKind::Antigravity
+    )
 }
 
 /// Whether `rel` is a file of conversation `id` and of no other one.
@@ -61,6 +70,7 @@ pub fn allowed(kind: ProviderKind, id: &str, rel: &str) -> bool {
         }
         (ProviderKind::Pi | ProviderKind::Omp, [_, file]) => file.strip_suffix(".jsonl").is_some_and(|name| ends_with_id(name, '_', id)),
         (ProviderKind::Opencode, [file]) => file.strip_suffix(".json") == Some(id),
+        (ProviderKind::Antigravity, [folder, file]) => *folder == super::agy_conversation::FOLDER && file.strip_suffix(".db") == Some(id),
         _ => false,
     }
 }
@@ -108,6 +118,9 @@ pub async fn collect(kind: ProviderKind, context: &ProbeContext, id: &str, scrat
     check_id(id)?;
     if kind == ProviderKind::Opencode {
         return export_opencode(context, id, scratch).await;
+    }
+    if kind == ProviderKind::Antigravity {
+        return super::agy_conversation::collect(context, id, scratch).await;
     }
     let root = files_root(kind, context)?;
     let (cwd, id) = (context.cwd.clone(), id.to_string());
@@ -195,6 +208,9 @@ pub async fn restore(kind: ProviderKind, context: &ProbeContext, id: &str, dir: 
     };
     if kind == ProviderKind::Opencode {
         return import_opencode(context, id, &dir.join(&main)).await;
+    }
+    if kind == ProviderKind::Antigravity {
+        return super::agy_conversation::restore(context, id, &dir.join(&main)).await;
     }
     let root = files_root(kind, context)?;
     let (dir, files) = (dir.to_path_buf(), files.to_vec());
@@ -366,6 +382,7 @@ mod tests {
             (Codex, codex.clone()),
             (Pi, pi.clone()),
             (Omp, pi.clone()),
+            (Antigravity, format!("conversations/{ID}.db")),
         ] {
             assert!(allowed(kind, ID, &rel), "{rel}");
             assert!(!allowed(kind, OTHER, &rel), "{rel} is another conversation's");
@@ -381,6 +398,11 @@ mod tests {
             (Codex, "../auth.json".into()),
             (Pi, format!("a/x{ID}.jsonl")),
             (Opencode, format!("a/{ID}.json")),
+            (Antigravity, format!("{ID}.db")),
+            (Antigravity, format!("brain/{ID}.db")),
+            (Antigravity, format!("conversations/{ID}.db-wal")),
+            (Antigravity, "conversation_summaries.db".into()),
+            (Antigravity, "antigravity-oauth-token".into()),
             (Cursor, claude),
         ] {
             assert!(!allowed(kind, ID, &rel), "{rel}");
@@ -402,10 +424,12 @@ mod tests {
         write(dir.path().join("one/claude/.credentials.json"), "login");
         write(dir.path().join(format!("one/codex/sessions/2026/12/29/rollout-2026-12-29T08-11-30-{ID}.jsonl")), "codex\n");
         write(dir.path().join(format!("one/home/.pi/agent/sessions/--work-app--/2026_{ID}.jsonl")), "pi\n");
+        write(dir.path().join(format!("one/home/.omp/agent/sessions/--work-app--/2026_{ID}.jsonl")), "omp\n");
         for (kind, count, main) in [
             (ProviderKind::ClaudeCode, 2, format!("two/claude/projects/-work-app/{ID}.jsonl")),
             (ProviderKind::Codex, 1, format!("two/codex/sessions/2026/12/29/rollout-2026-12-29T08-11-30-{ID}.jsonl")),
             (ProviderKind::Pi, 1, format!("two/home/.pi/agent/sessions/--work-app--/2026_{ID}.jsonl")),
+            (ProviderKind::Omp, 1, format!("two/home/.omp/agent/sessions/--work-app--/2026_{ID}.jsonl")),
         ] {
             let files = collect(kind, &one, ID, dir.path()).await.unwrap();
             assert_eq!(files.len(), count, "{files:?}");

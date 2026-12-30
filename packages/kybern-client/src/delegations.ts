@@ -37,6 +37,7 @@ export type LineageThread = {
   worktree?: { path: string; branch: string } | null;
   subagent?: SubagentInfo | null;
   delegation?: DelegationInfo | null;
+  sandbox?: { stage: string } | null;
 };
 
 /** A thread another thread delegated to with `kybern_agent_delegate`. */
@@ -47,6 +48,9 @@ export function isDelegatedThread(thread: { delegation?: DelegationInfo | null }
 // ---- status: shape plus word, never colour alone ----
 
 export type ChildPhase = "working" | "waiting" | "done" | "failed" | "stopped" | "idle";
+
+/** The word of a child that isn't working yet ([`childState`], [`launchState`]). */
+export const STARTING = "Starting";
 
 /** Word beside the glyph. `Interrupted` keeps its own word: a restart cut it off, nobody stopped it. */
 export function delegationStatusWord(status: DelegationStatus): string {
@@ -90,11 +94,13 @@ export function childState(thread: LineageThread, pending?: PendingRequestKind |
     const info = thread.delegation;
     // A child that needs an answer is not "working": nothing moves until you open it.
     if (info.status === "running" && thread.status === "awaiting-approval") return { phase: "waiting", word: waiting };
+    // Its sandbox is being made ready: nothing works yet.
+    if (info.status === "running" && childStarting(thread)) return { phase: "working", word: STARTING };
     return { phase: delegationPhase(info.status), word: delegationStatusWord(info.status) };
   }
   if (thread.subagent) {
     const phase = subagentPhase(thread.subagent.status);
-    if (thread.subagent.status === "pending") return { phase: "working", word: "Starting" };
+    if (thread.subagent.status === "pending") return { phase: "working", word: STARTING };
     if (phase === "working") return { phase: "working", word: thread.subagent.backgrounded ? "In background" : "Working" };
     if (phase === "done") return { phase: "done", word: "Done" };
     if (phase === "failed") return { phase: "failed", word: "Failed" };
@@ -110,6 +116,17 @@ export function childState(thread: LineageThread, pending?: PendingRequestKind |
     default:
       return { phase: "idle", word: "Idle" };
   }
+}
+
+/** Its sandbox is being made ready, so its agent hasn't started: no clock runs for it yet. */
+export function childStarting(thread: Pick<LineageThread, "status" | "sandbox">): boolean {
+  return thread.status !== "archived" && thread.sandbox?.stage === "starting";
+}
+
+/** A child's state with the request it waits on: a request says so at once, before the thread's own status does. An ended child stays ended. */
+export function withPending<S extends { phase: ChildPhase; word: string }>(state: S, pending?: PendingRequestKind | null): S | { phase: "waiting"; word: string } {
+  if (!pending || (state.phase !== "working" && state.phase !== "waiting")) return state;
+  return { phase: "waiting", word: pending === "question" ? "Needs input" : "Needs approval" };
 }
 
 /** Still moving: the row shows a live clock and the Stop action (when it can). */
@@ -338,6 +355,8 @@ export function descendantsOf<T extends LineageThread>(threads: Iterable<T>, roo
 
 export interface LineageCounts {
   working: number;
+  /** Not yet working: their sandbox is being made ready, or they are about to begin. Not in `working`. */
+  starting: number;
   waiting: number;
   done: number;
   failed: number;
@@ -348,7 +367,7 @@ export interface LineageCounts {
 
 /** Counts over every descendant, shown rows or not, so a collapsed branch still counts. */
 export function lineageCounts(threads: Iterable<LineageThread>, rootId: string): LineageCounts {
-  const counts: LineageCounts = { working: 0, waiting: 0, done: 0, failed: 0, stopped: 0, idle: 0, total: 0 };
+  const counts: LineageCounts = { working: 0, starting: 0, waiting: 0, done: 0, failed: 0, stopped: 0, idle: 0, total: 0 };
   const all = [...threads].filter((thread) => thread.status !== "archived");
   const byParent = new Map<string, LineageThread[]>();
   for (const thread of all) {
@@ -362,7 +381,8 @@ export function lineageCounts(threads: Iterable<LineageThread>, rootId: string):
     for (const child of byParent.get(id) ?? []) {
       if (seen.has(child.id)) continue;
       seen.add(child.id);
-      counts[childState(child).phase] += 1;
+      const state = childState(child);
+      counts[state.word === STARTING ? "starting" : state.phase] += 1;
       counts.total += 1;
       walk(child.id);
     }
@@ -375,6 +395,7 @@ export function lineageCounts(threads: Iterable<LineageThread>, rootId: string):
 export function lineageSummary(counts: LineageCounts): string {
   const parts: string[] = [];
   if (counts.working > 0) parts.push(`${counts.working} working`);
+  if (counts.starting > 0) parts.push(`${counts.starting} starting`);
   if (counts.waiting > 0) parts.push(`${counts.waiting} ${counts.waiting === 1 ? "needs" : "need"} approval`);
   if (counts.done > 0) parts.push(`${counts.done} done`);
   if (counts.failed > 0) parts.push(`${counts.failed} failed`);
@@ -400,7 +421,7 @@ export function launchState(
 ): { phase: ChildPhase; word: string } {
   if (record && remoteRecordWins(thread, record)) return remoteChildState(record);
   if (thread) return childState(thread);
-  if (!call.complete) return { phase: "working", word: "Starting" };
+  if (!call.complete) return { phase: "working", word: STARTING };
   return call.isError ? { phase: "failed", word: "Failed" } : { phase: "working", word: "Working" };
 }
 
@@ -431,7 +452,7 @@ export function remoteDelegationStatus(state: RemoteChildState): DelegationStatu
 export function remoteChildState(record: Pick<RemoteChild, "state" | "stop_requested">): { phase: ChildPhase; word: string } {
   switch (record.state) {
     case "pending":
-      return { phase: "working", word: "Starting" };
+      return { phase: "working", word: STARTING };
     case "running":
       return { phase: "working", word: record.stop_requested ? "Stopping" : "Working" };
     case "completed":
@@ -560,6 +581,19 @@ export function launchCounts(phases: readonly ChildPhase[]): LaunchCounts {
     else counts.done += 1;
   }
   return counts;
+}
+
+/**
+ * A group's status line with the members that are only starting counted apart from the working ones: "1 working · 3 starting".
+ * `starting` of them are among `working`.
+ */
+export function withStarting<P extends string>(segments: readonly { phase: P; text: string }[], working: number, starting: number): { phase: P; text: string }[] {
+  if (starting <= 0) return [...segments];
+  return segments.flatMap((segment) => {
+    if (segment.phase !== "working") return [segment];
+    const rest = working - starting;
+    return [...(rest > 0 ? [{ phase: segment.phase, text: `${rest} working` }] : []), { phase: segment.phase, text: `${starting} starting` }];
+  });
 }
 
 export function launchGroupTitle(count: number): string {

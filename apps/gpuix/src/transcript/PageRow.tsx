@@ -24,7 +24,7 @@ export function PageRow({ threadId, request, resolution }: { threadId: ThreadId;
   const [error, setError] = useState('')
   const [fallback, setFallback] = useState<PageFallback>(null)
   const machineId = machineOfThreadId(threadId)
-  const remote = machineId ? (request.machine_name || machineNameOf(machineId) || 'The other machine') : null
+  const remote = request.in_sandbox ? 'the sandbox' : machineId ? (request.machine_name || machineNameOf(machineId) || 'The other machine') : null
   const deps = () => {
     let theirs: ReturnType<typeof threadClient> = null
     try { theirs = threadClient(threadId) } catch { theirs = null }

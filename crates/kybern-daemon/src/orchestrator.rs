@@ -27,7 +27,7 @@ mod accounts;
 mod agent_items;
 mod antigravity_rules;
 mod askpass;
-mod browser_open;
+pub(crate) mod browser_open;
 mod change_report;
 mod child_questions;
 mod claude_sessions;
@@ -72,6 +72,7 @@ pub(crate) mod sandbox;
 mod sandbox_agents;
 pub(crate) mod sandbox_cards;
 mod sandbox_moves;
+pub(crate) mod sandbox_settings;
 pub(crate) mod sandbox_tools;
 mod schedule_tools;
 mod schedules;
@@ -80,6 +81,7 @@ mod secret_request;
 mod session_clear;
 mod settle;
 mod spaces;
+mod still_working;
 mod subagent_messaging;
 mod subagents;
 mod tasks;
@@ -410,7 +412,7 @@ impl Orchestrator {
                     anyhow::ensure!(!object.contains_key("thread_id"), "HTML tools are bound to the current thread.");
                     object.insert("thread_id".into(), serde_json::json!(thread_id));
                     let params = crate::app_tools::parse(serde_json::Value::Object(object))?;
-                    let result = crate::visuals::preview(&self.inner.paths, params).await?;
+                    let result = crate::visuals::preview(&self.inner.paths, self.inner.home_line.is_some(), params).await?;
                     let metadata = serde_json::json!({"width": result.width, "contentHeight":result.content_height,"capturedHeight":result.captured_height,"consoleMessages":result.console_messages,"missingImages":result.missing_images});
                     return Ok(
                         serde_json::json!({"_kybern_content":[{"type":"text","text":metadata.to_string()},{"type":"image","mimeType":"image/png","data":result.screenshot}]}),
@@ -649,6 +651,8 @@ struct Inner {
     /// Creates that carry a client-chosen thread id, one at a time per id (`with_client_thread_id`).
     client_thread_ids: std::sync::Mutex<HashMap<ThreadId, Arc<Mutex<()>>>>,
     thread_updates: std::sync::Mutex<()>,
+    /// In a sandbox: how often skills arrived after agents may have started (`sandbox::skills`).
+    skills_arrived: std::sync::atomic::AtomicU64,
     store: Store,
     drivers: DriverRegistry,
     events: crate::bounded_broadcast::Sender<ThreadEvent>,
@@ -745,6 +749,8 @@ struct LiveSession {
     session: Box<dyn AgentSession>,
     /// Whether this process was spawned with the computer-use tools.
     computer_tools: bool,
+    /// Whether this process was told about sandboxes for its agents; `None` where it never could be.
+    sandboxes: Option<bool>,
     /// Last moment the user or the provider touched this session. Idle
     /// release is measured from here.
     last_activity: std::sync::Mutex<SessionActivityTime>,
@@ -872,12 +878,16 @@ impl Orchestrator {
         } else {
             self.provider_message(message, live)
         };
+        let homes = crate::network::skill_sync::SkillHomes::default().resolve();
+        let copy = match crate::sandbox::chips::skills_here(&copy, std::path::Path::new(&thread.cwd), &homes) {
+            Some(here) => std::borrow::Cow::Owned(here),
+            None => copy,
+        };
         // A skill from another agent's folder travels as its text (#219); the agent's own skills keep their native form.
-        let copy =
-            match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
-                Some(framed) => std::borrow::Cow::Owned(framed),
-                None => copy,
-            };
+        let copy = match crate::skill_frame::expand(&copy, thread.provider.kind, &homes) {
+            Some(framed) => std::borrow::Cow::Owned(framed),
+            None => copy,
+        };
         // The notes the thread's MCP Apps set (`ui/update-model-context`) that this session has not received, ahead of
         // the message (T3 Code); they count as delivered once the turn completes.
         let notes = self.inner.store.mcp_app_context_for_thread(thread.id).unwrap_or_else(|error| {
@@ -1269,6 +1279,7 @@ impl Orchestrator {
                 lead_commands: Mutex::new(()),
                 client_thread_ids: std::sync::Mutex::new(HashMap::new()),
                 thread_updates: std::sync::Mutex::new(()),
+                skills_arrived: Default::default(),
                 store,
                 drivers,
                 events,
@@ -1644,7 +1655,8 @@ impl Orchestrator {
                 EventPayload::TurnStarted { .. } => e.turn_id,
                 _ => None,
             });
-            for a in self.inner.store.approvals_pending(Some(t.id))? {
+            // This machine's own sandbox cards belong to no session and outlive a restart (`sandbox_cards`).
+            for a in self.inner.store.approvals_pending(Some(t.id))?.into_iter().filter(|a| !sandbox_cards::is_ours(&a.tool_name)) {
                 let decision = ApprovalDecision::Deny { reason: Some("daemon restarted".into()) };
                 self.inner.store.approval_resolve(a.id, &decision)?;
                 self.emit(t.id, Some(a.turn_id), EventPayload::ApprovalResolved { approval_id: a.id, decision, answered_by: None })?;
@@ -1742,6 +1754,7 @@ impl Orchestrator {
         ) {
             self.track_child_question(ev);
         }
+        self.track_hold(ev);
         if task_order.is_some() {
             self.track_task_run(ev);
         }
@@ -2449,7 +2462,12 @@ impl Orchestrator {
         if let Some(m) = params.permission_mode {
             t.permission_mode = m;
         }
-        if let Some(m) = params.model {
+        // The same choice again, which the row can hold as the exact model it stands for, changes nothing.
+        let admitted = self.admitted_selection(&t)?;
+        if let Some(m) = params.model
+            && admitted.is_none_or(|selected| selected.model.as_deref() != Some(&m))
+        {
+            self.forget_admitted(t.id)?;
             t.model = Some(m);
         }
         if let Some(effort) = params.effort {
@@ -3451,6 +3469,7 @@ impl Orchestrator {
         }
         let resend_ended = || resend.as_ref().is_some_and(|entry| !entry.is_pending());
         self.prepare_for_computer(&thread, &message).await;
+        self.prepare_for_sandboxes(&thread).await;
         let (live, session_reused) = match self.ensure_session(&thread).await {
             Ok(live) => live,
             Err(error) => {
@@ -4528,11 +4547,18 @@ impl Orchestrator {
         });
     }
 
+    /// The repository a thread's checkpoints are taken in. In a box they leave out untracked logins, keys and env
+    /// files: those are kept on rewind but never in a commit there, where an agent can push what is committed.
+    fn checkpoint_repo(&self, cwd: &str) -> Repo {
+        let repo = Repo::new(cwd);
+        if self.inner.home_line.is_some() { repo.leaving_out(crate::sandbox::project_files::may_hold_a_login) } else { repo }
+    }
+
     async fn checkpoint_locked(&self, thread: &Thread, turn_id: TurnId, which: &str) {
         if group_git::is_group(thread) {
             return self.group_checkpoint_locked(thread, turn_id, which).await;
         }
-        let repo = Repo::new(&thread.cwd);
+        let repo = self.checkpoint_repo(&thread.cwd);
         if !Repo::is_repo(std::path::Path::new(&thread.cwd)).await {
             return;
         }
@@ -4719,6 +4745,11 @@ impl Orchestrator {
 
     pub async fn generate_pr_text(&self, thread: &Thread, base: &str) -> Result<(String, String)> {
         let diff = crate::github::diff_against_base(std::path::Path::new(&thread.cwd), base).await.unwrap_or_default();
+        self.pr_text_of(thread, &diff).await
+    }
+
+    /// A pull request's title and body, written from `diff`.
+    pub(crate) async fn pr_text_of(&self, thread: &Thread, diff: &str) -> Result<(String, String)> {
         let prompt = format!(
             "Write a pull request title and description for the diff below. Format exactly as:\nTITLE: <under 70 characters>\nBODY:\n<markdown with a short summary and a bullet list of changes>\n\nThread request: {}\n\nDiff:\n{}",
             thread.title,
@@ -4900,7 +4931,7 @@ impl Orchestrator {
             self.group_restore(&thread, &c).await?;
         } else {
             self.ensure_snapshot_of_this_machine(&thread, &c).await?;
-            Repo::new(&thread.cwd).restore(&c.before).await?;
+            self.checkpoint_repo(&thread.cwd).restore(&c.before).await?;
         }
         drop(checkpoint);
         self.emit(thread_id, Some(turn_id), EventPayload::WorkspaceReverted { to_turn_id: turn_id, commit: c.before.clone() })?;
@@ -5011,10 +5042,28 @@ impl Orchestrator {
             return;
         }
         self.inner.computer.prewarm();
+        self.release_idle_session_without(thread, |live| live.computer_tools, "computer tools").await;
+    }
+
+    /// A sandbox service was connected after this chat's process started (here or on another machine): close the idle
+    /// process so this turn resumes with sandboxes for its agents, as `@Computer` does for its tools.
+    async fn prepare_for_sandboxes(&self, thread: &Thread) {
+        let spawned_without = {
+            let sessions = self.inner.sessions.lock().await;
+            sessions.get(&thread.id).is_some_and(|live| live.sandboxes == Some(false))
+        };
+        if spawned_without && self.offers_sandboxes(thread) {
+            self.release_idle_session_without(thread, |live| live.sandboxes != Some(false), "sandboxes").await;
+        }
+    }
+
+    /// Close the thread's process unless `has` it already or it is doing something, so the next turn resumes on a new
+    /// one. The thread is already Running for this turn, so only the process's own work counts as busy.
+    async fn release_idle_session_without(&self, thread: &Thread, has: impl Fn(&LiveSession) -> bool, what: &str) {
         let live = {
             let mut sessions = self.inner.sessions.lock().await;
             let Some(live) = sessions.get(&thread.id).cloned() else { return };
-            if live.computer_tools
+            if has(&live)
                 || live.turn.lock().await.is_some()
                 || live.tasks.lock().await.values().any(|task| task.status.is_active())
                 || !live.pending.lock().await.is_empty()
@@ -5027,7 +5076,7 @@ impl Orchestrator {
         live.mark_released();
         self.revoke_native_session(&live);
         if let Err(error) = live.session.close().await {
-            tracing::debug!(%error, thread_id = %thread.id, "closing a session without computer tools failed");
+            tracing::debug!(%error, thread_id = %thread.id, what, "closing a session to give it more tools failed");
         }
         let _ = self.emit(thread.id, None, EventPayload::ProviderSessionReleased { reason: SessionReleaseReason::Manual });
     }
@@ -5110,7 +5159,7 @@ impl Orchestrator {
         let instructions = self.session_instructions(thread)?;
         let brief_revision = instructions.as_ref().map(|instructions| instructions.brief_revision);
         let lead_settings = instructions.as_ref().and_then(|instructions| instructions.lead_settings.clone());
-        let coordinator_instructions = instructions.map(|instructions| instructions.text);
+        let mut coordinator_instructions = instructions.map(|instructions| instructions.text);
         let computer_tools = self.computer_tools_offered(thread, &restrictions);
         // Antigravity reaches the gateway through the one global `kybern` MCP entry (`kybern
         // mcp-bridge`), which reads this session's endpoint and credential from the environment
@@ -5123,11 +5172,17 @@ impl Orchestrator {
             Some(home) => Some(crate::mcp_gateway::boxed::session(home, thread.id).await),
             None => None,
         };
+        if let Some(from_home) = &from_home {
+            self.take_sandbox_compaction(&thread.provider, &from_home.settings)?;
+            provider_settings.env.extend(from_home.settings.env.clone());
+            coordinator_instructions = coordinator_instructions.or_else(|| from_home.settings.instructions.clone());
+        }
         let antigravity_tools = if thread.provider.kind == ProviderKind::Antigravity && self.inner.native_tools.is_some() {
             self.antigravity_tools_ready(thread).await
         } else {
             false
         };
+        let mut sandboxes_offered = None;
         let native_tool_bridge = if thread.provider.kind == ProviderKind::Antigravity && !antigravity_tools {
             let guide = self.agent_guide(&[], &restrictions);
             (guide.is_some() || coordinator_instructions.is_some()).then(|| kybern_drivers::NativeToolBridge {
@@ -5156,6 +5211,7 @@ impl Orchestrator {
                         request_tools::offer_question_ui(&mut tools);
                     }
                     let sandboxes = self.offers_sandboxes(thread);
+                    sandboxes_offered = Some(sandboxes);
                     if sandboxes {
                         sandbox_agents::offer_sandboxes(&mut tools);
                     }
@@ -5211,15 +5267,17 @@ impl Orchestrator {
         // Every process the session starts carries its thread, so Kybern can find what a thread left running even
         // after it daemonized (`settle`).
         provider_settings.env.insert(crate::settle::THREAD_MARKER.into(), thread.id.to_string());
-        // In a box nobody could answer: the home machine asks only for the tools in its list.
-        let askpass_allowed =
-            from_home.is_none() && (thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess);
-        if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
+        let helpers_allowed = thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess;
+        // A box needs no password: its user runs `sudo` without one.
+        if helpers_allowed
+            && from_home.is_none()
+            && let Some(env) = self.askpass_env(thread.id, session_instance_id)
+        {
             provider_settings.env.extend(env);
         }
         // A page a command opens waits in the thread for the user (`browser_open.rs`), under the same
         // limit: outside Full access Codex's sandbox can't reach the daemon, and the page stays in its output.
-        if askpass_allowed
+        if helpers_allowed
             && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str))
         {
             provider_settings.env.extend(env);
@@ -5261,7 +5319,7 @@ impl Orchestrator {
         };
         let config = SessionConfig {
             cwd: PathBuf::from(&thread.cwd),
-            model: thread.model.clone(),
+            model: self.model_to_launch(thread)?,
             effort: thread.effort.clone(),
             permission_mode: thread.permission_mode,
             resume_session_id: thread.provider_session_id.clone(),
@@ -5302,6 +5360,7 @@ impl Orchestrator {
             session_instance_id,
             session,
             computer_tools,
+            sandboxes: sandboxes_offered,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -5542,6 +5601,7 @@ impl Orchestrator {
                     model: incoming.model,
                     effort: incoming.effort,
                     backgrounded: incoming.backgrounded,
+                    left_running: false,
                     last_tool_name: incoming.last_tool_name,
                     usage: incoming.turn_usage.as_ref().map(TurnUsage::legacy).or(incoming.usage),
                     stats: incoming.stats,
@@ -6114,6 +6174,7 @@ impl Orchestrator {
                         self.emit(thread_id, Some(turn.id), EventPayload::TurnResumed)?;
                         thread.status = ThreadStatus::Running;
                         self.update_thread(thread)?;
+                        self.delegation_resumed(thread_id);
                         *guard = Some(turn);
                     }
                 }
@@ -7883,6 +7944,7 @@ mod tests {
             model: None,
             effort: None,
             backgrounded: true,
+            left_running: false,
             last_tool_name: None,
             usage: None,
             stats: RuntimeTaskStats::default(),
@@ -7896,6 +7958,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession::default()),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -8306,6 +8369,7 @@ mod tests {
                 session_instance_id: Uuid::now_v7(),
                 session: Box::new(TestSession { closes: closes.clone(), messages: messages.clone(), ..Default::default() }),
                 computer_tools: false,
+                sandboxes: None,
                 last_activity: std::sync::Mutex::new(SessionActivityTime { monotonic: last_activity, wall: SystemTime::now() }),
                 released: AtomicBool::new(false),
                 retained: AtomicBool::new(false),
@@ -8344,6 +8408,7 @@ mod tests {
                 session_instance_id: Uuid::now_v7(),
                 session: Box::new(session),
                 computer_tools: false,
+                sandboxes: None,
                 last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
                 released: AtomicBool::new(false),
                 retained: AtomicBool::new(false),
@@ -9801,6 +9866,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { messages: messages.clone(), steer_fallback: true, ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -9888,6 +9954,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { messages: messages.clone(), steer_fallback: true, ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -11752,6 +11819,7 @@ mod tests {
                 model: None,
                 effort: None,
                 backgrounded: true,
+                left_running: false,
                 last_tool_name: None,
                 usage: None,
                 stats: RuntimeTaskStats::default(),
@@ -12383,6 +12451,7 @@ for line in sys.stdin:
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { stopped_tasks: stopped.clone(), ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -12466,6 +12535,7 @@ for line in sys.stdin:
     include!("orchestrator/group_transfer_tests.rs");
     include!("orchestrator/federated_tools_tests.rs");
     include!("orchestrator/child_questions_tests.rs");
+    include!("orchestrator/still_working_tests.rs");
     include!("orchestrator/idle_compaction_flow_tests.rs");
     include!("orchestrator/secret_tests.rs");
     include!("orchestrator/pi_sessions_tests.rs");

@@ -40,7 +40,7 @@ use kybern_protocol::methods::*;
 use kybern_protocol::{RpcError, codes};
 use tokio_util::sync::CancellationToken;
 
-use crate::orchestrator::remote_delegation::{CallFailure, RemoteHub};
+use crate::orchestrator::remote_delegation::{CallFailure, RemoteHub, RemoteTarget};
 use crate::state::AppState;
 
 /// How long this computer listens for the browser at most.
@@ -321,6 +321,14 @@ pub async fn start_request(state: &AppState, params: RequestsLoginHandoffParams)
 /// `browser.handoff`: the same catch for a page row (`kybern open-url`) on another machine, started when
 /// the user presses Open here.
 pub async fn start_browser(state: &AppState, params: BrowserHandoffParams) -> Result<AccountLoginHandoffResult, RpcError> {
+    let login_id = browser_handoff_id(params.thread_id, params.request_id);
+    let here = params.machine_id.is_empty() || state.orchestrator.remote_hub().is_none_or(|hub| hub.self_id() == params.machine_id);
+    let sandbox = state.store.thread_get(params.thread_id).map_err(RpcError::internal)?.is_some_and(|thread| thread.sandbox.is_some());
+    // The program waits in a sandbox of this computer, not on it.
+    if here && sandbox {
+        let params = AccountLoginHandoffParams { machine_id: SANDBOX.into(), login_id };
+        return start_with(Arc::new(OwnSandbox(state.clone())), Source::Browser, params, LISTEN_FOR, WATCH_EVERY).await;
+    }
     let hub = state
         .orchestrator
         .remote_hub()
@@ -329,8 +337,56 @@ pub async fn start_browser(state: &AppState, params: BrowserHandoffParams) -> Re
     if params.machine_id == hub.self_id() {
         return Err(RpcError::invalid_params("The page comes back to this computer by itself; no handoff is needed."));
     }
-    let login_id = browser_handoff_id(params.thread_id, params.request_id);
     start_with(hub, Source::Browser, AccountLoginHandoffParams { machine_id: params.machine_id, login_id }, LISTEN_FOR, WATCH_EVERY).await
+}
+
+/// This computer's own sandbox threads, in place of another machine: their pages and redirects are this daemon's to check.
+struct OwnSandbox(AppState);
+
+const SANDBOX: &str = "sandbox";
+
+#[async_trait::async_trait]
+impl RemoteHub for OwnSandbox {
+    fn self_id(&self) -> String {
+        SANDBOX.into()
+    }
+    fn self_name(&self) -> String {
+        "Kybern's sandbox".into()
+    }
+    fn resolve(&self, _query: &str) -> Result<RemoteTarget, String> {
+        Err("There is no other machine here.".into())
+    }
+    fn target(&self, _id: &str) -> Option<RemoteTarget> {
+        None
+    }
+    fn targets(&self) -> Vec<RemoteTarget> {
+        Vec::new()
+    }
+    async fn call(&self, _target: &str, method: &str, params: serde_json::Value) -> Result<serde_json::Value, CallFailure> {
+        let refused = |error: anyhow::Error| CallFailure::Remote(RpcError::invalid_params(error.to_string()));
+        let unread = |error: serde_json::Error| refused(error.into());
+        let pages = &self.0.orchestrator;
+        match method {
+            PeerBrowserPeek::NAME => {
+                let page: PeerBrowserPeekParams = serde_json::from_value(params).map_err(unread)?;
+                serde_json::to_value(pages.browser_peek(page.thread_id, page.request_id).map_err(refused)?).map_err(unread)
+            }
+            PeerBrowserCallback::NAME => {
+                let page: PeerBrowserCallbackParams = serde_json::from_value(params).map_err(unread)?;
+                let answer = pages.browser_callback(page.thread_id, page.request_id, &page.path_and_query).await;
+                serde_json::to_value(answer.map_err(refused)?).map_err(unread)
+            }
+            _ => Err(CallFailure::Remote(RpcError::method_not_found(method))),
+        }
+    }
+    fn changes(&self) -> tokio::sync::broadcast::Receiver<()> {
+        tokio::sync::broadcast::channel(1).1
+    }
+    fn kick(&self) {}
+    async fn kicked(&self) {}
+    fn shutdown(&self) -> CancellationToken {
+        self.0.shutdown.clone()
+    }
 }
 
 /// `mcp.signin.handoff`: the same catch for an MCP gateway sign-in started on another machine.
@@ -360,7 +416,11 @@ pub(crate) async fn start_with(
     listen_for: Duration,
     watch_every: Duration,
 ) -> Result<AccountLoginHandoffResult, RpcError> {
-    let machine_name = hub.target(&params.machine_id).map_or_else(|| "the other machine".to_string(), |target| target.name);
+    let machine_name = match hub.target(&params.machine_id) {
+        Some(target) => target.name,
+        None if params.machine_id == hub.self_id() => hub.self_name(),
+        None => "the other machine".to_string(),
+    };
     let (method, peek_params) = source.peek(&params.login_id)?;
     let peek = hub.call(&params.machine_id, method, peek_params).await.map_err(|error| match error {
         CallFailure::Remote(error) if error.code == codes::METHOD_NOT_FOUND => {

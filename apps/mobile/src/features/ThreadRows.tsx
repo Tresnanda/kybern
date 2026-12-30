@@ -46,6 +46,7 @@ import { radius, useTheme } from "../ui/theme";
 import { sandboxRowText, sandboxSpoken, sandboxStarting } from "../state/sandbox";
 import { useSettings } from "../state/settings";
 import { originLabel } from "../../../../packages/kybern-client/src/forkMachine";
+import { threadPlace } from "../../../../packages/kybern-client/src/threadPlace";
 import { sandboxMenuItems } from "./Sandbox";
 import { archiveThread, threadMenuItems } from "./threadActions";
 import { rowStatus, sandboxFailedNow, STATUS_LABEL, STATUS_SPOKEN, type RowStatus } from "./inboxModel";
@@ -439,6 +440,7 @@ function ThreadListRowView({ row, ctx }: RowProps) {
   let project: string | undefined;
   let machine: string | undefined;
   let sandbox: string | undefined;
+  let named = false;
   let detail: string | undefined;
   let label: string;
   const menu: MenuItem[] = [];
@@ -458,20 +460,20 @@ function ThreadListRowView({ row, ctx }: RowProps) {
     state = rowStatus(thread, attentionSignals(list), running);
     stateWord = state ? STATUS_SPOKEN[state] : "";
     project = ctx.projectName(thread.project_id);
-    // With two or more machines every row names its machine; a fork or delegation from another one says so too.
+    // With two or more machines every row names where it runs (`threadPlace`); a fork or delegation from another one says so too.
+    // A sandbox runs at its service: the computer that keeps it is named only while it is away, since the thread can't be
+    // reached then.
     const from = originLabel(thread);
-    machine = home ? [home.name, from, home.offline ? "Offline" : ""].filter(Boolean).join(" · ") : from || undefined;
-    if (thread.sandbox) {
-      sandbox = sandboxRowText(thread);
-      // It runs at the service; its computer matters only while that is away.
-      if (!home?.offline) machine = from || undefined;
-    }
+    const place = threadPlace({ sandbox: thread.sandbox, machineId: home?.machineId });
+    if (place.kind === "sandbox") sandbox = sandboxRowText(thread);
+    named = !!home && (place.kind === "machine" || home.offline);
+    machine = [named ? home!.name : "", from, home?.offline ? "Offline" : ""].filter(Boolean).join(" · ") || undefined;
     label = [
       untitled(thread),
       agent,
       project,
       thread.sandbox ? sandboxSpoken(thread.sandbox) : "",
-      home && (!thread.sandbox || home.offline) ? `On ${home.name}` : "",
+      named ? `On ${home!.name}` : "",
       from,
       home?.offline ? "Offline" : "",
       stateWord,

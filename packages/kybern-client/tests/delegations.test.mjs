@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   canRemoveWorktree,
   canStopDelegation,
+  childStarting,
   childState,
   conflictPaths,
   delegationMeta,
@@ -24,6 +25,7 @@ import {
   lineageKind,
   lineageRows,
   lineageSummary,
+  withStarting,
   messageSenderName,
   plainLine,
   purposeLabel,
@@ -76,6 +78,16 @@ test("status is a word and a phase, and interrupted keeps its own word", () => {
 
 test("a running child waiting on an approval says so instead of working", () => {
   assert.deepEqual(childState(delegated("a", "running", {}, { status: "awaiting-approval" })), { phase: "waiting", word: "Needs approval" });
+});
+
+test("a child whose sandbox is being made ready is Starting, with no clock yet", () => {
+  const starting = delegated("a", "running", {}, { sandbox: { stage: "starting" } });
+  assert.deepEqual(childState(starting), { phase: "working", word: "Starting" });
+  assert.equal(childStarting(starting), true);
+  const asks = delegated("a", "running", {}, { status: "awaiting-approval", sandbox: { stage: "starting" } });
+  assert.deepEqual(childState(asks), { phase: "waiting", word: "Needs approval" }, "a question outranks the sandbox");
+  assert.equal(childStarting(delegated("a", "running", {}, { sandbox: { stage: "working" } })), false);
+  assert.equal(childStarting(delegated("a", "running", {}, { status: "archived", sandbox: { stage: "starting" } })), false);
 });
 
 test("native subagents and legacy helpers read from their own records", () => {
@@ -183,8 +195,14 @@ test("depth beyond the cap hides further children", () => {
 test("counts include collapsed branches and the summary skips zeros and idle helpers", () => {
   const all = [delegated("a", "running"), delegated("b", "completed"), delegated("c", "failed"), native("n", "completed", { parent_thread_id: "c" }), helper("h")];
   const counts = lineageCounts(all, "root");
-  assert.deepEqual(counts, { working: 1, waiting: 0, done: 2, failed: 1, stopped: 0, idle: 1, total: 5 });
+  assert.deepEqual(counts, { working: 1, starting: 0, waiting: 0, done: 2, failed: 1, stopped: 0, idle: 1, total: 5 });
   assert.equal(lineageSummary(counts), "1 working · 2 done · 1 failed");
+  const starting = [...all, delegated("s", "running", {}, { sandbox: { stage: "starting" } })];
+  assert.equal(lineageSummary(lineageCounts(starting, "root")), "1 working · 1 starting · 2 done · 1 failed");
+  const segments = [{ phase: "working", text: "4 working" }, { phase: "done", text: "1 done" }];
+  assert.deepEqual(withStarting(segments, 4, 3).map((segment) => segment.text), ["1 working", "3 starting", "1 done"]);
+  assert.deepEqual(withStarting(segments, 4, 4).map((segment) => segment.text), ["4 starting", "1 done"]);
+  assert.deepEqual(withStarting(segments, 4, 0), segments);
   assert.equal(lineageSummary(lineageCounts([], "root")), "");
 });
 

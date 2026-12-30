@@ -1,6 +1,7 @@
 //! Getting boxes ready, as a client of the home machine sees it: the project and the user's work, env files, setup steps
 //! and prepared boxes. The steps really run, in the folders of the fake service's boxes.
 
+use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt as _;
 
 use chrono::Duration as Time;
@@ -58,8 +59,10 @@ impl World {
         }
     }
 
+    /// The prepared boxes at the service, known by their label.
     pub(super) async fn prepared_boxes(&self) -> Vec<service::BoxInfo> {
-        self.service.list().await.unwrap().into_iter().filter(|one| one.name.starts_with("kybern-prepared-")).collect()
+        let ours: HashSet<Uuid> = self.home.state.store.sandbox_prepared(None).unwrap().into_iter().map(|row| row.id).collect();
+        self.service.list().await.unwrap().into_iter().filter(|one| one.kybern_id.is_some_and(|id| ours.contains(&id))).collect()
     }
 
     async fn checkout(&self, id: ThreadId) -> PathBuf {
@@ -70,6 +73,28 @@ impl World {
         let is_it = |card: &&ApprovalRequest| card.tool_name == tool;
         let got = self.until(tool, id, |got| got.pending_approvals.iter().any(|card| is_it(&card))).await;
         got.pending_approvals.iter().find(is_it).cloned().unwrap()
+    }
+
+    /// The env files questions open now, of every thread.
+    async fn env_cards(&self) -> Vec<ApprovalRequest> {
+        let listed: ApprovalsListResult = serde_json::from_value(self.call("approvals.list", json!({})).await).unwrap();
+        listed.approvals.into_iter().filter(|card| card.tool_name == SANDBOX_ENV_TOOL).collect()
+    }
+
+    /// Until an env files question other than `besides` is open.
+    async fn env_card_besides(&self, besides: Uuid) -> ApprovalRequest {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            if let Some(card) = self.env_cards().await.into_iter().find(|card| card.id != besides) {
+                return card;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no env files question");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn env_card(&self) -> ApprovalRequest {
+        self.env_card_besides(Uuid::nil()).await
     }
 
     pub(super) async fn respond(&self, card: &ApprovalRequest, decision: ApprovalDecision) {
@@ -201,8 +226,7 @@ async fn declining_the_env_files_starts_without_them() {
     world.approve(&[]).await;
     std::fs::write(world.at_home(".env"), SECRET).unwrap();
     let (one, two) = tokio::join!(world.thread("say one"), world.thread("say two"));
-    let card = world.card(one, SANDBOX_ENV_TOOL).await;
-    world.card(two, SANDBOX_ENV_TOOL).await;
+    let card = world.env_card().await;
     world.respond(&card, ApprovalDecision::Deny { reason: None }).await;
     // One answer is for both.
     world.says(one, "one").await;
@@ -210,6 +234,91 @@ async fn declining_the_env_files_starts_without_them() {
     assert!(!world.checkout(one).await.join(".env").exists() && !world.checkout(two).await.join(".env").exists());
     let facts = world.facts().await;
     assert!(facts.env_files_decided && facts.env_files.iter().all(|file| !file.allowed), "{facts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_projects_env_files_are_asked_once_and_the_question_moves_when_its_thread_goes() {
+    let world = World::fresh().await;
+    world.approve(&[]).await;
+    std::fs::write(world.at_home(".env"), format!("TOKEN={SECRET}\n")).unwrap();
+    std::fs::write(world.at_home(".env.production"), format!("PROD={SECRET}\n")).unwrap();
+    let (one, two, three) = tokio::join!(world.thread("say one"), world.thread("say two"), world.thread("say three"));
+    // Every thread shows that it waits, and there is one question for all of them.
+    for id in [one, two, three] {
+        world.until("it waits for the answer", id, |got| got.thread.status == ThreadStatus::AwaitingApproval).await;
+    }
+    let card = world.env_card().await;
+    assert_eq!(world.env_cards().await.len(), 1);
+    // Only the env file a project normally runs with starts ticked.
+    let files: Vec<SandboxEnvFile> = serde_json::from_value(card.input["env_files"].clone()).unwrap();
+    let ticked: Vec<&str> = files.iter().filter(|file| file.allowed).map(|file| file.path.as_str()).collect();
+    assert_eq!((files.len(), ticked), (2, vec![".env"]));
+
+    // Its thread goes: the question moves to one that still waits.
+    world.call("threads.archive", json!({ "thread_id": card.thread_id })).await;
+    let moved = world.env_card_besides(card.id).await;
+    assert_ne!(moved.thread_id, card.thread_id);
+    assert_eq!((moved.input.clone(), world.env_cards().await.len()), (card.input.clone(), 1));
+
+    // One answer, and every thread that waited goes on.
+    world.respond(&moved, ApprovalDecision::Submit { response: json!({ "env_files": [".env"] }) }).await;
+    for (id, text) in [(one, "one"), (two, "two"), (three, "three")].into_iter().filter(|(id, _)| *id != card.thread_id) {
+        world.says(id, text).await;
+        let folder = world.checkout(id).await;
+        assert!(folder.join(".env").exists() && !folder.join(".env.production").exists());
+    }
+    assert!(world.env_cards().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn env_files_in_a_box_are_ignored_by_git_in_every_checkout_and_kept_out_of_checkpoints() {
+    let world = World::fresh().await;
+    world.approve(&[]).await;
+    // As on the machine that found it: the project ignores no env file, only rules that live on this machine do.
+    std::fs::write(world.at_home(".gitignore"), "node_modules/\n").unwrap();
+    git(&world.at_home(""), &["commit", "-qam", "only packages"]);
+    std::fs::write(world.at_home(".git/info/exclude"), "# mine\n.env.boat\n").unwrap();
+    let global = world.cluster.dir.path().join("global-ignore");
+    std::fs::write(&global, "*.notes\n").unwrap();
+    git(&world.at_home(""), &["config", "core.excludesFile", global.to_str().unwrap()]);
+    std::fs::write(world.at_home(".env.boat"), format!("BOAT={SECRET}\n")).unwrap();
+    let allow = json!({ "project_id": world.project.id, "service": fake::ID, "env_files": [".env.boat"] });
+    world.call("sandboxes.project.update", allow).await;
+
+    let first = world.thread("write credentials.json {\"key\":1}\nsay one").await;
+    world.says(first, "one").await;
+    let second = world.thread_in(Some(world.box_of(first).await), "say two").await;
+    world.says(second, "two").await;
+    let (one, two) = (world.checkout(first).await, world.checkout(second).await);
+    assert_ne!(one, two);
+    for folder in [&one, &two] {
+        assert!(read(folder.join(".env.boat")).contains(SECRET));
+        std::fs::write(folder.join("mine.notes"), "x").unwrap();
+        let status = git(folder, &["status", "--porcelain", "--untracked-files=all"]);
+        assert!(!status.contains(".env") && !status.contains("mine.notes"), "{status}");
+        git(folder, &["add", "-A"]);
+        let staged = git(folder, &["diff", "--cached", "--name-only"]);
+        assert!(!staged.contains(".env") && !staged.contains("mine.notes"), "{staged}");
+        git(folder, &["reset", "-q"]);
+    }
+
+    // Kybern's checkpoints there hold neither the env files nor the login the agent wrote, which stays in the checkout.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let checkpoints = loop {
+        let refs = git(&one, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/kybern"]);
+        let after: Vec<String> =
+            refs.lines().filter(|line| line.contains("/after ")).map(|line| line.rsplit(' ').next().unwrap().into()).collect();
+        if after.len() >= 2 {
+            break after;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no checkpoints: {refs}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    for commit in checkpoints {
+        let files = git(&one, &["ls-tree", "-r", "--name-only", &commit]);
+        assert!(!files.contains(".env") && !files.contains("credentials.json"), "{files}");
+    }
+    assert!(one.join("credentials.json").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -425,8 +534,6 @@ async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
     world.approve(&[("Install", INSTALL)]).await;
     let first = world.thread("say one").await;
     world.says(first, "one").await;
-    let (_, folder) = world.prepared_after(None).await;
-    assert_eq!(holding(&folder, "a placeholder"), Vec::<PathBuf>::new(), "a prepared box is signed in to nothing");
     let start = || sign_in::at_service::start(&world.home.state, world.service.as_ref());
     let second = world.thread("say two").await;
     world.says(second, "two").await;
@@ -434,12 +541,41 @@ async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
     assert_eq!(read(world.checkout(second).await.join("node_modules/made")), "installed\n");
     assert!(world.sandbox(second).await.slow_start);
     assert_eq!(start(), Some(SandboxStart::Slow));
+    // Nothing would be copied from one, so none is made.
+    world.eventually("nothing is being prepared", async || !world.home.state.sandboxes.preparing.building()).await;
+    assert!(world.prepared_boxes().await.is_empty());
+    assert_eq!(world.service.calls(Op::Create), 2);
 
-    // With Kybern's own it is a copy again.
+    // With Kybern's own it is a copy again, and the prepared box comes. Its name says what it is for, with a number when
+    // another box at the service has it.
+    world.service.fail(Op::Create, ServiceErrorKind::NameTaken);
     world.call("sandbox.sign_ins.prefer", json!({ "agent": "claude-code", "prefer": "kybern" })).await;
     assert_eq!(start(), Some(SandboxStart::Fast));
+    let (_, folder) = world.prepared_after(None).await;
+    assert_eq!(holding(&folder, "a placeholder"), Vec::<PathBuf>::new(), "a prepared box is signed in to nothing");
+    assert_eq!(world.prepared_boxes().await.into_iter().map(|one| one.name).collect::<Vec<_>>(), ["app-template-2"]);
     let third = world.thread("say three").await;
     world.says(third, "three").await;
     assert_eq!(world.service.calls(Op::Copy), 1);
     assert!(!world.sandbox(third).await.slow_start);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_box_is_called_for_its_project_and_goes_once_new_sandboxes_are_no_copies() {
+    let world = World::fresh().await;
+    world.approve(&[("Install", INSTALL)]).await;
+    let first = world.thread("say one").await;
+    world.says(first, "one").await;
+    world.prepared_after(None).await;
+    assert_eq!(world.prepared_boxes().await.into_iter().map(|one| one.name).collect::<Vec<_>>(), ["app-template"]);
+    // A copy that the service still calls like its source keeps the thread's own name.
+    let second = world.thread("say two").await;
+    world.says(second, "two").await;
+    names::note(&world.home.state, world.box_of(second).await, "app-template").unwrap();
+    assert_eq!(world.sandbox(second).await.name.as_deref(), Some("app-2"));
+
+    // Now the service has the person's sign-in, and new sandboxes start with it instead.
+    world.service.signs_in([ProviderKind::ClaudeCode], true);
+    world.home.state.sandboxes.sign_ins_changed();
+    world.eventually("the prepared box is gone", async || world.prepared_boxes().await.is_empty()).await;
 }

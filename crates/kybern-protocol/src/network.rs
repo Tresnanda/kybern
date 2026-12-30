@@ -116,8 +116,12 @@ pub mod features {
     /// Threads that run in a sandbox: `ThreadsCreateParams.sandbox`, `Thread.sandbox` and `Settings.sandboxes`.
     /// Listed whether or not the setting is on. A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const SANDBOXES_V1: &str = "sandboxes.v1";
+    /// A new sandbox can be told which of an agent's sign-ins to use (`SandboxRequest.sign_in`).
+    pub const SANDBOX_SIGN_IN_CHOICE_V1: &str = "sandbox.sign_in_choice.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
+    /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.
+    pub const SANDBOX_SETTINGS_V1: &str = "sandbox.settings.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.
@@ -170,7 +174,7 @@ pub mod features {
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 42] = [
+    pub const ALL: [&str; 43] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -193,6 +197,7 @@ pub mod features {
         PREFERENCES_SYNC_V1,
         SECRETS_STORE_V1,
         SANDBOX_SIGN_INS_V1,
+        SANDBOX_SETTINGS_V1,
         LOGIN_BROKER_V1,
         UPDATE_V1,
         UPDATE_PROGRESS_V1,

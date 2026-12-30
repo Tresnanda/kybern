@@ -179,6 +179,7 @@ async fn children_of_the_lead_and_every_thread_with_the_switch_on_get_the_projec
             started_at: chrono::Utc::now(),
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
         });
         fixture.store.thread_upsert(&child).unwrap();
         child

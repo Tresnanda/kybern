@@ -3526,6 +3526,7 @@ mod tests {
             model: None,
             effort: None,
             backgrounded: false,
+            left_running: false,
             last_tool_name: None,
             usage: None,
             stats: RuntimeTaskStats::default(),
@@ -4385,6 +4386,7 @@ mod orchestration_tests {
             started_at: Utc::now(),
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
         }
     }
 

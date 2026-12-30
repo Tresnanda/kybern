@@ -13,19 +13,23 @@ import { SetupDialog } from './Setup.tsx'
 import { SignIn } from './SignIn.tsx'
 import { SecretStep } from './SecretStep.tsx'
 import { close, SandboxSheetFrame, USE_BROWSER } from './sheetParts.tsx'
-import { connectService, disconnectService, getSandboxes, setGithubToken, useSandboxes, useSandboxesOn, type SandboxSheet } from './store.ts'
+import { connectService, disconnectService, getSandboxes, sandboxHomeOf, setGithubToken, useSandboxes, useSandboxesOn, type SandboxSheet } from './store.ts'
 
 export function SandboxDialogs() {
-  const on = useSandboxesOn()
+  const here = useSandboxesOn()
   const sheet = useSandboxes((s) => s.sheet)
   const setup = useSandboxes((s) => s.setup)
-  useSettingsModal(on && (!!sheet || !!setup))
-  if (!on) return null
+  // A sheet about another machine's sandbox opens on a computer that has none of its own.
+  const shown = here || (!!sheet && elsewhere(sheet))
+  useSettingsModal(shown && (!!sheet || (here && !!setup)))
+  if (!shown) return null
   return <>
-    {setup && <SetupDialog then={setup.then} />}
+    {here && setup && <SetupDialog then={setup.then} />}
     {sheet && <Sheet key={keyOf(sheet)} sheet={sheet} />}
   </>
 }
+
+const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as { machineId?: string }) : false)
 
 const keyOf = (sheet: SandboxSheet) => (sheet.kind === 'connect' || sheet.kind === 'disconnect' ? `${sheet.kind}:${sheet.service}` : sheet.kind === 'sign_in' ? `${sheet.kind}:${sheet.agent}` : sheet.kind === 'delete' ? `${sheet.kind}:${sheet.thread.id}:${sheet.ask.body}` : sheet.kind)
 

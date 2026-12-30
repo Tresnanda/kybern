@@ -5,6 +5,9 @@
 //! box was last seen awake, so a stretch that ended while this machine was off or offline ends there and counts as "at
 //! least" that much. Nothing is ever added for time that nobody saw.
 //!
+//! Both are about the sandboxes of all the user's machines: each counts its own, and hears what the others counted
+//! (`shared::heard`).
+//!
 //! The limit is about new boxes only. [`admit`] is the one place that decides, one box at a time, right before the box is
 //! asked for; [`may_create`] turns a no into a question in the thread. Waking a box and joining one never come here.
 
@@ -15,11 +18,12 @@ use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Duration, Utc};
 use jiff::tz::TimeZone;
 use kybern_protocol::*;
-use kybern_store::{PreparedBoxRow, RunningRow, SandboxBoxRow};
+use kybern_store::{PreparedBoxRow, RunningRow, SandboxBoxRow, Store};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::service::{SandboxService, SizeFacts};
+use super::shared::{self, heard};
 use super::{lock, services, worker};
 use crate::orchestrator::Orchestrator;
 use crate::orchestrator::sandbox::SandboxRefusal;
@@ -116,6 +120,21 @@ fn note_price(state: &AppState, box_id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// What the GB a box's disk grew by cost an hour. Within what a plan includes they are free, so this is the most.
+fn disk_micros(state: &AppState, box_id: Uuid, service: &dyn SandboxService) -> i64 {
+    let per_gb = service.capabilities().grow_disk.and_then(|growth| growth.micros_per_gb_hour).unwrap_or(0);
+    let grown = state.store.sandbox_box(box_id).ok().flatten().map_or(0, |row| super::disk::grown_gb(&row));
+    per_gb.saturating_mul(i64::try_from(grown).unwrap_or(i64::MAX))
+}
+
+/// The box's disk is larger from now on: its running time is counted at the new price.
+pub fn disk_grew(state: &AppState, box_id: Uuid) {
+    let Ok(Some(row)) = state.store.sandbox_box(box_id) else { return };
+    stopped(state, box_id);
+    let counted = Counted { id: box_id, service: &row.service, project: row.project_id, size: row.size.clone() };
+    noted(box_id, runs(state, counted, Some(state.sandboxes.now())));
+}
+
 /// The box answered just now.
 pub fn seen(state: &AppState, box_id: Uuid) {
     noted(box_id, state.store.sandbox_running_seen(box_id, state.sandboxes.now()));
@@ -143,7 +162,8 @@ pub async fn fill_prices(state: &AppState) {
     for row in state.store.sandbox_running_unpriced(since).unwrap_or_default() {
         let Ok(service) = state.sandboxes.service(&row.service) else { continue };
         if let Some(price) = price(state, service.as_ref(), row.size.as_deref()).await {
-            let priced = state.store.sandbox_running_price(row.id, price.micros_per_hour, &price.currency);
+            let micros = price.micros_per_hour + disk_micros(state, row.box_id, service.as_ref());
+            let priced = state.store.sandbox_running_price(row.id, micros, &price.currency);
             noted(row.box_id, priced.and_then(|()| note_price(state, row.box_id)));
         }
     }
@@ -154,29 +174,30 @@ pub async fn fill_prices(state: &AppState) {
 #[derive(Default)]
 struct Sum {
     amounts: BTreeMap<String, i64>,
-    millis: i64,
+    seconds: i64,
     at_least: bool,
 }
 
 impl Sum {
-    fn add(&mut self, part: &Part) {
-        if let Some((currency, micros)) = &part.amount {
-            *self.amounts.entry(currency.clone()).or_default() += micros;
+    fn add(&mut self, spend: &SandboxSpend) {
+        for amount in &spend.amounts {
+            *self.amounts.entry(amount.currency.clone()).or_default() += amount.micros;
         }
-        self.millis += part.millis;
-        self.at_least |= part.at_least;
+        self.seconds += spend.running_seconds;
+        self.at_least |= spend.at_least;
     }
 
     fn done(self) -> SandboxSpend {
-        SandboxSpend {
-            amounts: self.amounts.into_iter().map(|(currency, micros)| SandboxMoney { currency, micros }).collect(),
-            at_least: self.at_least,
-            running_seconds: self.millis / 1000,
-        }
+        SandboxSpend { amounts: money(self.amounts), at_least: self.at_least, running_seconds: self.seconds }
     }
 }
 
+fn money(amounts: BTreeMap<String, i64>) -> Vec<SandboxMoney> {
+    amounts.into_iter().map(|(currency, micros)| SandboxMoney { currency, micros }).collect()
+}
+
 /// What one stretch cost between two moments.
+#[derive(Clone)]
 struct Part {
     box_id: Uuid,
     service: String,
@@ -227,70 +248,117 @@ fn month(zone: &TimeZone, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime
     Ok((start_of(first)?, start_of(next)?))
 }
 
+/// The month `now` is in, where `name` says; this machine's time zone without one.
+pub(super) fn month_in(name: Option<&str>, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+    month(&zone(name).unwrap_or(TimeZone::UTC), now)
+}
+
+/// This machine's boxes that ran between two moments.
+pub(super) fn boxes(orchestrator: &Orchestrator, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<SandboxBoxCost>> {
+    #[derive(Default)]
+    struct Stretches {
+        amounts: BTreeMap<String, i64>,
+        millis: i64,
+        at_least: bool,
+    }
+    let mut boxes = BTreeMap::<Uuid, (Stretches, Part)>::new();
+    for part in parts(orchestrator, since, until)? {
+        let one = boxes.entry(part.box_id).or_insert_with(|| (Stretches::default(), Part { amount: None, awake: false, ..part.clone() }));
+        if let Some((currency, micros)) = part.amount {
+            *one.0.amounts.entry(currency).or_default() += micros;
+        }
+        one.0.millis += part.millis;
+        one.0.at_least |= part.at_least;
+        one.1.awake |= part.awake;
+    }
+    let mut members = members(orchestrator.store())?;
+    Ok(boxes
+        .into_iter()
+        .map(|(box_id, (stretches, part))| {
+            let cost =
+                SandboxSpend { amounts: money(stretches.amounts), at_least: stretches.at_least, running_seconds: stretches.millis / 1000 };
+            let threads = members.remove(&box_id).unwrap_or_default();
+            SandboxBoxCost { awake: part.awake, cost, ..unused(box_id, part.service, part.project, threads) }
+        })
+        .collect())
+}
+
+/// The threads that were ever in each box.
+pub(super) fn members(store: &Store) -> Result<HashMap<Uuid, Vec<ThreadId>>> {
+    let mut members = HashMap::<Uuid, Vec<ThreadId>>::new();
+    for (box_id, thread) in store.sandbox_box_members_ever()? {
+        members.entry(box_id).or_default().push(thread);
+    }
+    Ok(members)
+}
+
+/// A box that cost nothing. Only a prepared one never had a thread.
+pub(super) fn unused(box_id: Uuid, service: String, project_id: ProjectId, threads: Vec<ThreadId>) -> SandboxBoxCost {
+    SandboxBoxCost { box_id, service, project_id, prepared: threads.is_empty(), threads, awake: false, cost: SandboxSpend::default() }
+}
+
 /// `sandboxes.cost`.
-pub fn cost(state: &AppState, params: SandboxesCostParams) -> Result<SandboxesCostResult, RpcError> {
+pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<SandboxesCostResult, RpcError> {
     let orchestrator = &state.orchestrator;
+    if let Some(name) = params.time_zone.as_deref() {
+        zone(Some(name)).map_err(|error| RpcError::invalid_params(error.to_string()))?;
+        heard::counts_in(state, name);
+    }
+    shared::refresh(state).await;
     let limit = state.settings.get().sandboxes.monthly_limit;
-    let of_limit = limit.as_ref().and_then(|limit| limit.time_zone.as_deref());
-    let zone = zone(params.time_zone.as_deref().or(of_limit)).map_err(|error| RpcError::invalid_params(error.to_string()))?;
+    let name = params.time_zone.or_else(|| limit.as_ref()?.time_zone.clone());
     let now = state.sandboxes.now();
+    let (month_start, _) = month_in(name.as_deref(), now).map_err(RpcError::internal)?;
+    let since = params.since.unwrap_or(month_start);
+    let until = params.until.unwrap_or(now).max(since);
+    let (others, silent) = if params.since.is_some() || params.until.is_some() {
+        heard::between(state, since, until).await
+    } else {
+        (heard::this_month(&state.store, month_start, now).into_iter().flat_map(|report| report.boxes).collect(), false)
+    };
     let result = || -> Result<SandboxesCostResult> {
-        let since = params.since.map_or_else(|| month(&zone, now).map(|(start, _)| start), Ok)?;
-        let until = params.until.unwrap_or(now).max(since);
-        let (mut total, mut services, mut projects, mut boxes) =
-            (Sum::default(), BTreeMap::<String, Sum>::new(), BTreeMap::<ProjectId, Sum>::new(), BTreeMap::<Uuid, (Sum, Part)>::new());
-        for part in parts(orchestrator, since, until)? {
-            total.add(&part);
-            services.entry(part.service.clone()).or_default().add(&part);
-            projects.entry(part.project).or_default().add(&part);
-            match boxes.entry(part.box_id) {
-                std::collections::btree_map::Entry::Occupied(mut one) => {
-                    let (sum, last) = one.get_mut();
-                    sum.add(&part);
-                    last.awake |= part.awake;
-                }
-                std::collections::btree_map::Entry::Vacant(one) => {
-                    let mut sum = Sum::default();
-                    sum.add(&part);
-                    one.insert((sum, part));
-                }
-            }
+        let here = state.store.projects_list()?;
+        let mut sandboxes = boxes(orchestrator, since, until)?;
+        let mut names = HashMap::<ProjectId, Option<String>>::new();
+        for one in others {
+            // The same project is one row, whichever machines have it.
+            let same = |project: &&Project| {
+                project.kind != ProjectKind::Group && one.repo.is_some() && project.repo.as_ref().and_then(RepoIdentity::key) == one.repo
+            };
+            let project_id = here.iter().find(same).map_or(one.cost.project_id, |project| project.id);
+            names.insert(project_id, one.project_name);
+            sandboxes.push(SandboxBoxCost { project_id, ..one.cost });
         }
-        let mut members = HashMap::<Uuid, Vec<ThreadId>>::new();
-        for (box_id, thread) in state.store.sandbox_box_members_ever()? {
-            members.entry(box_id).or_default().push(thread);
+        // One that did not run in this time only exists.
+        sandboxes.retain(|one| one.cost.running_seconds > 0 || one.cost.at_least || one.awake);
+        let (mut total, mut services, mut projects) = (Sum::default(), BTreeMap::<&str, Sum>::new(), BTreeMap::<ProjectId, Sum>::new());
+        for one in &sandboxes {
+            total.add(&one.cost);
+            services.entry(&one.service).or_default().add(&one.cost);
+            projects.entry(one.project_id).or_default().add(&one.cost);
         }
+        total.at_least |= silent;
         let highest = |spend: &SandboxSpend| {
             std::cmp::Reverse((spend.amounts.iter().map(|money| money.micros).max().unwrap_or(0), spend.running_seconds))
         };
         let mut services: Vec<_> = services
             .into_iter()
-            .map(|(service, sum)| SandboxServiceCost { service_name: services::name(&service).into(), service, cost: sum.done() })
+            .map(|(service, sum)| SandboxServiceCost {
+                service_name: services::name(service).into(),
+                service: service.into(),
+                cost: sum.done(),
+            })
             .collect();
         services.sort_by_key(|row| highest(&row.cost));
-        let mut projects = projects
+        let mut projects: Vec<_> = projects
             .into_iter()
             .map(|(project_id, sum)| {
-                let project_name = state.store.project_get(project_id)?.map(|project| project.name);
-                Ok(SandboxProjectCost { project_id, project_name, cost: sum.done() })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        projects.sort_by_key(|row| highest(&row.cost));
-        let mut sandboxes: Vec<_> = boxes
-            .into_iter()
-            .map(|(box_id, (sum, part))| {
-                let threads = members.remove(&box_id);
-                SandboxBoxCost {
-                    box_id,
-                    service: part.service,
-                    project_id: part.project,
-                    prepared: threads.is_none(),
-                    threads: threads.unwrap_or_default(),
-                    awake: part.awake,
-                    cost: sum.done(),
-                }
+                let project = here.iter().find(|project| project.id == project_id).map(|project| project.name.clone());
+                let project_name = project.or_else(|| names.remove(&project_id)?);
+                SandboxProjectCost { project_id, project_name, cost: sum.done() }
             })
             .collect();
+        projects.sort_by_key(|row| highest(&row.cost));
         sandboxes.sort_by_key(|row| highest(&row.cost));
         Ok(SandboxesCostResult {
             estimate: true,
@@ -300,7 +368,7 @@ pub fn cost(state: &AppState, params: SandboxesCostParams) -> Result<SandboxesCo
             services,
             projects,
             sandboxes,
-            limit: limit.clone().map(|limit| status(orchestrator, limit)).transpose()?,
+            limit: limit.map(|limit| status(orchestrator, limit)).transpose()?,
         })
     };
     result().map_err(RpcError::internal)
@@ -328,33 +396,56 @@ fn hold(now: DateTime<Utc>, price: Option<&Price>) -> Value {
     json!({ "at": now, "micros": price.map(|price| price.micros_per_hour), "currency": price.map(|price| &price.currency) })
 }
 
-/// Where this month stands against `limit`.
-fn status(orchestrator: &Orchestrator, limit: SandboxMonthlyLimit) -> Result<SandboxLimitStatus> {
-    let now = orchestrator.sandboxes().now();
-    // Checked when it was saved. A system that lost its time zones still gets a month.
-    let zone = zone(limit.time_zone.as_deref()).unwrap_or(TimeZone::UTC);
-    let (month_start, month_end) = month(&zone, now)?;
-    let (mut spent, mut at_least) = (HashMap::<Uuid, i64>::new(), false);
+/// What this machine's boxes were counted for since the month began, by currency.
+#[derive(Default)]
+pub(super) struct Used {
+    pub spent: BTreeMap<String, i64>,
+    /// See [`SandboxLimitStatus::held_micros`].
+    pub held: BTreeMap<String, i64>,
+    pub at_least: bool,
+}
+
+pub(super) fn used(orchestrator: &Orchestrator, month_start: DateTime<Utc>, now: DateTime<Utc>) -> Result<Used> {
+    let (mut used, mut spent) = (Used::default(), HashMap::<(Uuid, String), i64>::new());
     for part in parts(orchestrator, month_start, now.max(month_start))? {
-        at_least |= part.at_least;
-        if let Some((currency, micros)) = part.amount
-            && currency == limit.currency
-        {
-            *spent.entry(part.box_id).or_default() += micros;
+        used.at_least |= part.at_least;
+        if let Some((currency, micros)) = part.amount {
+            *used.spent.entry(currency.clone()).or_default() += micros;
+            *spent.entry((part.box_id, currency)).or_default() += micros;
         }
     }
     let store = orchestrator.store();
     let boxes = store.sandbox_boxes()?.into_iter().map(|row| (row.id, row.data));
     let prepared = store.sandbox_prepared(None)?.into_iter().map(|row| (row.id, row.data));
-    let held_micros = boxes
-        .chain(prepared)
-        .filter_map(|(id, data)| {
-            let (at, micros, currency) = held(&data)?;
-            let counts = at >= month_start && now - at < HELD && currency == limit.currency;
-            counts.then(|| (micros - spent.get(&id).copied().unwrap_or(0)).max(0))
-        })
-        .sum::<i64>();
-    let spent_micros = spent.values().sum::<i64>();
+    for (id, data) in boxes.chain(prepared) {
+        let Some((_, micros, currency)) = held(&data).filter(|(at, ..)| *at >= month_start && now - *at < HELD) else { continue };
+        let left = micros - spent.get(&(id, currency.to_string())).copied().unwrap_or(0);
+        if left > 0 {
+            *used.held.entry(currency.into()).or_default() += left;
+        }
+    }
+    Ok(used)
+}
+
+/// Where this month stands against `limit`, with the user's other machines as far as they were heard.
+fn status(orchestrator: &Orchestrator, limit: SandboxMonthlyLimit) -> Result<SandboxLimitStatus> {
+    let now = orchestrator.sandboxes().now();
+    // The zone was checked when the limit was saved. A system that lost its time zones still gets a month.
+    let (month_start, month_end) = month_in(limit.time_zone.as_deref(), now)?;
+    let mut used = used(orchestrator, month_start, now)?;
+    for report in heard::this_month(orchestrator.store(), month_start, now) {
+        for one in report.boxes {
+            used.at_least |= one.cost.cost.at_least;
+            for amount in one.cost.cost.amounts {
+                *used.spent.entry(amount.currency).or_default() += amount.micros;
+            }
+        }
+        for held in report.held {
+            *used.held.entry(held.currency).or_default() += held.micros;
+        }
+    }
+    let of = |amounts: &BTreeMap<String, i64>| amounts.get(&limit.currency).copied().unwrap_or(0);
+    let (spent_micros, held_micros, at_least) = (of(&used.spent), of(&used.held), used.at_least);
     let left_micros = (limit.micros - spent_micros - held_micros).max(0);
     Ok(SandboxLimitStatus { limit, spent_micros, held_micros, left_micros, at_least, reached: left_micros == 0, month_start, month_end })
 }
@@ -417,7 +508,11 @@ pub fn release(orchestrator: &Orchestrator, box_id: Uuid) {
 pub async fn may_create(state: &AppState, row: &SandboxBoxRow, service: &Arc<dyn SandboxService>) -> Result<bool> {
     let orchestrator = &state.orchestrator;
     let price = match state.settings.get().sandboxes.monthly_limit {
-        Some(_) => price(state, service.as_ref(), row.size.as_deref()).await,
+        Some(_) => {
+            // Another machine may have made some just now.
+            shared::refresh(state).await;
+            price(state, service.as_ref(), row.size.as_deref()).await
+        }
         None => None,
     };
     let status = match admit(orchestrator, row.id, price.as_ref())? {

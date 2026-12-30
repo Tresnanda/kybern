@@ -46,6 +46,7 @@ pub enum Op {
     Delete,
     Run,
     OpenLink,
+    GrowDisk,
 }
 
 pub struct FakeService {
@@ -157,6 +158,7 @@ impl FakeService {
                 names_sign_ins: true,
                 sign_ins_bring_others: false,
                 activity_probe: None,
+                grow_disk: None,
             }),
             account: Mutex::default(),
         })
@@ -301,6 +303,16 @@ impl FakeService {
     pub async fn daemon(&self, box_id: Uuid) -> Option<AppState> {
         let boxes = self.boxes.lock().await;
         boxes.values().find(|one| one.spec.id == box_id)?.daemon.as_ref().map(|daemon| daemon.state.clone())
+    }
+
+    /// What the box says about its disk from now on.
+    pub async fn disk(&self, box_id: Uuid, free_gb: f64, total_gb: u32) {
+        let daemon = self.daemon(box_id).await.expect("a box that runs");
+        let disk = kybern_protocol::BoxDisk {
+            free_bytes: (free_gb * super::disk::GB as f64) as u64,
+            total_bytes: u64::from(total_gb) * super::disk::GB,
+        };
+        *daemon.sandboxes.box_disk.lock().unwrap() = Some(disk);
     }
 
     /// What the box was asked for with.
@@ -708,6 +720,23 @@ impl SandboxService for FakeService {
         self.boxes.lock().await.get_mut(id).ok_or_else(gone)?.lease = Some(until);
         Ok(until)
     }
+
+    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
+        self.begin(Op::GrowDisk)?;
+        {
+            let mut boxes = self.boxes.lock().await;
+            let one = awake(boxes.get_mut(id))?;
+            if let Some(daemon) = &one.daemon {
+                let mut disk = daemon.state.sandboxes.box_disk.lock().unwrap();
+                let total = u64::from(gb) * super::disk::GB;
+                if let Some(disk) = disk.as_mut().filter(|disk| disk.total_bytes < total) {
+                    disk.free_bytes += total - disk.total_bytes;
+                    disk.total_bytes = total;
+                }
+            }
+        }
+        self.end(Op::GrowDisk).await
+    }
 }
 
 impl FakeService {
@@ -1005,15 +1034,15 @@ impl Script {
 
     /// The agent's own installer put it into the box's home folder, unless every box comes with one.
     fn there(&self, agent: ProviderKind, context: &kybern_drivers::ProbeContext) -> ProviderStatus {
-        let home = context.env.get("HOME").map(PathBuf::from);
-        let available = self.missing.lock().unwrap().is_none()
-            || home.is_some_and(|home| home.join(".local/bin").join(agent.default_binary()).is_file());
+        let program = context.env.get("HOME").map(|home| Path::new(home).join(".local/bin").join(agent.default_binary()));
+        let available = self.missing.lock().unwrap().is_none() || program.as_ref().is_some_and(|program| program.is_file());
+        let version = program.and_then(|program| std::fs::read_to_string(program).ok()).map(|text| text.trim().to_string());
         ProviderStatus {
             kind: agent,
             display_name: "Scripted".into(),
             available,
             binary_path: None,
-            version: None,
+            version: version.filter(|version| !version.is_empty()),
             unavailable_reason: None,
             supported_permission_modes: PermissionMode::ALL.to_vec(),
             supports_fork: false,
@@ -1075,6 +1104,10 @@ impl Script {
     }
 }
 
+fn context(config: &SessionConfig) -> kybern_drivers::ProbeContext {
+    kybern_drivers::ProbeContext { env: config.env.clone().into_iter().collect(), ..Default::default() }
+}
+
 #[async_trait::async_trait]
 impl AgentDriver for Script {
     fn kind(&self) -> ProviderKind {
@@ -1112,7 +1145,15 @@ impl AgentDriver for Script {
         if config.resume_session_id.is_some() && !self.forgetful.load(Ordering::SeqCst) && !conversation.exists() {
             return Err(kybern_drivers::DriverError::Protocol("No conversation found".into()));
         }
-        let _ = out.send(DriverEvent::SessionBound { session_id, model: config.model.clone() }).await;
+        // Agents of different versions know different models by the same name.
+        let version = self.there(ProviderKind::ClaudeCode, &context(&config)).version;
+        let runs = match version.as_deref() {
+            Some(version) if config.model.as_deref() == Some("opus") => {
+                Some(if kybern_drivers::latest::is_newer("2.1.354", version) { "claude-opus-5-5" } else { "claude-opus-5-6" }.into())
+            }
+            _ => config.model.clone(),
+        };
+        let _ = out.send(DriverEvent::SessionBound { session_id, model: runs }).await;
         let cwd = config.cwd.clone();
         let login = kybern_drivers::login_lend::source_of(&config.env);
         self.logins.lock().unwrap().push(login.clone());
@@ -1160,6 +1201,28 @@ struct Turn {
     answers: Arc<watch::Sender<HashMap<String, bool>>>,
 }
 
+fn background(name: &str) -> kybern_drivers::DriverRuntimeTask {
+    kybern_drivers::DriverRuntimeTask {
+        id: name.into(),
+        kind: RuntimeTaskKind::Process,
+        status: RuntimeTaskStatus::Running,
+        title: name.into(),
+        detail: None,
+        provider_type: None,
+        parent_id: None,
+        tool_call_id: None,
+        provider_thread_id: None,
+        model: None,
+        effort: None,
+        backgrounded: true,
+        last_tool_name: None,
+        usage: None,
+        turn_usage: None,
+        stats: Default::default(),
+        capabilities: Default::default(),
+    }
+}
+
 fn ended(stop_reason: StopReason) -> DriverEvent {
     DriverEvent::TurnCompleted {
         stop_reason,
@@ -1191,6 +1254,12 @@ impl Turn {
                         assert!(git.await.unwrap().status.success(), "commit {rest}");
                     }
                 }
+                // A command, and what it prints after ` => `. Nothing runs.
+                "runs" => {
+                    let (command, printed) = rest.split_once(" => ").unwrap_or((rest, ""));
+                    let id = self.tool("Bash", json!({ "command": command })).await;
+                    self.done(id, printed.into(), false).await;
+                }
                 "picture" => {
                     let bytes = Script::picture(rest.trim().parse().unwrap_or(0));
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -1217,6 +1286,22 @@ impl Turn {
                         waiting.insert(rest.into());
                     });
                     let _ = self.script.gates.subscribe().wait_for(|open| open.contains(rest)).await;
+                }
+                // A command that runs in the background until its gate opens. Then the agent goes on by itself, as Claude
+                // Code does.
+                "background" => {
+                    self.emit(DriverEvent::RuntimeTaskStarted(background(rest))).await;
+                    let (script, out, name) = (self.script.clone(), self.out.clone(), rest.to_string());
+                    tokio::spawn(async move {
+                        let _ = script.gates.subscribe().wait_for(|open| open.contains(&name)).await;
+                        let done = kybern_drivers::DriverRuntimeTaskUpdate::status(name.clone(), RuntimeTaskStatus::Completed);
+                        let _ = out.send(DriverEvent::RuntimeTaskCompleted(done)).await;
+                        let text = format!("{name} passed");
+                        let message_id = Uuid::now_v7().to_string();
+                        let said = DriverEvent::MessageCompleted { message_id, origin: EventOrigin::Root, text, thinking: None };
+                        let _ = out.send(said).await;
+                        let _ = out.send(ended(StopReason::Completed)).await;
+                    });
                 }
                 // An agent that shows its own sign-in, in its words and in a command's output.
                 "leak" => {

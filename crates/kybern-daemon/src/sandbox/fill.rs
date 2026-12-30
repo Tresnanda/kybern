@@ -33,51 +33,47 @@ use crate::state::AppState;
 #[serde(tag = "task", rename_all = "snake_case")]
 pub enum BoxTask {
     /// Whether the project is there, and which commits it has. Answered with a [`Known`].
-    Look {
-        project: String,
-    },
+    Look { project: String },
     /// Begin the project from a public address, with nothing of the user's yet. Answered with a [`Known`].
-    Clone {
-        project: String,
-        address: String,
-    },
+    Clone { project: String, address: String },
     /// Complete the project from an uploaded copy.
-    Project {
-        project: String,
-        copy: FullCopy,
-        upload: Option<String>,
-    },
+    Project { project: String, copy: FullCopy, upload: Option<String> },
     /// Give a thread its checkout with the user's work in it.
     Place(PlaceTask),
-    /// Make the skill folders hold these. Answered with the versions that are missing.
+    /// Make the skill folders hold these. Answered with the versions that are missing. `bundle` names an upload with
+    /// many small versions in one compressed set ([`skills::BUNDLE_LIMITS`]).
     Skills {
         skills: Vec<SkillEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<String>,
     },
     /// Whether the agent can run here, after installing it if asked to. Answered with a [`super::agent_apps::There`].
     Agent {
         agent: ProviderKind,
         install: bool,
+        /// The home machine's version: an older one here counts as missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// Install plugins with their own installers. Answered with what didn't work.
-    Plugins {
-        plugins: Vec<MachinePlugin>,
-    },
+    Plugins { plugins: Vec<MachinePlugin> },
+    /// Write the env files the user allowed into a checkout. Git there ignores them first, with the user's own ignore
+    /// rules of the home machine (`ignore`), whatever the project's ignore files say.
     EnvFiles {
         checkout: String,
         files: Vec<EnvFile>,
+        #[serde(default)]
+        ignore: Vec<String>,
     },
     /// Run the approved steps. Answered with the [`FailedStep`], or null.
-    Setup {
-        checkout: String,
-        steps: Vec<SandboxSetupStep>,
-    },
+    Setup { checkout: String, steps: Vec<SandboxSetupStep> },
     /// Tell the thread's agent this ahead of its first message.
-    Tell {
-        thread: ThreadId,
-        text: String,
-    },
+    Tell { thread: ThreadId, text: String },
     /// The setup steps an agent wrote down, as text, or null.
     Proposal {},
+    /// The models the agent's driver lists here, signed in as for `thread`. Answered with a
+    /// [`super::models::BoxModels`].
+    Models { thread: ThreadId, agent: ProviderKind },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -137,6 +133,11 @@ pub struct Answer<T> {
 
 /// Keeps these jobs apart from the ones of a thread's saves.
 const LANE: u128 = 0x5a11_d80c_0f11_70b0;
+/// Keeps a question about models apart from the tasks that make a box ready, which a newer job on their lane would end.
+const MODELS_LANE: u128 = 0x5a11_d80c_0f11_70b1;
+
+/// Skills are put in their folders one placement at a time.
+static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `box.prepare`.
 pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJobResult, RpcError> {
@@ -144,7 +145,8 @@ pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJo
         return Err(RpcError::method_not_found("box.prepare"));
     }
     let task: BoxTask = serde_json::from_value(params.task).map_err(|_| RpcError::invalid_params("this box doesn't know the task"))?;
-    let lane = Uuid::from_u128(params.thread_id.unwrap_or_default().as_u128() ^ LANE);
+    let lane = if matches!(task, BoxTask::Models { .. }) { MODELS_LANE } else { LANE };
+    let lane = Uuid::from_u128(params.thread_id.unwrap_or_default().as_u128() ^ lane);
     let owned = state.clone();
     state.box_work.job(lane, params.job, async move { Ok(serde_json::to_value(Answer { answer: run(&owned, task).await? })?) }).await
 }
@@ -166,16 +168,39 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             place(state, task).await?;
             Value::Null
         }
-        BoxTask::Skills { skills } => {
-            let (roots, kybern, state) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
-            let upload = move |hash: &str| uploads(&state).join(skill_upload(hash));
-            let missing = tokio::task::spawn_blocking(move || skills::put(&kybern, &roots, &skills, upload)).await??;
-            serde_json::to_value(missing)?
+        BoxTask::Skills { skills, bundle } => {
+            let bundle = bundle.map(|name| upload_path(state, &name)).transpose()?;
+            let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
+            let upload = move |hash: &str| uploads(&owned).join(skill_upload(hash));
+            let placed = tokio::task::spawn_blocking(move || {
+                // A job the home machine gave up on still finishes its part here: one at a time, or two would put the
+                // same folder in place and each save the list of what is there without the other's.
+                let _turn = PLACING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // The one before took this bundle already; what it left out is still missing below.
+                let bundle = bundle.filter(|bundle| bundle.exists());
+                let unpacked = bundle.as_deref().map(|bundle| skills::unpack_bundle(bundle, &kybern)).transpose();
+                let placed = unpacked
+                    .and_then(|unpacked| skills::put(&kybern, &roots, &skills, unpacked.as_ref().map(skills::Unpacked::path), upload));
+                if let Some(bundle) = bundle {
+                    let _ = std::fs::remove_file(bundle);
+                }
+                placed
+            })
+            .await??;
+            // A harness that reads its skills once starts again at its next turn.
+            if placed.placed > 0 {
+                state.orchestrator.skills_arrived();
+            }
+            serde_json::to_value(placed.missing)?
         }
-        BoxTask::Agent { agent, install } => serde_json::to_value(super::agent_apps::provide(state, agent, install).await?)?,
+        BoxTask::Agent { agent, install, version } => {
+            serde_json::to_value(super::agent_apps::provide(state, agent, install, version).await?)?
+        }
         BoxTask::Plugins { plugins } => serde_json::to_value(install_plugins(state, plugins).await)?,
-        BoxTask::EnvFiles { checkout, files } => {
+        BoxTask::EnvFiles { checkout, files, ignore } => {
             let folder = folder(state, &checkout)?;
+            // Before a byte is written: an agent's `git add -A` must never find them.
+            keep_out_of_git(&folder, &ignore, &files).await?;
             tokio::task::spawn_blocking(move || files.iter().try_for_each(|file| write_env_file(&folder, file))).await??;
             Value::Null
         }
@@ -189,6 +214,7 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             Value::Null
         }
         BoxTask::Proposal {} => serde_json::to_value(proposal(&work_dir(state)?.join(setup::PROPOSAL)).await)?,
+        BoxTask::Models { thread, agent } => serde_json::to_value(super::models::in_box(state, thread, agent).await?)?,
     })
 }
 
@@ -262,6 +288,106 @@ async fn install_plugins(state: &AppState, plugins: Vec<MachinePlugin>) -> Vec<S
         }
     }
     problems
+}
+
+/// Where Kybern's lines in a repository's `info/exclude` start and end. Every checkout of a repository reads that one file.
+const IGNORE_START: &str = "# >>> kybern: ignored here as on the home machine";
+const IGNORE_END: &str = "# <<< kybern";
+/// The most of the home machine's ignore rules a box takes, in lines and in bytes per line.
+pub const MAX_IGNORE_LINES: usize = 4000;
+const MAX_IGNORE_LINE: usize = 4096;
+
+/// The ignore line that matches `path` and nothing else, from the top of the checkout.
+pub fn exact_pattern(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains(['\n', '\r', '\0']) {
+        return None;
+    }
+    let mut line = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[' | ' ') {
+            line.push('\\');
+        }
+        line.push(c);
+    }
+    Some(line)
+}
+
+/// What the home machine's ignore rules can be in a box: no blank lines, comments, or lines longer than a rule.
+pub fn ignore_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#') && line.len() <= MAX_IGNORE_LINE && !line.contains('\0'))
+}
+
+/// `exclude` with Kybern's lines replaced by `lines`; the rest is left as it was.
+pub fn with_kybern_lines(exclude: &str, lines: &[String]) -> String {
+    let mut out = String::new();
+    let mut ours = false;
+    for line in exclude.lines() {
+        match line {
+            IGNORE_START => ours = true,
+            IGNORE_END if ours => ours = false,
+            _ if !ours => {
+                out.push_str(line);
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    out.push_str(IGNORE_START);
+    out.push('\n');
+    for line in lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(IGNORE_END);
+    out.push('\n');
+    out
+}
+
+/// Make git in `checkout`, and in every other checkout of its repository, ignore the home machine's ignore rules and the
+/// env files that are about to be written. An env file the repository tracks stays as git has it.
+async fn keep_out_of_git(checkout: &Path, home: &[String], files: &[EnvFile]) -> Result<()> {
+    if !Repo::is_repo(checkout).await {
+        return Ok(());
+    }
+    let repo = Repo::new(checkout);
+    let mut tracked = std::collections::BTreeSet::new();
+    if !files.is_empty() {
+        let specs: Vec<String> = files.iter().map(|file| format!(":(literal){}", file.path)).collect();
+        let mut args = vec!["ls-files", "-z", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        let out = work_snapshot::guarded(&repo, &args).await?;
+        ensure!(out.success, "git can't list the checkout's files: {}", out.stderr.chars().take(300).collect::<String>());
+        tracked.extend(out.stdout.split('\0').filter(|path| !path.is_empty()).map(str::to_string));
+    }
+    let mut lines: Vec<String> = home.iter().flat_map(|line| ignore_lines(line)).take(MAX_IGNORE_LINES).map(str::to_string).collect();
+    // Last, so that no `!` rule of the user's brings one back.
+    lines.extend(files.iter().filter(|file| !tracked.contains(&file.path)).filter_map(|file| exact_pattern(&file.path)));
+    let out = work_snapshot::guarded(&repo, &["rev-parse", "--git-path", "info/exclude"]).await?;
+    ensure!(out.success, "git can't name the checkout's exclude file: {}", out.stderr.chars().take(300).collect::<String>());
+    let named = PathBuf::from(out.stdout.trim_end_matches(['\n', '\r']));
+    let exclude = if named.is_relative() { checkout.join(named) } else { named };
+    tokio::task::spawn_blocking(move || {
+        let before = match std::fs::read_to_string(&exclude) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error).with_context(|| format!("read {}", exclude.display())),
+        };
+        let after = with_kybern_lines(&before, &lines);
+        if after == before {
+            return Ok(());
+        }
+        let folder = exclude.parent().context("the exclude file has no folder")?;
+        std::fs::create_dir_all(folder)?;
+        let staged = folder.join(format!(".kybern-exclude-{}", Uuid::now_v7()));
+        let placed = std::fs::write(&staged, after).and_then(|()| std::fs::rename(&staged, &exclude));
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&staged);
+        }
+        placed.with_context(|| format!("write {}", exclude.display()))
+    })
+    .await?
 }
 
 /// Write one env file, readable by this user only. Nothing is written through a link, and a file that is there already is
@@ -340,6 +466,7 @@ pub fn routes() -> Router<AppState> {
 
 async fn uploaded(State(state): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
     let Ok(path) = upload_path(&state, &name) else { return StatusCode::NOT_FOUND.into_response() };
+    state.box_work.received(state.sandboxes.now());
     tokio::fs::metadata(path).await.map_or(0, |meta| meta.len()).to_string().into_response()
 }
 
@@ -371,6 +498,7 @@ async fn take_piece(
         let mut taken = 0u64;
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
+            state.box_work.received(state.sandboxes.now());
             taken += chunk.len() as u64;
             ensure!(taken <= MAX_PIECE, "the piece is too large");
             file.write_all(&chunk).await?;
@@ -381,5 +509,23 @@ async fn take_piece(
     match written.await {
         Ok((status, there)) => (status, there.to_string()).into_response(),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kybern_lines_replace_their_own_and_leave_the_users() {
+        let lines = vec!["*.notes".to_string(), exact_pattern("apps/web/.env [x]*").unwrap()];
+        assert_eq!(lines[1], "/apps/web/.env\\ \\[x]\\*");
+        let once = with_kybern_lines("# mine\n.cache/\n", &lines);
+        assert_eq!(once, format!("# mine\n.cache/\n{IGNORE_START}\n*.notes\n/apps/web/.env\\ \\[x]\\*\n{IGNORE_END}\n"));
+        assert_eq!(with_kybern_lines(&once, &lines), once, "asked again, nothing changes");
+        let fewer = with_kybern_lines(&once, &lines[..1]);
+        assert!(fewer.starts_with("# mine\n.cache/\n") && !fewer.contains("apps/web"), "{fewer}");
+        assert_eq!(exact_pattern("a\nb"), None);
+        assert_eq!(ignore_lines("# c\n\n  \n*.log\r\n!keep.log\n").collect::<Vec<_>>(), ["*.log", "!keep.log"]);
     }
 }

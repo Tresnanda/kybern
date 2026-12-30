@@ -305,6 +305,14 @@ async fn upstream_and_head(cwd: &Path) -> (Option<String>, Option<String>) {
     (upstream.ok().filter(|s| !s.is_empty()), head.ok().filter(|s| !s.is_empty()))
 }
 
+/// What one turn's commands did, by [`Orchestrator::turn_pulls`].
+struct TurnPulls {
+    /// Owner, repository and number of each that `gh pr create` printed.
+    created: Vec<(String, String, u64)>,
+    pushes: Vec<shell::Push>,
+    linked: Vec<PullRequestLink>,
+}
+
 impl Orchestrator {
     /// Note the branch's upstream when a turn starts, so its end can tell a push
     /// made by a script (not a `git push` the agent typed) from no push.
@@ -323,30 +331,7 @@ impl Orchestrator {
     /// signed out) only links printed by `gh pr create` are recorded.
     pub(super) async fn link_turn_pull_requests(&self, thread: &Thread, turn_id: TurnId, gh: &str) {
         let baseline = self.inner.upstream_baselines.lock().unwrap_or_else(|p| p.into_inner()).remove(&turn_id);
-        let (calls, mut linked) = match self.inner.store.turn_tool_calls_and_links(thread.id, turn_id) {
-            Ok(found) => found,
-            Err(error) => return tracing::warn!(thread_id = %thread.id, %error, "could not read the turn's tool calls"),
-        };
-        let mut created = Vec::new();
-        let mut pushes = Vec::new();
-        for (seq, call) in calls {
-            let command = Command::read(&command_of(&call.input));
-            if command.creates == 0 && command.pushes.is_empty() {
-                continue;
-            }
-            let Ok(Some(result)) = self.inner.store.tool_call_result_through(thread.id, &call.id, Some(seq), EventSeq::MAX, true) else {
-                continue;
-            };
-            if result.is_error {
-                continue;
-            }
-            for pull in created_pulls(&command, &printed_text(&result.output, result.stream.as_deref())) {
-                if !created.contains(&pull) {
-                    created.push(pull);
-                }
-            }
-            pushes.extend(command.pushes);
-        }
+        let Some(TurnPulls { created, pushes, mut linked }) = self.turn_pulls(thread.id, turn_id) else { return };
         let mut links: Vec<PullRequestLink> =
             created.into_iter().map(|(owner, repo, number)| link(owner, repo, number, PullRequestLinkReason::Created)).collect();
         // Group threads run git in each member; only their `gh pr create` links are read.
@@ -376,6 +361,74 @@ impl Orchestrator {
         for link in links {
             self.record_pull_link(thread.id, turn_id, link, &mut linked);
         }
+    }
+
+    /// The same for a turn in a sandbox, whose agent pushed there with the user's GitHub login. What it ran and printed
+    /// comes from the box, so only pull requests of the project's own repository count, and `gh` is asked on this machine.
+    pub(super) async fn link_sandbox_pull_requests(&self, thread: &Thread, turn_id: TurnId, gh: &str) {
+        let Some(TurnPulls { created, pushes, mut linked }) = self.turn_pulls(thread.id, turn_id) else { return };
+        if created.is_empty() && pushes.is_empty() {
+            return;
+        }
+        let project = self.inner.store.project_get(thread.project_id).ok().flatten();
+        let place = self.inner.store.sandbox_box_of(thread.id).ok().flatten();
+        let (Some(project), Some((_, place))) = (project, place) else { return };
+        let folder = Path::new(&project.path);
+        let Some(origin) = Repo::new(folder).config_get("remote.origin.url").await else { return };
+        let Some((owner, repo)) = github_repo(&origin) else { return };
+        for (_, _, number) in created.into_iter().filter(|(o, r, _)| o.eq_ignore_ascii_case(&owner) && r.eq_ignore_ascii_case(&repo)) {
+            let made = link(owner.clone(), repo.clone(), number, PullRequestLinkReason::Created);
+            self.record_pull_link(thread.id, turn_id, made, &mut linked);
+        }
+        let mut branches: Vec<String> = Vec::new();
+        for push in &pushes {
+            let named = push.refspecs.iter().filter_map(|refspec| shell::refspec_sides(refspec)).map(|(from, to)| to.unwrap_or(from));
+            let named = named.map(|name| name.strip_prefix("refs/heads/").unwrap_or(name)).filter(|name| !matches!(*name, "HEAD" | "@"));
+            let named = named.filter(|name| kybern_git::work_snapshot::is_plain_branch_name(name)).map(str::to_owned);
+            branches.extend(named.chain(place.branch.clone()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        branches.retain(|branch| seen.insert(branch.clone()));
+        for branch in branches.into_iter().take(PUSHED_BRANCHES_READ) {
+            if is_default_branch(folder, "origin", &branch).await {
+                continue;
+            }
+            if let Some(pull) = open_pull_for(gh, folder, &Pushed { branch, remote: origin.clone() }).await {
+                self.record_pull_link(thread.id, turn_id, pull, &mut linked);
+            }
+        }
+    }
+
+    /// What a turn's shell commands say about pull requests, and the links it has already.
+    fn turn_pulls(&self, thread_id: ThreadId, turn_id: TurnId) -> Option<TurnPulls> {
+        let (calls, linked) = match self.inner.store.turn_tool_calls_and_links(thread_id, turn_id) {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%thread_id, %error, "could not read the turn's tool calls");
+                return None;
+            }
+        };
+        let mut created = Vec::new();
+        let mut pushes = Vec::new();
+        for (seq, call) in calls {
+            let command = Command::read(&command_of(&call.input));
+            if command.creates == 0 && command.pushes.is_empty() {
+                continue;
+            }
+            let Ok(Some(result)) = self.inner.store.tool_call_result_through(thread_id, &call.id, Some(seq), EventSeq::MAX, true) else {
+                continue;
+            };
+            if result.is_error {
+                continue;
+            }
+            for pull in created_pulls(&command, &printed_text(&result.output, result.stream.as_deref())) {
+                if !created.contains(&pull) {
+                    created.push(pull);
+                }
+            }
+            pushes.extend(command.pushes);
+        }
+        Some(TurnPulls { created, pushes, linked })
     }
 
     /// Kybern's own Create pull request: link it to the thread's latest turn.

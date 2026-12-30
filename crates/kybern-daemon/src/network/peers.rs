@@ -777,6 +777,7 @@ impl Network {
             let _guard = super::list_cache::CACHE_LOCK.lock().unwrap();
             let _ = self.store.meta_delete_prefix(&format!("network.list_cache.{machine_id}"));
         }
+        crate::sandbox::shared::heard::removed(&self.store, machine_id);
         if let Some(link) = self.peers.take(machine_id) {
             self.say_farewell(link);
         }
@@ -854,6 +855,7 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
     match method {
         PeerPreferencesSync::NAME => ok(super::preferences::serve(state, parse(params)?).await?),
         PeerAccountsSync::NAME => ok(super::accounts_sync::serve(state, parse(params)?).await?),
+        PeerSandboxesSync::NAME => ok(crate::sandbox::shared::serve(state, parse(params)?).await?),
         // Authorize-only sign-in: the machine with the browser reads the page and hands the redirect back.
         PeerAccountsLoginPeek::NAME => {
             let request: PeerLoginPeekParams = parse(params)?;
@@ -1036,7 +1038,9 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             if crate::sandbox::sign_in::share::is_record(&params.name) {
                 crate::sandbox::sign_in::share::accept(state, link, params)?;
             } else {
+                let name = params.name.clone();
                 super::broker::serve_secrets_put(state, &link.machine_id, params)?;
+                crate::sandbox::services::connect::arrived(state, &name);
             }
             ok(Empty {})
         }
@@ -1600,6 +1604,7 @@ pub async fn run(state: AppState) {
                 super::preferences::sync(&state, &link).await;
                 super::accounts_sync::sync(&state, &link).await;
                 crate::sandbox::sign_in::share::sync(&state, &link).await;
+                crate::sandbox::shared::sync(&state, &link).await;
                 super::group_sync::sync(&state, &link).await;
                 crate::mcp_gateway::peers::sync(&state, &link).await;
             }

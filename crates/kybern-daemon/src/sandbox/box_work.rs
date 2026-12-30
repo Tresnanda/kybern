@@ -20,7 +20,7 @@ use axum::routing::{get, put};
 use futures::StreamExt as _;
 use kybern_drivers::ProbeContext;
 use kybern_git::{Repo, work_snapshot};
-use kybern_protocol::methods::{Empty, TerminalInfo};
+use kybern_protocol::methods::{Empty, PeerLoginCallbackResult, TerminalInfo};
 use kybern_protocol::*;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt as _;
@@ -44,13 +44,29 @@ struct Job {
     task: AbortHandle,
 }
 
+/// A box that received a piece of an upload this recently is still being filled: the home machine sends the next one.
+const RECEIVING: chrono::Duration = chrono::Duration::minutes(2);
+
 /// The newest job of each thread.
 #[derive(Default)]
 pub struct BoxWork {
     jobs: Mutex<HashMap<ThreadId, Job>>,
+    /// When the last piece of an upload arrived.
+    received: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
 impl BoxWork {
+    /// A piece of an upload arrives, or is asked about.
+    pub fn received(&self, now: chrono::DateTime<chrono::Utc>) {
+        *self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(now);
+    }
+
+    /// Whether the home machine is sending files: between two jobs nothing else says that the box is being filled. A new
+    /// job ends it, since it takes what was sent.
+    pub fn is_receiving(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some_and(|at| now - at < RECEIVING)
+    }
+
     /// Whether a job is under way, wanted by a connected home machine or not.
     pub fn is_running(&self) -> bool {
         let jobs = self.jobs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -74,6 +90,8 @@ impl BoxWork {
                     if let Some(old) = other {
                         old.task.abort();
                     }
+                    // What was sent for this job has arrived; from here on the job itself keeps the box awake.
+                    *self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                     let (done, outcome) = watch::channel(None);
                     let task = tokio::spawn(async move {
                         let result = run.await.map_err(|error| format!("{error:#}"));
@@ -187,6 +205,12 @@ pub async fn leave(state: &AppState, params: BoxLeaveParams) -> Result<Empty, Rp
     Ok(Empty {})
 }
 
+/// `box.redirect`: hand the browser's request to the program that waits for it here.
+pub async fn redirect(params: BoxRedirectParams) -> Result<PeerLoginCallbackResult, RpcError> {
+    let gone = |error: anyhow::Error| RpcError::invalid_params(error.to_string());
+    crate::login_handoff::replay(params.port, &params.path_and_query).await.map_err(gone)
+}
+
 /// `box.activity`.
 pub fn activity(state: &AppState) -> Result<BoxActivityResult, RpcError> {
     if let Some(home) = &state.box_home {
@@ -208,7 +232,17 @@ pub fn activity(state: &AppState) -> Result<BoxActivityResult, RpcError> {
             jobs: count(jobs.iter().filter(|task| task.status.is_active()).count()),
         })
     });
-    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()? })
+    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()?, disk: disk(state) })
+}
+
+/// The disk with the box's work folder, where checkouts and builds are.
+fn disk(state: &AppState) -> Option<BoxDisk> {
+    #[cfg(test)]
+    if let Some(disk) = *state.sandboxes.box_disk.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        return Some(disk);
+    }
+    let (free_bytes, total_bytes) = crate::storage::disk_space(&state.paths.root)?;
+    Some(BoxDisk { free_bytes, total_bytes })
 }
 
 // ---- the files of a save ----

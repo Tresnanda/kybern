@@ -390,7 +390,10 @@ async fn a_pasted_key_or_a_disconnect_ends_it() {
     world.start();
     world.until(Phase::Waiting).await;
     assert!(
-        disconnect(&world.state, SandboxServiceDisconnectParams { service: "instabox".into(), leave_boxes: false }).unwrap().disconnected
+        disconnect(&world.state, SandboxServiceDisconnectParams { service: "instabox".into(), leave_boxes: false })
+            .await
+            .unwrap()
+            .disconnected
     );
     world.until(Phase::Canceled).await;
     assert_eq!((world.key(), world.waiting()), (None, None));

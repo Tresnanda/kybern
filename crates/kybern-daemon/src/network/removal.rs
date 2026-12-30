@@ -102,6 +102,8 @@ impl Network {
         // The accounts sync's registers and baseline too, so another network never receives this one's
         // registers, and a rejoin imports this machine's accounts afresh (#19).
         let _ = self.store.meta_delete_prefix("network.accounts.");
+        // And the sandbox settings'. This machine keeps the values it has.
+        let _ = self.store.meta_delete_prefix("network.sandboxes.");
         self.peers.close_all();
         for grant in self.grants.held() {
             self.grants.revoke(grant.id);

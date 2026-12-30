@@ -27,6 +27,7 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/preview-proxy/{ticket}/", any(crate::previews::proxy::serve))
         .route("/preview-proxy/{ticket}/{*path}", any(crate::previews::proxy::serve))
         .route("/assets/{id}", get(get_asset).options(asset_preflight))
+        .route("/video/{ticket}/media", get(crate::thread_video::serve_media))
         .route("/threads/{id}/file", get(get_thread_file).options(asset_preflight))
         .route("/threads/{id}/image", get(get_thread_image).options(asset_preflight))
 }
@@ -38,7 +39,6 @@ pub fn routes() -> Router<AppState> {
         .route("/artifact-preview/{ticket}", get(crate::artifacts::serve))
         .route("/visual-frame/{ticket}", get(crate::visuals::serve))
         .route("/video/{ticket}", get(crate::thread_video::serve_player))
-        .route("/video/{ticket}/media", get(crate::thread_video::serve_media))
         .route("/pair", post(pair).options(asset_preflight))
         .route("/session", post(session).options(asset_preflight))
         .route("/assets", post(upload_asset).options(asset_preflight))

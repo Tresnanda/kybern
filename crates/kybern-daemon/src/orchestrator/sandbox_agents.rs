@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::delegation::TurnOutcome;
+use super::still_working::Finished;
 use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
+use crate::sandbox::shared::heard;
 use crate::sandbox::{cost, names, place, project, save, services};
 
 /// The sandbox an agent gets for its children when it names none.
@@ -56,7 +58,7 @@ fn branch_key(thread_id: ThreadId) -> String {
     format!("sandbox_branch:{thread_id}")
 }
 
-fn settled_key(thread_id: ThreadId) -> String {
+pub(super) fn settled_key(thread_id: ThreadId) -> String {
     format!("sandbox_settled:{thread_id}")
 }
 
@@ -66,6 +68,12 @@ fn in_sandbox(thread: &Thread) -> bool {
 
 fn is_running(thread: &Thread) -> bool {
     thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running)
+}
+
+/// In the meta table: the person was told that `agent` has no sign-in for sandboxes, in that thread. Without a thread, the
+/// start of them all.
+fn signed_out_key(agent: ProviderKind, thread_id: Option<ThreadId>) -> String {
+    format!("sandbox_signed_out:{}:{}", agent.as_str(), thread_id.map(|id| id.to_string()).unwrap_or_default())
 }
 
 /// What the caller calls a box it had made.
@@ -99,9 +107,9 @@ impl Orchestrator {
     fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
         let settings = self.inner.settings.get();
         if !settings.sandboxes.enabled {
-            return Ok(Some("Sandboxes are turned off on this machine. The user can turn them on in Settings → Sandboxes.".into()));
+            return Ok(Some("Sandboxes are turned off. The user can turn them on in Settings → Sandboxes.".into()));
         }
-        if self.inner.sandboxes.connected(&self.inner.store)?.is_empty() {
+        if self.inner.sandboxes.connected().is_empty() {
             return Ok(Some("No sandbox service is connected. The user can connect one in Settings → Sandboxes.".into()));
         }
         if project.kind == ProjectKind::Group || (!project.is_git && !project_path_is_git(&project.path)) {
@@ -161,7 +169,9 @@ impl Orchestrator {
         match answer {
             DaemonAnswer::Decided(ApprovalDecision::AllowOnce) => Ok(()),
             DaemonAnswer::Decided(ApprovalDecision::AllowAlways) => {
-                project::set_agents(&self.inner.store, project.id, SandboxAgentsPermission::Allowed)
+                project::set_agents(&self.inner.store, project.id, SandboxAgentsPermission::Allowed)?;
+                self.inner.sandboxes.shared.changed.notify_one();
+                Ok(())
             }
             DaemonAnswer::Decided(_) => bail!("The user declined sandboxes for agents. Don't ask again. {instead}"),
             DaemonAnswer::TurnEnded => bail!("The turn ended before the user answered. Nothing was started."),
@@ -222,8 +232,10 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// On all of the user's machines, as far as the others were heard.
     fn agent_sandboxes(&self) -> Result<u32> {
-        Ok(self.inner.store.sandbox_boxes()?.iter().filter(|row| row.agent_created && row.deleted_at.is_none()).count() as u32)
+        let here = self.inner.store.sandbox_boxes()?.iter().filter(|row| row.agent_created && row.deleted_at.is_none()).count() as u32;
+        Ok(here + heard::agents_have(self))
     }
 
     // ---- which one ----
@@ -299,7 +311,7 @@ impl Orchestrator {
             return Ok(Choice::Join(row.into()));
         }
         let limits = self.inner.settings.get().sandboxes.agents;
-        let connected = self.inner.sandboxes.connected(&self.inner.store)?;
+        let connected = self.inner.sandboxes.connected();
         let service = match service {
             Some(service) if connected.contains(&service) => service,
             None if connected.len() == 1 => connected[0].clone(),
@@ -341,8 +353,10 @@ impl Orchestrator {
     /// Put a new thread into the sandbox that was chosen for it.
     pub(super) fn attach_agent(&self, thread: &mut Thread, project: &Project, place: &AgentPlace) -> Result<()> {
         let request = match &place.choice {
-            Choice::Join(row) => SandboxRequest { service: row.service.clone(), box_id: Some(row.id), size: None },
-            Choice::New { service, size, .. } => SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()) },
+            Choice::Join(row) => SandboxRequest { service: row.service.clone(), box_id: Some(row.id), size: None, sign_in: None },
+            Choice::New { service, size, .. } => {
+                SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()), sign_in: None }
+            }
         };
         let start = serde_json::to_value(Start::Commit(place.base.clone()))?;
         self.sandbox_attach_with(
@@ -400,7 +414,13 @@ impl Orchestrator {
     }
 
     /// The agent signs in with a sign-in for sandboxes. Without one its box would be made for nothing.
-    pub(super) async fn ensure_sandbox_sign_in(&self, agent: ProviderKind, choice: &Choice, project: &Project) -> Result<()> {
+    pub(super) async fn ensure_sandbox_sign_in(
+        &self,
+        caller: &Thread,
+        agent: ProviderKind,
+        choice: &Choice,
+        project: &Project,
+    ) -> Result<()> {
         ensure!(
             SANDBOX_AGENTS.contains(&agent),
             "{agent} can't run in a sandbox yet. Choose another provider: {}.",
@@ -411,9 +431,89 @@ impl Orchestrator {
             Choice::New { service, .. } => SandboxBoxRow::new(service, project.id, "", Utc::now()),
         };
         self.inner.sandboxes.has_sign_in(agent, row).await.map_err(|problem| {
+            self.say_sign_in_missing(caller, agent, &problem);
             let title = problem.title.or(problem.detail).unwrap_or_else(|| "The agent has no sign-in for sandboxes".into());
-            anyhow!("{title}. The user can add a sign-in in Settings → Sandboxes; until then use another provider or workspace.")
+            anyhow!("{title}. The user can add a sign-in in Settings → Sandboxes, and Kybern told them so in the main thread; until then use another provider or workspace.")
         })
+    }
+
+    /// The sign-in of `agent` for sandboxes changed. When it is missing after that, it is worth saying again.
+    pub(crate) fn sandbox_sign_in_changed(&self, agent: ProviderKind) {
+        if let Err(error) = self.inner.store.meta_delete_prefix(&signed_out_key(agent, None)) {
+            tracing::warn!(%error, "could not forget that a sign-in for sandboxes was missing");
+        }
+    }
+
+    /// An agent in a sandbox stopped because its sign-in is missing or was refused. Its own thread shows it; the person is
+    /// mostly in another one.
+    pub(crate) fn sandbox_agent_signed_out(&self, thread_id: ThreadId, problem: &Problem) {
+        if problem.subject.as_deref() != Some(sandbox_subjects::AGENT_SIGNED_OUT) {
+            return;
+        }
+        match self.inner.store.thread_get(thread_id) {
+            Ok(Some(thread)) if thread.delegation.is_some() => self.say_sign_in_missing(&thread, thread.provider.kind, problem),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%thread_id, %error, "could not read an agent's thread"),
+        }
+    }
+
+    /// Say in the person's own thread, above `thread` and its agents, what `agent` needs, with the button that fixes it.
+    /// Once, until the sign-in changes: ten agents that all fail on it are one thing to do.
+    fn say_sign_in_missing(&self, thread: &Thread, agent: ProviderKind, problem: &Problem) {
+        if problem.subject.as_deref() != Some(sandbox_subjects::AGENT_SIGNED_OUT) {
+            return;
+        }
+        let said = self.delegation_root(thread).and_then(|root| {
+            let key = signed_out_key(agent, Some(root.id));
+            if root.status == ThreadStatus::Archived || self.inner.store.meta_get(&key)?.is_some() {
+                return Ok(());
+            }
+            self.inner.store.meta_set(&key, "said")?;
+            let text = format!("An agent on {} can't work in a sandbox without a sign-in.", agent.display_name());
+            self.sandbox_notice(root.id, text, Some(problem.clone()));
+            Ok(())
+        });
+        if let Err(error) = said {
+            tracing::warn!(thread_id = %thread.id, %error, "could not say that an agent has no sign-in for sandboxes");
+        }
+    }
+
+    /// The thread at the top of the agents that `thread` belongs to: its own when nobody delegated it.
+    fn delegation_root(&self, thread: &Thread) -> Result<Thread> {
+        let mut root = thread.clone();
+        let mut seen = HashSet::from([root.id]);
+        while let Some(parent) = root.parent_thread_id.filter(|_| root.delegation.is_some()).filter(|id| seen.insert(*id)) {
+            let Some(parent) = self.inner.store.thread_get(parent)? else { break };
+            root = parent;
+        }
+        Ok(root)
+    }
+
+    /// For each agent that can run in a sandbox, the services where a new one could sign in. One that has no sign-in
+    /// anywhere is in it too: the agent then knows what to say to the user.
+    async fn agents_with_sign_ins(&self, project: &Project, services: &[String]) -> Value {
+        let asked = services.iter().map(|service| {
+            let row = SandboxBoxRow::new(service, project.id, "", Utc::now());
+            tokio::time::timeout(Duration::from_secs(5), self.inner.sandboxes.have_sign_ins(SANDBOX_AGENTS.to_vec(), row))
+        });
+        let answers = futures::future::join_all(asked).await;
+        let agents = SANDBOX_AGENTS.iter().enumerate().map(|(index, agent)| {
+            let mut at = Vec::new();
+            let mut unknown = Vec::new();
+            for (service, answer) in services.iter().zip(&answers) {
+                match answer.as_ref().ok().and_then(|answers| answers.get(index)) {
+                    Some(Ok(())) => at.push(service),
+                    Some(Err(_)) => {}
+                    None => unknown.push(service),
+                }
+            }
+            let mut one = json!({ "provider": agent, "signed_in_at": at });
+            if !unknown.is_empty() {
+                one["not_known_at"] = json!(unknown);
+            }
+            one
+        });
+        json!(agents.collect::<Vec<_>>())
     }
 
     // ---- what a caller sees ----
@@ -441,7 +541,9 @@ impl Orchestrator {
             _ => "after the user allows it on a card that your first delegation shows",
         };
         let mut offered = Vec::new();
-        for id in self.inner.sandboxes.connected(&self.inner.store)? {
+        let connected = self.inner.sandboxes.connected();
+        let agents = self.agents_with_sign_ins(&project, &connected).await;
+        for id in connected {
             let answer = tokio::time::timeout(Duration::from_secs(5), self.inner.sandboxes.sizes(&id)).await;
             let sizes = match answer {
                 Ok(Ok(sizes)) => sizes.iter().map(|size| size_view(size, limits.agents.max_cpus)).collect(),
@@ -467,6 +569,8 @@ impl Orchestrator {
         }
         Ok(Some(json!({
             "may_use": may_use,
+            "providers": agents,
+            "providers_note": "Only these run in a sandbox, and only with a sign-in: pick one whose signed_in_at names the service. The user adds sign-ins in Settings → Sandboxes.",
             "services": offered,
             "sandboxes_of_this_project": there,
             "sandboxes_made_by_agents": format!("{} of {}", self.agent_sandboxes()?, limits.agents.max_sandboxes),
@@ -676,8 +780,8 @@ impl Orchestrator {
     // ---- the child's result ----
 
     /// The newest turn of a thread, by its events: its last one, and how it ended if it did.
-    fn last_turn(&self, thread_id: ThreadId) -> Result<Option<(TurnId, EventSeq, Option<TurnOutcome>)>> {
-        let last = self.inner.store.latest_event_of_kinds(thread_id, &["turn_started", "turn_completed", "turn_failed"])?;
+    pub(super) fn last_turn(&self, thread_id: ThreadId) -> Result<Option<(TurnId, EventSeq, Option<TurnOutcome>)>> {
+        let last = self.inner.store.latest_event_of_kinds(thread_id, &["turn_started", "turn_resumed", "turn_completed", "turn_failed"])?;
         Ok(last.and_then(|event| {
             let outcome = match event.payload {
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
@@ -701,26 +805,30 @@ impl Orchestrator {
         });
     }
 
-    async fn settle_sandbox_child(&self, thread_id: ThreadId, saved: bool) -> Result<()> {
+    pub(super) async fn settle_sandbox_child(&self, thread_id: ThreadId, saved: bool) -> Result<()> {
         let store = &self.inner.store;
         let _one = self.inner.sandboxes.settling.lock().await;
         let Some(child) = store.thread_get(thread_id)?.filter(in_sandbox) else { return Ok(()) };
         let work = if saved { self.sandbox_branch_follow(&child).await? } else { None };
         let Some(child) = store.thread_get(thread_id)?.filter(is_running) else { return Ok(()) };
         // A message that waits starts another turn, which ends with a save too.
-        if place::has_waiting(store, thread_id) {
-            return Ok(());
-        }
+        let message_waits = place::has_waiting(store, thread_id);
         let Some((turn_id, ended, Some(outcome))) = self.last_turn(thread_id)? else { return Ok(()) };
         let key = settled_key(thread_id);
         if store.meta_get(&key)?.as_deref() == Some(&turn_id.to_string()) {
             return Ok(());
         }
-        let note = if saved {
+        if saved {
             let places = store.sandbox_places_of(thread_id)?;
             if places.first().and_then(|place| place.data["saved_seq"].as_i64()).unwrap_or(0) < ended {
                 return Ok(());
             }
+        }
+        if message_waits && !still_working::ended_well(&outcome) {
+            return Ok(());
+        }
+        let Some(finished) = self.finished_working(&child, turn_id, &outcome, saved).await? else { return Ok(()) };
+        let note = if saved {
             let project = store.project_get(child.project_id)?.ok_or_else(|| anyhow!("the project is gone"))?;
             let loose = match &work {
                 Some(work) => work_snapshot::is_uncommitted(&Repo::new(&project.path), &work.work).await.unwrap_or(false),
@@ -735,7 +843,7 @@ impl Orchestrator {
             )
         };
         store.meta_set(&key, &turn_id.to_string())?;
-        self.delegation_complete_child(&child, turn_id, outcome, note).await
+        self.delegation_complete_child(&child, turn_id, outcome, note, finished).await
     }
 
     /// The agent can't go on: `why` is for its parent. With `give_up` its messages are dropped, so that nothing starts
@@ -761,7 +869,7 @@ impl Orchestrator {
         if give_up {
             self.delegation_drop_queued(thread_id);
         }
-        self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None).await
+        self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None, Finished::default()).await
     }
 
     /// After a restart of this machine's daemon the boxes went on: a child is only finished when its box says so.

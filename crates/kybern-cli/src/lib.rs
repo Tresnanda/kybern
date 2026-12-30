@@ -541,6 +541,9 @@ enum Cmd {
         /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
         size: Option<String>,
+        /// With --sandbox: which sign-in its agent uses, when both exist. Without it: as in the settings.
+        #[arg(long, value_enum, value_name = "WHOSE", requires = "sandbox", conflicts_with = "joined")]
+        sign_in: Option<sandbox_sign_ins::SignInFrom>,
         /// Do not stream; return the thread id immediately.
         #[arg(long)]
         detach: bool,
@@ -2430,15 +2433,18 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, detach, prompt } => {
+        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, sign_in, detach, prompt } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
+            if sign_in.is_some() {
+                sandbox_sign_ins::ensure_choice(&client).await?;
+            }
             let sandbox = match (sandbox, joined) {
                 (Some(service), Some(joined)) => {
                     let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
-                    Some(SandboxRequest { service, box_id, size })
+                    Some(SandboxRequest { service, box_id, size, sign_in: None })
                 }
-                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size }),
+                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size, sign_in: sign_in.map(Into::into) }),
             };
             let sub = if detach {
                 None
@@ -2506,8 +2512,22 @@ pub async fn run() -> Result<()> {
                     message_id: Some(uuid::Uuid::now_v7()),
                 })
                 .await?;
-            eprintln!("turn {}", r.turn_id);
+            if r.queued {
+                eprintln!("message {} waits in the queue", r.message_id);
+            } else {
+                eprintln!("turn {}", r.turn_id);
+            }
             if let Some(sub) = sub {
+                // A sandbox that failed already sends nothing new for this message.
+                let params = ThreadsGetParams { thread_id, transcript_limit: Some(1), ..Default::default() };
+                let thread = match r.queued {
+                    true => client.call::<ThreadsGet>(params).await.ok().map(|got| got.thread),
+                    false => None,
+                };
+                if let Some(words) = thread.as_ref().and_then(render::sandbox_failure) {
+                    eprintln!("\n  ✗ {words}");
+                    return Ok(());
+                }
                 render::follow_turn(&client, sub.subscription_id, thread_id, json).await?;
             }
         }
@@ -3421,7 +3441,9 @@ pub async fn run() -> Result<()> {
         }
         Cmd::Write { project, path, from, expected_version } => {
             let content = read_input(&from)?;
-            let r = client.call::<FilesWrite>(FilesWriteParams { project_id: project.parse()?, path, content, expected_version }).await?;
+            let r = client
+                .call::<FilesWrite>(FilesWriteParams { project_id: project.parse()?, thread_id: None, path, content, expected_version })
+                .await?;
             println!("{}  {} bytes", r.version, r.size);
         }
         Cmd::ThreadWrite { thread, path, from, expected_version } => {
@@ -3433,7 +3455,13 @@ pub async fn run() -> Result<()> {
         }
         Cmd::Cat { project, path } => {
             let r = client
-                .call::<FilesRead>(FilesReadParams { project_id: project.parse()?, path, max_bytes: 512 * 1024, if_version: None })
+                .call::<FilesRead>(FilesReadParams {
+                    project_id: project.parse()?,
+                    thread_id: None,
+                    path,
+                    max_bytes: 512 * 1024,
+                    if_version: None,
+                })
                 .await?;
             if r.binary {
                 eprintln!("binary file, {} bytes", r.size);

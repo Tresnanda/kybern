@@ -15,10 +15,12 @@ import { AuthedImage } from "../ui/AuthedImage";
 import { signInRequestMessage, type LoginRecipe } from "../../../../packages/kybern-client/src/loginRecipes";
 import { toolLine, toolLineCounts, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
 import { runtimeTaskStatusWord } from "../../../../packages/kybern-client/src/statusWords";
-import { launchCounts, launchGroupTitle, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
+import { launchCounts, launchGroupTitle, STARTING, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
 import { delegateTitle, orchestrationTool, parseSendInput, parseSendResult, sendStateWord } from "../../../../packages/kybern-client/src/orchestrationTools";
 import { findSubagentFor, subagentGroupTitle } from "../../../../packages/kybern-client/src/subagents";
-import { purposeLabel } from "../../../../packages/kybern-client/src/delegations";
+import { purposeLabel, withPending } from "../../../../packages/kybern-client/src/delegations";
+import { needInputLabel } from "../../../../packages/kybern-client/src/surfacedRequests";
+import { summonAgentRequest, useThreadWaits } from "../state/surfaced";
 import { sendFollowUp } from "../state/followUp";
 import { count } from "../state/format";
 import type { JsonValue, RuntimeTask, Thread } from "../state/protocol";
@@ -77,6 +79,7 @@ function WorkLine({
   label,
   expanded,
   onPress,
+  onMeta,
 }: {
   glyph: ReactNode;
   verb: string;
@@ -89,6 +92,8 @@ function WorkLine({
   label: string;
   expanded?: boolean;
   onPress: () => void;
+  /** The meta word does something of its own ("Needs input" brings the agent's card up here); the row still opens. */
+  onMeta?: { label: string; onPress: () => void };
 }) {
   const { colors } = useTheme();
   return (
@@ -108,7 +113,14 @@ function WorkLine({
       >
         {target ? `${verb} ${target}` : verb}
       </T>
-      {!!meta && (
+      {!!meta && onMeta && (
+        <Tap label={onMeta.label} onPress={onMeta.onPress} hitSlop={{ top: 8, bottom: 8, left: 8 }}>
+          <T variant="caption" tone="accent" numberOfLines={1}>
+            {meta}
+          </T>
+        </Tap>
+      )}
+      {!!meta && !onMeta && (
         <T variant="caption" tone={metaTone} style={{ fontVariant: ["tabular-nums"] }} numberOfLines={1}>
           {meta}
         </T>
@@ -302,9 +314,11 @@ export const DelegationRow = memo(function DelegationRow({ block, threadId }: { 
   const children = useContext(LaunchChildren);
   const records = useRemoteRecords();
   const fetched = useLaunchResults(threadId, useMemo(() => [block], [block]));
-  const { result, child, state } = launchOf(block, children, records, fetched(block));
+  const { result, child, state: launched } = launchOf(block, children, records, fetched(block));
   const title = delegateTitle(block.call.input, result);
   const target = child?.id ?? result?.threadId;
+  const waits = useThreadWaits();
+  const state = withPending(launched, target ? waits.get(target)?.kind : null);
   return (
     <WorkLine
       glyph={<StatusGlyph phase={state.phase} size={14} animated={state.phase === "working"} />}
@@ -316,6 +330,7 @@ export const DelegationRow = memo(function DelegationRow({ block, threadId }: { 
       chevron={target ? "right" : undefined}
       label={`Delegated ${title}, ${state.word}${target ? ". Open the agent's thread" : ""}`}
       onPress={() => target && router.push({ pathname: "/thread/[id]", params: { id: target } })}
+      onMeta={state.phase === "waiting" && target ? { label: `Answer ${title} here`, onPress: () => summonAgentRequest(threadId, target) } : undefined}
     />
   );
 });
@@ -399,20 +414,29 @@ export const AgentsGroupRow = memo(function AgentsGroupRow({
   const children = useContext(LaunchChildren);
   const records = useRemoteRecords();
   const fetched = useLaunchResults(threadId, launches);
+  let starting = 0;
   const phases: ChildPhase[] = launches.map((block) => {
     if (block.kind === "runtime_task") {
       const phase = runtimeStatus(block.task.status).phase;
       return phase === "queued" ? "working" : (phase as ChildPhase);
     }
-    if (block.kind === "tool") return launchOf(block, children, records, fetched(block)).state.phase;
+    if (block.kind === "tool") {
+      const { state } = launchOf(block, children, records, fetched(block));
+      // One whose sandbox is being made ready isn't working yet.
+      if (state.word === STARTING) starting += 1;
+      return state.phase;
+    }
     return "done";
   });
   const counts = launchCounts(phases);
+  const asking = phases.filter((phase) => phase === "waiting").length;
   const delegated = launches.every((block) => block.kind === "tool");
   const subagents = launches.every((block) => block.kind === "runtime_task");
   const title = delegated ? launchGroupTitle(launches.length) : subagents ? subagentGroupTitle(launches.length) : count(launches.length, "agent");
   const parts = [
-    counts.working ? `${counts.working} working` : null,
+    asking ? needInputLabel(asking) : null,
+    counts.working > asking + starting ? `${counts.working - asking - starting} working` : null,
+    starting ? `${starting} starting` : null,
     counts.failed ? `${counts.failed} failed` : null,
     counts.done && (counts.working || counts.failed) ? `${counts.done} done` : null,
   ].filter(Boolean);

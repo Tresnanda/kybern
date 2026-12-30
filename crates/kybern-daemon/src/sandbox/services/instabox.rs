@@ -28,8 +28,8 @@ use super::{
 };
 use crate::sandbox::names;
 use crate::sandbox::service::{
-    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, PrivateLink, Result as ServiceResult,
-    SandboxService, SandboxServiceKind, ServiceError, ServiceErrorKind, SizeFacts,
+    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, DiskGrowth, PrivateLink,
+    Result as ServiceResult, SandboxService, SandboxServiceKind, ServiceError, ServiceErrorKind, SizeFacts,
 };
 
 pub const BASE: &str = "https://api.instabox.sh";
@@ -69,13 +69,23 @@ fn login_name(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::ClaudeCode => Some("claude"),
         ProviderKind::Codex => Some("codex"),
         ProviderKind::Opencode => Some("opencode"),
-        _ => None,
+        ProviderKind::Pi
+        | ProviderKind::Omp
+        | ProviderKind::Cursor
+        | ProviderKind::Antigravity
+        | ProviderKind::GrokBuild
+        | ProviderKind::Acp => None,
     }
 }
 
 /// List prices per running hour (docs, 2026-12). Storage within a size's own disk is included.
 const DOLLARS_PER_VCPU_HOUR: f64 = 0.004;
 const DOLLARS_PER_GIB_HOUR: f64 = 0.00225;
+/// A disk's every GB past what the plan includes for all boxes together (Pro 200 GB), while the box exists: $0.08 a
+/// month (docs, 2026-12).
+const DISK_MICROS_PER_GB_HOUR: i64 = 110;
+/// The largest disk a Pro box can have, and as far as Kybern grows one by itself.
+const MOST_DISK_GB: u32 = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -108,8 +118,10 @@ impl Spec {
 pub struct Me {
     pub login: String,
     pub email: Option<String>,
+    /// The org the key creates boxes in: the person's own, or a workspace key's workspace. Absent from older servers.
     pub org: Option<Org>,
-    /// Only a workspace's own key names it here. Such a key acts for nobody, so it can't use a person's agent accounts.
+    /// Set for a workspace key, and also for a key made in the person's own org (as one approved in the browser is).
+    /// So it alone says nothing about whose agent accounts the key can use: [`Org::is_shared`] does.
     pub org_id: Option<String>,
     pub allowed_specs: Vec<Spec>,
 }
@@ -119,6 +131,23 @@ pub struct Me {
 pub struct Org {
     pub name: String,
     pub tier: String,
+    /// `personal` or `workspace`.
+    pub kind: String,
+    pub personal: Option<bool>,
+}
+
+impl Org {
+    /// Whether it is known to be a workspace to share. Its key acts for nobody there, so it can't use a person's agent
+    /// accounts. `None`: the answer doesn't say.
+    pub fn is_shared(&self) -> Option<bool> {
+        match (self.kind.as_str(), self.personal) {
+            ("workspace", None | Some(false)) => Some(true),
+            ("personal", None | Some(true)) => Some(false),
+            ("", Some(personal)) => Some(!personal),
+            // Unknown, or two fields that disagree.
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -575,6 +604,15 @@ impl InstaboxClient {
     }
 }
 
+impl InstaboxClient {
+    /// Make the disk (`/data`) of a box `gb` large; a running one grows without a restart. Paid plans only: a free box's
+    /// disk is fixed (`spec_not_allowed`).
+    pub async fn grow_disk(&self, id: &str, gb: u32) -> Result<(), Failure> {
+        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(json!({ "persistentDiskGiB": gb }));
+        self.http.send(call.repeatable()).await.map(drop)
+    }
+}
+
 /// instabox's `{"error": {code, message, …}}`.
 pub(super) fn read_error(status: StatusCode, body: &Value) -> Failure {
     let error = &body["error"];
@@ -733,7 +771,12 @@ impl Instabox {
             new.metadata.insert(SIGN_INS_LABEL.into(), sign_ins_label(&agents));
             // A new key each time: instabox repeats a refusal for its key, also after the person connected the agent. What
             // keeps a repeat from making a second box is its label.
-            match self.client.create(&new, &new_key()).await {
+            let made = self.client.create(&new, &new_key()).await;
+            if let Err(failure) = &made {
+                // Its words are cleaned of the key already; they are all anyone will learn of why.
+                tracing::info!(target: "kybern::sandbox", code = %failure.code, message = %failure.message, agents = ?new.agent_logins, "instabox refused a sandbox with agent sign-ins");
+            }
+            match made {
                 // The same code can be about the name, which no other set of agents changes. Once is enough to look.
                 Err(failure) if failure.code == "bad_request" => {
                     let first = std::mem::replace(&mut refused, failure.message.clone()).is_empty();
@@ -814,6 +857,7 @@ impl SandboxService for Instabox {
             names_sign_ins: true,
             sign_ins_bring_others: false,
             activity_probe: Some(PROBES),
+            grow_disk: Some(DiskGrowth { most_gb: MOST_DISK_GB, micros_per_gb_hour: Some(DISK_MICROS_PER_GB_HOUR) }),
         }
     }
 
@@ -840,9 +884,11 @@ impl SandboxService for Instabox {
         Ok(allowed.iter().enumerate().map(fact).collect())
     }
 
+    /// None for a key known to be a shared workspace's. Of any other key instabox can't list them: a create that names
+    /// them is the answer, where `403 permission_denied` says that the key may not use them.
     async fn agent_sign_ins(&self) -> ServiceResult<Option<BTreeSet<ProviderKind>>> {
-        let of_a_workspace = self.client.me().await?.org_id.is_some_and(|id| !id.is_empty());
-        Ok(of_a_workspace.then(BTreeSet::new))
+        let shared = self.client.me().await?.org.and_then(|org| org.is_shared());
+        Ok((shared == Some(true)).then(BTreeSet::new))
     }
 
     async fn create(&self, spec: &BoxSpec) -> ServiceResult<BoxInfo> {
@@ -927,5 +973,10 @@ impl SandboxService for Instabox {
         self.known(id).await?;
         let until = self.client.hold(id, LEASE, wanted).await?;
         Ok(until.unwrap_or_else(|| Utc::now() + wanted.min(LONGEST_LEASE)))
+    }
+
+    async fn grow_disk(&self, id: &str, gb: u32) -> ServiceResult<()> {
+        self.known(id).await?;
+        Ok(self.client.grow_disk(id, gb.min(MOST_DISK_GB)).await?)
     }
 }

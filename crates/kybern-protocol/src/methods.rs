@@ -23,8 +23,8 @@ use crate::plugin_sync::*;
 use crate::provision::*;
 use crate::sandbox::{
     BoxActivityResult, BoxAnswerParams, BoxCommitsParams, BoxCommitsResult, BoxJobResult, BoxLeaveParams, BoxOpenParams, BoxOpenResult,
-    BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams, SandboxGetParams, SandboxGetResult,
-    SandboxRequest, SandboxSleepParams,
+    BoxRedirectParams, BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams,
+    SandboxGetParams, SandboxGetResult, SandboxRequest, SandboxSleepParams,
 };
 use crate::schedule::*;
 use crate::shared_state::*;
@@ -1600,6 +1600,9 @@ pub struct ThreadsListParams {
     /// Implies `include_subagents`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_thread_id: Option<ThreadId>,
+    /// Return only threads with a sandbox, delegated children included. An older daemon ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_sandbox: bool,
     /// Also return the hidden threads that record tool calls other machines made here (`Thread::inbound`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_inbound: bool,
@@ -4609,6 +4612,10 @@ method!(FilesList, "files.list", Some(Scope::OrchestrationRead), FilesListParams
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesReadParams {
     pub project_id: ProjectId,
+    /// The thread whose file tab asks. The files of a thread in a sandbox are only there: its request is refused instead of
+    /// being answered from the project's folder on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
     /// File relative to the project root.
     pub path: String,
     #[serde(default = "default_files_read_max")]
@@ -4648,6 +4655,9 @@ method!(FilesRead, "files.read", Some(Scope::OrchestrationRead), FilesReadParams
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FilesWriteParams {
     pub project_id: ProjectId,
+    /// See `FilesReadParams::thread_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
     /// File relative to the project root.
     pub path: String,
     /// The new UTF-8 contents, at most 2 MiB.
@@ -6355,6 +6365,14 @@ method!(PeerPreferencesSync, "peer.preferences.sync", Some(Scope::MachineSetting
 // The shared account registers (`Settings.accounts_shared` and what each machine holds), exchanged like
 // `peer.preferences.sync`: signed field registers, last writer wins.
 method!(PeerAccountsSync, "peer.accounts.sync", Some(Scope::MachineSettings), PeerSpacesSyncParams, PeerSpacesSyncResult);
+// The person's one set of sandbox settings (signed registers, `sandbox.settings.v1`), and what the machine's sandboxes cost.
+method!(
+    PeerSandboxesSync,
+    "peer.sandboxes.sync",
+    Some(Scope::MachineSettings),
+    crate::sandbox_share::PeerSandboxesSyncParams,
+    crate::sandbox_share::PeerSandboxesSyncResult
+);
 // Group project member lists (signed registers, `groups.sync.v1`): a repository added to or removed from a group
 // on one machine reaches that group on every machine.
 method!(PeerGroupsSync, "peer.groups.sync", Some(Scope::MachineSettings), PeerSpacesSyncParams, PeerSpacesSyncResult);
@@ -6477,6 +6495,7 @@ method!(BoxCommits, "box.commits", Some(Scope::OrchestrationOperate), BoxCommits
 method!(BoxSave, "box.save", Some(Scope::OrchestrationOperate), BoxSaveParams, BoxJobResult);
 method!(BoxRestore, "box.restore", Some(Scope::OrchestrationOperate), BoxRestoreParams, BoxJobResult);
 method!(BoxLeave, "box.leave", Some(Scope::OrchestrationOperate), BoxLeaveParams, Empty);
+method!(BoxRedirect, "box.redirect", Some(Scope::OrchestrationOperate), BoxRedirectParams, PeerLoginCallbackResult);
 method!(BoxActivity, "box.activity", Some(Scope::OrchestrationOperate), Empty, BoxActivityResult);
 method!(SandboxGet, "sandbox.get", Some(Scope::OrchestrationRead), SandboxGetParams, SandboxGetResult);
 method!(SandboxSleep, "sandbox.sleep", Some(Scope::OrchestrationOperate), SandboxSleepParams, Empty);
@@ -6913,6 +6932,7 @@ registry!(
     PeerListSnapshot,
     PeerPreferencesSync,
     PeerAccountsSync,
+    PeerSandboxesSync,
     PeerGroupsSync,
     PeerGroupBundle,
     NetworkStatusMethod,
@@ -6966,6 +6986,7 @@ registry!(
     BoxSave,
     BoxRestore,
     BoxLeave,
+    BoxRedirect,
     BoxActivity,
     SandboxGet,
     SandboxSleep,

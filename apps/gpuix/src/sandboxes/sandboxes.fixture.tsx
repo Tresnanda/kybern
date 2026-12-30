@@ -8,17 +8,24 @@
 //
 // For the Run on picker: `SANDBOX_MACHINES` adds other computers, each a second made-up daemon (`studio` has acme-web, `build`
 // doesn't, `travel` has it and is offline; `mini`, `rack`, `office` and `lab` are like `studio`), `SANDBOX_PROJECT=plain|group` makes acme-web a folder without git or a group,
-// `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes, `SANDBOX_TASK` puts a task
-// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked.
+// `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes (with `SANDBOX_OWNER`, this computer's only), `SANDBOX_TASK` puts a task
+// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked, or the text of a queued message. The starting thread takes
+// `SANDBOX_STEP`, `SANDBOX_PROGRESS=40/190` and `SANDBOX_QUEUED=2` (messages that wait for it).
+// `SANDBOX_OLD` is a daemon without the choice between two sign-ins; `SANDBOX_CHOSEN` is the one every thread was started with.
+//
+// Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
+// while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `same` (the default: a person's machines
+// share it), `none` (it didn't hear of any yet) or `split` (Boat here, instabox only on Studio PC, as with an older Kybern there).
 //
 // For agents in sandboxes (`agents.fixture.ts`): `SANDBOX_THREAD=lead` with `SANDBOX_AGENTS=working|unpriced|one|starting|settled`,
 // and `SANDBOX_CARD=agents|pull|pull-short`. For costs, the limit and failures: `cost.fixture.ts`, with `SANDBOX_THREAD=failed|lost`.
 // For whose sign-in is used: `signIns.fixture.ts`.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { agentChildren, agentsSummary, agentThreads, LEAD, leadCards, leadTalk, leadThread, stopAgents } from './agents.fixture.ts'
+import { agentChildren, agentRequests, agentsSummary, agentThreads, answerAgentRequest, LEAD, leadCards, leadTalk, leadThread, stopAgents } from './agents.fixture.ts'
 import { answerLimit, costHandlers, failedProblem, KEY_REFUSED, limitCard, lostWith, monthlyLimit, noticesOf, deleteBox, projectHasBoxes, unsavedWith, leftAt } from './cost.fixture.ts'
 import { AT, connectThere, ENDED, endedTurn, withServices } from './signIns.fixture.ts'
+import { workHandlers } from './work.fixture.ts'
 import { PROTOCOL_VERSION, type ProviderKind, type ProviderStatus, type SandboxConnectFlow, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_CREDENTIALS_DIR']) if (!process.env[key]) throw Error(`Sandboxes fixture requires ${key}`)
@@ -26,7 +33,9 @@ for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_
 const DEMO = process.env.SANDBOX_DEMO ?? 'none'
 const OPEN = process.env.SANDBOX_THREAD
 const CARD = process.env.SANDBOX_CARD
-const MACHINES = (process.env.SANDBOX_MACHINES ?? '').split(',').filter(Boolean)
+const OWNER = process.env.SANDBOX_OWNER
+const HERE = process.env.SANDBOX_HERE ?? 'same'
+const MACHINES = [...new Set([...(OWNER ? [OWNER] : []), ...(process.env.SANDBOX_MACHINES ?? '').split(',').filter(Boolean)])]
 const PROJECT = process.env.SANDBOX_PROJECT
 const now = Date.now()
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
@@ -41,11 +50,11 @@ const services: SandboxServiceInfo[] = [
 connectThere(services)
 if (process.env.SANDBOX_CONNECTED === 'no') for (const service of services) service.connected = false
 if (process.env.SANDBOX_LEFT) Object.assign(services[0]!, { connected: process.env.SANDBOX_LEFT === 'other', problem: leftAt })
-const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY']
+const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'OPENCODE_API_KEY']
 const signedIn = DEMO === 'ready' || used
 const signIns: SandboxSignIn[] = [
   { agent: 'claude-code', status: signedIn ? 'signed_in' : 'signed_out', methods: ['browser', 'setup_token', 'api_key'], key_variables: ['ANTHROPIC_API_KEY'], ...(signedIn ? { source: { kind: 'browser' }, expires_at: new Date(now + 340 * 86_400_000).toISOString() } : {}) },
-  { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
+  { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account', 'api_key'], key_variables: ['OPENAI_API_KEY'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
   { agent: 'cursor', status: 'signed_out', methods: ['api_key'], key_variables: ['CURSOR_API_KEY'] },
   { agent: 'opencode', status: used ? 'signed_in' : 'signed_out', methods: ['api_key'], key_variables: KEYS, ...(used ? { source: { kind: 'api_key', variable: 'OPENROUTER_API_KEY' } } : {}) },
   { agent: 'pi', status: 'signed_out', methods: ['api_key'], key_variables: KEYS },
@@ -69,7 +78,7 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   thread('approve', 'web', 'Add coupon codes to the checkout', 3, { status: 'awaiting-approval', sandbox: box('boat', 'working', 3, 'b1', { size: 'm' }) }),
   thread('failed', 'api', 'Rate limit the public endpoints', 6, { sandbox: box(process.env.SANDBOX_PROBLEM === 'key' ? 'instabox' : 'boat', 'failed', 6, null, { checkout: null, state: 'gone', problem: failedProblem(NO_CAPACITY) }) }),
   thread('done', 'web', 'Fix the totals when a percentage coupon and free shipping are used on the same order in the old checkout', 21, { sandbox: box('instabox', 'idle', 21, 'i1', { size: '4x8' }) }),
-  thread('starting', 'web', 'Move the image pipeline to workers', 1, { status: CARD ? 'awaiting-approval' : 'idle', sandbox: box('boat', 'starting', 1, 'b2', { step: process.env.SANDBOX_STEP ?? 'copying_project', state: 'starting', slow_start: !!AT }) }),
+  thread('starting', 'web', 'Move the image pipeline to workers', 1, { status: CARD ? 'awaiting-approval' : 'idle', sandbox: box('boat', 'starting', 1, 'b2', { step: process.env.SANDBOX_STEP ?? 'copying_project', state: 'starting', slow_start: !!AT, ...progress() }) }),
   thread('shared-1', 'web', 'Port the settings page', 14, { status: 'running', sandbox: box('instabox', 'working', 14, 'i2', { size: '8x16' }) }),
   thread('shared-2', 'web', 'Write tests for the settings page', 9, { status: 'running', provider: { kind: 'codex', instance: 'default' }, sandbox: box('instabox', 'working', 9, 'i2', { size: '8x16' }) }),
   thread('asleep', 'api', 'Explain the billing webhooks', 200, { sandbox: box('boat', 'asleep', 200, 'b3') }),
@@ -81,10 +90,15 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   ...(process.env.SANDBOX_AGENTS || OPEN === LEAD ? [leadThread] : []),
 ]
 /** The threads a list leaves out: agents another chat started. */
+function progress() {
+  const [done, total] = (process.env.SANDBOX_PROGRESS ?? '').split('/').map(Number)
+  return total ? { progress: { done, total } } : {}
+}
+const waits = ['Resize images in a worker instead of the request, and keep the old URLs working.', 'Then add a test for the largest image we accept.', 'And log how long each resize takes.']
 const known = (id: string) => threads.find((item) => item.id === id) ?? agentThreads().find((item) => item.id === id)
 const queue: Record<string, { id: string; thread_id: string; message: unknown }[]> = {
   failed: [{ id: 'q-failed', thread_id: 'failed', message: { parts: [{ type: 'text', text: 'Add a rate limit of 60 requests a minute to every public endpoint, with a clear error.' }] } }],
-  starting: [{ id: 'q-starting', thread_id: 'starting', message: { parts: [{ type: 'text', text: 'Resize images in a worker instead of the request, and keep the old URLs working.' }] } }],
+  starting: waits.slice(0, Number(process.env.SANDBOX_QUEUED ?? 1)).map((text, n) => ({ id: n ? `q-starting-${n}` : 'q-starting', thread_id: 'starting', message: { parts: [{ type: 'text', text }] } })),
 }
 const cards: Record<string, unknown[]> = {
   starting: CARD === 'limit' ? [limitCard('starting')] : CARD === 'env' ? [{ id: 'card', thread_id: 'starting', turn_id: '00000000-0000-0000-0000-000000000000', tool_name: 'kybern_sandbox_env_files', summary: 'Copy env files to Boat?', created_at: ago(1), input: { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', env_files: [{ path: '.env', size: 812, allowed: false }, { path: 'apps/web/.env.local', size: 240, allowed: false }] } }]
@@ -92,20 +106,30 @@ const cards: Record<string, unknown[]> = {
 }
 const talk = (id: string) => (id === LEAD ? leadTalk() : queue[id] ? [] : [
   { role: 'user', id: `${id}-u`, turn_id: `${id}-t`, seq: 1, at: ago(12), message: { parts: [{ type: 'text', text: known(id)?.title ?? 'Hello' }] } },
-  { role: 'assistant', id: `${id}-a`, turn_id: `${id}-t`, seq: 3, at: ago(10), origin: { kind: 'root' }, text: 'Stripe calls the webhook after every charge. The handler checks the signature, stores the event and answers at once; a job then updates the order. I wrote this down in `docs/billing.md`.', complete: true },
+  { role: 'assistant', id: `${id}-a`, turn_id: `${id}-t`, seq: 3, at: ago(10), origin: { kind: 'root' }, text: process.env.SANDBOX_SAYS ?? 'Stripe calls the webhook after every charge. The handler checks the signature, stores the event and answers at once; a job then updates the order. I wrote this down in `docs/billing.md`.', complete: true },
   { role: 'turn_summary', turn_id: `${id}-t`, seq: 5, at: ago(9), stop_reason: 'end_turn', usage: { input_tokens: 1200, output_tokens: 600, cache_read_tokens: 0, cache_write_tokens: 0 }, duration_ms: 96000, terminal_message_id: `${id}-a`, ...(id === ENDED ? endedTurn : {}) },
   ...noticesOf(id),
 ].filter((item) => id !== ENDED || item.role !== 'assistant'))
 
 const provider = (kind: ProviderKind, display_name: string): ProviderStatus => ({ kind, display_name, available: true, supported_permission_modes: ['supervised', 'full-access'], supports_fork: true, supports_steering: true, models: [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true }] }) as unknown as ProviderStatus
-const providers = [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
+/** `SANDBOX_HOME=busy`: a computer with several accounts, Antigravity and Grok Build, and pi not installed; a sandbox reported
+ *  Codex's models. `SANDBOX_AGENT` is the agent the new thread had on the computer. */
+const BUSY = process.env.SANDBOX_HOME === 'busy'
+const claudeModels = [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true, efforts: ['low', 'medium', 'high', 'max'], default_effort: 'high' }, { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }]
+const providers = BUSY
+  ? [{ ...provider('claude-code', 'Claude Code'), models: claudeModels }, provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), { ...provider('pi', 'pi'), available: false, models: [], supported_permission_modes: [] }, provider('antigravity', 'Antigravity'), { ...provider('grok-build', 'Grok Build'), models: [{ id: 'grok-build-2', display_name: 'Grok Build 2', is_default: true }] }] as ProviderStatus[]
+  : [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
 const account = (kind: string, instance: string, name: string, email: string, plan: string, is_default: boolean) => ({ provider: { kind, instance }, name, status: 'signed_in', is_default, projects: [], managed: instance !== 'default', can_sign_out: false, identity: { email, plan }, key: `${kind}:${email}` })
-const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false)]
+const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false),
+  ...(BUSY ? [account('claude-code', 'beme', 'BeMe Claude', 'sam@beme.example', 'Team', false), ...['Personal', 'Studio', 'Lab'].map((name, i) => account('antigravity', i ? name.toLowerCase() : 'default', i ? name : 'CLI account', `${name.toLowerCase()}@hey.example`, 'Pro', !i))] : [])]
+for (const item of threads) if (process.env.SANDBOX_CHOSEN && item.sandbox) Object.assign(item.sandbox, { sign_in: process.env.SANDBOX_CHOSEN })
+if (BUSY) Object.assign(signIns.find((item) => item.agent === 'codex')!, { models: [{ id: 'gpt-5.6-codex', display_name: 'GPT-5.6 Codex', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'gpt-5.6-mini', display_name: 'GPT-5.6 mini' }], default_model: 'gpt-5.6-codex' })
 const settings: Record<string, unknown> = {
   default_provider: 'claude-code', default_permission_mode: 'full-access', worktrees_default: false, generate_titles: true, notifications: false, auto_update_harnesses: false, check_harness_versions: false, auto_update_daemon: false,
   providers: {}, background: { session_idle_minutes: 10, max_idle_sessions: 4, terminal_idle_minutes: 60, daemon_idle_exit_minutes: 0, save_power_on_battery: false }, access: { tailscale: false }, computer_use: { enabled: false, foreground: 'ask', show_cursor: false },
-  orchestration: { max_active_children: 4, lead_max_children: 6, max_depth: 2, lead_autonomy: 'propose_large', lead_workspace: 'shared', lead_push_without_asking: false, rotation_budget_tokens: 200000 }, tell_agents_about_kybern: true, sandboxes: { enabled: true, monthly_limit: monthlyLimit }, mcp_gateway: { enabled: true, servers: {} },
+  orchestration: { max_active_children: 4, lead_max_children: 6, max_depth: 2, lead_autonomy: 'propose_large', lead_workspace: 'shared', lead_push_without_asking: false, rotation_budget_tokens: 200000 }, tell_agents_about_kybern: true, sandboxes: { enabled: true, monthly_limit: monthlyLimit }, mcp_gateway: { enabled: process.env.SANDBOX_GATEWAY !== 'off', servers: {} },
 }
+if (process.env.SANDBOX_AGENT) settings.default_provider = process.env.SANDBOX_AGENT
 const size = (id: string, cpus: number, gb: number, price: number, isDefault = false) => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price, currency: 'USD', ...(isDefault ? { default: true } : {}) })
 const SIZES: Record<string, object[]> = {
   boat: [size('s', 2, 4, 17_000), size('m', 4, 8, 34_000, true), size('l', 8, 16, 68_000)],
@@ -116,10 +140,15 @@ const task = { id: 'task', key: 'WEB-7', scope: 'project', project_id: 'web', ti
 
 const shared = (id: string) => { const own = threads.find((item) => item.id === id)?.sandbox?.box_id; return own ? threads.filter((item) => item.sandbox?.box_id === own).map((item) => item.id) : [] }
 let permission = 'ask'
-const projectSandboxes = (p: Record<string, any>) => ({ project_id: p.project_id, service: p.service, setup: { state: 'decided', steps: [] }, env_files: [], env_files_decided: true, agents: permission })
+/** `SANDBOX_ENV_FILES=1`: the project's env files, answered once (`.env` copied). */
+let envCopied = ['.env']
+const envFiles = () => (process.env.SANDBOX_ENV_FILES ? [{ path: '.env', size: 812 }, { path: '.env.production', size: 1204 }, { path: 'apps/web/.env.local', size: 240 }].map((file) => ({ ...file, allowed: envCopied.includes(file.path) })) : [])
+const projectSandboxes = (p: Record<string, any>) => ({ project_id: p.project_id, service: p.service, setup: { state: 'decided', steps: [] }, env_files: envFiles(), env_files_decided: true, agents: permission })
 const TOOLS: [string, object][] = [['github', { type: 'http', url: 'https://api.githubcopilot.example/mcp' }], ['files', { type: 'stdio', command: 'npx', args: ['-y', '@acme/files-mcp', '~/Documents'] }], ['staging-logs', { type: 'http', url: 'http://10.0.0.12:7700/mcp' }]]
 let flow: SandboxSignInFlow | null = null
 const subscriptions: string[] = []
+/** Every socket's subscriptions, with the thread each follows (none: the stream of every thread). */
+const sockets = new Map<{ send: (data: string) => unknown }, Map<string, string | undefined>>()
 let eventSeq = 8
 let connecting: SandboxConnectFlow | null = null
 /** What the daemon says when a connection in the browser fails (`sandbox/services/browser.rs`). */
@@ -132,33 +161,53 @@ const CONNECT_PROBLEMS: Record<string, Record<string, unknown>> = {
 const seen = (item: SandboxSignIn) => withServices(item, services, !github.setting)
 const signIn = (agent: string, patch: Partial<SandboxSignIn>) => seen(Object.assign(signIns.find((item) => item.agent === agent)!, patch))
 
-/** The daemon the person is at, or another computer's (`self`), which answers from the same made-up data. */
-const serve = (self: { id: string; projects: object[]; away?: boolean }) => Bun.serve<object>({ port: 0, hostname: '127.0.0.1', fetch(req, s) { return new URL(req.url).pathname.endsWith('/ws') && s.upgrade(req, { data: {} }) ? undefined : new Response('Sandboxes fixture', { status: 404 }) }, websocket: {
+/** What the daemon the app is at has itself, while another machine keeps the threads. */
+const servicesHere = (): SandboxServiceInfo[] => HERE === 'same' ? services
+  : services.map((service) => (HERE === 'split' && service.id === 'boat' ? service : { ...service, connected: false, account: undefined, problem: undefined }))
+const servicesThere = (): SandboxServiceInfo[] => (HERE === 'split' ? services.map((service) => (service.id === 'boat' ? { ...service, connected: false, account: undefined } : service)) : services)
+const signInsHere = (): SandboxSignIn[] => (HERE === 'same' ? signIns : signIns.map((item) => ({ ...item, status: 'signed_out', source: undefined, expires_at: undefined })))
+
+/** The daemon the person is at, or another computer's (`self`), which answers from the same made-up data. `keeps`: it keeps the threads. */
+const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: boolean }) => Bun.serve<object>({ port: 0, hostname: '127.0.0.1', fetch(req, s) { return new URL(req.url).pathname.endsWith('/ws') && s.upgrade(req, { data: {} }) ? undefined : new Response('Sandboxes fixture', { status: 404 }) }, websocket: {
   message(ws, raw) {
     const request = JSON.parse(String(raw)) as { id: number; method: string; params: Record<string, any> }
     const p = request.params
     const notify = (method: string, params: unknown) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
     const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
     const handlers: Record<string, () => unknown> = {
-      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || process.env.SANDBOX_OFF ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1'], data_dir: '/fixture', scopes: [] }),
+      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
-      'threads.list': () => (p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads: self.away ? [] : threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
+      'threads.list': () => (!self.keeps ? { threads: [] } : p.in_sandbox ? { threads: [...threads, ...agentThreads()].filter((one) => one.sandbox) } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),
+      'events.range': () => ({ events: [], has_more: false }),
       'threads.target.get': () => ({ target: { provider: known(p.thread_id)?.provider }, account_override: false, effective_permission_mode: 'full-access' }),
-      'threads.messages.list': () => ({ messages: [] }), 'events.subscribe': () => { const subscription_id = `fixture-${subscriptions.length}`; subscriptions.push(subscription_id); return { subscription_id, head_seq: 8, replay_ready: true } },
+      'threads.messages.list': () => ({ messages: [] }), 'events.subscribe': () => { const subscription_id = `${self.id}-${subscriptions.length}`; subscriptions.push(subscription_id); if (!sockets.has(ws)) sockets.set(ws, new Map()); sockets.get(ws)!.set(subscription_id, p.thread_id); return { subscription_id, head_seq: 8, replay_ready: true } },
       'tasks.list': () => ({ tasks: [] }), 'tasks.items.list': () => ({ tasks: process.env.SANDBOX_TASK ? [task] : [] }), 'notes.list': () => ({ notes: [] }), 'terminals.list': () => ({ terminals: [] }), 'spaces.list': () => ({ spaces: [] }), 'outbox.list': () => ({ items: [] }),
       'queue.list': () => ({ messages: queue[p.thread_id] ?? [] }),
+      'queue.add': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, p.message.parts[0].text); return {} },
       'settings.get': () => settings, 'settings.update': () => Object.assign(settings, p.settings),
       'providers.list': () => ({ providers }), 'providers.accounts.list': () => ({ accounts: accounts.filter((item) => !p.kind || item.provider.kind === p.kind) }), 'providers.accounts.catalog': () => providers[0], 'usage.limits': () => ({ providers: [], accounts: [] }),
       'git.branches': () => ({ current: 'main', branches: [{ name: 'main', is_current: true, remote: false }, { name: 'next', is_current: false, remote: false }] }),
-      'approvals.respond': () => { answerLimit(p); return {} },
-      ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
-      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting' }) : null } } },
+      'approvals.list': () => ({ approvals: self.keeps ? agentRequests() : [] }),
+      'approvals.respond': () => {
+        answerLimit(p)
+        const agent = answerAgentRequest(p.approval_id)
+        if (agent) {
+          const at = new Date().toISOString()
+          const events = [{ kind: 'approval_resolved', approval_id: p.approval_id, decision: p.decision ?? 'approve' }, { kind: 'thread_updated', thread: agent }].map((event) => ({ seq: ++eventSeq, thread_id: agent.id, turn_id: null, at, ...event }))
+          for (const [socket, subs] of sockets) for (const [subscription_id, thread] of subs) if (!thread || thread === agent.id) for (const event of events) socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { subscription_id, event } }))
+          notify('threads.changed', {})
+        }
+        return {}
+      },
+      ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions.filter((id) => id.startsWith(`${self.id}-`))) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
+      ...workHandlers(p),
+      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify({ ...p, daemon: self.id })); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting', ...(p.sandbox.sign_in ? { sign_in: p.sandbox.sign_in } : {}) }) : null } } },
       'sandboxes.agents.get': () => agentsSummary(p.thread_id),
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },
-      'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; return projectSandboxes(p) },
+      'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) envCopied = p.env_files; return projectSandboxes(p) },
       'mcp.servers.list': () => ({ enabled: true, machine_name: 'laptop', servers: TOOLS.map(([name, transport]) => ({ name, status: 'connected', server: { transport } })) }),
-      'sandboxes.services.list': () => ({ services }), 'sandboxes.sizes': () => { if (process.env.SANDBOX_SIZES === 'none') throw problem(-32010, 'no sizes', { kind: 'offline', subject: 'sandbox_unreachable', title: 'Boat can\'t be reached' }); return { sizes: SIZES[p.service] } },
+      'sandboxes.services.list': () => ({ services: !OWNER ? services : self.keeps ? servicesThere() : servicesHere() }), 'sandboxes.sizes': () => { if (process.env.SANDBOX_SIZES === 'none') throw problem(-32010, 'no sizes', { kind: 'offline', subject: 'sandbox_unreachable', title: 'Boat can\'t be reached' }); return { sizes: SIZES[p.service] } },
       'sandboxes.services.connect': () => {
         const service = services.find((item) => item.id === p.service)!
         if (String(p.api_key).startsWith('bad')) throw problem(-32010, `${service.name} refused the API key`, { kind: 'signed_out', subject: 'sandbox_key_refused', title: `${service.name} refused the API key`, hint: 'Add a new key in Settings → Sandboxes.', detail: 'HTTP 401 {"error":"invalid_api_key"}' })
@@ -184,10 +233,11 @@ const serve = (self: { id: string; projects: object[]; away?: boolean }) => Bun.
         Object.assign(services.find((item) => item.id === p.service)!, { connected: false, account: undefined })
         return { disconnected: true, prepared: 0 }
       },
-      'sandbox.sign_ins.list': () => ({ sign_ins: signIns.map(seen) }),
+      'sandbox.sign_ins.list': () => ({ sign_ins: (OWNER && !self.keeps ? signInsHere() : signIns).map(seen) }),
       'sandbox.sign_ins.prefer': () => signIn(p.agent, { prefer: p.prefer }),
       'threads.send': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify({ prefer: signIns.find((item) => item.agent === 'claude-code')!.prefer, text: p.message.parts[0].text })); return {} },
       'sandbox.sign_ins.set_key': () => {
+        if (process.env.SANDBOX_SIGNED) writeFileSync(process.env.SANDBOX_SIGNED, JSON.stringify({ daemon: self.id, agent: p.agent }))
         if (!String(p.key).startsWith('sk-ant-oat')) return signIn(p.agent, { status: 'signed_in', source: { kind: 'api_key', variable: p.variable ?? signIns.find((item) => item.agent === p.agent)!.key_variables![0]! } })
         if (p.key.length < 30) throw problem(-32602, 'not the whole token', { kind: 'invalid_input', subject: 'sandbox_sign_in', title: 'That isn\'t the whole Claude token', hint: 'Copy all of it from where claude setup-token printed it, and paste it again.' })
         return signIn(p.agent, { status: 'signed_in', source: { kind: 'setup_token' }, expires_at: undefined })
@@ -212,14 +262,14 @@ const serve = (self: { id: string; projects: object[]; away?: boolean }) => Bun.
   },
 } })
 
-const server = serve({ id: 'fixture', projects })
+const server = serve({ id: 'fixture', projects, keeps: !OWNER })
 const others = [server]
 if (MACHINES.length) {
   const NAMES: Record<string, string> = { studio: 'Studio PC', build: 'Build server', travel: 'Travel laptop', mini: 'Mac mini', rack: 'Rack 2', office: 'Office desktop', lab: 'Lab workstation' }
   const config = process.env.KYBERN_CLIENT_CONFIG_DIR!, credentials = process.env.KYBERN_GPUIX_CREDENTIALS_DIR!
   const there = projects.map((project) => ({ ...project, id: `${project.id}-there`, path: `/home/sam/code/${project.name}` }))
   const environments = MACHINES.map((id) => {
-    const daemon = serve({ id, away: true, projects: id === 'build' ? [] : there })
+    const daemon = serve({ id, away: id !== OWNER, keeps: id === OWNER, projects: id === 'build' ? [] : id === OWNER ? projects.map((project) => ({ ...project, path: `/home/sam/code/${project.name}` })) : there })
     others.push(daemon)
     return { id, name: NAMES[id] ?? id, url: `ws://127.0.0.1:${daemon.port}/ws`, local: false }
   })

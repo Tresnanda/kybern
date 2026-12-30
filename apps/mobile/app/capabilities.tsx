@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
+import { skillsFor } from "../../../packages/kybern-client/src/userInput";
 import { capabilityPart, commandText } from "../src/state/capabilities";
 import { addContext, useDraft } from "../src/state/draft";
 import type { SkillInfo } from "../src/state/protocol";
@@ -46,7 +47,7 @@ export default function Capabilities() {
     }
     void rpc("skills.list", { project_id: projectId, provider })
       .then((r) => {
-        if (alive) setSkills(r.skills.filter((s) => s.enabled));
+        if (alive) setSkills(skillsFor(r.skills, !!thread?.sandbox).filter((s) => s.enabled));
       })
       .catch((e) => {
         if (alive) setError(errorText(e, "load your skills"));
@@ -57,7 +58,7 @@ export default function Capabilities() {
     return () => {
       alive = false;
     };
-  }, [projectId, provider]);
+  }, [projectId, provider, !!thread?.sandbox]);
   const match = (text: string) =>
     text.toLowerCase().includes(query.toLowerCase().replace(/^[$@/]/, ""));
   const items = skills.filter(
@@ -72,7 +73,8 @@ export default function Capabilities() {
     <Page>
       <SheetChrome title="Add to message" doneLabel="Close Add to message" />
       <SheetTitle title="Add to message" />
-      <Row title="Manage connectors and plugins" icon="puzzlepiece.extension" onPress={() => router.push({ pathname: "/integrations", params: { threadId, projectId, provider } })} />
+      {/* Those are the computer's own agent's: nothing changed there reaches a sandbox. */}
+      {!thread?.sandbox && <Row title="Manage connectors and plugins" icon="puzzlepiece.extension" onPress={() => router.push({ pathname: "/integrations", params: { threadId, projectId, provider } })} />}
       <Field
         label="Search"
         placeholder={

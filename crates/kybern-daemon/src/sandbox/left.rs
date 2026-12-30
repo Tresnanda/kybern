@@ -13,6 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::service::{BoxInfo, SandboxService};
+use super::shared::heard;
 use super::{cost, keep, lock, prepare, services, worker};
 use crate::state::AppState;
 
@@ -80,10 +81,14 @@ pub fn left_behind(state: &AppState, service: &str, connected: bool) -> Result<O
             accounts.extend(made_in.map(|account| (account, ())));
         }
     }
-    if left == 0 {
-        return Ok(None);
+    if !connected {
+        // Disconnected on every machine, so the others can't reach theirs either.
+        left += heard::boxes_at(&state.store, service);
     }
     let name = services::name(service);
+    if left == 0 {
+        return Ok(left_by_removed(name, &heard::left_at(&state.store, service)));
+    }
     let with = accounts.into_keys().collect::<Vec<_>>().join(", ");
     let account = if with.is_empty() { String::new() } else { format!(" with {with}") };
     let title = if left == 1 { format!("1 sandbox is still at {name}") } else { format!("{left} sandboxes are still at {name}") };
@@ -95,16 +100,39 @@ pub fn left_behind(state: &AppState, service: &str, connected: bool) -> Result<O
     ))
 }
 
+/// What machines had here when they were removed. Kybern never deletes those: one that only lost its place in the network
+/// still works with them.
+fn left_by_removed(service: &str, names: &[Option<String>]) -> Option<Problem> {
+    let called: Vec<_> = names.iter().flatten().map(String::as_str).collect();
+    let which = if called.is_empty() || called.len() > 5 { String::new() } else { format!(" ({})", called.join(", ")) };
+    let (title, help) = match names.len() {
+        0 => return None,
+        1 => (
+            format!("A machine you removed left a sandbox at {service}"),
+            format!("It can cost money. Delete it at {service}{which} if you don't need it."),
+        ),
+        count => (
+            format!("Machines you removed left {count} sandboxes at {service}"),
+            format!("They can cost money. Delete them at {service}{which} if you don't need them."),
+        ),
+    };
+    let detail = format!("{} boxes of removed machines were still there when they were last heard", names.len());
+    Some(Problem::new(ProblemKind::Conflict, detail).with_subject(sandbox_subjects::LEFT_BY_REMOVED).with_copy(title, help))
+}
+
 // ---- the sweep ----
 
 /// Ask every service this store ever had a box at which boxes it has, and delete the ones of this store that it no
 /// longer keeps. Anything it can't prove to be its own stays as it is.
 pub async fn sweep(state: &AppState) {
     forget_unborn(state);
-    for service in state.store.sandbox_services_used().unwrap_or_default() {
+    let mut used = state.store.sandbox_services_used().unwrap_or_default();
+    used.extend(heard::left_where(&state.store).into_iter().filter(|service| !used.contains(service)).collect::<Vec<_>>());
+    for service in used {
         let Ok(connected) = state.sandboxes.service(&service) else { continue };
         match connected.list().await {
             Ok(there) => {
+                heard::still_there(&state.store, &service, &there.iter().map(|info| info.id.as_str()).collect());
                 for info in &there {
                     let labels = there.iter().filter(|other| other.kybern_id == info.kybern_id).count();
                     if let Err(error) = look_at(state, connected.as_ref(), info, labels).await {
@@ -153,7 +181,7 @@ async fn look_at(state: &AppState, service: &dyn SandboxService, info: &BoxInfo,
             state.store.sandbox_box_update(id, |row| row.data["found_again"] = true.into())?;
             for thread in unsaved {
                 let text = format!(
-                    "The sandbox that seemed lost still exists at {} as “{}”, with work that isn't saved on this computer. Kybern won't use \
+                    "The sandbox that seemed lost still exists at {} as “{}”, with work that isn't saved. Kybern won't use \
                      or delete it, and it can cost money. Get what you need from it there, then delete it there.",
                     service.name(),
                     info.name

@@ -21,7 +21,7 @@ export async function retrySandbox(thread: Thread) {
 export async function runHere(thread: Thread, leaveUnsaved = false) {
   try { await callThread(thread.id, 'sandbox.run_here', { thread_id: thread.id, ...(leaveUnsaved ? { leave_unsaved: true } : {}) }, machineOf(thread)) }
   catch (error) {
-    const ask = leaveUnsaved ? null : leaveUnsavedAsk(error, sandboxComputer(thread))
+    const ask = leaveUnsaved ? null : leaveUnsavedAsk(error)
     if (ask) return showSandboxSheet({ kind: 'leave_unsaved', thread, ask })
     toastProblem(error, { action: `run it on ${sandboxComputer(thread) ?? 'this computer'}`, projectId: thread.project_id })
   }

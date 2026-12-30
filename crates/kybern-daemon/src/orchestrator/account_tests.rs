@@ -411,6 +411,7 @@ async fn outgoing_background_service_keeps_original_native_owner_and_suppresses_
         model: None,
         effort: None,
         backgrounded: true,
+        left_running: false,
         last_tool_name: None,
         usage: None,
         stats: RuntimeTaskStats::default(),

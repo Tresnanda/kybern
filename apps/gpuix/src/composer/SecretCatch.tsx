@@ -8,7 +8,7 @@
 import { problemSentence } from '../problems/sentence.ts'
 import { problemLine } from '../problems/describe.ts'
 import { useEffect, useRef, useState } from 'react'
-import type { SecretsTargetResult } from '../../../../packages/kybern-client/src/types.ts'
+import type { SecretsTargetResult, ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
 import { toEnvName, type SecretMatch } from './secretCatcher.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -21,7 +21,7 @@ import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { projectClient, projectClientOrNull, threadClient, threadClientOrNull, useProjectLive, useThreadLive } from '../state.ts'
 
-/** What the strip stores into: the open thread, or the project's folder for a chat that has not started. */
+/** What the strip stores into: the open thread, or the project's folder for a thread that has not started. */
 export interface SecretWorkspace { thread_id?: string; project_id?: string }
 const workspaceClient = (workspace: SecretWorkspace) => workspace.thread_id ? threadClient(workspace.thread_id) : projectClient(workspace.project_id)
 /** The checks run while the form is open: `null` while the machine is away, and they run again once it is back. */
@@ -33,14 +33,14 @@ const NAME_RULE = /^[A-Z_][A-Z0-9_]*$/
 export interface StoredSecret { name: string; file: string; gitignoreUpdated: boolean }
 
 /** The detection line: "Looks like an API key." */
-export function SecretDetected({ match, workspace, onStore, onKeep }: { match: SecretMatch; workspace: SecretWorkspace | null; onStore: () => void; onKeep: () => void }) {
+export function SecretDetected({ match, workspace, nowhere, onStore, onKeep }: { match: SecretMatch; workspace: SecretWorkspace | null; /** Why there is no workspace. */ nowhere: string; onStore: () => void; onKeep: () => void }) {
   const t = useTheme()
   return (
     <TrayFrame testId="secret-catch">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexGrow: 1, minWidth: 0, minHeight: 32, paddingLeft: 4 }}>
         <Icon source={G.key} size={14} color={t.textSecondary} />
         <Label color={t.text} size={13} lineHeight={18} weight={500} style={{ flexShrink: 0 }}>Looks like an API key.</Label>
-        <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{workspace ? `${capitalize(match.provider)}, pasted just now` : 'Open a project to store it privately'}</Label>
+        <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{workspace ? `${capitalize(match.provider)}, pasted just now` : nowhere}</Label>
         <div style={{ flexGrow: 1 }} />
         <Button variant="ghost" size="sm" testId="secret-keep" onClick={onKeep}>Keep as text</Button>
         <Button variant="primary" size="sm" kbd="↵" testId="secret-store" disabled={!workspace} onClick={onStore}>Store privately</Button>
@@ -52,7 +52,7 @@ export function SecretDetected({ match, workspace, onStore, onKeep }: { match: S
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** The form: name the variable, pick the file, and see what storing does. */
-export function SecretNameForm({ match, workspace, onCancel, onStored }: { match: SecretMatch; workspace: SecretWorkspace; onCancel: () => void; onStored: (stored: StoredSecret) => void }) {
+export function SecretNameForm({ match, workspace, sandbox, onCancel, onStored }: { match: SecretMatch; workspace: SecretWorkspace; /** The thread works in one: its files are there. */ sandbox?: Pick<ThreadSandbox, 'stage'>; onCancel: () => void; onStored: (stored: StoredSecret) => void }) {
   const t = useTheme()
   const [name, setName] = useState(match.name)
   const [file, setFile] = useState<string>(CATCH_FILES[0])
@@ -120,12 +120,14 @@ export function SecretNameForm({ match, workspace, onCancel, onStored }: { match
     }
   }
   // Until the first look comes back the line stays empty rather than promising what Store does.
-  const message = !valid || !check ? null
+  const there = sandbox ? ' in the sandbox' : ''
+  const message = !valid ? null
+    : !check ? (sandbox?.stage === 'asleep' ? 'Waking the sandbox…' : sandbox?.stage === 'starting' ? 'The sandbox is starting…' : null)
     : check && 'error' in check ? check.error
     : result?.tracked ? `Git tracks \`${file}\`, so it can't hold a key. Choose another file.`
     : replaces ? `\`${file}\` already has ${name}. Storing replaces it.`
     : addIgnore ? `Git doesn't ignore \`${file}\` yet; Kybern adds it to \`.gitignore\`.`
-    : `Saved to \`${file}\`, which Git ignores.`
+    : `Saved to \`${file}\`${there}, which Git ignores.`
   const failing = (check && 'error' in check) || result?.tracked
   return (
     <TrayFrame testId="secret-name">

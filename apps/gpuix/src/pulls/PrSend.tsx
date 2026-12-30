@@ -15,7 +15,7 @@ export function SendPopover({ projectId, review, close, onTimeline, onChanges }:
   const threads = useApp(s => s.threads)
   const settings = useComposer(s => s.settings)
   useEffect(() => { ensureLoaded() }, [])
-  const choices = threads.filter(th => th.project_id === projectId && th.worktree && !th.subagent && !th.delegation)
+  const choices = threads.filter(th => th.project_id === projectId && th.worktree && !th.subagent && !th.delegation && !th.sandbox)
   const { draft, detail } = review
   const linked = draft.threadId === 'new' ? undefined : choices.find(th => th.id === draft.threadId) ?? choices.find(th => th.worktree?.branch === detail?.pull_request.head)
   const selected = selectedReviewFindings(draft)

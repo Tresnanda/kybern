@@ -253,10 +253,10 @@ async fn the_home_machine_refuses_what_it_does_not_offer() {
     assert!(matches!(&told, Told::Failed(why) if why.contains("This turn has ended")));
 }
 
+/// Give the project an origin on GitHub, in a folder of the test, and a `gh` that remembers the pull request it made in
+/// `made`, `made.args` and `made.body`. Returns the origin.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
-    let world = World::kept().await;
+pub(super) fn on_github(world: &World) -> PathBuf {
     let root = world.cluster.dir.path();
     let (origin, app) = (root.join("origin.git"), root.join("app"));
     git(root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
@@ -275,7 +275,15 @@ async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
     );
     kybern_protocol::process::write_executable(&gh, &script).unwrap();
     world.home.state.sandbox_sign_ins.use_gh(&gh);
+    origin
+}
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
+    let world = World::kept().await;
+    let origin = on_github(&world);
+    let root = world.cluster.dir.path();
     let id = at_work(&world, "supervised").await;
     let arguments = json!({ "title": "--web", "body": "What it does" });
     let answer = async {
@@ -394,4 +402,51 @@ async fn mcp_servers_work_from_a_box_and_their_credentials_stay_at_home() {
     let there = world.service.daemon(world.box_of(id).await).await.unwrap();
     let kept = std::process::Command::new("grep").args(["-rl", HEADER_SECRET]).arg(&there.paths.root).output().unwrap();
     assert_eq!((kept.status.code(), String::from_utf8_lossy(&kept.stdout).as_ref()), (Some(1), ""), "grep found nothing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_of_a_box_waits_for_the_user_and_comes_back_into_the_box_once() {
+    let world = World::new().await;
+    let id = at_work(&world, "full-access").await;
+    let there = world.service.daemon(world.box_of(id).await).await.unwrap();
+    let bridge = world.service.script.session(id).native_tool_bridge.unwrap();
+    let session = there.native_tools.session_of(&bridge.authorization.unwrap()).unwrap().1;
+    let opens = async |url: String| there.orchestrator.request_browser_open(id, session, url, Some("xdg-open".into())).await.to_json();
+    for inside in ["http://localhost:3000/", "https://192.168.1.1/reset", "https://google.com@evil.example/", "file:///etc/passwd"] {
+        assert_eq!(opens(inside.into()).await["status"], "refused", "{inside}");
+    }
+
+    // A program there waits for the browser on a port of its own.
+    let program = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = program.local_addr().unwrap().port();
+    drop(program);
+    let page = |rest: &str| format!("https://sign-in.example/start?redirect_uri=http%3A%2F%2Flocalhost%3A{port}%2Fback{rest}");
+    assert_eq!(opens(page("")).await["status"], "shown");
+    assert_eq!(opens(page("&state=ours")).await["status"], "shown");
+    let rows = world.home.state.orchestrator.browser_rows(id).unwrap();
+    let [(stateless, None), (request, None)] = rows.as_slice() else { panic!("{rows:?}") };
+    assert!(stateless.callback.is_none() && request.in_sandbox && request.callback.is_some(), "{rows:?}");
+
+    // The user's own computer catches the redirect, also when it is the home machine.
+    let handoff = json!({ "machine_id": "", "thread_id": id, "request_id": request.id });
+    assert_eq!(world.call("browser.handoff", handoff).await["url"], json!(request.url));
+    assert!(crate::login_handoff::listening(port));
+    crate::login_handoff::release_port(port).await;
+
+    let program = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let served = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (mut socket, _) = program.accept().await.unwrap();
+        let mut asked = vec![0u8; 4096];
+        let length = socket.read(&mut asked).await.unwrap();
+        let answer = b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        socket.write_all(answer).await.unwrap();
+        String::from_utf8_lossy(&asked[..length]).lines().next().unwrap().to_string()
+    });
+    let back = |state: &str| json!({ "thread_id": id, "request_id": request.id, "address": format!("http://localhost:{port}/back?code=c&state={state}") });
+    world.refused("threads.browser.callback", back("another")).await;
+    let answer = world.call("threads.browser.callback", back("ours")).await;
+    assert!(answer["status"] == 302 && answer["location"].is_null(), "{answer}");
+    assert_eq!(served.await.unwrap(), "GET /back?code=c&state=ours HTTP/1.1");
+    world.refused("threads.browser.callback", back("ours")).await;
 }

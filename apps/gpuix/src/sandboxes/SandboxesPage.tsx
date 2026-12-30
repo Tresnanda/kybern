@@ -1,7 +1,7 @@
 // The Sandboxes page: the two setup steps until a thread can run, then the threads that have a sandbox, those that need
 // the person first. Services and sign-ins are kept in Settings → Sandboxes; nothing here repeats them.
 import { useWindowSize } from '@gpuix/react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { relativeTime } from '@/lib/format'
 import { isFreeChatProject } from '../../../../packages/kybern-client/src/types.ts'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
@@ -10,7 +10,10 @@ import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit
 import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
+import { loadSandboxAgents } from '../nav/live.ts'
+import { useLiveMachines } from '../machines/away.ts'
 import { Menu, MenuItem } from '../nav/overlay.tsx'
+import { useNav } from '../nav/store.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { getState, useApp, type StateThread } from '../state.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
@@ -18,7 +21,7 @@ import { startInSandbox } from './choice.ts'
 import { placeLabel, sandboxGroups, type SandboxRow } from './model.ts'
 import { ServiceTile } from './ServiceTile.tsx'
 import { SetupSteps, useSetupState } from './Setup.tsx'
-import { useSandboxes } from './store.ts'
+import { useSandboxes, useSandboxesOn } from './store.ts'
 import { SandboxMenuItems } from './ThreadItems.tsx'
 
 const COLUMN = 720
@@ -28,13 +31,18 @@ const MENU = 28
 function newSandboxThread() {
   const { projects, threads } = getState()
   const can = new Set(projects.filter((project) => project.is_git && !isGroupProject(project) && !isFreeChatProject(project.id)).map((project) => project.id))
-  const here = threads.filter((thread) => can.has(thread.project_id) && !thread.machineId)
-  newThread((here.find((thread) => thread.sandbox) ?? here[0])?.project_id ?? [...can][0])
+  const recent = threads.filter((thread) => can.has(thread.project_id))
+  newThread((recent.find((thread) => thread.sandbox) ?? recent[0])?.project_id ?? [...can][0])
   startInSandbox()
 }
 
 export function SandboxesPage() {
-  const threads = useApp((s) => s.threads)
+  const listed = useApp((s) => s.threads)
+  const children = useNav((s) => s.children)
+  const threads = useMemo(() => [...listed, ...Object.values(children as Record<string, StateThread>).filter((thread) => thread.sandbox)], [listed, children])
+  // Again when a machine comes in reach: the page may open before the one that keeps the threads has connected.
+  const reachable = useLiveMachines()
+  useEffect(() => { void loadSandboxAgents() }, [reachable])
   const loaded = useSandboxes((s) => s.loaded)
   const failed = useSandboxes((s) => !!s.error)
   const setup = useSetupState()
@@ -69,12 +77,14 @@ function NotSetUp({ ready }: { ready: boolean }) {
 
 function InUse({ groups }: { groups: ReturnType<typeof sandboxGroups> }) {
   const t = useTheme()
+  // Only another machine's threads are in a sandbox: this computer can't start one.
+  const here = useSandboxesOn()
   const width = useWindowSize({ intervalMs: 300 }).width - 60
   const gutter = Math.max(width < 640 ? 12 : 32, (width - COLUMN) / 2)
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
     <div key="title" style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 40, paddingBottom: 12 }}>
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ flexGrow: 1, minWidth: 0 }}>Sandboxes</Label>
-      <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>
+      {here && <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
     </div>
     {groups.flatMap((group) => [
       <div key={`group:${group.id}`} testId={`sandboxes-group-${group.id}`} style={{ display: 'flex', paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 20, paddingBottom: 6 }}>

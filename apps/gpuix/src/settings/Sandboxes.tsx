@@ -13,10 +13,11 @@ import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
 import { ProblemLine } from '../problems/Line.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { accountTitle } from '../sandboxes/AccountStep.tsx'
+import { askDisconnectService } from '../sandboxes/actions.ts'
 import { isConnected, signInVerb } from '../sandboxes/model.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { GITHUB_NOTE, githubTitle, GithubTile } from '../sandboxes/Setup.tsx'
-import { disconnectService, preferSignIn, refreshSandboxes, removeAgentSignIn, removeGithubToken, setGithub, showSandboxSheet, useSandboxes } from '../sandboxes/store.ts'
+import { preferSignIn, refreshSandboxes, removeAgentSignIn, removeGithubToken, setGithub, showSandboxSheet, useSandboxes } from '../sandboxes/store.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -57,15 +58,15 @@ function ServiceRow({ service }: { service: SandboxServiceInfo }) {
   const connect = () => showSandboxSheet({ kind: 'connect', service: service.id })
   const account = [service.account?.label, service.account?.plan].filter(Boolean).join(' · ')
   const view = service.problem ? describe({ data: { problem: service.problem } }, { action: `check ${service.name}` }) : null
-  // Sandboxes that are left there, also at a service that isn't connected now: which account they are in decides what to do.
-  const left = service.problem?.subject === SANDBOX_SUBJECTS.notConnected
+  // Sandboxes that are left there, also at a service that isn't connected now: the help says how to be rid of them.
+  const left = service.problem?.subject === SANDBOX_SUBJECTS.notConnected || service.problem?.subject === SANDBOX_SUBJECTS.leftByRemoved
   const problem = view && (left ? `${view.title}. ${view.body}` : view.title)
   return <Row testId={id} title={service.name} lead={<ServiceTile service={service.id} size={TILE} />} description={service.connected ? problem ?? (account || 'Connected') : left ? problem ?? undefined : undefined}>
     {!service.connected ? <Button testId={`${id}-connect`} label={`Connect ${service.name}`} onClick={connect}>Connect</Button>
       : !isConnected(service) ? <Button testId={`${id}-replace`} label={service.connects_in_browser ? `Connect ${service.name} again` : `Replace the ${service.name} key`} onClick={connect}>{service.connects_in_browser ? 'Connect again' : 'Replace key'}</Button>
         : <More name={service.name} testId={id}>
           <MenuItem id="replace" testId={`${id}-replace`} label={service.connects_in_browser ? 'Connect again…' : 'Replace key…'} onSelect={connect} />
-          <MenuItem id="disconnect" testId={`${id}-disconnect`} label="Disconnect" destructive onSelect={() => void disconnectService(service.id).catch((error) => toastProblem(error, { action: `disconnect ${service.name}` }))} />
+          <MenuItem id="disconnect" testId={`${id}-disconnect`} label="Disconnect" destructive onSelect={() => void askDisconnectService(service.id).catch((error) => toastProblem(error, { action: `disconnect ${service.name}` }))} />
         </More>}
   </Row>
 }

@@ -11,9 +11,8 @@ import { useNotes } from '../notes/store.ts'
 import { showDialog } from '../dialogs/store.ts'
 import { forkTargetsOf } from '../fork/targets.ts'
 import type { StateThread } from '../machines/merged.ts'
-import { SandboxPill } from '../sandboxes/ThreadSandbox.tsx'
 import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
-import { MachinePill } from '../machines/ThreadMachine.tsx'
+import { PlacePill } from '../machines/ThreadMachine.tsx'
 import { ThreadContextChips } from '../coordinator/Header.tsx'
 import { latestRotation, refreshContext } from '../coordinator/rotation.ts'
 import { formatTokens, ROTATION_COPY } from '../../../../packages/kybern-client/src/rotation.ts'
@@ -365,8 +364,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                 </div>
               </>
             )}
-            {!inSplit && !strip && <SandboxPill thread={thread} testId="header-sandbox" />}
-            {!inSplit && !strip && <MachinePill machineId={(thread as StateThread).machineId} testId="header-machine" />}
+            {!inSplit && !strip && <PlacePill thread={thread as StateThread} />}
             {size === 'md' && !inSplit && <ThreadContextChips thread={thread} />}
             {thread.coordinator_project_id && size === 'md' && !inSplit && (
               <Label color={muted(t, 0.6)} size={10} weight={500} style={{ flexShrink: 0 }}>
@@ -427,7 +425,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
           {thread.coordinator_project_id && !thread.subagent && <><MenuSeparator /><RefreshContextItem thread={thread} /></>}
           {!thread.subagent && !thread.sandbox && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {!thread.subagent && !thread.sandbox && !thread.moved && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="move-machine" testId="header-move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
-          {!thread.subagent && <ThreadToolsMenu threadId={thread.id} machineId={(thread as StateThread).machineId} />}
+          {!thread.subagent && <ThreadToolsMenu threadId={thread.id} machineId={(thread as StateThread).machineId} sandbox={!!thread.sandbox} />}
           {/* A subagent thread is read-only: it cannot be renamed, pinned or archived. */}
           {!thread.subagent && (
             <>

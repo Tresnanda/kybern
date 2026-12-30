@@ -84,6 +84,25 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     assert.match(await text('sandbox-agent-claude-code'), /Claude subscription$/)
     await shot('token-saved')
   }),
+  /** Codex: an account of this computer, or the other way an API key, and back. */
+  'codex-key': (theme) => run(theme, { SANDBOX_DEMO: 'service' }, async (tools) => {
+    const { a, click, shot, text, type, gone } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -500)
+    await Bun.sleep(300)
+    await click('sandbox-agent-codex-sign-in')
+    await a.getByTestId('sandbox-account-save').waitFor()
+    await shot('codex-account')
+    await click('sandbox-account-key')
+    await a.getByTestId('sandbox-agent-key-field').waitFor()
+    await shot('codex-key')
+    await click('sandbox-agent-key-account')
+    await click('sandbox-account-key')
+    await type('sandbox-agent-key-field', 'sk-made-up-for-this-picture')
+    await click('sandbox-agent-key-save')
+    await gone('sandbox-agent-key')
+    assert.match(await text('sandbox-agent-codex'), /API key$/)
+  }),
   /** The second step is done by itself. */
   'setup-boat': (theme) => run(theme, { SANDBOX_DEMO: 'none', SANDBOX_AT: 'boat', SANDBOX_CONNECTED: 'no' }, async ({ a, page, click, shot, text, type }) => {
     await page('rail-sandboxes')
@@ -109,7 +128,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
     await a.getByTestId('composer').fill('Move the image pipeline to workers')
     await click('machine-picker')
-    await click('place-sandboxes')
+    await click('sandbox-setup')
     await click('sandbox-connect-instabox')
     await click('sandbox-connect-key')
     await a.getByTestId('sandbox-connect-field').fill('ibk_made_up')
@@ -140,6 +159,22 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
       assert.equal(await a.getByTestId('sandbox-sign-in').count(), 0, 'no sheet')
     })
     rmSync(sent, { force: true })
+  },
+  /** The thread is Studio PC's: its sign-in sheet reads and saves Studio PC's sign-ins, never this computer's. */
+  'sign-in-owner': async (theme) => {
+    const signed = path.join(tmpdir(), `signed-${theme}.json`)
+    rmSync(signed, { force: true })
+    await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'ended', SANDBOX_ENDED: 'cursor', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1', SANDBOX_SIGNED: signed }, async ({ a, shot, type, click }) => {
+      await a.getByText('Cursor is signed out in sandboxes').waitFor({ timeoutMs: 15_000 })
+      await a.getByText('Sign in').click()
+      await a.getByTestId('sandbox-agent-key-field').waitFor({ timeoutMs: 8000 })
+      await shot('thread-sign-in-owner')
+      await type('sandbox-agent-key-field', 'crsr_0123456789abcdef')
+      await click('sandbox-agent-key-save')
+      await until('the key is saved', () => existsSync(signed))
+      assert.deepEqual(JSON.parse(readFileSync(signed, 'utf8')), { daemon: 'studio', agent: 'cursor' })
+    })
+    rmSync(signed, { force: true })
   },
   'starting-slow': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AT: 'both', SANDBOX_THREAD: 'starting', SANDBOX_STEP: 'setting_up' }, async ({ a, shot, text }) => {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })

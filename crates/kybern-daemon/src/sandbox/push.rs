@@ -184,8 +184,9 @@ pub enum PushOutcome {
 }
 
 /// Push for a box, from the user's checkout `repo` with the user's own login. `bundle` holds the commit, as
-/// [`work_snapshot::create_commit_bundle`] wrote it for `id` and `known`. An `Err` is a push that could not be judged
-/// or made, not one that was refused.
+/// [`work_snapshot::create_commit_bundle`] wrote it for `id` and `known`. `env_files` are the env files Kybern gave the
+/// box, from the top of the repository: commits that add one are refused. An `Err` is a push that could not be judged or
+/// made, not one that was refused.
 pub async fn push(
     repo: &Repo,
     request: &PushRequest,
@@ -193,6 +194,7 @@ pub async fn push(
     bundle: Option<&Path>,
     id: Uuid,
     known: &[String],
+    env_files: &[String],
 ) -> Result<PushOutcome> {
     let mut facts = PushFacts {
         origin: repo.config_get("remote.origin.url").await,
@@ -220,6 +222,10 @@ pub async fn push(
         Err(ImportError::Other(error)) => return Err(error),
     }
     let outcome = async {
+        let added = added_env_files(repo, commit, env_files).await?;
+        if let Some(refusal) = env_files_refusal(&added) {
+            return Ok(PushOutcome::Refused(refusal));
+        }
         if let Some(tip) = &facts.remote_tip
             && box_branches.contains_key(branch)
         {
@@ -256,6 +262,37 @@ pub async fn push(
     outcome
 }
 
+/// The `env_files` that commits of the push add and that no branch of the remote has: what the user allowed into the box
+/// for its agents to run with, never for a repository.
+async fn added_env_files(repo: &Repo, commit: &str, env_files: &[String]) -> Result<Vec<String>> {
+    if env_files.is_empty() || !is_object_id(commit) {
+        return Ok(Vec::new());
+    }
+    let specs: Vec<String> = env_files.iter().map(|path| format!(":(literal){path}")).collect();
+    let mut args = vec!["log", "-z", "--format=", "--name-only", "--diff-filter=A", "--no-renames", commit, "--not", "--remotes", "--"];
+    args.extend(specs.iter().map(String::as_str));
+    let out = work_snapshot::guarded(repo, &args).await?;
+    ensure!(out.success, "git log failed: {}", out.stderr.lines().last().unwrap_or_default());
+    let added: BTreeSet<&str> = out.stdout.split('\0').map(|path| path.trim_matches('\n')).filter(|path| !path.is_empty()).collect();
+    Ok(added.into_iter().map(str::to_string).collect())
+}
+
+/// What the agent is told when its commits add env files: which, and how to take them out.
+pub fn env_files_refusal(added: &[String]) -> Option<String> {
+    let first = added.first()?;
+    let named = match added.len() {
+        1 => first.clone(),
+        2 => format!("{first} and {}", added[1]),
+        more => format!("{first} and {} more", more - 1),
+    };
+    let what = if added.len() == 1 { "an env file" } else { "env files" };
+    Some(format!(
+        "this push adds {named}, {what} Kybern copied into the sandbox, and the keys in it would leave with the commits. \
+         Take it out of every commit that adds it (git rm --cached {first}, then git commit --amend, or rewrite the \
+         commits that added it) and push again. Git in the sandbox ignores it, so it stays for your work."
+    ))
+}
+
 /// Answer a box's request. `request.thread_id` is a thread of the box.
 pub async fn answer(state: &AppState, box_id: Uuid, request: &BoxRequest) -> Result<Value, RpcError> {
     let asked: PushRequest = serde_json::from_value(request.params.clone()).map_err(RpcError::invalid_params)?;
@@ -280,13 +317,14 @@ pub async fn take(state: &AppState, box_id: Uuid, thread_id: ThreadId, asked: &P
     let place = state.store.sandbox_box_thread(box_id, thread_id)?.context("the thread isn't in the box")?;
     let repo = super::keep::home_repo(state, &place)?;
     let branches = box_branches(state, box_id)?;
+    let env_files = given_env_files(state, box_id).await?;
     let Some(commit) = asked.commit.as_deref().filter(|commit| is_object_id(commit)) else {
-        return push(&repo, asked, &branches, None, Uuid::now_v7(), &[]).await;
+        return push(&repo, asked, &branches, None, Uuid::now_v7(), &[], &env_files).await;
     };
     let link = state.sandboxes.link(&state.store, thread_id, false).await.map_err(|_| anyhow!("the box can't be reached"))?;
     let sent = super::keep::sent(state, box_id, &repo).await?;
     let dir = super::save::Home::new(&state.paths.root).push_dir(Uuid::now_v7()).await?;
-    let outcome = fetch_and_push(state, &repo, &link, thread_id, asked, commit, &branches, sent, &dir).await;
+    let outcome = fetch_and_push(state, &repo, &link, thread_id, asked, commit, &branches, sent, &dir, &env_files).await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     if let Ok(PushOutcome::Pushed(plan)) = &outcome {
         state.store.sandbox_box_thread_update(box_id, thread_id, |place| {
@@ -307,6 +345,7 @@ async fn fetch_and_push(
     branches: &BTreeMap<String, Option<String>>,
     sent: Vec<String>,
     dir: &Path,
+    env_files: &[String],
 ) -> Result<PushOutcome> {
     // The box can have lost what it was sent, or this checkout can. Then everything is sent.
     for known in [sent, Vec::new()] {
@@ -323,12 +362,21 @@ async fn fetch_and_push(
             Ok(Some(size))
         })
         .await?;
-        match push(repo, asked, branches, made.then_some(bundle.as_path()), id, &wanted.known).await? {
+        match push(repo, asked, branches, made.then_some(bundle.as_path()), id, &wanted.known, env_files).await? {
             PushOutcome::MissingBase => {}
             outcome => return Ok(outcome),
         }
     }
     Ok(PushOutcome::MissingBase)
+}
+
+/// The env files the project's boxes at this service are given, from the top of the repository.
+async fn given_env_files(state: &AppState, box_id: Uuid) -> Result<Vec<String>> {
+    let row = state.store.sandbox_box(box_id)?.context("no such box")?;
+    let Some(allowed) = super::project::env_files(&state.store, row.project_id, &row.service)? else { return Ok(Vec::new()) };
+    let project = state.store.project_get(row.project_id)?.context("the project isn't on this machine any more")?;
+    let prefix = super::project_files::repo_prefix(Path::new(&project.path)).await?;
+    Ok(allowed.into_iter().map(|path| format!("{prefix}{path}")).collect())
 }
 
 /// The branches of the threads in a box, as this machine wrote them down, here and in the boxes they had before.
@@ -497,6 +545,7 @@ mod tests {
         dir: crate::network::testutil::TempDir,
         branches: BTreeMap<String, Option<String>>,
         base: String,
+        env_files: Vec<String>,
     }
 
     impl World {
@@ -514,7 +563,7 @@ mod tests {
                 }
             }
             let base = git(&dir.path().join("home"), &["rev-parse", "HEAD"]);
-            Self { dir, branches: BTreeMap::new(), base }
+            Self { dir, branches: BTreeMap::new(), base, env_files: Vec::new() }
         }
 
         fn at(&self, name: &str) -> std::path::PathBuf {
@@ -537,7 +586,7 @@ mod tests {
             let made = work_snapshot::create_commit_bundle(&Repo::new(self.at("box")), commit, id, &known, &bundle, 1 << 30).await.unwrap();
             let request = PushRequest { remote: remote.into(), target: target.into(), commit: Some(commit.into()) };
             let home = Repo::new(self.at("home"));
-            let outcome = push(&home, &request, &self.branches, made.map(|_| bundle.as_path()), id, &known).await.unwrap();
+            let outcome = push(&home, &request, &self.branches, made.map(|_| bundle.as_path()), id, &known, &self.env_files).await.unwrap();
             if let PushOutcome::Pushed(plan) = &outcome {
                 self.branches.insert(plan.branch.clone(), Some(plan.commit.clone()));
             }
@@ -548,6 +597,36 @@ mod tests {
 
     fn refused(outcome: &PushOutcome, why: &str) -> bool {
         matches!(outcome, PushOutcome::Refused(text) if text.contains(why))
+    }
+
+    #[tokio::test]
+    async fn commits_that_add_an_env_file_kybern_gave_are_refused() {
+        let mut world = World::new();
+        world.env_files = vec![".env.boat".into(), "apps/web/.env".into()];
+        let origin = world.origin();
+        let at = world.at("box");
+        std::fs::write(at.join(".env.boat"), "BOAT_KEY=secret\n").unwrap();
+        git(&at, &["add", "-A"]);
+        git(&at, &["commit", "-qm", "with keys"]);
+        // Taking it out later leaves it in the history the push would send.
+        git(&at, &["rm", "-q", "--cached", ".env.boat"]);
+        let later = commit(&at, "without");
+        let outcome = world.push(&origin, &later, "refs/heads/feature").await;
+        assert!(refused(&outcome, "adds .env.boat, an env file Kybern copied"), "{outcome:?}");
+        assert!(refused(&outcome, "git rm --cached .env.boat"), "{outcome:?}");
+        assert_eq!(git(&world.at("home"), &["ls-remote", "origin", "refs/heads/feature"]), "", "nothing reached the remote");
+
+        // The same work without it goes.
+        git(&at, &["switch", "-q", "--orphan", "clean"]);
+        let clean = commit(&at, "work");
+        assert!(matches!(world.push(&origin, &clean, "refs/heads/feature").await, PushOutcome::Pushed(_)));
+    }
+
+    #[test]
+    fn the_refusal_names_what_to_take_out() {
+        assert_eq!(env_files_refusal(&[]), None);
+        let two = env_files_refusal(&[".env".into(), "apps/web/.env.local".into()]).unwrap();
+        assert!(two.starts_with("this push adds .env and apps/web/.env.local, env files Kybern copied"), "{two}");
     }
 
     #[tokio::test]

@@ -22,7 +22,7 @@ export function TurnProblem({ threadId, error, problem, parts, projectId }: { th
   const boxed = thread?.sandbox ? thread : undefined
   const props = useMemo(() => {
     if (!provider) return null
-    const view = describeTurnFailure({ error, problem }, { provider: provider.kind, instance: provider.instance })
+    const view = describeTurnFailure({ error, problem }, { provider: provider.kind, instance: provider.instance, ...(boxed ? { sandbox: true } : {}) })
     return view
       ? problemProps(
           view,

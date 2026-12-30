@@ -53,7 +53,8 @@ export default function FileScreen() {
   const { textScale } = useTextScale();
   const type = useType();
   const insets = useSafeAreaInsets();
-  const thread = scope === "thread" && !!threadId;
+  // The files of a thread in a sandbox are only there, never the project's on the computer.
+  const thread = !!threadId && (scope === "thread" || !!knownThread(threadId)?.sandbox);
   const fileContext = useMemo(() => threadId ? { threadId, projectId, basePath: path, scope: scope === "thread" ? "thread" as const : "project" as const } : null, [threadId, projectId, path, scope]);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -66,7 +67,7 @@ export default function FileScreen() {
   const read = () =>
     thread
       ? rpc("threads.files.read", { thread_id: threadId!, path, max_bytes: MAX_BYTES })
-      : rpc("files.read", { project_id: projectId, path, max_bytes: MAX_BYTES });
+      : rpc("files.read", { project_id: projectId, thread_id: threadId, path, max_bytes: MAX_BYTES });
   useEffect(() => {
     let alive = true;
     setError("");
@@ -92,7 +93,7 @@ export default function FileScreen() {
     try {
       const saved = thread
         ? await rpc("threads.files.write", { thread_id: threadId!, ...params })
-        : await rpc("files.write", { project_id: projectId, ...params });
+        : await rpc("files.write", { project_id: projectId, thread_id: threadId, ...params });
       setFile({ ...file, content: text, version: saved.version, size: saved.size });
       setEditing(false);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

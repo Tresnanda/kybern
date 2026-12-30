@@ -62,7 +62,7 @@ export function Detail({ project, number, repo, onBack, width, onChanged, showBa
   const settings = useComposer(s => s.settings)
   useEffect(() => { ensureLoaded() }, [])
   // Checking a member's pull request out into a conversation isn't supported yet.
-  const linked = repo ? undefined : threads.find(th => th.project_id === project.id && th.worktree?.branch === detail?.pull_request.head && !th.subagent && !th.delegation)
+  const linked = repo ? undefined : threads.find(th => th.project_id === project.id && th.worktree?.branch === detail?.pull_request.head && !th.subagent && !th.delegation && !th.sandbox)
   const pr = detail?.pull_request
   // The Timeline is one history of comments, reviews and commits: its badge is their total (the comment count when GitHub gave no totals).
   const counts = detail?.timeline_counts

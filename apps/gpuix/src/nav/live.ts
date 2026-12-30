@@ -48,7 +48,7 @@ const byRecent = (a: Thread, b: Thread) => Number(b.pinned) - Number(a.pinned) |
 
 /** Fields a sidebar row shows; children re-render only when one of these changes (`state/subagents.ts` `sidebarKey`). */
 const childKey = (t: Thread) =>
-  `${t.id}|${t.title}|${t.status}|${t.parent_thread_id ?? ''}|${t.provider.kind}|${t.subagent?.status}|${t.subagent?.started_at}|${t.subagent?.completed_at ?? ''}|${t.delegation?.status ?? ''}|${t.delegation?.started_at ?? ''}|${t.delegation?.completed_at ?? ''}`
+  `${t.id}|${t.title}|${t.status}|${t.parent_thread_id ?? ''}|${t.provider.kind}|${t.subagent?.status}|${t.subagent?.started_at}|${t.subagent?.completed_at ?? ''}|${t.delegation?.status ?? ''}|${t.delegation?.started_at ?? ''}|${t.delegation?.completed_at ?? ''}|${t.sandbox?.stage ?? ''}`
 
 /** Fields the panel, title bar and palette show for a top-level thread. */
 const threadKey = (t: Thread) =>
@@ -202,6 +202,14 @@ function loadChildren(parentId: ThreadId): Promise<void> {
     .finally(() => childLoads.delete(parentId))
   childLoads.set(parentId, request)
   return request
+}
+
+/** Every thread that has a sandbox, on every machine: agents aren't listed, but their sandboxes cost money too. */
+export async function loadSandboxAgents(): Promise<void> {
+  const client = getClient()
+  if (!client) return
+  const here = client.call('threads.list', { in_sandbox: true }).then(({ threads }) => { if (getClient() === client) for (const thread of threads) if (isChildThread(thread)) upsertThread(thread) })
+  await Promise.allSettled([here, remote?.loadSandboxAgents()])
 }
 
 /** What the machine the user is at reported; `publishActivity` adds the other machines'. */

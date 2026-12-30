@@ -5,16 +5,19 @@
 //   an embedded web view whose page is only a `<video controls>`, served by the daemon by byte range (`/video/{ticket}`,
 //   `thread_video.rs`). The web view exists only while the viewer is open; the host suspends (macOS) or mutes (Windows)
 //   it while the window is hidden, and closing destroys it.
+//   A video in a sandbox plays the same way, through the thread's machine.
 // - Linux (the WPE web view is built without GStreamer, `native/wpe/build-wpe.sh`), a video on another machine (a copy is
 //   downloaded first, `actOnThreadFile`) or a web address: the system's player or browser.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { PlayIcon, Video01Icon } from '@hugeicons/core-free-icons'
 import { videoReference } from '../../../../packages/kybern-client/src/responseImages.ts'
+import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { formatBytes } from '../../../../packages/kybern-client/src/machineUtilities.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
+import { SANDBOX_SUBJECTS } from '../../../../packages/kybern-client/src/types.ts'
 import type { DaemonPage } from '../../../../packages/kybern-client/src/client.ts'
-import { requireThreadClient, threadClientOrNull, useThreadLive } from '../state.ts'
+import { requireThreadClient, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { useEnvironment } from '../shell/environment.ts'
 import { glyph, Icon } from '../icons.tsx'
@@ -32,7 +35,7 @@ import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { observeElementBounds, type ElementBoundsEvent } from '../native/layout.ts'
 import { openTarget, osLabels } from '../platform/os.ts'
 import { useTranscriptRowLease } from './Window.tsx'
-import { actOnThreadFile, threadFilesAreLocal } from './threadFiles.ts'
+import { actOnThreadFile, inSandbox, threadFilesAreLocal } from './threadFiles.ts'
 import { muted } from './kit.tsx'
 
 const PLAY = glyph(PlayIcon)
@@ -45,9 +48,10 @@ const CACHE_ENTRIES = 256
 const reference = (source: string) => source.replace(/^<(.*)>$/, '$1')
 const baseName = (value: string) => value.split(/[\\/]/).pop() || value
 
-/** Whether this computer plays a thread's video in the app: an embedded web view that plays media, and the file here. */
+/** Whether this computer plays a thread's video in the app: an embedded web view that plays media, and the file here or in
+ *  the thread's sandbox. */
 export function playsInApp(threadId: string, platform: NodeJS.Platform = process.platform): boolean {
-  return platform !== 'linux' && webHost.available && threadFilesAreLocal(threadId)
+  return platform !== 'linux' && webHost.available && (threadFilesAreLocal(threadId) || inSandbox(threadId))
 }
 
 type Info = { name: string; size: number }
@@ -58,7 +62,8 @@ const cache = new Map<string, Info>()
  *  the card still opens the file in the system's player, it only shows no size. */
 export function videoFailure(error: unknown): Failure | null {
   const view = describeProblem(error, { action: 'play the video' })
-  if (view.kind === 'update_needed') return null
+  if (view.kind === 'update_needed' || view.subject === SANDBOX_SUBJECTS.unsupported) return null
+  if (view.subject?.startsWith('sandbox_')) return { reason: `${view.title}. ${view.body}`, retryable: true }
   if (view.kind === 'not_found') return { reason: 'Video not found. Retry once the agent has saved it.', retryable: true }
   if (view.kind === 'invalid_input') return { reason: 'Not an MP4, WebM or MOV video.', retryable: false }
   if (view.kind === 'permission') return { reason: 'This device cannot read files on that machine. Pair it again in Settings → Machines.', retryable: false }
@@ -72,6 +77,8 @@ function useVideoInfo(threadId: string | null, path: string | null) {
   const [state, setState] = useState<{ key: string; info?: Info; failure?: Failure; legacy?: boolean; attempt: number }>(() => ({ key, info: cache.get(key), attempt: 0 }))
   const current = state.key === key ? state : { key, info: cache.get(key), attempt: 0 }
   const live = useThreadLive(threadId)
+  // A sandbox that woke gives what it couldn't while it slept.
+  const awake = useApp((s) => !sandboxClosed(s.threads.find((thread) => thread.id === threadId)?.sandbox))
   useEffect(() => {
     if (!threadId || !path || cache.has(key)) return
     const client = threadClientOrNull(threadId)
@@ -89,7 +96,7 @@ function useVideoInfo(threadId: string | null, path: string | null) {
       setState(failure ? { key, failure, attempt: current.attempt } : { key, legacy: true, attempt: current.attempt })
     })
     return () => { alive = false }
-  }, [key, current.attempt, live])
+  }, [key, current.attempt, live, awake])
   return { ...current, retry: () => setState({ key, attempt: current.attempt + 1 }) }
 }
 

@@ -844,6 +844,19 @@ pub struct DelegationInfo {
     /// before this field existed read as `true`: nothing is re-sent.
     #[serde(default = "default_true")]
     pub parent_notified: bool,
+    /// For an agent on another machine: what it, or an agent below it, waits on the user for, as that machine last said.
+    /// A local agent's requests are in its own thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_on_user: Option<WaitsOnUser>,
+}
+
+/// A request of a delegated agent that waits for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitsOnUser {
+    pub request_id: ApprovalId,
+    pub kind: crate::PendingRequestKind,
+    /// The question, or the request's one-line summary.
+    pub summary: String,
 }
 
 /// Why a message exists. `Task` is a delegation brief; `Warning` comes from
@@ -1937,6 +1950,9 @@ pub struct RuntimeTask {
     pub effort: Option<String>,
     #[serde(default)]
     pub backgrounded: bool,
+    /// A background process that only serves others (a dev server at rest). It isn't work its agent waits for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_tool_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2879,6 +2895,10 @@ pub struct BrowserOpenRequest {
     /// `browser.handoff` before it opens the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback: Option<crate::methods::LoginHandoff>,
+    /// A program in the thread's sandbox asked, so `callback` is a port in there: a client on any computer, the thread's
+    /// own machine included, catches it with `browser.handoff`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_sandbox: bool,
 }
 
 /// How a page row ended.

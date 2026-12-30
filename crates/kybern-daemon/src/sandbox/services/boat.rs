@@ -632,7 +632,8 @@ fn takes(agent: ProviderKind, credential: &str) -> bool {
                 | "gemini-api-key"
                 | "deepseek-api-key"
         ),
-        _ => false,
+        // Boat has no sign-in of its own for these. Oh My Pi doesn't read pi's or OpenCode's.
+        ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => false,
     }
 }
 
@@ -780,6 +781,9 @@ impl SandboxService for Boat {
             sign_ins_bring_others: true,
             // Only the stop timer counts, and the token in a box may not move it.
             activity_probe: None,
+            // A size, disk and all, changes only from stopped to resumed (docs: machines/change-size), and the smallest
+            // has 51 GB.
+            grow_disk: None,
         }
     }
 
