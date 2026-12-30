@@ -1254,6 +1254,15 @@ impl Turn {
                         assert!(git.await.unwrap().status.success(), "commit {rest}");
                     }
                 }
+                // The same in a repository below the folder.
+                "commit_in" => {
+                    let (repo, message) = rest.split_once(' ').expect("a repository and a message");
+                    let folder = self.cwd.join(repo);
+                    for args in [vec!["add", "-A"], vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message]] {
+                        let git = tokio::process::Command::new("git").no_window().arg("-C").arg(&folder).args(args).output();
+                        assert!(git.await.unwrap().status.success(), "commit {rest}");
+                    }
+                }
                 // A command, and what it prints after ` => `. Nothing runs.
                 "runs" => {
                     let (command, printed) = rest.split_once(" => ").unwrap_or((rest, ""));

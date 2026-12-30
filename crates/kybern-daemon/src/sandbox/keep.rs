@@ -7,7 +7,7 @@
 //! A save counts only once [`save`] has recorded it: the box wrote it, every part was fetched and checked, and the row
 //! names it. A box is deleted only after that, for every thread in it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ use super::box_work::{part_path, restore_path};
 use super::fill::Start;
 use super::life::{Action, Activity, BoxLife, Event};
 use super::link::{Link, LinkError};
-use super::save::{AcceptError, Continues, Home, Known, Manifest, PartKind};
+use super::save::{AcceptError, Continues, Home, Known, Manifest, Repos};
 use super::service::ServiceError;
 use super::{Place, Sandboxes, cost, leave_out, left, prepare, refusal, set_stage, worker, working_or_idle};
 use crate::orchestrator::sandbox::SandboxRefusal;
@@ -411,16 +411,17 @@ async fn save(state: &AppState, box_id: Uuid, thread_id: ThreadId) -> Result<()>
     ensure!(!waits_for_restore(&place), "the thread's saved work isn't in the box yet");
     let thread = state.store.thread_get(thread_id)?.context("no such thread")?;
     let saved_seq = thread.last_seq;
-    let repo = home_repo(state, &place)?;
+    let repos = home_repos(state, &place)?;
+    there(&repos)?;
     let home = Home::new(&state.paths.root);
     let link = link(state, thread_id).await?;
-    let sent = sent(state, box_id, &repo).await?;
-    let known = home.known(thread_id, &repo, saved_work(&place).as_ref(), &sent).await;
+    let sent = sent(state, box_id, &repos).await?;
+    let known = home.known(thread_id, &repos, saved_work(&place).as_ref(), &sent).await;
     let generated = leave_out::generated(
         &state.settings.get().thread_cleanup.get(&thread.project_id.to_string()).cloned().unwrap_or_default().folders(),
     );
-    let manifest = match fetch(state, &home, &link, &repo, &thread, &generated, &known).await {
-        Err(AcceptError::MissingBase) => fetch(state, &home, &link, &repo, &thread, &generated, &Known::default()).await,
+    let manifest = match fetch(state, &home, &link, &repos, &thread, &generated, &known).await {
+        Err(AcceptError::MissingBase) => fetch(state, &home, &link, &repos, &thread, &generated, &Known::default()).await,
         fetched => fetched,
     }?;
     let (record, now) = (serde_json::to_value(&manifest)?, state.sandboxes.now());
@@ -428,35 +429,72 @@ async fn save(state: &AppState, box_id: Uuid, thread_id: ThreadId) -> Result<()>
         (place.saved, place.saved_at) = (Some(record), Some(now));
         place.data["saved_seq"] = saved_seq.into();
     })?;
-    home.tidy(thread_id, &repo, Some(&manifest)).await;
+    home.tidy(thread_id, &repos, Some(&manifest)).await;
     Ok(())
 }
 
-/// The commits of `repo` that this machine gave the box or got from it, by its own records. Whatever else the box names
-/// has to come out of the box: that it knows an id doesn't say that it has the commit.
-pub(super) async fn sent(state: &AppState, box_id: Uuid, repo: &Repo) -> Result<Vec<String>> {
+/// A repository that was moved or deleted at home. Its work stays in the box until it is back.
+fn there(repos: &Repos) -> Result<()> {
+    is_there(repos, "Its work is still in the sandbox.")
+}
+
+/// Whether every repository of a group is on this machine. `kept` says what doesn't have to be worried about.
+pub(super) fn is_there(repos: &Repos, kept: &str) -> Result<()> {
+    let Repos::Group { folder, members } = repos else { return Ok(()) };
+    let Some((path, repo)) = members.iter().find(|(_, repo)| !repo.workdir.join(".git").exists()) else { return Ok(()) };
+    let name = if path == "." { folder.display().to_string() } else { path.clone() };
+    let problem = Problem::new(ProblemKind::NotFound, format!("{} is no repository", repo.workdir.display()))
+        .with_subject(sandbox_subjects::UNSUPPORTED)
+        .with_copy(
+            format!("{name} is missing on this machine"),
+            format!("Put the repository back at {}, then try again. {kept}", repo.workdir.display()).trim_end().to_string(),
+        );
+    Err(SandboxRefusal(problem).into())
+}
+
+/// The commits of `repos` that this machine gave the box or got from it, by its own records and by member path. Whatever
+/// else the box names has to come out of the box: that it knows an id doesn't say that it has the commit.
+pub(super) async fn sent(state: &AppState, box_id: Uuid, repos: &Repos) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut sent = BTreeMap::new();
+    for (path, repo) in repos.each() {
+        sent.insert(path.to_string(), sent_of(state, box_id, path, repo).await?);
+    }
+    Ok(sent)
+}
+
+/// The same for one of them.
+pub(super) async fn sent_of(state: &AppState, box_id: Uuid, path: &str, repo: &Repo) -> Result<Vec<String>> {
     let row = state.store.sandbox_box(box_id)?.context("no such box")?;
-    let mut sent: Vec<String> = row.data["prepared"]["head"].as_str().map(str::to_string).into_iter().collect();
+    let prepared = match path {
+        "" => &row.data["prepared"]["head"],
+        path => &row.data["prepared"]["heads"][path],
+    };
+    let mut sent: Vec<String> = prepared.as_str().map(str::to_string).into_iter().collect();
     for place in state.store.sandbox_box_threads(box_id)? {
         if place.data["placed"] == true {
-            match serde_json::from_value(place.data["start"].clone()) {
+            match serde_json::from_value(start_in(&place.data, path).clone()) {
                 Ok(Start::Commit(commit)) => sent.push(commit),
                 Ok(Start::Work(work)) => sent.extend(work.commits()),
                 Err(_) => {}
             }
         }
         if !waits_for_restore(&place) {
-            sent.extend(saved_work(&place).into_iter().flat_map(|saved| saved.work.commits()));
+            sent.extend(saved_work(&place).and_then(|saved| Some(saved.work_of(path)?.commits())).into_iter().flatten());
         }
     }
     work_snapshot::common_commits(repo, &sent).await
+}
+
+/// What a repository of a thread began with, in its place's `data`. `path` is empty where there is only one.
+pub(super) fn start_in<'a>(data: &'a Value, path: &str) -> &'a Value {
+    if path.is_empty() { &data["start"] } else { &data["member_starts"][path] }
 }
 
 async fn fetch(
     state: &AppState,
     home: &Home,
     link: &Link,
-    repo: &Repo,
+    repos: &Repos,
     thread: &Thread,
     generated: &[String],
     known: &Known,
@@ -467,16 +505,16 @@ async fn fetch(
     let manifest: Manifest = serde_json::from_value(answer).context("read the save's description")?;
     let incoming = home.empty_incoming(thread.id).await?;
     // The files as they arrive, and what git makes of them.
-    let size = PartKind::ALL.iter().filter_map(|kind| manifest.part(*kind)).fold(0u64, |all, part| all.saturating_add(part.size));
+    let size = manifest.parts().iter().map(|(_, part)| part).fold(0u64, |all, part| all.saturating_add(part.size));
     room(state, size.saturating_mul(2))?;
-    for kind in PartKind::ALL {
-        if let Some(part) = manifest.part(kind)
-            && home.wants(thread.id, kind, part)?
-        {
-            download(link, &part_path(thread.id, kind), &kind.path(&incoming), part.size).await?;
+    for (name, part) in manifest.parts() {
+        if home.wants(thread.id, name.kind, part)? {
+            let to = name.path(&incoming);
+            tokio::fs::create_dir_all(to.parent().unwrap_or(&incoming)).await.context("make room for the save")?;
+            download(link, &part_path(thread.id, name), &to, part.size).await?;
         }
     }
-    home.accept(thread.id, repo, manifest, thread.provider.kind, known).await
+    home.accept(thread.id, repos, manifest, thread.provider.kind, known).await
 }
 
 /// Ask for a job until it is done.
@@ -543,15 +581,18 @@ pub async fn restore(state: &AppState, place: &Place, link: &Link) -> Result<(),
     let home = Home::new(&state.paths.root);
     if row.saved.is_some() {
         let saved = saved_work(&row).context("the record of the saved work can't be read").map_err(local)?;
-        let repo = home_repo(state, &row).map_err(local)?;
-        let named = link.call_typed::<methods::BoxCommits>(&BoxCommitsParams { thread_id }).await?.commits;
-        common = work_snapshot::common_commits(&repo, &named).await.map_err(local)?;
+        let repos = home_repos(state, &row).map_err(local)?;
+        let named = link.call_typed::<methods::BoxCommits>(&BoxCommitsParams { thread_id }).await?;
+        let mut known = BTreeMap::new();
+        for (path, repo) in repos.each() {
+            let named = if path.is_empty() { &named.commits[..] } else { named.members.get(path).map(Vec::as_slice).unwrap_or_default() };
+            known.insert(path.to_string(), work_snapshot::common_commits(repo, named).await.map_err(local)?);
+        }
         let dir = home.outgoing(thread_id);
-        let packed = home.pack(thread_id, &repo, &saved, &common, &dir).await.map_err(local)?;
-        for kind in PartKind::ALL {
-            if packed.part(kind).is_some() {
-                upload(link, &kind.path(&dir), &restore_path(thread_id, job, kind)).await?;
-            }
+        let packed = home.pack(thread_id, &repos, &saved, &known, &dir).await.map_err(local)?;
+        common = known.into_values().flatten().collect();
+        for (name, _) in packed.parts() {
+            upload(link, &name.path(&dir), &restore_path(thread_id, job, name)).await?;
         }
         manifest = serde_json::to_value(packed).map_err(|error| local(error.into()))?;
     }
@@ -625,11 +666,12 @@ fn lost(error: LinkError) -> anyhow::Error {
     anyhow!("{error}")
 }
 
-/// The project's checkout on this machine.
-pub(super) fn home_repo(state: &AppState, place: &BoxThreadRow) -> Result<Repo> {
+/// The project's repositories on this machine, as the thread has them.
+pub(super) fn home_repos(state: &AppState, place: &BoxThreadRow) -> Result<Repos> {
     let row = state.store.sandbox_box(place.box_id)?.context("no such box")?;
     let project = state.store.project_get(row.project_id)?.context("the project isn't on this machine any more")?;
-    Ok(Repo::new(project.path))
+    let thread = state.store.thread_get(place.thread_id)?.context("no such thread")?;
+    Ok(Repos::of(&thread, Path::new(&project.path)))
 }
 
 /// Change what a thread shows about its box, while it is the one it is in.
@@ -662,7 +704,7 @@ pub fn get(state: &AppState, params: SandboxGetParams) -> Result<SandboxGetResul
     let thread = sandbox_thread(state, params.thread_id)?;
     let places = state.store.sandbox_places_of(thread.id).map_err(RpcError::internal)?;
     let last = places.iter().find(|place| place.saved.is_some());
-    let work = last.and_then(saved_work).map(|saved| saved.work).unwrap_or_default();
+    let saved = last.and_then(saved_work);
     let (threads, unsaved_work, deleting): (Vec<ThreadId>, _, _) =
         match state.store.sandbox_box_of(thread.id).map_err(RpcError::internal)? {
             Some((row, _)) => {
@@ -680,8 +722,8 @@ pub fn get(state: &AppState, params: SandboxGetParams) -> Result<SandboxGetResul
         unsaved_work,
         deleting,
         saved_at: last.and_then(|place| place.saved_at),
-        branch: work.branch,
-        left_out: left_out(work.left_out),
+        branch: saved.as_ref().and_then(|saved| saved.works().first().and_then(|(_, work)| work.branch.clone())),
+        left_out: saved.map(|saved| left_out(saved.left_out())).unwrap_or_default(),
         lost,
     })
 }
@@ -753,7 +795,7 @@ pub async fn check_out(state: &AppState, params: SandboxCheckOutParams) -> Resul
     let branch = format!("kybern/{name}");
     let made = async {
         std::fs::create_dir_all(path.parent().context("a worktree needs a parent folder")?)?;
-        Home::new(&state.paths.root).check_out(thread.id, &home_repo(state, place)?, &saved, &path, &branch).await
+        check_out_at(state, &project, place, &saved, &path, &branch).await
     };
     let own = made.await.map_err(|error| {
         let problem = Problem::new(ProblemKind::Internal, format!("{error:#}"))
@@ -770,6 +812,24 @@ pub async fn check_out(state: &AppState, params: SandboxCheckOutParams) -> Resul
         );
     }
     Ok(SandboxCheckOutResult { path: path.to_string_lossy().into_owned(), branch })
+}
+
+/// [`Home::check_out`], with the project's own files beside the repositories of a group.
+pub(super) async fn check_out_at(
+    state: &AppState,
+    project: &Project,
+    place: &BoxThreadRow,
+    saved: &Manifest,
+    path: &Path,
+    branch: &str,
+) -> Result<Vec<String>> {
+    let repos = home_repos(state, place)?;
+    there(&repos)?;
+    let own = Home::new(&state.paths.root).check_out(place.thread_id, &repos, saved, path, branch).await?;
+    if matches!(repos, Repos::Group { .. }) {
+        crate::orchestrator::group_git::copy_own_files(project, path).await;
+    }
+    Ok(own)
 }
 
 impl Sandboxes {

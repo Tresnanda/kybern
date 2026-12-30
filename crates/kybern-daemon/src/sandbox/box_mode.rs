@@ -33,6 +33,7 @@ use uuid::Uuid;
 use super::service::{BoxCommand, CommandOutput};
 use super::sign_in::in_box::BoxLogins;
 use crate::config::Paths;
+use crate::orchestrator::group_git::member_dir;
 use crate::state::AppState;
 
 /// Carries the box daemon's token. Not `Authorization`: a previewed app can have one of its own.
@@ -203,6 +204,9 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
     note_start(state)?;
     for project in state.store.projects_list()? {
         super::power_loss::remove_stale_locks(Path::new(&project.path));
+        for member in project.members.iter().filter(|member| member.path != ".") {
+            super::power_loss::remove_stale_locks(&member_dir(Path::new(&project.path), &member.path));
+        }
     }
     state.orchestrator.recover_after_restart().await?;
     let queue = tokio::spawn(crate::drain_queues(state.clone()));
@@ -338,9 +342,25 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
     if !Path::new(&params.project_path).is_dir() {
         return Err(RpcError::not_found("the project's folder in the box"));
     }
-    if state.store.project_get(params.project_id).map_err(internal)?.is_none() {
+    if params.members.iter().any(|member| member.path != "." && !kybern_git::safe_path::is_safe_relative(&member.path)) {
+        return Err(RpcError::invalid_params("a repository is outside the project's folder"));
+    }
+    let there = state.store.project_get(params.project_id).map_err(internal)?;
+    if let Some(mut there) = there {
+        // A repository that was added to the group since.
+        let members = members(&params);
+        if !members.is_empty() && there.members != members {
+            for (_, _, repo) in repos(&params) {
+                super::power_loss::keep_commits(&repo).await;
+            }
+            there.members = members;
+            state.store.project_update(&there).map_err(internal)?;
+        }
+    } else {
         let is_git = kybern_git::Repo::is_repo(Path::new(&params.project_path)).await;
-        super::power_loss::keep_commits(&kybern_git::Repo::new(&params.project_path)).await;
+        for (_, _, repo) in repos(&params) {
+            super::power_loss::keep_commits(&repo).await;
+        }
         state.store.project_insert(&project(&params, is_git)).map_err(internal)?;
     }
     let known = state.store.thread_get(params.thread_id).map_err(internal)?;
@@ -351,9 +371,9 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
                 project_id: Some(params.project_id),
                 provider: ProviderInstance::default_for(params.provider),
                 thread_id: Some(params.thread_id),
-                title: Some(params.title),
-                model: params.model,
-                effort: params.effort,
+                title: Some(params.title.clone()),
+                model: params.model.clone(),
+                effort: params.effort.clone(),
                 permission_mode: Some(params.permission_mode),
                 use_worktree: Some(false),
                 pin_account: false,
@@ -369,7 +389,9 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
         }
         state.orchestrator.set_box_folder(params.thread_id, &params.checkout_path).map_err(internal)?;
     }
-    super::box_push::set_up(state, Path::new(&params.project_path), params.push_through_home).await.map_err(internal)?;
+    for (member, through_home, repo) in repos(&params) {
+        super::box_push::set_up(state, &repo.workdir, member, through_home).await.map_err(internal)?;
+    }
     let thread = state.store.thread_get(params.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
     Ok(BoxOpenResult {
         identity: state.environment_id.clone(),
@@ -380,11 +402,48 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
     })
 }
 
-/// Give a thread its folder, on its branch. What an earlier, interrupted try left is used.
+/// The project's repositories: the member path, whether its pushes go through the home machine, and where it is.
+fn repos(params: &BoxOpenParams) -> Vec<(Option<&str>, bool, kybern_git::Repo)> {
+    let project = Path::new(&params.project_path);
+    if params.members.is_empty() {
+        return vec![(None, params.push_through_home, kybern_git::Repo::new(project))];
+    }
+    let there = params.members.iter().filter(|member| !member.missing);
+    there
+        .map(|member| (Some(member.path.as_str()), member.push_through_home, kybern_git::Repo::new(member_dir(project, &member.path))))
+        .collect()
+}
+
+fn members(params: &BoxOpenParams) -> Vec<ProjectMember> {
+    let member = |member: &BoxMember| ProjectMember {
+        path: member.path.clone(),
+        name: member.name.clone(),
+        status: if member.missing { MemberStatus::Missing } else { MemberStatus::Ok },
+    };
+    params.members.iter().map(member).collect()
+}
+
+/// Give a thread its folder, on its branch in every repository. What an earlier, interrupted try left is used.
 async fn check_out(params: &BoxOpenParams) -> Result<()> {
-    let project = kybern_git::Repo::new(&params.project_path);
-    let folder = Path::new(&params.checkout_path);
-    let (branch, base) = (params.branch.as_str(), params.base_branch.as_deref());
+    let checkout = Path::new(&params.checkout_path);
+    if params.members.is_empty() {
+        return check_out_one(params, &kybern_git::Repo::new(&params.project_path), checkout, params.base_branch.as_deref()).await;
+    }
+    std::fs::create_dir_all(checkout)?;
+    let mut members: Vec<&BoxMember> = params.members.iter().filter(|member| !member.missing).collect();
+    // The folder's own repository holds the others.
+    members.sort_by_key(|member| member.path != ".");
+    for member in members {
+        let repo = kybern_git::Repo::new(member_dir(Path::new(&params.project_path), &member.path));
+        check_out_one(params, &repo, &member_dir(checkout, &member.path), member.base_branch.as_deref())
+            .await
+            .with_context(|| format!("check out {}", member.name))?;
+    }
+    Ok(())
+}
+
+async fn check_out_one(params: &BoxOpenParams, project: &kybern_git::Repo, folder: &Path, base: Option<&str>) -> Result<()> {
+    let branch = params.branch.as_str();
     let branch_exists = project.rev_parse(&format!("refs/heads/{branch}")).await.is_ok();
     if params.checkout_path == params.project_path {
         return match branch_exists {
@@ -416,8 +475,8 @@ fn project(params: &BoxOpenParams, is_git: bool) -> Project {
         brief_in_all_threads: false,
         coordinator: None,
         space_id: None,
-        kind: ProjectKind::default(),
-        members: Vec::new(),
+        kind: if params.members.is_empty() { ProjectKind::default() } else { ProjectKind::Group },
+        members: members(params),
         worktree_copy: Vec::new(),
         instructions_offer_dismissed: false,
         repo: None,

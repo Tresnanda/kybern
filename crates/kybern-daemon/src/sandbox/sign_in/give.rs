@@ -280,13 +280,23 @@ pub async fn take_sign_in(state: &AppState, params: Value) -> Result<Empty, RpcE
 pub async fn take_git(state: &AppState, params: Value) -> Result<Empty, RpcError> {
     let params = parse::<BoxGit>(params)?;
     let logins = state.orchestrator.box_logins().ok_or_else(|| RpcError::method_not_found("box.git"))?;
-    let through_home = params.push_through_home;
+    let (through_home, members) = (params.push_through_home, params.members_through_home.clone());
     let changed = logins.give_git(params);
     // Even when nothing changed since: the thread that opened last may have set the other way.
     for project in state.store.projects_list().map_err(RpcError::internal)? {
         let folder = std::path::Path::new(&project.path);
-        if folder.is_dir() {
-            super::super::box_push::set_up(state, folder, through_home).await.map_err(RpcError::internal)?;
+        if project.members.is_empty() {
+            if folder.is_dir() {
+                super::super::box_push::set_up(state, folder, None, through_home).await.map_err(RpcError::internal)?;
+            }
+            continue;
+        }
+        for member in &project.members {
+            let folder = crate::orchestrator::group_git::member_dir(folder, &member.path);
+            if folder.join(".git").exists() {
+                let through_home = members.contains(&member.path);
+                super::super::box_push::set_up(state, &folder, Some(&member.path), through_home).await.map_err(RpcError::internal)?;
+            }
         }
     }
     if changed {

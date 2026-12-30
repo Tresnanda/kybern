@@ -42,9 +42,43 @@ pub(super) enum Choice {
 pub(super) struct AgentPlace {
     pub choice: Choice,
     pub caller: ThreadId,
-    pub base: String,
+    /// What the child starts from, by member path; an empty one for a project of one repository.
+    pub bases: BTreeMap<String, String>,
     /// Only the box has the commit: its caller works there too.
     pub base_in_box: bool,
+}
+
+impl AgentPlace {
+    pub fn first_base(&self) -> Option<String> {
+        self.bases.values().next().cloned()
+    }
+
+    /// The repositories a group's child gets: those its parent has.
+    pub fn members_from(&self, parent: &Thread) -> Vec<ThreadMember> {
+        let mut members = super::group_git::child_members(parent);
+        for member in &mut members {
+            member.base_commit = self.bases.get(&member.path).cloned();
+            member.missing |= member.included && member.base_commit.is_none();
+            member.included &= member.base_commit.is_some();
+        }
+        members
+    }
+}
+
+/// The current files of a caller on this machine as commits, by member path.
+pub(super) async fn bases_here(parent: &Thread) -> Result<BTreeMap<String, String>> {
+    let mut bases = BTreeMap::new();
+    for (path, repo) in save::Repos::of(parent, Path::new(&parent.cwd)).each() {
+        let base = crate::sandbox::project_files::base_commit(repo).await;
+        bases.insert(path.to_string(), base.with_context(|| format!("read the work{}", save::named(path)))?);
+    }
+    Ok(bases)
+}
+
+/// A repository of the project on this machine; an empty path is the project itself.
+fn repo_at(project: &Project, member: &str) -> Repo {
+    let folder = Path::new(&project.path);
+    if member.is_empty() { Repo::new(folder) } else { Repo::new(super::group_git::member_dir(folder, member)) }
 }
 
 /// Where a child's branch is on this machine, so that it is only moved from where Kybern put it.
@@ -54,8 +88,8 @@ struct HomeBranch {
     commit: String,
 }
 
-fn branch_key(thread_id: ThreadId) -> String {
-    format!("sandbox_branch:{thread_id}")
+fn branch_key(thread_id: ThreadId, member: &str) -> String {
+    if member.is_empty() { format!("sandbox_branch:{thread_id}") } else { format!("sandbox_branch:{thread_id}:{member}") }
 }
 
 pub(super) fn settled_key(thread_id: ThreadId) -> String {
@@ -112,8 +146,10 @@ impl Orchestrator {
         if self.inner.sandboxes.connected().is_empty() {
             return Ok(Some("No sandbox service is connected. The user can connect one in Settings → Sandboxes.".into()));
         }
-        if project.kind == ProjectKind::Group || (!project.is_git && !project_path_is_git(&project.path)) {
-            return Ok(Some("A sandbox needs a project that is a single git repository, and this one is not.".into()));
+        if save::Repos::of_project(project).each().is_empty()
+            || (project.kind != ProjectKind::Group && !project.is_git && !project_path_is_git(&project.path))
+        {
+            return Ok(Some("A sandbox needs a project with a git repository, and this one has none.".into()));
         }
         if project::agents(&self.inner.store, project.id)? == SandboxAgentsPermission::Off {
             return Ok(Some("The user turned sandboxes off for agents in this project (Settings → Sandboxes).".into()));
@@ -358,7 +394,11 @@ impl Orchestrator {
                 SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()), sign_in: None }
             }
         };
-        let start = serde_json::to_value(Start::Commit(place.base.clone()))?;
+        let starts: BTreeMap<&String, Start> = place.bases.iter().map(|(path, base)| (path, Start::Commit(base.clone()))).collect();
+        let (key, start) = match place.bases.get("") {
+            Some(base) => ("start", serde_json::to_value(Start::Commit(base.clone()))?),
+            None => ("member_starts", serde_json::to_value(starts)?),
+        };
         self.sandbox_attach_with(
             thread,
             project,
@@ -373,7 +413,7 @@ impl Orchestrator {
                 }
             },
             |here: &mut BoxThreadRow| {
-                here.data["start"] = start.clone();
+                here.data[key] = start.clone();
                 here.data["start_in_box"] = place.base_in_box.into();
             },
         )
@@ -713,15 +753,18 @@ impl Orchestrator {
     // ---- the child's branch ----
 
     /// The child's branch exists on this machine from the start.
-    pub(super) async fn sandbox_branch_begin(&self, project: &Project, child: ThreadId, base: &str) -> Result<()> {
-        self.put_home_branch(&Repo::new(&project.path), child, base).await.map(drop)
+    pub(super) async fn sandbox_branch_begin(&self, project: &Project, child: ThreadId, bases: &BTreeMap<String, String>) -> Result<()> {
+        for (member, base) in bases {
+            self.put_home_branch(&repo_at(project, member), child, member, base).await?;
+        }
+        Ok(())
     }
 
     /// Bring the child's branch on this machine to `commit`. A branch that somebody moved or checked out stays, and the
     /// work goes to one beside it. Returns the branch's name.
-    async fn put_home_branch(&self, repo: &Repo, child: ThreadId, commit: &str) -> Result<String> {
+    async fn put_home_branch(&self, repo: &Repo, child: ThreadId, member: &str, commit: &str) -> Result<String> {
         let store = &self.inner.store;
-        let last: Option<HomeBranch> = store.meta_get(&branch_key(child))?.and_then(|text| serde_json::from_str(&text).ok());
+        let last: Option<HomeBranch> = store.meta_get(&branch_key(child, member))?.and_then(|text| serde_json::from_str(&text).ok());
         let checked_out = repo.output(&["worktree", "list", "--porcelain"]).await?.stdout;
         let usual = format!("kybern/{child}");
         let others = (2..10).map(|n| format!("{usual}-{n}"));
@@ -746,7 +789,8 @@ impl Orchestrator {
                     continue;
                 }
             }
-            store.meta_set(&branch_key(child), &serde_json::to_string(&HomeBranch { name: name.clone(), commit: commit.into() })?)?;
+            store
+                .meta_set(&branch_key(child, member), &serde_json::to_string(&HomeBranch { name: name.clone(), commit: commit.into() })?)?;
             return Ok(name);
         }
         bail!("no name is free for the child's branch")
@@ -755,15 +799,27 @@ impl Orchestrator {
     /// The child's work was saved: its branch, commit and diffstat on this machine follow.
     async fn sandbox_branch_follow(&self, child: &Thread) -> Result<Option<save::Manifest>> {
         let Some(saved) = self.sandbox_saved(child.id)? else { return Ok(None) };
-        let Some(head) = saved.work.head.clone() else { return Ok(Some(saved)) };
         let project = self.inner.store.project_get(child.project_id)?.ok_or_else(|| anyhow!("the project is gone"))?;
-        let repo = Repo::new(&project.path);
-        let branch = self.put_home_branch(&repo, child.id, &head).await?;
-        let base = child.delegation.as_ref().and_then(|info| info.base_commit.clone());
-        let diffstat: Option<DiffStat> = match &base {
-            Some(base) => repo.diffstat(base, &head).await.ok(),
-            None => None,
-        };
+        let mut first = None;
+        let mut diffstat: Option<DiffStat> = None;
+        for (member, work) in saved.works() {
+            let Some(head) = work.head.clone() else { continue };
+            let repo = repo_at(&project, member);
+            let branch = self.put_home_branch(&repo, child.id, member, &head).await?;
+            let base = match child.members.iter().find(|own| own.path == member) {
+                Some(own) => own.base_commit.clone(),
+                None => child.delegation.as_ref().and_then(|info| info.base_commit.clone()),
+            };
+            if let Some(base) = &base
+                && let Ok(stat) = repo.diffstat(base, &head).await
+            {
+                let all = diffstat.get_or_insert_with(Default::default);
+                (all.files, all.additions, all.deletions) =
+                    (all.files + stat.files, all.additions + stat.additions, all.deletions + stat.deletions);
+            }
+            first.get_or_insert((branch, head));
+        }
+        let Some((branch, head)) = first else { return Ok(Some(saved)) };
         self.delegation_update(child.id, |info| {
             let before = info.clone();
             (info.branch, info.head_commit, info.diffstat) = (Some(branch), Some(head), diffstat);
@@ -830,10 +886,10 @@ impl Orchestrator {
         let Some(finished) = self.finished_working(&child, turn_id, &outcome, saved).await? else { return Ok(()) };
         let note = if saved {
             let project = store.project_get(child.project_id)?.ok_or_else(|| anyhow!("the project is gone"))?;
-            let loose = match &work {
-                Some(work) => work_snapshot::is_uncommitted(&Repo::new(&project.path), &work.work).await.unwrap_or(false),
-                None => false,
-            };
+            let mut loose = false;
+            for (member, work) in work.iter().flat_map(|work| work.works()) {
+                loose |= work_snapshot::is_uncommitted(&repo_at(&project, member), work).await.unwrap_or(false);
+            }
             loose.then_some(
                 "[Kybern: the agent left changes in the sandbox that are not committed, so they are not on the branch. Ask the agent to commit them.]",
             )

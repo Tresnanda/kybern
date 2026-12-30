@@ -10,7 +10,7 @@
 //! which re-reads the thread under `thread_updates` so a stale copy elsewhere
 //! can never roll a delegation back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,10 +25,9 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::child_questions::WaitingRequests;
-use super::sandbox_agents::{AgentPlace, SandboxAsk};
+use super::sandbox_agents::{AgentPlace, SandboxAsk, bases_here};
 use super::still_working::{self, Finished};
 use super::{LiveSession, Orchestrator, SteerSource, derived_operation_id, truncate_utf8};
-use crate::sandbox::project_files;
 
 /// Names of the tools this module serves.
 pub(crate) const TOOL_NAMES: [&str; 6] = [
@@ -591,7 +590,7 @@ impl Orchestrator {
         turn_id: TurnId,
         live: &Arc<LiveSession>,
         arguments: Value,
-        base: String,
+        bases: BTreeMap<String, String>,
     ) -> Result<Value> {
         let args: DelegateArgs = crate::app_tools::parse(arguments)?;
         ensure!(args.machine.is_none() && args.project.is_none(), "An agent in a sandbox can't reach other machines. Leave machine out.");
@@ -599,7 +598,7 @@ impl Orchestrator {
             matches!(args.workspace, None | Some(DelegationWorkspace::Sandbox)),
             "You work in a sandbox, so your agents work in the same one, each in a checkout of its own. Leave workspace out."
         );
-        self.agent_delegate(parent, turn_id, live, args, Some(base)).await
+        self.agent_delegate(parent, turn_id, live, args, Some(bases)).await
     }
 
     pub(super) async fn ensure_turn_active(live: &LiveSession, turn_id: TurnId) -> Result<()> {
@@ -832,7 +831,7 @@ impl Orchestrator {
         turn_id: TurnId,
         live: &Arc<LiveSession>,
         args: DelegateArgs,
-        base_in_box: Option<String>,
+        base_in_box: Option<BTreeMap<String, String>>,
     ) -> Result<Value> {
         ensure!(parent.sandbox.is_some() == base_in_box.is_some(), "only a caller in a sandbox starts from a commit there");
         let operation_id = args.operation_id.unwrap_or_else(Uuid::now_v7);
@@ -1042,21 +1041,21 @@ impl Orchestrator {
         let mut agent_place = None;
         if in_sandbox {
             let base = match &base_in_box {
-                Some(base) => base.clone(),
-                None => project_files::base_commit(&Repo::new(&parent.cwd)).await?,
+                Some(bases) => bases.clone(),
+                None => bases_here(parent).await?,
             };
             _choosing = Some(self.inner.sandboxes.choosing.lock().await);
             let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
             self.ensure_sandbox_sign_in(parent, kind, &choice, &project).await?;
-            agent_place = Some(AgentPlace { choice, caller: parent.id, base, base_in_box: base_in_box.is_some() });
+            agent_place = Some(AgentPlace { choice, caller: parent.id, bases: base, base_in_box: base_in_box.is_some() });
         }
         let (cwd, worktree, base_commit, branch, members) = match workspace {
             DelegationWorkspace::Sandbox => (
                 crate::sandbox::home_cwd(&self.inner.paths.root, child_id),
                 None,
-                agent_place.as_ref().map(|place| place.base.clone()),
+                agent_place.as_ref().and_then(|place| place.first_base()),
                 Some(format!("kybern/{child_id}")),
-                Vec::new(),
+                agent_place.as_ref().map(|place| place.members_from(parent)).unwrap_or_default(),
             ),
             // A shared child works in the parent's folder, with the parent's repositories.
             DelegationWorkspace::Shared => (parent.cwd.clone(), parent.worktree.clone(), None, None, parent.members.clone()),
@@ -1192,7 +1191,7 @@ impl Orchestrator {
         }
         if let Some(place) = &agent_place {
             if !place.base_in_box {
-                self.sandbox_branch_begin(&project, thread.id, &place.base).await?;
+                self.sandbox_branch_begin(&project, thread.id, &place.bases).await?;
             }
             self.sandbox_start(&thread);
             self.sandbox_agents_changed(&thread);

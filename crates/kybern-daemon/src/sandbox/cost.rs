@@ -318,14 +318,13 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
     };
     let result = || -> Result<SandboxesCostResult> {
         let here = state.store.projects_list()?;
+        let keys = here.iter().map(|project| Ok((shared::key_of(&state.store, project)?, project.id))).collect::<Result<Vec<_>>>()?;
         let mut sandboxes = boxes(orchestrator, since, until)?;
         let mut names = HashMap::<ProjectId, Option<String>>::new();
         for one in others {
             // The same project is one row, whichever machines have it.
-            let same = |project: &&Project| {
-                project.kind != ProjectKind::Group && one.repo.is_some() && project.repo.as_ref().and_then(RepoIdentity::key) == one.repo
-            };
-            let project_id = here.iter().find(same).map_or(one.cost.project_id, |project| project.id);
+            let same = keys.iter().find(|(key, _)| key.is_some() && *key == one.repo);
+            let project_id = same.map_or(one.cost.project_id, |(_, id)| *id);
             names.insert(project_id, one.project_name);
             sandboxes.push(SandboxBoxCost { project_id, ..one.cost });
         }

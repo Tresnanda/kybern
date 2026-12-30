@@ -90,7 +90,7 @@ fn a_box_is_cleaned_and_what_must_not_be_in_a_prepared_one_is_found() {
         "[credential]\n\thelper = store\n[credential \"https://github.com\"]\n\thelper = !gh auth git-credential\n",
     );
     let findings = || {
-        let output = run(&check_command(work_dir, id, "projects/app"), work);
+        let output = run(&check_command(work_dir, id, &["projects/app".into()]), work);
         check_result(&output).err().unwrap_or_default()
     };
     assert_eq!(findings(), "");
@@ -105,7 +105,7 @@ fn a_box_is_cleaned_and_what_must_not_be_in_a_prepared_one_is_found() {
     for name in [format!("identity {id}"), "identity setup.json".into(), "running daemon".into(), "env web/.env.local".into()] {
         assert!(found.contains(&name), "{name}: {found}");
     }
-    assert_eq!(run(&clean_command(work_dir, id, "projects/app"), work).status, 0);
+    assert_eq!(run(&clean_command(work_dir, id, &["projects/app".into()]), work).status, 0);
     assert!(!daemon.wait().unwrap().success(), "it was ended");
     assert_eq!(findings(), "");
     assert!(project.join("node_modules/dep/.env").exists() && !project.join("web/.env.local").exists());

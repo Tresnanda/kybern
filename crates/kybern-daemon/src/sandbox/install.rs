@@ -103,7 +103,7 @@ pub fn install_command(work_dir: &str, source: &DaemonSource) -> BoxCommand {
 /// Then remove the env files the setup made, except one that is the same as a file in the repository.
 const CLEAN: &str = r#"
 set -u
-work="$1"; id="$2"; project="$1/$3"
+work="$1"; id="$2"
 # The programs of this box's daemon, by its arguments. Read from /proc: not every box has `pgrep`.
 daemons() {
   for entry in /proc/[0-9]*; do
@@ -118,24 +118,37 @@ for entry in "$work"/.kybern/* "$work"/.kybern/.[!.]*; do
   case "${entry##*/}" in bin|skills.json|'*'|'.[!.]*') ;; *) rm -rf "$entry" ;; esac
 done
 rm -f "$HOME/.bash_history" "$HOME/.zsh_history" "$HOME/.python_history" "$HOME/.node_repl_history"
-cd "$project" 2>/dev/null || exit 0
-git ls-files -z -o -- ':(glob)**/.env*' ':(glob)**/*.env' ':(glob)**/.dev.vars' 2>/dev/null | while IFS= read -r -d '' file; do
-  case "$file" in node_modules/*|*/node_modules/*|vendor/*|*/vendor/*|.venv/*|*/.venv/*) continue ;; esac
-  blob="$(git hash-object --no-filters -- "$file" 2>/dev/null)" || blob=none
-  git ls-tree -r HEAD | cut -d ' ' -f 3 | cut -f 1 | grep -qx "$blob" || rm -f -- "$file"
+shift 2
+for project in "$@"; do
+  cd "$work/$project" 2>/dev/null || continue
+  if ! [ -e .git ]; then
+    # The folder around the repositories of a group.
+    for file in .env* *.env .dev.vars; do
+      case "$file" in *.example|*.sample|*.template|*.dist|*.defaults) ;; *) rm -f -- "$file" 2>/dev/null ;; esac
+    done
+    continue
+  fi
+  git ls-files -z -o -- ':(glob)**/.env*' ':(glob)**/*.env' ':(glob)**/.dev.vars' 2>/dev/null | while IFS= read -r -d '' file; do
+    case "$file" in node_modules/*|*/node_modules/*|vendor/*|*/vendor/*|.venv/*|*/.venv/*) continue ;; esac
+    blob="$(git hash-object --no-filters -- "$file" 2>/dev/null)" || blob=none
+    git ls-tree -r HEAD | cut -d ' ' -f 3 | cut -f 1 | grep -qx "$blob" || rm -f -- "$file"
+  done
 done
 exit 0
 "#;
 
-pub fn clean_command(work_dir: &str, id: Uuid, project_dir: &str) -> BoxCommand {
-    bash(CLEAN, [work_dir, &id.to_string(), project_dir], Duration::from_secs(300))
+/// `projects` are the folders with the project's repositories, below `work_dir`.
+pub fn clean_command(work_dir: &str, id: Uuid, projects: &[String]) -> BoxCommand {
+    let id = id.to_string();
+    let args: Vec<&str> = [work_dir, &id].into_iter().chain(projects.iter().map(String::as_str)).collect();
+    with_shell("bash", CLEAN, &args, Duration::from_secs(300))
 }
 
 /// Name everything in a box that a prepared one must not hold, one finding in each line. It ends with `checked`, so an
 /// answer that was cut short is not a clean one.
 const CHECK: &str = r#"
 set -u
-work="$1"; id="$2"; project="$1/$3"
+work="$1"; id="$2"
 found() { printf '%s\n' "$1"; }
 # The programs of this box's daemon, by its arguments. Read from /proc: not every box has `pgrep`.
 daemons() {
@@ -175,8 +188,18 @@ for home in "$HOME" "$work"; do
   grep -qsE '(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|CURSOR_API_KEY|GH_TOKEN|GITHUB_TOKEN)=.' \
     "$home/.profile" "$home/.bashrc" "$home/.bash_profile" "$home/.zshrc" "$home/.zshenv" "$home/.pam_environment" "$home/.env" && found "login shell profile"
 done
-if [ -e "$project/.git" ]; then
+shift 2
+for name in "$@"; do
+  project="$work/$name"
+  [ -d "$project" ] || continue
   cd "$project" || { echo "the project can't be read" >&2; exit 1; }
+  if ! [ -e "$project/.git" ]; then
+    for file in .env* *.env .dev.vars; do
+      case "$file" in *.example|*.sample|*.template|*.dist|*.defaults) continue ;; esac
+      if [ -f "$file" ] || [ -L "$file" ]; then found "env ${file}"; fi
+    done
+    continue
+  fi
   login_in_git --local && found "login git config"
   git ls-files -z -o -- ':(glob)**/.env*' ':(glob)**/*.env' ':(glob)**/.dev.vars' | while IFS= read -r -d '' file; do
     case "$file" in
@@ -186,12 +209,14 @@ if [ -e "$project/.git" ]; then
     blob="$(git hash-object --no-filters -- "$file" 2>/dev/null)" || blob=none
     git ls-tree -r HEAD | cut -d ' ' -f 3 | cut -f 1 | grep -qx "$blob" || found "env ${file}"
   done
-fi
+done
 echo checked
 "#;
 
-pub fn check_command(work_dir: &str, id: Uuid, project_dir: &str) -> BoxCommand {
-    bash(CHECK, [work_dir, &id.to_string(), project_dir], Duration::from_secs(300))
+pub fn check_command(work_dir: &str, id: Uuid, projects: &[String]) -> BoxCommand {
+    let id = id.to_string();
+    let args: Vec<&str> = [work_dir, &id].into_iter().chain(projects.iter().map(String::as_str)).collect();
+    with_shell("bash", CHECK, &args, Duration::from_secs(300))
 }
 
 /// Why the box can't become a prepared one, from what [`check_command`] printed.
@@ -216,15 +241,11 @@ pub fn tail(bytes: &[u8]) -> String {
 }
 
 fn script<const N: usize>(text: &str, args: [&str; N], timeout: Duration) -> BoxCommand {
-    with_shell("sh", text, args, timeout)
+    with_shell("sh", text, &args, timeout)
 }
 
-fn bash<const N: usize>(text: &str, args: [&str; N], timeout: Duration) -> BoxCommand {
-    with_shell("bash", text, args, timeout)
-}
-
-fn with_shell<const N: usize>(shell: &str, text: &str, args: [&str; N], timeout: Duration) -> BoxCommand {
-    let mut command = BoxCommand::new([shell, "-c", text, "kybern"].into_iter().chain(args));
+fn with_shell(shell: &str, text: &str, args: &[&str], timeout: Duration) -> BoxCommand {
+    let mut command = BoxCommand::new([shell, "-c", text, "kybern"].into_iter().chain(args.iter().copied()));
     command.timeout = Some(timeout);
     command
 }

@@ -70,7 +70,7 @@ pub(super) fn boxes(state: &AppState, since: DateTime<Utc>, until: DateTime<Utc>
 
 fn report(state: &AppState, cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
     let project = state.store.project_get(cost.project_id)?;
-    let repo = project.as_ref().and_then(|project| project.repo.as_ref()).and_then(RepoIdentity::key);
+    let repo = project.as_ref().map(|project| super::key_of(&state.store, project)).transpose()?.flatten();
     Ok(SandboxBoxReport {
         cost,
         project_name: project.map(|project| project.name),

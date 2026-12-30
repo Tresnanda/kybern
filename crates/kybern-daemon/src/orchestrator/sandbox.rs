@@ -77,14 +77,22 @@ impl Orchestrator {
         if let Err(error) = self.inner.sandboxes.service(&request.service) {
             return refuse(error.problem(crate::sandbox::services::name(&request.service)));
         }
-        if params.project_id.is_none() || project.kind == ProjectKind::Group {
+        if params.project_id.is_none() {
             return unsupported(
-                "a sandbox works on one git repository",
-                "A sandbox needs a project with one repository",
-                "Start this thread on a computer, or choose a project that is a single git repository.",
+                "a sandbox works on a project",
+                "A sandbox needs a project",
+                "Choose a project for this thread, or start it on a computer.",
             );
         }
-        if !project.is_git && !project_path_is_git(&project.path) {
+        if project.kind == ProjectKind::Group {
+            if group_git::snapshot_members(project).iter().all(|member| member.missing) {
+                return unsupported(
+                    "no repository of the group is there",
+                    "None of this project's repositories are on this computer",
+                    "Put them back or add others in the project's settings, then start the thread again.",
+                );
+            }
+        } else if !project.is_git && !project_path_is_git(&project.path) {
             return unsupported(
                 "the project is not a git repository",
                 "A sandbox needs a git repository",

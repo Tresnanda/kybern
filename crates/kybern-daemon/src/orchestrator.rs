@@ -2292,7 +2292,13 @@ impl Orchestrator {
             if let (Some(branch), Some(primary)) = (base_branch.clone(), project.members.first()) {
                 bases.entry(primary.path.clone()).or_insert(branch);
             }
-            if use_worktree {
+            if in_sandbox {
+                members = group_git::snapshot_members(&project);
+                for member in &mut members {
+                    member.base_branch = bases.get(&member.path).cloned();
+                }
+                None
+            } else if use_worktree {
                 let selected = group_git::select_members(&project, params.members.as_deref())?;
                 let (worktree, snapshot) = self.create_group_workspace(&project, id, selected, &bases, None).await?;
                 members = snapshot;

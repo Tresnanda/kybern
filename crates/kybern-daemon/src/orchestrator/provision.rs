@@ -361,7 +361,7 @@ pub(crate) async fn detect_env_files(root: &Path) -> Vec<EnvFileCandidate> {
 }
 
 /// Scan each git root: a group folder is usually not itself a repository.
-async fn project_env_files(project: &Project) -> Vec<EnvFileCandidate> {
+pub(crate) async fn project_env_files(project: &Project) -> Vec<EnvFileCandidate> {
     let mut files = Vec::new();
     let root = Path::new(&project.path);
     let rels = if project.kind.is_single() { vec!["."] } else { project.members.iter().map(|m| m.path.as_str()).collect() };

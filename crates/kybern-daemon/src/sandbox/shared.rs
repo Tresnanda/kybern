@@ -28,6 +28,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chrono::{DateTime, Utc};
 use kybern_protocol::methods::PeerSandboxesSync;
 use kybern_protocol::*;
+use kybern_store::Store;
 use serde_json::{Value, json};
 
 use super::{lock, project, setup};
@@ -262,6 +263,18 @@ fn set_global(settings: &mut SandboxSettings, setting: &Setting, value: &Value) 
     }
 }
 
+/// One name for a project on every machine, `None` until its repositories are known. A group's covers all of them and
+/// where each one is, since setup steps and env files are written by those paths, and it is never one of a repository.
+pub fn key_of(store: &Store, project: &Project) -> Result<Option<String>> {
+    if project.kind != ProjectKind::Group {
+        return Ok(project.repo.as_ref().and_then(RepoIdentity::key));
+    }
+    let Some(known) = store.project_repo_identity(project.id)? else { return Ok(None) };
+    let named = |member: &ProjectMember| Some(format!("{}={}", member.path, known.members.get(&member.path)?.key()?));
+    let Some(members) = project.members.iter().map(named).collect::<Option<Vec<_>>>() else { return Ok(None) };
+    Ok((!members.is_empty()).then(|| format!("group:{}", &ops::digest_of(&members)[..32])))
+}
+
 /// Everything this machine has a value for or could have one for.
 fn slots(state: &AppState, all: &Registers) -> Result<Vec<Slot>> {
     let settings = state.settings.get().sandboxes;
@@ -274,8 +287,8 @@ fn slots(state: &AppState, all: &Registers) -> Result<Vec<Slot>> {
             asked.entry(repo).or_default().insert(service);
         }
     }
-    for project in state.store.projects_list()?.into_iter().filter(|project| project.kind != ProjectKind::Group) {
-        let Some(repo) = project.repo.as_ref().and_then(RepoIdentity::key).and_then(|key| repo_name(&key)) else { continue };
+    for project in state.store.projects_list()? {
+        let Some(repo) = key_of(&state.store, &project)?.and_then(|key| repo_name(&key)) else { continue };
         let id = Some(project.id);
         let rows = state.store.sandbox_project_rows(project.id)?;
         let every = rows.iter().find(|row| row.service.is_empty());

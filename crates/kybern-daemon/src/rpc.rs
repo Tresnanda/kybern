@@ -94,6 +94,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::KYBERN_UI_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOXES_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_SIGN_IN_CHOICE_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOX_GROUPS_V1.to_string());
                     features
                 },
             };

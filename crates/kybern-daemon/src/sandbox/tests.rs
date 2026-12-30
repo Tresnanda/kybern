@@ -32,6 +32,9 @@ mod agents;
 mod costs;
 #[path = "crash_tests.rs"]
 mod crashes;
+#[cfg(unix)]
+#[path = "group_tests.rs"]
+mod groups;
 #[path = "keep_tests.rs"]
 mod kept;
 #[path = "left_tests.rs"]

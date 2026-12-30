@@ -23,7 +23,7 @@
 //! the agents that boxes of the project came without. No agent ever runs in it, no env file or login is sent to it, and [`install::check_command`] looks for them before it
 //! sleeps. A box an agent used never becomes one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -39,11 +39,13 @@ use super::fill::{BoxTask, Start};
 use super::install::{self, DaemonSource};
 use super::link::{Link, LinkError};
 use super::project_files::{self, Target, failed};
+use super::save::Repos;
 use super::service::{BoxInfo, BoxSpec, SandboxService, ServiceError, ServiceErrorKind};
 use super::setup::{self, FailedStep};
 use super::sign_in::{at_service, give};
 use super::stages::logged;
 use super::{Place, agent_apps, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage, shared};
+use crate::orchestrator::group_git::member_dir;
 use crate::state::AppState;
 
 /// A prepared box is made again after this long.
@@ -179,7 +181,12 @@ pub async fn before_box(state: &AppState, row: &SandboxBoxRow, service: &dyn San
 /// Note the user's work as it is now, and ask about env files if nobody did.
 async fn may_start(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, service_name: &str) -> Result<bool> {
     let project = state.store.project_get(row.project_id)?.context("the project isn't on this machine any more")?;
-    if here.data["start"].is_null() {
+    if project.kind == ProjectKind::Group {
+        if here.data["member_starts"].is_null() {
+            let starts = serde_json::to_value(member_starts(state, &project, here).await?)?;
+            state.store.sandbox_box_thread_update(here.box_id, here.thread_id, |here| here.data["member_starts"] = starts)?;
+        }
+    } else if here.data["start"].is_null() {
         let start = start_of(&project, here).await?;
         let start = serde_json::to_value(start)?;
         state.store.sandbox_box_thread_update(here.box_id, here.thread_id, |here| here.data["start"] = start)?;
@@ -208,6 +215,38 @@ async fn start_of(project: &Project, here: &BoxThreadRow) -> Result<Start> {
     }
     let branch = here.branch.as_deref().context("the thread has no branch")?;
     project_files::capture(&repo, branch, super::base_branch(here).as_deref()).await
+}
+
+/// The same for each repository of a group, by member path.
+async fn member_starts(state: &AppState, project: &Project, here: &BoxThreadRow) -> Result<BTreeMap<String, Start>> {
+    let thread = state.store.thread_get(here.thread_id)?.context("no such thread")?;
+    let repos = Repos::of(&thread, Path::new(&project.path));
+    super::keep::is_there(&repos, "")?;
+    let branch = here.branch.as_deref().context("the thread has no branch")?;
+    let paths: Vec<String> = thread.members.iter().map(|member| member.path.clone()).collect();
+    let mut starts = BTreeMap::new();
+    for (path, repo) in repos.each() {
+        let base = thread.members.iter().find(|member| member.path == path).and_then(|member| member.base_branch.clone());
+        let mut start = match repo.head().await.filter(|_| here.saved.is_some()) {
+            Some(head) => Start::Commit(head),
+            None => project_files::capture(repo, branch, base.as_deref())
+                .await
+                .with_context(|| format!("read the work{}", super::save::named(path)))?,
+        };
+        if let Start::Work(work) = &mut start {
+            work.travels_apart(&paths);
+        }
+        starts.insert(path.to_string(), start);
+    }
+    Ok(starts)
+}
+
+/// What a thread begins with, by member path; the project's own repository has an empty one.
+fn starts_of(here: &BoxThreadRow) -> Result<BTreeMap<String, Start>> {
+    if here.data["member_starts"].is_null() {
+        return Ok(BTreeMap::from([(String::new(), serde_json::from_value(here.data["start"].clone())?)]));
+    }
+    Ok(serde_json::from_value(here.data["member_starts"].clone())?)
 }
 
 /// How many numbers are tried for a box whose name others have at the service, before it gets a name nobody has.
@@ -456,10 +495,11 @@ fn bring_behind(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, thread:
 async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &BoxThreadRow) -> Result<(), LinkError> {
     let project =
         state.store.project_get(row.project_id).map_err(failed)?.ok_or_else(|| failed("the project isn't on this machine any more"))?;
-    let repo = Repo::new(&project.path);
+    let owner = state.store.thread_get(here.thread_id).map_err(failed)?.ok_or_else(|| failed("the thread is gone"))?;
+    let repos = Repos::of(&owner, Path::new(&project.path));
     let project_dir = box_project_dir(row).ok_or_else(|| failed("the box has no project folder"))?;
     let target = Target { link: link.clone(), box_id: row.id, thread: Some(here.thread_id), project_dir };
-    let start: Start = serde_json::from_value(here.data["start"].clone()).map_err(failed)?;
+    let starts = starts_of(here).map_err(failed)?;
 
     let preparing = &state.sandboxes.preparing;
     let thread = here.thread_id;
@@ -468,7 +508,7 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
     let common = {
         let turn = preparing.turn(row.id, Part::Project);
         let _turn = turn.lock().await;
-        logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?
+        logged(row.id, "copy the project", project_files::give_projects(state, &target, &repos)).await?
     };
 
     show(state, thread, SandboxStep::CopyingSkills);
@@ -502,12 +542,20 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
         }
     }
     let turn = preparing.turn(row.id, Part::Project);
-    logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common, &turn)).await?;
+    logged(row.id, "copy the user's work", project_files::place(state, &target, &repos, here, &starts, common, &turn)).await?;
+    let loose = project_files::give_loose_files(state, &target, &project, &here.checkout_path, Some(here.thread_id)).await?;
     // With no env files too: the user's own ignore rules go along.
     let allowed = project::env_files(&state.store, project.id, &row.service).map_err(failed)?.unwrap_or_default();
-    project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
-    if let Some(notice) = project_files::left_out_notice(&start) {
+    project_files::give_env_files(state, &target, &project, &repos, &here.checkout_path, &allowed).await?;
+    if let Some(notice) = project_files::left_out_notice(&starts, &loose) {
         state.orchestrator.sandbox_notice(here.thread_id, notice, None);
+    }
+    for member in owner.members.iter().filter(|member| member.missing) {
+        let text = format!(
+            "{} isn't in this sandbox because it is missing on this computer. Put the repository back at {}, then start a new thread.",
+            member.name, member.source_path
+        );
+        state.orchestrator.sandbox_notice(here.thread_id, text, None);
     }
     state.store.sandbox_box_thread_update(row.id, here.thread_id, |here| here.data["placed"] = true.into()).map_err(failed)?;
     Ok(())
@@ -541,6 +589,14 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
                 // Steps install system packages and fill shared caches: one thread's run at a time.
                 let turn = state.sandboxes.preparing.turn(row.id, Part::Setup);
                 let _turn = turn.lock().await;
+                let owner = state.store.thread_get(here.thread_id).map_err(failed)?;
+                let missing: Vec<String> = owner
+                    .iter()
+                    .flat_map(|thread| &thread.members)
+                    .filter(|member| member.missing || !member.included)
+                    .map(|member| member.path.clone())
+                    .collect();
+                let steps = &setup::without(steps, &missing)[..];
                 if let Some(failed_step) = run_setup(state, &target, &here.checkout_path, steps).await? {
                     let (text, problem) = setup::failure(&failed_step, steps);
                     state.orchestrator.sandbox_notice(here.thread_id, text, Some(problem));
@@ -554,6 +610,12 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
     state.store.sandbox_box_thread_update(row.id, here.thread_id, |here| here.data["set_up"] = true.into()).map_err(failed)?;
     refresh(state, row.project_id, &row.service);
     Ok(())
+}
+
+/// The members of a group that are not among `repos`.
+fn missing(project: &Project, repos: &Repos) -> Vec<String> {
+    let there: HashSet<&str> = repos.each().into_iter().map(|(member, _)| member).collect();
+    project.members.iter().filter(|member| !there.contains(member.path.as_str())).map(|member| member.path.clone()).collect()
 }
 
 async fn run_setup(state: &AppState, target: &Target, checkout: &str, steps: &[SandboxSetupStep]) -> Result<Option<FailedStep>, LinkError> {
@@ -578,9 +640,18 @@ async fn is_set_up(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, s
     if from["id"] != prepared_id.to_string() || from["setup_hash"] != steps {
         return Ok(false);
     }
-    let (Some(head), Some(project)) = (from["head"].as_str(), state.store.project_get(row.project_id)?) else { return Ok(false) };
-    let start: Start = serde_json::from_value(here.data["start"].clone())?;
-    Ok(!project_files::needs_other_packages(&Repo::new(&project.path), head, &start).await)
+    let Some(project) = state.store.project_get(row.project_id)? else { return Ok(false) };
+    for (member, start) in starts_of(here)? {
+        let (repo, head) = match member.as_str() {
+            "" => (Repo::new(&project.path), &from["head"]),
+            path => (Repo::new(member_dir(Path::new(&project.path), path)), &from["heads"][path]),
+        };
+        let Some(head) = head.as_str() else { return Ok(false) };
+        if project_files::needs_other_packages(&repo, head, &start).await {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// What the row of a copied box keeps about the prepared one.
@@ -592,6 +663,9 @@ pub fn note_origin(state: &AppState, row: &SandboxBoxRow) -> Result<SandboxBoxRo
     state.store.sandbox_box_update(row.id, |row| {
         row.data["prepared"] =
             serde_json::json!({ "id": id.to_string(), "setup_hash": prepared.setup_hash, "head": prepared.data["head"] });
+        if !prepared.data["heads"].is_null() {
+            row.data["prepared"]["heads"] = prepared.data["heads"].clone();
+        }
         row.data["plugins"] = prepared.data["plugins"].clone();
         row.data["daemon"] = prepared.data["daemon"].clone();
     })
@@ -613,9 +687,10 @@ async fn ask_for_setup(state: &AppState, target: &Target, row: &SandboxBoxRow, t
     }
     setup::ask(&state.store, project, thread).map_err(failed)?;
     let there = state.store.project_get(project).map_err(failed)?;
-    let container = there.and_then(|project| setup::container_file(Path::new(&project.path)));
+    let container = there.as_ref().and_then(|project| setup::container_file(Path::new(&project.path)));
+    let members: Vec<String> = there.iter().flat_map(|project| &project.members).map(|member| member.path.clone()).collect();
     let work_dir = super::work_dir(row).ok_or_else(|| failed("the box has no work folder"))?;
-    target.ask(state, BoxTask::Tell { thread, text: setup::instruction(&work_dir, container) }).await
+    target.ask(state, BoxTask::Tell { thread, text: setup::instruction(&work_dir, container, &members) }).await
 }
 
 /// A turn of the thread that works the steps out is over: show what it found, or let the next one try.
@@ -966,7 +1041,12 @@ async fn build(
     let mut info = info;
     let mut lost = 0;
     // What was there before a connection ended stays: the next one goes on from it.
-    let (marks, head, failed_step) = loop {
+    let repos = Repos::of_project(project);
+    let mut folders: Vec<String> = repos.each().into_iter().map(|(member, _)| project_files::inside(&project_dir, member)).collect();
+    if !folders.contains(&project_dir) {
+        folders.push(project_dir.clone());
+    }
+    let (marks, heads, failed_step) = loop {
         match fill_prepared(state, service, project, steps, row, &info, &agents).await {
             Err(error) if error.downcast_ref::<Lost>().is_some() && lost < RECONNECTS => {
                 lost += 1;
@@ -980,13 +1060,17 @@ async fn build(
     if let Some(step) = failed_step {
         bail!(setup::failure(&step, steps).1.detail.unwrap_or_default());
     }
-    let cleaned = service.run(&info.id, &install::clean_command(&info.work_dir, row.id, &project_dir)).await?;
+    let cleaned = service.run(&info.id, &install::clean_command(&info.work_dir, row.id, &folders)).await?;
     ensure!(cleaned.status == 0, "the box could not be cleaned: {}", install::tail(&cleaned.stderr));
-    let checked = service.run(&info.id, &install::check_command(&info.work_dir, row.id, &project_dir)).await?;
+    let checked = service.run(&info.id, &install::check_command(&info.work_dir, row.id, &folders)).await?;
     install::check_result(&checked).map_err(anyhow::Error::msg)?;
     service.sleep(&info.id).await?;
     state.store.sandbox_prepared_update(row.id, |row| {
-        (row.data["plugins"], row.data["head"], row.data["daemon"]) = (marks.into(), head.into(), daemon.into());
+        (row.data["plugins"], row.data["daemon"]) = (marks.into(), daemon.into());
+        match heads.get("") {
+            Some(head) => row.data["head"] = head.clone().into(),
+            None => row.data["heads"] = serde_json::json!(heads),
+        }
         row.data["agents"] = serde_json::json!(agents);
     })?;
     Ok(())
@@ -1019,7 +1103,7 @@ async fn fill_prepared(
     row: &PreparedBoxRow,
     info: &BoxInfo,
     agents: &std::collections::BTreeSet<ProviderKind>,
-) -> Result<(String, Option<String>, Option<FailedStep>)> {
+) -> Result<(String, BTreeMap<String, String>, Option<FailedStep>)> {
     let lost = |error: String| anyhow::Error::new(Lost(error));
     let started = logged(row.id, "start Kybern's program", service.run(&info.id, &box_mode::start_command(&info.work_dir, row.id))).await?;
     let started = box_mode::read_started(&started).map_err(anyhow::Error::msg)?;
@@ -1032,8 +1116,8 @@ async fn fill_prepared(
     let target = Target { link: link.clone(), box_id: row.id, thread: None, project_dir: project_dir.clone() };
     let filled = async {
         // As it is committed: nothing of the user's work in progress, which can hold anything.
-        let repo = Repo::new(&project.path);
-        logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?;
+        let repos = Repos::of_project(project);
+        logged(row.id, "copy the project", project_files::give_projects(state, &target, &repos)).await?;
         // Later boxes are copies of this one, so it waits for every skill.
         let turn = tokio::sync::Mutex::new(());
         if let Some(behind) = logged(row.id, "copy the skills", project_files::give_skills(state, &target, &turn, &|_, _| {})).await? {
@@ -1043,10 +1127,17 @@ async fn fill_prepared(
             logged(row.id, "find the agent", agent_apps::give(state, &target, *agent)).await?;
         }
         let plugins = project_files::plugins(state).await;
-        let (marks, head) = (digest(&plugins), repo.head().await);
+        let marks = digest(&plugins);
+        let mut heads = BTreeMap::new();
+        for (member, repo) in repos.each() {
+            if let Some(head) = repo.head().await {
+                heads.insert(member.to_string(), head);
+            }
+        }
+        project_files::give_loose_files(state, &target, project, &project_dir, None).await?;
         logged(row.id, "install the plugins", project_files::give_plugins(state, &target, plugins)).await?;
-        let failed_step = run_setup(state, &target, &project_dir, steps).await?;
-        Ok::<_, LinkError>((marks, head, failed_step))
+        let failed_step = run_setup(state, &target, &project_dir, &setup::without(steps, &missing(project, &repos))).await?;
+        Ok::<_, LinkError>((marks, heads, failed_step))
     };
     // The service is asked again before the last lease ends, however long the copy takes.
     let held = async {

@@ -87,6 +87,7 @@ forwarded! {
     ThreadsRevert => Box,
     // This machine pushes the branch and opens it.
     PrCreate => Box,
+    PrCreateGroup => Box,
     // Terminals and previews.
     TerminalsCreate => Box,
     TerminalsList => AwakeBox,
@@ -120,8 +121,6 @@ const REFUSED: &[&str] = &[
     // The project's own checkout on this machine. The thread's files are asked for with `threads.files.*`.
     "files.read",
     "files.write",
-    // A project of several repositories has no sandboxes.
-    "github.pr.create_group",
     "github.pr.action",
     // An agent there shows a page with its tool, which embeds what the page needs. Apps of MCP servers aren't shown.
     "threads.visuals.publish",
@@ -512,6 +511,9 @@ async fn forward(
     }
     match method {
         PrCreate::NAME => return crate::rpc::ok(super::pull_request::create(state, &link, thread_id, parse(params)?).await?),
+        PrCreateGroup::NAME => {
+            return crate::rpc::ok(super::pull_request::create_group(state, &link, thread_id, parse(params)?).await?);
+        }
         ArtifactPreview::NAME => {
             // The page is shown from this machine, as one of its own is.
             let file = check(ArtifactRead::NAME, link.call(ArtifactRead::NAME, params).await.map_err(answer_of)?)?;
@@ -521,8 +523,13 @@ async fn forward(
         GitStatusMethod::NAME => {
             let asked = parse(params)?;
             let status = link.call_typed::<GitStatusMethod>(&asked);
-            let (status, pull_request) = tokio::join!(status, super::pull_request::open_of(state, thread_id));
-            return crate::rpc::ok(GitStatus { pull_request, ..status.map_err(answer_of)? });
+            let (status, mut open) = tokio::join!(status, super::pull_request::open_of(state, thread_id));
+            let mut status = status.map_err(answer_of)?;
+            status.pull_request = open.get("").or_else(|| open.get(&status.repos.first()?.repo)).cloned();
+            for member in &mut status.repos {
+                member.git.pull_request = open.remove(&member.repo);
+            }
+            return crate::rpc::ok(status);
         }
         ThreadsSteer::NAME => {
             let mut message: QueuedMessage = parse(params)?;

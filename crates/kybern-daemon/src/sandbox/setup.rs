@@ -85,12 +85,20 @@ pub fn read_proposal(text: &str) -> Result<Vec<SandboxSetupStep>, String> {
 }
 
 /// What the first agent of a project is told ahead of the user's message. `container` is the project's dev container
-/// file, if it has one.
-pub fn instruction(work_dir: &str, container: Option<&str>) -> String {
-    let start = match container {
+/// file, if it has one. `members` are the repositories of a group, by member path.
+pub fn instruction(work_dir: &str, container: Option<&str>, members: &[String]) -> String {
+    let mut start = match container {
         Some(file) => format!("Start from `{file}`: it says what the project needs. "),
         None => String::new(),
     };
+    let inside: Vec<String> = members.iter().filter(|member| *member != ".").map(|member| format!("`{member}`")).collect();
+    if !inside.is_empty() {
+        start.push_str(&format!(
+            "The project's folder holds several repositories: {}. Work out the steps of each one, and of the folder itself if it needs its \
+             own. A step for a repository begins with `cd <its path> && `. ",
+            inside.join(", ")
+        ));
+    }
     format!(
         "This is a message from Kybern, not from the user. You are the first agent to work on this project in a cloud sandbox, a fresh \
          Linux computer with the project's files and no installed packages. While you do what the user asks below, find out what it takes \
@@ -104,6 +112,15 @@ pub fn instruction(work_dir: &str, container: Option<&str>) -> String {
          reviews the steps before Kybern runs them anywhere. Do all this without asking the user and without mentioning it in your reply: \
          Kybern shows the steps itself.\n\nThe user's message:"
     )
+}
+
+/// The steps without those of repositories that are not there, by the `cd` they begin with.
+pub fn without(steps: &[SandboxSetupStep], missing: &[String]) -> Vec<SandboxSetupStep> {
+    let is_for = |step: &SandboxSetupStep, member: &String| {
+        let folder = step.run.trim_start().strip_prefix("cd ").and_then(|rest| rest.split(['&', ';', '\n']).next());
+        folder.is_some_and(|folder| folder.trim().trim_matches(['"', '\'']).trim_start_matches("./").trim_end_matches('/') == member)
+    };
+    steps.iter().filter(|step| !missing.iter().any(|member| is_for(step, member))).cloned().collect()
 }
 
 /// The project's dev container file, relative to its folder.
