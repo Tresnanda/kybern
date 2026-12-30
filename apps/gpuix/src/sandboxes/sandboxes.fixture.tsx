@@ -209,6 +209,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'sandbox.sign_ins.prefer': () => signIn(p.agent, { prefer: p.prefer }),
       'threads.send': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify({ prefer: signIns.find((item) => item.agent === 'claude-code')!.prefer, text: p.message.parts[0].text })); return {} },
       'sandbox.sign_ins.set_key': () => {
+        if (process.env.SANDBOX_SIGNED) writeFileSync(process.env.SANDBOX_SIGNED, JSON.stringify({ daemon: self.id, agent: p.agent }))
         if (!String(p.key).startsWith('sk-ant-oat')) return signIn(p.agent, { status: 'signed_in', source: { kind: 'api_key', variable: p.variable ?? signIns.find((item) => item.agent === p.agent)!.key_variables![0]! } })
         if (p.key.length < 30) throw problem(-32602, 'not the whole token', { kind: 'invalid_input', subject: 'sandbox_sign_in', title: 'That isn\'t the whole Claude token', hint: 'Copy all of it from where claude setup-token printed it, and paste it again.' })
         return signIn(p.agent, { status: 'signed_in', source: { kind: 'setup_token' }, expires_at: undefined })

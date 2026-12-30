@@ -96,6 +96,18 @@ export const modelScenes = (run: Run): Record<string, (theme: string) => Promise
     await shot('model-sandbox-thread')
     assert.deepEqual(await tabs(a), ['claude-code:default', 'codex:default', 'cursor:default', 'opencode:default', 'pi:default'])
   }),
+  /** The same thread kept by Studio PC, from a computer without sandboxes: Studio PC's sandbox runs it, so its agents are offered. */
+  'model-sandbox-thread-owner': (theme) => run(theme, { ...BUSY, SANDBOX_THREAD: 'asleep', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1' }, async (tools) => {
+    const { a, click, shot } = tools
+    await a.getByTestId('composer-sandbox').waitFor({ timeoutMs: 15_000 })
+    await click('model-picker')
+    await a.getByTestId('model-tabs').waitFor()
+    const want = ['claude-code:default', 'codex:default', 'cursor:default', 'opencode:default', 'pi:default']
+    // Studio PC's sign-ins arrive after the thread opens.
+    for (let tries = 0; tries < 40 && JSON.stringify(await tabs(a)) !== JSON.stringify(want); tries++) await Bun.sleep(150)
+    await shot('model-sandbox-thread-owner')
+    assert.deepEqual(await tabs(a), want)
+  }),
   /** Grok Build can't run in a sandbox: the thread gets the agent last used there, and Grok Build is back on the computer. */
   'model-sandbox-fallback': (theme) => run(theme, { ...BUSY, SANDBOX_AGENT: 'grok-build' }, async (tools) => {
     const { a, click, shot } = tools

@@ -141,6 +141,22 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     })
     rmSync(sent, { force: true })
   },
+  /** The thread is Studio PC's: its sign-in sheet reads and saves Studio PC's sign-ins, never this computer's. */
+  'sign-in-owner': async (theme) => {
+    const signed = path.join(tmpdir(), `signed-${theme}.json`)
+    rmSync(signed, { force: true })
+    await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'ended', SANDBOX_ENDED: 'cursor', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1', SANDBOX_SIGNED: signed }, async ({ a, shot, type, click }) => {
+      await a.getByText('Cursor is signed out in sandboxes').waitFor({ timeoutMs: 15_000 })
+      await a.getByText('Sign in').click()
+      await a.getByTestId('sandbox-agent-key-field').waitFor({ timeoutMs: 8000 })
+      await shot('thread-sign-in-owner')
+      await type('sandbox-agent-key-field', 'crsr_0123456789abcdef')
+      await click('sandbox-agent-key-save')
+      await until('the key is saved', () => existsSync(signed))
+      assert.deepEqual(JSON.parse(readFileSync(signed, 'utf8')), { daemon: 'studio', agent: 'cursor' })
+    })
+    rmSync(signed, { force: true })
+  },
   'starting-slow': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AT: 'both', SANDBOX_THREAD: 'starting', SANDBOX_STEP: 'setting_up' }, async ({ a, shot, text }) => {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
     assert.match(await text('sandbox-line'), /can take a minute/)

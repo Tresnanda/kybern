@@ -26,9 +26,13 @@ export function withServices(signIn: SandboxSignIn, services: readonly SandboxSe
   return { ...signIn, prefer, services: at }
 }
 
-/** The thread whose agent was refused with the sign-in at Boat, while Kybern has one. */
+/** The thread whose agent was refused with the sign-in at Boat, while Kybern has one. `SANDBOX_ENDED=cursor`: Cursor had no
+ *  sign-in for sandboxes at all, and the fix is the sign-in itself. */
 export const ENDED = 'ended'
-export const endedTurn = {
+export const endedTurn = process.env.SANDBOX_ENDED === 'cursor' ? {
+  stop_reason: 'error', error: 'CURSOR_API_KEY is not set',
+  problem: { kind: 'signed_out', subject: 'sandbox_agent_signed_out', title: 'Cursor is signed out in sandboxes', hint: 'Add a key for Cursor, then send your message again.', detail: 'CURSOR_API_KEY is not set', action: { id: 'sandbox_sign_in', label: 'Sign in', params: { agent: 'cursor' } } },
+} : {
   stop_reason: 'error', error: 'API Error: 401 authentication_error',
   problem: {
     kind: 'signed_out', subject: 'sandbox_agent_signed_out', title: 'Claude Code\'s sign-in at Boat has ended', hint: 'Go on with Kybern\'s sign-in, or sign in again at Boat and send your message again.',
