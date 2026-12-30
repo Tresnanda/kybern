@@ -427,3 +427,39 @@ async fn an_agent_can_work_with_the_services_own_sign_in_and_is_refused_without_
     let refused = pi.err().expect("no sign-in for it");
     assert!(refused.contains("Sign in to pi"), "{refused}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sandbox_is_used_by_the_users_thread_and_not_by_each_of_its_agents() {
+    let caller = Caller::new("allowed").await;
+    let world = &caller.world;
+    let one = caller.start("say one", json!({})).await.unwrap();
+    let two = caller.start("say two", json!({})).await.unwrap();
+    for child in [&one, &two] {
+        caller.finished(child).await;
+    }
+    // An agent of an agent, in the same sandbox.
+    let store = &world.home.state.store;
+    let mut deeper = world.get(two.id).await.thread;
+    (deeper.id, deeper.parent_thread_id) = (Uuid::now_v7(), Some(two.id));
+    let info = deeper.delegation.as_mut().unwrap();
+    (info.parent_thread_id, info.task_id, info.operation_id) = (two.id, Uuid::now_v7(), Uuid::now_v7());
+    store.thread_upsert(&deeper).unwrap();
+    let box_id = world.box_of(two.id).await;
+    let place = kybern_store::BoxThreadRow::new(box_id, deeper.id, "threads/deeper/app", None, chrono::Utc::now());
+    store.sandbox_box_join(&place).unwrap().unwrap();
+    // And a thread of the user's own beside them.
+    let own = world.thread_in(Some(box_id), "say own").await;
+    world.says(own, "own").await;
+    // Its agents run on another harness than the thread that started them.
+    let mut lead = world.get(caller.id).await.thread;
+    lead.provider = ProviderInstance::default_for(ProviderKind::Codex);
+    store.thread_upsert(&lead).unwrap();
+
+    let list: SandboxesListResult = serde_json::from_value(world.call("sandboxes.list", json!({})).await).unwrap();
+    let [sandbox] = list.sandboxes.as_slice() else { panic!("{list:#?}") };
+    let [agents, users] = sandbox.used_by.as_slice() else { panic!("{sandbox:#?}") };
+    assert_eq!((agents.thread_id, agents.inside, agents.agents.as_slice()), (caller.id, false, &[one.id, two.id, deeper.id][..]));
+    assert_eq!((agents.title.as_str(), agents.provider), (lead.title.as_str(), ProviderKind::Codex));
+    assert_eq!(users.provider, ProviderKind::ClaudeCode);
+    assert_eq!((users.thread_id, users.inside, users.agents.len()), (own, true, 0));
+}

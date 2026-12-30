@@ -60,7 +60,7 @@ const ROW_PAD = 6
 const INDENT = 22
 const STEM = BODY_PAD + ROW_PAD + 8
 /** `TreeGroup` in a subagent row's coordinates (its left edge is BODY_PAD + INDENT in): the stem, and ticks stopping short of the icon. */
-const SUBAGENT_TREE = { x: STEM - BODY_PAD - INDENT, tickEnd: ROW_PAD - TICK_GAP }
+const SUBAGENT_TREE = { x: STEM - BODY_PAD - INDENT, indent: [INDENT], tickEnd: ROW_PAD - TICK_GAP }
 const labelHeight = (first: boolean) => (first ? SECTION_LABEL.firstTop : SECTION_LABEL.top) + SECTION_LABEL.line + SECTION_LABEL.bottom
 /** The reader's open/closed choice per thread, for this session. */
 const chosen = new Map<string, boolean>()
@@ -242,7 +242,7 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
       <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 6 }}>
         <TreeGroup {...SUBAGENT_TREE} open={open}>
           <virtual-list testId="composer-tray-list" style={{ width: '100%', height: peekHeight(items, budget + ROW / 2) }}>
-            {items.map(item => <div key={item.key} style={{ display: 'flex', flexDirection: 'column', paddingLeft: BODY_PAD + item.indent, paddingRight: BODY_PAD }}>{item.node}</div>)}
+            {items.map(item => <div key={item.key} style={{ display: 'flex', flexDirection: 'column', paddingLeft: BODY_PAD, paddingRight: BODY_PAD }}>{item.indent ? <div style={{ display: 'flex', flexDirection: 'column', marginLeft: item.indent }}>{item.node}</div> : item.node}</div>)}
           </virtual-list>
         </TreeGroup>
       </div>

@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 
 /// How long a box does nothing before it is put to sleep.
 pub const IDLE: Duration = Duration::minutes(5);
+/// The same after a person did something in the box past Kybern. Longer, because nothing wakes the box for them again: the
+/// service leaves one asleep that was put to sleep on purpose.
+pub const VISITOR_IDLE: Duration = Duration::minutes(15);
+/// A visit this short after the box was connected to is Kybern's own command, which starts the box daemon.
+const OWN_VISIT: Duration = Duration::seconds(30);
 /// How long no thread of a box is used before it is deleted.
 pub const UNUSED: Duration = Duration::days(14);
 /// After this many failed saves in a row an idle box may sleep with work in it: its disk stays.
@@ -65,6 +70,13 @@ pub enum Event {
     Awake,
     /// The box sleeps, whoever put it to sleep.
     Asleep,
+    /// It runs although it was put to sleep: somebody woke it at its service.
+    Found,
+    /// A person did something in the box at this time, past Kybern. Nothing is decided before the next event.
+    Visited(DateTime<Utc>),
+    /// Somebody may have changed the thread's checkout without Kybern. It is saved before the box sleeps or goes, not at
+    /// once: they may still be at it. Nothing is decided before the next event.
+    Touched(ThreadId),
     /// The user sent a message, opened a terminal or did anything else in this thread that needs the box.
     Needed(ThreadId),
     TurnStarted(ThreadId),
@@ -120,6 +132,9 @@ struct Member {
     activity: Activity,
     /// Its checkout may hold something that is not at home.
     unsaved: bool,
+    /// Somebody may have changed it past Kybern ([`Event::Touched`]).
+    #[serde(default)]
+    touched: bool,
     /// It was archived.
     leaving: bool,
     /// The user wants the box deleted even if this thread's work can't be saved.
@@ -136,6 +151,7 @@ impl Member {
             turn: false,
             activity: Activity::default(),
             unsaved: false,
+            touched: false,
             leaving: false,
             given_up: false,
             save: Retry::default(),
@@ -162,6 +178,9 @@ impl Member {
 pub struct BoxLife {
     awake: bool,
     awake_since: DateTime<Utc>,
+    /// When a person last did something in it, past Kybern.
+    #[serde(default)]
+    visited_at: Option<DateTime<Utc>>,
     /// The whole box is to go: the user asked, or nobody used it for [`UNUSED`].
     ending: bool,
     sleep_asked: bool,
@@ -178,6 +197,7 @@ impl BoxLife {
         Self {
             awake: false,
             awake_since: now,
+            visited_at: None,
             ending: false,
             sleep_asked: false,
             in_flight: None,
@@ -255,6 +275,11 @@ impl BoxLife {
         self.awake && self.threads.values().any(|member| member.turn || member.activity.any())
     }
 
+    /// Whether a visit at this time is one that is not known yet, and not Kybern's own.
+    pub fn is_new_visit(&self, at: DateTime<Utc>) -> bool {
+        at - self.visited_at.map_or(self.awake_since, |known| known.max(self.awake_since)) > OWN_VISIT
+    }
+
     /// Take in what happened at `now` and say what to do about it, if anything.
     pub fn step(&mut self, event: Event, now: DateTime<Utc>) -> Option<Action> {
         match event {
@@ -271,6 +296,16 @@ impl BoxLife {
                 for member in self.threads.values_mut() {
                     (member.turn, member.activity) = (false, Activity::default());
                 }
+            }
+            // Whoever woke it may be about to use it.
+            Event::Found => {
+                self.visited_at = Some(now);
+                self.threads.values_mut().for_each(|member| member.last_used = now);
+            }
+            Event::Visited(at) => {
+                self.visited_at = self.visited_at.max(Some(at));
+                self.threads.values_mut().for_each(|member| member.last_used = member.last_used.max(at));
+                return None;
             }
             Event::SleepNow => self.sleep_asked = true,
             Event::GiveUp(thread) => {
@@ -300,17 +335,20 @@ impl BoxLife {
             | Event::Activity(thread, _)
             | Event::Changed(thread)
             | Event::Given(thread)
+            | Event::Touched(thread)
             | Event::Archived(thread)
             | Event::Unarchived(thread) => {
                 if let Event::Needed(_) = event {
                     (self.ending, self.sleep_asked) = (false, false);
                     self.threads.values_mut().for_each(|member| member.given_up = false);
                 }
+                let ending = self.ending;
                 if let Some(member) = self.threads.get_mut(&thread) {
                     member.take(event, now);
+                    member.unsaved |= ending && member.touched;
                 }
                 // One thread says nothing about the others, which are told next: [`Event::Looked`] decides.
-                if let Event::Activity(..) | Event::Given(_) = event {
+                if let Event::Activity(..) | Event::Given(_) | Event::Touched(_) = event {
                     return None;
                 }
             }
@@ -321,7 +359,7 @@ impl BoxLife {
                 && let Some(member) = self.threads.get_mut(&thread)
             {
                 // Anything that happens from here on is not part of this save.
-                member.unsaved = false;
+                (member.unsaved, member.touched) = (false, false);
             }
             return self.in_flight;
         }
@@ -332,7 +370,7 @@ impl BoxLife {
     /// to save.
     fn end(&mut self) {
         self.ending = true;
-        for member in self.threads.values_mut().filter(|member| member.activity.any()) {
+        for member in self.threads.values_mut().filter(|member| member.activity.any() || member.touched) {
             member.unsaved = true;
         }
     }
@@ -395,8 +433,18 @@ impl BoxLife {
         let quiet =
             |member: &Member| !member.turn && (self.sleep_asked || (looked && !member.activity.any() && now - member.quiet_since >= IDLE));
         let safe = |member: &Member| !member.unsaved || member.save.failures >= SLEEP_ANYWAY;
-        ((self.sleep_asked || now - self.awake_since >= IDLE) && self.threads.values().all(|member| quiet(member) && safe(member)))
-            .then_some(Action::Sleep)
+        let left = self.visited_at.is_none_or(|at| now - at >= VISITOR_IDLE);
+        if !(self.sleep_asked || (left && now - self.awake_since >= IDLE))
+            || !self.threads.values().all(|member| quiet(member) && safe(member))
+        {
+            return None;
+        }
+        let mut first = None;
+        for (thread, member) in self.threads.iter_mut().filter(|(_, member)| member.touched) {
+            (member.touched, member.unsaved) = (false, true);
+            first = first.or(Some(*thread));
+        }
+        first.map(Action::Save).or(Some(Action::Sleep))
     }
 }
 
@@ -432,9 +480,10 @@ impl Member {
                 self.activity = activity;
             }
             Event::Changed(_) | Event::Given(_) => self.unsaved = true,
+            Event::Touched(_) => (self.touched, self.unsaved) = (true, self.unsaved || self.leaving),
             Event::Archived(_) => {
                 self.leaving = true;
-                self.unsaved |= self.activity.any();
+                self.unsaved |= self.activity.any() || self.touched;
             }
             Event::Unarchived(_) => self.leaving = false,
             _ => {}

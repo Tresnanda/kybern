@@ -195,7 +195,7 @@ const COLUMN = { one: 28, many: 14 } as const
 
 /** Moves carry window coordinates. Keep the painted origin while the pointer is here, including across scrolls and resizes.
  *  Land the first change immediately. If a mouse sends several points in one frame, take only its last one at the next tick. */
-function useChartHover() {
+export function useChartHover() {
   const renderer = useGpuix()?.renderer
   const ref = useRef<PublicInstance | null>(null)
   const [hover, setHover] = useState<number | null>(null)
@@ -357,9 +357,9 @@ const Marks = memo(function Marks({ model, shape, active }: { model: ChartModel;
 
 /** Up to this many points a line is drawn as a curve. */
 const SMOOTH = 80
-const LINE = 'stroke="#000" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"'
+export const LINE = 'stroke="#000" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"'
 /** Full at the line's highest point, gone at the floor. The colour is the tint's: only its alpha is read. */
-const FADE = '<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>'
+export const FADE = '<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="1"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>'
 function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; dark: boolean }) {
   const t = useTheme()
   const { kind, series, stacked } = model

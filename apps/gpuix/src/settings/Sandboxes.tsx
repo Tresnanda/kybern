@@ -22,7 +22,7 @@ import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { PageBlock, Row, Section } from './controls.tsx'
-import { SandboxCost } from './SandboxCost.tsx'
+import { SandboxMonthlyLimit } from './SandboxMonthlyLimit.tsx'
 import { SandboxAgentLimits } from './SandboxAgentLimits.tsx'
 
 const TILE = 32
@@ -43,7 +43,7 @@ export function Sandboxes() {
     <Section title="Services">
       {services.map((service) => <ServiceRow key={service.id} service={service} />)}
     </Section>
-    <SandboxCost />
+    <SandboxMonthlyLimit />
     <Section title="Agents">
       {signIns.map((agent) => <AgentRow key={agent.agent} agent={agent} />)}
       {others && <Note key="others" testId="sandbox-agents-note">{others}</Note>}

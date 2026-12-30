@@ -12,6 +12,7 @@ import { signInScenes } from './signIns.scenes.ts'
 import { modelScenes } from './models.scenes.ts'
 import { workScenes } from './work.scenes.ts'
 import { ownerScenes } from './owner.scenes.ts'
+import { pageScenes } from './page.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -183,17 +184,6 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await shot('sign-in-claude-failed')
     await click('sandbox-sign-in-again')
     await a.getByTestId('sandbox-sign-in-code').waitFor()
-  }),
-  page: (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, click, shot, text }) => {
-    await page('rail-sandboxes')
-    await a.getByTestId('sandbox-row-approve').waitFor({ timeoutMs: 15_000 })
-    await shot('page-in-use')
-    await click('sandbox-row-menu-shared-1')
-    await a.getByTestId('sandbox-menu-delete').waitFor()
-    await shot('page-menu')
-    await click('sandbox-menu-delete')
-    await a.getByTestId('sandbox-delete-confirm').waitFor()
-    await shot('delete-shared')
   }),
   empty: (theme) => run(theme, { SANDBOX_DEMO: 'ready' }, async ({ a, page, click, shot }) => {
     await page('rail-sandboxes')
@@ -429,7 +419,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   /** Seen from another machine: this computer's Kybern is from before sandboxes, and Studio PC keeps threads in them. */
   'owner-old-here': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1' }, async ({ a, page, shot }) => {
     await page('rail-sandboxes')
-    await a.getByTestId('sandbox-row-approve').waitFor({ timeoutMs: 15_000 })
+    await a.getByTestId('sandbox-row-b1').waitFor({ timeoutMs: 15_000 })
     assert.equal(await a.getByTestId('sandboxes-new').count(), 0, 'this computer starts none')
     await shot('owner-old-here')
   }),
@@ -442,20 +432,6 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
     assert.match(await text('sandbox-line'), /Copying your skills… 40 of 190/)
     await shot('thread-starting-skills')
-  }),
-  /** The page and the first sheet without a pointer. */
-  keyboard: (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, shot }) => {
-    await page('rail-sandboxes')
-    await a.getByTestId('sandboxes-new').waitFor({ timeoutMs: 15_000 })
-    await a.getByTestId('sandboxes-new').press('tab')
-    await shot('keyboard-row')
-    await a.getByTestId('sandbox-row-approve').press('tab')
-    await a.getByTestId('sandbox-row-menu-approve').press('enter')
-    await a.getByTestId('sandbox-menu-sleep').waitFor()
-    await shot('keyboard-menu')
-    await a.getByTestId('sandbox-row-menu-approve').press('escape')
-    await a.getByTestId('sandbox-row-approve').press('enter')
-    await a.getByTestId('composer-sandbox').waitFor({ timeoutMs: 15_000 })
   }),
   asleep: (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'asleep' }, async ({ a, shot }) => {
     await a.getByTestId('composer-sandbox').waitFor({ timeoutMs: 15_000 })
@@ -476,7 +452,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run), ownerScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run), ownerScenes(run), pageScenes(run))
 const wanted = process.argv.slice(2)
 /** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
 const failed: string[] = []

@@ -97,3 +97,20 @@ describe('flatTree', () => {
     }
   })
 })
+
+// Seen 2026-12-30 at 80, 90 and 110 %: the piece under a sandbox's logo stood one device pixel beside the rows' stem. The
+// renderer rounds the rows' margin and the stem's offset in them separately.
+test('at every interface size a parent and its indented rows draw one straight stem', () => {
+  const pixel = (length: number, scale: number) => Math.sign(length) * Math.ceil(Math.abs(length) * scale - 0.5)
+  for (const display of [1, 1.25, 1.5, 2]) for (const zoom of [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]) {
+    const scale = display * zoom, line = lineAt(scale)
+    // The tray's rows, and the transcript's: a stem at 14 or 8, rows 22 further in.
+    for (const x of [14, 8]) {
+      const parent = byKey(treeSegments({ anchor: 14, below: { x, from: 25 } }, line, scale)).below!
+      for (const last of [false, true]) {
+        const row = byKey(treeSegments({ branch: { x: x - 22, joint: 'node', last, tickEnd: 3 }, indent: [22], anchor: 14 }, line, scale))
+        for (const piece of [row.stem, row.tee, row.elbow]) if (piece) expect([scale, pixel(22, scale) + pixel(piece.left, scale)]).toEqual([scale, pixel(parent.left, scale)])
+      }
+    }
+  }
+})

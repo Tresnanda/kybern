@@ -1,6 +1,7 @@
 // What sandboxes cost, the monthly limit, and sandboxes that failed or vanished, for the sandboxes fixture. Made-up data only.
 //
 // `SANDBOX_COST=one|nothing|missing|fails` changes the month (one service, nothing yet, a part Kybern missed, no answer),
+// `SANDBOX_TODAY=2` is the second day of the month and `SANDBOX_SINCE=24` a month whose first sandbox came late,
 // `SANDBOX_LIMIT` sets the monthly limit in dollars, `SANDBOX_CARD=limit` asks at the limit (`SANDBOX_REFUSES` says no to a new
 // one that is too low), and `SANDBOX_PROBLEM` is what stops the thread `failed`: a subject, `key` (instabox wants to be connected
 // again, also in Settings), `agent` (it couldn't be installed), or `every`, where Try again walks through all of them.
@@ -22,15 +23,32 @@ export const monthlyLimit = LIMIT ? { micros: LIMIT, currency: 'USD', time_zone:
 
 // ---- the month ----
 
+const EARLY = Number(process.env.SANDBOX_TODAY ?? 0)
+/** The first day that anything ran. */
+const SINCE = Number(process.env.SANDBOX_SINCE ?? 1)
+const TODAY = new Date()
+if (EARLY) TODAY.setDate(EARLY)
+
 const spend = (dollars: number, at_least = false): SandboxSpend => ({ amounts: dollars ? [{ currency: 'USD', micros: Math.round(dollars * 1_000_000) }] : [], at_least, running_seconds: Math.round(dollars * 90_000) })
 const boxCost = (box_id: string, service: string, project_id: string, dollars: number, threads: string[], prepared = false): SandboxBoxCost => ({ box_id, service, project_id, prepared, threads, awake: false, cost: spend(dollars) })
 const all = [
   boxCost('i1', 'instabox', 'web', 1.62, ['done']), boxCost('i2', 'instabox', 'web', 0.94, ['shared-1', 'shared-2']), boxCost('i3', 'instabox', 'web', 0.31, ['asleep-pay']), boxCost('old-1', 'instabox', 'web', 0.12, ['forgotten']), boxCost('old-2', 'instabox', 'web', 0.05, ['forgotten-too']),
   boxCost('b1', 'boat', 'web', 0.58, ['approve']), boxCost('b0', 'boat', 'web', 0.14, [], true), boxCost('b3', 'boat', 'api', 0.41, ['asleep']), boxCost('b4', 'boat', 'web', 0.004, ['asleep-web']),
 ]
-const boxes = KIND === 'nothing' ? [] : KIND === 'one' ? all.filter((box) => box.service === 'boat') : all
+if (process.env.SANDBOX_AGENTS) all.push(boxCost('box-heavy', 'boat', 'web', 3.1, []), boxCost('box-tests', 'instabox', 'web', 0.84, []), boxCost('box-notes', 'boat', 'web', 0.12, []))
+const boxes = process.env.SANDBOX_ALONE ? [boxCost('box-heavy', 'instabox', 'web', 41.66, []), boxCost('b0', 'instabox', 'web', 0.44, [], true)] : KIND === 'nothing' || (process.env.SANDBOX_DEMO !== 'used' && KIND !== 'one') ? [] : KIND === 'one' ? all.filter((box) => box.service === 'boat') : all
 const dollars = (list: SandboxBoxCost[]) => list.reduce((sum, box) => sum + (box.cost.amounts[0]?.micros ?? 0), 0) / 1_000_000
 
+/** What a sandbox cost this month (`sandboxes.list`). */
+export const costOfBox = (box_id: string): SandboxSpend => boxes.find((box) => box.box_id === box_id)?.cost ?? spend(0)
+/** The month so far, some days without any. */
+function days(total: number) {
+  const today = TODAY
+  const weight = (day: number) => (day < SINCE ? 0 : EARLY ? day + 1 : [0, 6].includes(new Date(today.getFullYear(), today.getMonth(), day).getDay()) ? 0 : 2 + ((day * 7) % 9))
+  const all = Array.from({ length: today.getDate() }, (_, i) => i + 1)
+  const sum = all.reduce((n, day) => n + weight(day), 0)
+  return all.filter((day) => weight(day)).map((day) => ({ date: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`, cost: spend((total * weight(day)) / sum) }))
+}
 function status(limit: NonNullable<typeof monthlyLimit>, spent: number): SandboxLimitStatus {
   const left = Math.max(0, limit.micros - spent)
   return { limit, spent_micros: spent, held_micros: 0, left_micros: left, at_least: KIND === 'missing', reached: left === 0, month_start: ago(27 * 1440), month_end: ago(-4 * 1440) }
@@ -39,10 +57,11 @@ function cost(limit: typeof monthlyLimit | null): SandboxesCostResult {
   if (KIND === 'fails') throw refusal({ kind: 'internal', detail: 'database is locked' })
   const by = <K extends 'service' | 'project_id'>(key: K) => [...new Set(boxes.map((box) => box[key]))].map((id) => ({ id, cost: spend(dollars(boxes.filter((box) => box[key] === id))) })).sort((a, b) => (b.cost.amounts[0]?.micros ?? 0) - (a.cost.amounts[0]?.micros ?? 0))
   return {
-    estimate: true, since: ago(27 * 1440), until: ago(0), total: spend(dollars(boxes), KIND === 'missing'),
+    estimate: true, since: ago(27 * 1440), until: TODAY.toISOString(), total: spend(dollars(boxes), KIND === 'missing'),
     services: by('service').map(({ id, cost }) => ({ service: id, service_name: id === 'boat' ? 'Boat' : 'instabox', cost })),
     projects: by('project_id').map(({ id, cost }) => ({ project_id: id, project_name: id === 'web' ? 'acme-web' : 'acme-api', cost })),
     sandboxes: [...boxes].sort((a, b) => (b.cost.amounts[0]?.micros ?? 0) - (a.cost.amounts[0]?.micros ?? 0)),
+    ...(boxes.length ? { days: days(dollars(boxes)) } : { days: [] }),
     ...(limit ? { limit: status(limit, dollars(boxes) * 1_000_000) } : {}),
   }
 }

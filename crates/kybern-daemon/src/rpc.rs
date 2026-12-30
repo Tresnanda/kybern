@@ -94,6 +94,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::KYBERN_UI_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOXES_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_SIGN_IN_CHOICE_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOXES_LIST_V1.to_string());
                     features
                 },
             };
@@ -1769,6 +1770,8 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
         SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?).await?),
+        SandboxesList::NAME => ok(crate::sandbox::list::list(state, parse(params)?).await?),
+        SandboxesPreparedDelete::NAME => ok(crate::sandbox::prepare::delete(state, parse(params)?).await?),
         SandboxRetry::NAME => ok(crate::sandbox::recover::retry(state, parse(params)?).await?),
         SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
         _ => Err(RpcError::method_not_found(method)),

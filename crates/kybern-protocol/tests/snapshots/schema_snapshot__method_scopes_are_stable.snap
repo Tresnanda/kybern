@@ -698,6 +698,10 @@ expression: scopes
   - "orchestration:operate"
 - - sandboxes.cost
   - "orchestration:read"
+- - sandboxes.list
+  - "orchestration:read"
+- - sandboxes.prepared.delete
+  - "orchestration:operate"
 - - sandbox.retry
   - "orchestration:operate"
 - - sandbox.run_here

@@ -1,33 +1,27 @@
-// The Sandboxes page: the two setup steps until a thread can run, then the threads that have a sandbox, those that need
-// the person first. Services and sign-ins are kept in Settings → Sandboxes; nothing here repeats them.
+// The Sandboxes page: the two setup steps until a thread can run, then what the sandboxes cost this month and the sandboxes
+// themselves, whichever machine keeps them. Threads are in the sidebar; here a sandbox only says who uses it. Services, sign-ins
+// and the monthly limit are kept in Settings → Sandboxes.
 import { useWindowSize } from '@gpuix/react'
-import { useEffect, useMemo, useState } from 'react'
-import { relativeTime } from '@/lib/format'
+import { useState } from 'react'
 import { isFreeChatProject } from '../../../../packages/kybern-client/src/types.ts'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import { Button } from '../kit/Button.tsx'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
-import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
-import { newThread, openThread } from '../nav/history.ts'
-import { loadSandboxAgents } from '../nav/live.ts'
-import { useLiveMachines } from '../machines/away.ts'
-import { Menu, MenuItem } from '../nav/overlay.tsx'
-import { useNav } from '../nav/store.ts'
+import { newThread } from '../nav/history.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
-import { getState, useApp, type StateThread } from '../state.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ProblemLine } from '../problems/Line.tsx'
+import { getState } from '../state.ts'
+import { Label, useTheme } from '../ui.tsx'
 import { startInSandbox } from './choice.ts'
-import { placeLabel, sandboxGroups, type SandboxRow } from './model.ts'
-import { ServiceTile } from './ServiceTile.tsx'
+import { useSandboxList } from './list.ts'
+import { SandboxMonth } from './SandboxMonth.tsx'
+import { SandboxRow } from './SandboxRow.tsx'
 import { SetupSteps, useSetupState } from './Setup.tsx'
 import { useSandboxes, useSandboxesOn } from './store.ts'
-import { SandboxMenuItems } from './ThreadItems.tsx'
 
 const COLUMN = 720
-/** The row menu's button. */
-const MENU = 28
-/** A new chat in the project of the last sandbox thread, else the most recent one that can run in a sandbox. */
+/** A new thread in the project of the last sandbox thread, else the most recent one that can run in a sandbox. */
 function newSandboxThread() {
   const { projects, threads } = getState()
   const can = new Set(projects.filter((project) => project.is_git && !isGroupProject(project) && !isFreeChatProject(project.id)).map((project) => project.id))
@@ -37,22 +31,19 @@ function newSandboxThread() {
 }
 
 export function SandboxesPage() {
-  const listed = useApp((s) => s.threads)
-  const children = useNav((s) => s.children)
-  const threads = useMemo(() => [...listed, ...Object.values(children as Record<string, StateThread>).filter((thread) => thread.sandbox)], [listed, children])
-  // Again when a machine comes in reach: the page may open before the one that keeps the threads has connected.
-  const reachable = useLiveMachines()
-  useEffect(() => { void loadSandboxAgents() }, [reachable])
+  const list = useSandboxList()
   const loaded = useSandboxes((s) => s.loaded)
   const failed = useSandboxes((s) => !!s.error)
   const setup = useSetupState()
   // The steps stay, checked, until the person leaves or starts a thread: finishing one doesn't make the page jump.
   const [settingUp, setSettingUp] = useState(false)
-  const groups = sandboxGroups(threads)
-  if (groups.length) return <InUse groups={groups} />
-  if (!loaded && !failed) return <div testId="sandboxes-loading" style={{ flexGrow: 1 }} />
+  const { sandboxes, cost, problem, costProblem } = list
+  if (list.ready && (sandboxes.length || problem)) return <InUse {...list} />
+  if (!list.loaded || (!loaded && !failed)) return <div testId="sandboxes-loading" style={{ flexGrow: 1 }} />
   if (!setup.ready && !settingUp) setSettingUp(true)
   if (settingUp || !setup.ready) return <NotSetUp ready={setup.ready} />
+  // All of them are deleted, and the month still has what they cost.
+  if (cost?.total.running_seconds || costProblem) return <InUse {...list} />
   return <Empty testId="sandboxes-empty">
     <EmptyHeader play={false}>
       <EmptyMedia variant="icon" icon={N.sandboxes} />
@@ -75,53 +66,23 @@ function NotSetUp({ ready }: { ready: boolean }) {
   </virtual-list>
 }
 
-function InUse({ groups }: { groups: ReturnType<typeof sandboxGroups> }) {
+function InUse({ sandboxes, cost, problem, costProblem, again }: ReturnType<typeof useSandboxList>) {
   const t = useTheme()
   // Only another machine's threads are in a sandbox: this computer can't start one.
   const here = useSandboxesOn()
   const width = useWindowSize({ intervalMs: 300 }).width - 60
   const gutter = Math.max(width < 640 ? 12 : 32, (width - COLUMN) / 2)
+  const inset = { display: 'flex', flexDirection: 'column', paddingLeft: gutter + 12, paddingRight: gutter + 12 } as const
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
-    <div key="title" style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 40, paddingBottom: 12 }}>
+    <div key="title" style={{ ...inset, flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 40, paddingBottom: 20 }}>
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ flexGrow: 1, minWidth: 0 }}>Sandboxes</Label>
-      {here && <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
+      {here && <Button testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
     </div>
-    {groups.flatMap((group) => [
-      <div key={`group:${group.id}`} testId={`sandboxes-group-${group.id}`} style={{ display: 'flex', paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 20, paddingBottom: 6 }}>
-        <Label color={t.textSecondary} size={13} lineHeight={18} weight={500}>{group.title}</Label>
-      </div>,
-      ...group.rows.map((row) => <Row key={row.thread.id} row={row as SandboxRow<StateThread>} gutter={gutter} />),
-    ])}
+    {cost && cost.total.running_seconds > 0
+      ? <div key="month" style={{ ...inset, paddingTop: 16, paddingBottom: 40 }}><SandboxMonth cost={cost} /></div>
+      : costProblem && !problem && <div key="month" style={{ ...inset, paddingBottom: 24 }}><ProblemLine error={costProblem} action="read what sandboxes cost" retry={again} testId="sandboxes-cost-problem" /></div>}
+    {problem && <div key="problem" style={{ ...inset, paddingBottom: 12 }}><ProblemLine error={problem} action="load the sandboxes" retry={again} testId="sandboxes-problem" /></div>}
+    {sandboxes.map((item, i) => <SandboxRow key={`${item.machineId ?? ''}:${item.box_id}`} item={item} gutter={gutter} first={i === 0} />)}
     <div key="end" style={{ height: 64 }} />
   </virtual-list>
-}
-
-function Row({ row, gutter }: { row: SandboxRow<StateThread>; gutter: number }) {
-  const t = useTheme()
-  const { thread, state } = row
-  const project = useApp((s) => s.projects.find((item) => item.id === thread.project_id)?.name)
-  const open = () => openThread(thread.id, thread.machineId)
-  const place = placeLabel(row, project)
-  // The menu lies beside the row's own button, not in it: a press on it must not open the thread.
-  return <div style={{ position: 'relative', paddingLeft: gutter, paddingRight: gutter }}>
-    <div
-      testId={`sandbox-row-${thread.id}`} role="button" tabIndex={0} aria-label={`${thread.title || 'Untitled'}, ${state.word ? `${state.word}, ` : ''}${place}`}
-      onClick={open} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') open() }}
-      style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 56, paddingLeft: 12, paddingRight: 12 + MENU + 8, borderRadius: 12, cursor: 'pointer', hover: { backgroundColor: ink(t, 0.05) }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}
-    >
-      <ServiceTile service={thread.sandbox!.service} size={32} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-        <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{thread.title || 'Untitled'}</Label>
-        <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{place}</Label>
-      </div>
-      {state.word && <Label color={state.urgent ? t.text : t.textSecondary} size={13} lineHeight={18} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{state.word}</Label>}
-      <Label color={t.textSecondary} size={13} lineHeight={18} style={{ width: 32, flexShrink: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' } as never}>{relativeTime(thread.sandbox!.since)}</Label>
-    </div>
-    <div style={{ position: 'absolute', right: gutter + 12, top: 14, display: 'flex' }}>
-      <Menu align="end" minWidth={190} testId={`sandbox-row-menu-${thread.id}`} trigger={(shown) => <IconButton icon={N.ellipsis} label={`Actions for ${thread.title || 'Untitled'}`} active={shown} />}>
-        <MenuItem id="open" icon={N.arrowRight} label="Open" onSelect={open} />
-        <SandboxMenuItems thread={thread} />
-      </Menu>
-    </div>
-  </div>
 }

@@ -103,6 +103,14 @@ pub struct SandboxBoxCost {
     pub cost: SandboxSpend,
 }
 
+/// What one day cost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxDayCost {
+    /// `2026-12-30`, in the time zone the month is counted in.
+    pub date: String,
+    pub cost: SandboxSpend,
+}
+
 /// Where the month stands against the limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxLimitStatus {
@@ -131,6 +139,10 @@ pub struct SandboxesCostResult {
     pub services: Vec<SandboxServiceCost>,
     pub projects: Vec<SandboxProjectCost>,
     pub sandboxes: Vec<SandboxBoxCost>,
+    /// `total` by day, the first day first and only days on which something ran. An older machine doesn't say its part, so
+    /// they can add up to less.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<SandboxDayCost>,
     /// For the current month, whatever `since` is. Absent without a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<SandboxLimitStatus>,

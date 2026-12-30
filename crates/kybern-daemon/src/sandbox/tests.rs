@@ -36,6 +36,12 @@ mod crashes;
 mod kept;
 #[path = "left_tests.rs"]
 mod left_behind;
+#[cfg(unix)]
+#[path = "list_tests.rs"]
+mod listed;
+#[cfg(unix)]
+#[path = "patrol_tests.rs"]
+mod patrolled;
 #[path = "person_tests.rs"]
 mod person;
 #[cfg(unix)]

@@ -33,6 +33,8 @@ const ID: &str = "boat";
 const WORK_DIR: &str = "/home/user";
 /// The most a command reads on its standard input.
 const LONGEST_INPUT: usize = 5_000_000;
+/// Has Boat add `awakeSince` to a box.
+const AWAKE_SINCE: (&str, &str) = ("include", "awakeSince");
 /// Asked for between polls of a box that is changing.
 pub const PAUSE: Duration = Duration::from_millis(500);
 
@@ -66,6 +68,8 @@ pub struct Sandbox {
     pub error: Option<String>,
     pub labels: BTreeMap<String, String>,
     pub archive_after: Option<DateTime<Utc>>,
+    /// The start of the wake it is in. Only told when asked for ([`AWAKE_SINCE`]), and only while it is up.
+    pub awake_since: Option<DateTime<Utc>>,
     pub data_expired_at: Option<DateTime<Utc>>,
     #[serde(rename = "type")]
     pub size: Option<String>,
@@ -315,7 +319,8 @@ impl BoatClient {
     }
 
     pub async fn get(&self, id: &str) -> Result<Sandbox, Failure> {
-        let answer = self.http.send(Call::get(format!("/sandboxes/{}", segment(id)?))).await?;
+        let call = Call::get(format!("/sandboxes/{}", segment(id)?)).query(AWAKE_SINCE.0, AWAKE_SINCE.1);
+        let answer = self.http.send(call).await?;
         self.sandbox_in(&answer)
     }
 
@@ -324,7 +329,7 @@ impl BoatClient {
         let mut found = vec![];
         let mut cursor: Option<String> = None;
         loop {
-            let mut call = Call::get("/sandboxes").query("limit", "200");
+            let mut call = Call::get("/sandboxes").query("limit", "200").query(AWAKE_SINCE.0, AWAKE_SINCE.1);
             if let Some((key, value)) = label {
                 call = call.query("label", format!("{key}={value}"));
             }
@@ -752,6 +757,7 @@ fn info(sandbox: Sandbox) -> BoxInfo {
         service_sign_ins: sign_ins_of(&sandbox.labels),
         id: sandbox.id,
         name: sandbox.name,
+        running_since: sandbox.awake_since.filter(|_| state == SandboxBoxState::Awake),
         state,
         size: sandbox.size,
         work_dir: WORK_DIR.into(),

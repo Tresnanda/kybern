@@ -5,9 +5,6 @@ import {
   SANDBOX_LIMIT_TOOL,
   type ApprovalDecision,
   type ApprovalRequest,
-  type ProjectId,
-  type SandboxBoxCost,
-  type SandboxesCostResult,
   type SandboxLimitCardInput,
   type SandboxLimitStatus,
   type SandboxMoney,
@@ -79,7 +76,7 @@ export function sandboxCurrencySign(currency = "USD"): string {
   }
 }
 
-// ---- where it went ----
+// ---- sums ----
 
 const NOTHING: SandboxSpend = { amounts: [], at_least: false, running_seconds: 0 };
 
@@ -89,53 +86,6 @@ export function addSandboxSpend(spends: readonly SandboxSpend[]): SandboxSpend {
   for (const spend of spends) for (const { currency, micros } of spend.amounts) byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + micros);
   const sums: SandboxMoney[] = [...byCurrency].map(([currency, micros]) => ({ currency, micros }));
   return spends.reduce<SandboxSpend>((sum, spend) => ({ ...sum, at_least: sum.at_least || spend.at_least, running_seconds: sum.running_seconds + spend.running_seconds }), { ...NOTHING, amounts: sums });
-}
-
-export interface SandboxCostLine {
-  key: string;
-  label: string;
-  cost: SandboxSpend;
-}
-export interface SandboxCostProject extends SandboxCostLine {
-  /** Its sandboxes, the most expensive first, then the rest as one line. */
-  sandboxes: SandboxCostLine[];
-}
-
-/** So many sandboxes of a project are named. */
-const NAMED = 3;
-
-/**
- * What one service cost by project, and each project by sandbox. `name` says what a person calls a sandbox (its own name or
- * its thread's title); one that nobody can name any more counts among the others.
- */
-export function sandboxCostByProject(cost: Pick<SandboxesCostResult, "projects" | "sandboxes">, service: string, name: (box: SandboxBoxCost) => string | null | undefined): SandboxCostProject[] {
-  const mine = new Map<ProjectId, SandboxBoxCost[]>();
-  for (const box of cost.sandboxes) if (box.service === service) mine.set(box.project_id, [...(mine.get(box.project_id) ?? []), box]);
-  // The daemon's order of projects counts every service; within one, the amounts here decide.
-  const most = (spend: SandboxSpend) => Math.max(0, ...spend.amounts.map((money) => money.micros));
-  return [...mine]
-    .map(([project, boxes]) => ({
-      key: project,
-      label: cost.projects.find((item) => item.project_id === project)?.project_name ?? "Removed project",
-      cost: addSandboxSpend(boxes.map((box) => box.cost)),
-      sandboxes: namedBoxes(boxes, name),
-    }))
-    .sort((a, b) => most(b.cost) - most(a.cost));
-}
-
-function namedBoxes(boxes: readonly SandboxBoxCost[], name: (box: SandboxBoxCost) => string | null | undefined): SandboxCostLine[] {
-  const shown: SandboxCostLine[] = [];
-  const rest: SandboxBoxCost[] = [];
-  const ahead = boxes.filter((box) => box.prepared);
-  for (const box of boxes) {
-    if (box.prepared) continue;
-    const label = name(box)?.trim();
-    if (label && shown.length < NAMED) shown.push({ key: box.box_id, label, cost: box.cost });
-    else rest.push(box);
-  }
-  if (ahead.length) shown.push({ key: "ahead", label: "Set up ahead for new threads", cost: addSandboxSpend(ahead.map((box) => box.cost)) });
-  if (rest.length) shown.push({ key: "rest", label: shown.length ? `${rest.length} ${rest.length === 1 ? "other" : "others"}` : `${rest.length} ${rest.length === 1 ? "sandbox" : "sandboxes"}`, cost: addSandboxSpend(rest.map((box) => box.cost)) });
-  return shown;
 }
 
 // ---- the monthly limit ----

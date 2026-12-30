@@ -385,3 +385,29 @@ async fn a_removed_machine_does_not_take_its_sandboxes_out_of_sight() {
     heard::still_there(store, "fake", &Default::default());
     assert!(heard::left_at(store, "fake").is_empty() && heard::left_where(store).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_machine_lists_its_own_sandboxes_and_the_days_are_about_both() {
+    let Some(cluster) = cluster() else { return };
+    let a = Machine::start(&cluster, "a").await;
+    let b = Machine::start(&cluster, "b").await;
+    late_enough(&[&a, &b]);
+    let (on_a, on_b) = (a.ran(3), b.ran(5));
+    join(&cluster, &a, &b).await;
+    for (machine, own, hours) in [(&a, on_a.id, 3), (&b, on_b.id, 5)] {
+        let params = SandboxesListParams { time_zone: Some("UTC".into()) };
+        let list = crate::sandbox::list::list(machine.state(), params).await.unwrap().sandboxes;
+        let [one] = list.as_slice() else { panic!("{list:#?}") };
+        assert_eq!((one.box_id, one.project_id, one.cost.running_seconds), (own, machine.project, hours * 3600));
+        let cost = machine.cost().await;
+        let hours = cost.days.iter().map(|day| day.cost.running_seconds).sum::<i64>() / 3600;
+        let micros = cost.days.iter().flat_map(|day| &day.cost.amounts).map(|amount| amount.micros).sum::<i64>();
+        assert_eq!((hours, micros), (8, 8 * HOUR), "{:#?}", cost.days);
+        assert!(cost.days.is_sorted_by(|one, next| one.date < next.date));
+        // And in a range of its own.
+        let since = machine.state().sandboxes.now() - Time::hours(2);
+        let params = SandboxesCostParams { since: Some(since), time_zone: Some("UTC".into()), ..Default::default() };
+        let part = cost::cost(machine.state(), params).await.unwrap();
+        assert_eq!(part.days.iter().map(|day| day.cost.running_seconds).sum::<i64>(), part.total.running_seconds);
+    }
+}

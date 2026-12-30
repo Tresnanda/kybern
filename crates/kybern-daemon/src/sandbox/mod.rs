@@ -34,8 +34,10 @@ mod leave_out;
 pub mod left;
 pub mod life;
 pub mod link;
+pub mod list;
 pub mod models;
 pub mod names;
+mod patrol;
 pub mod place;
 mod power_loss;
 pub mod prepare;
@@ -58,6 +60,8 @@ pub mod skills;
 mod stages;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]
+mod visitor;
 pub mod worker;
 
 use std::collections::{BTreeMap, HashMap};
@@ -154,11 +158,18 @@ pub struct BoxHandle {
     ended: AtomicBool,
     /// Who asked for the box to sleep, and waits for it.
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
+    /// The connection to it, while there is one. A place has it only once its thread is open in the box.
+    link: Mutex<Option<Arc<Link>>>,
 }
 
 impl BoxHandle {
     pub fn places(&self) -> Vec<Arc<Place>> {
         lock(&self.places).clone()
+    }
+
+    /// The open connection to the box.
+    fn link(&self) -> Option<Arc<Link>> {
+        lock(&self.link).clone().filter(|link| link.is_open())
     }
 
     /// Something needs the box. What failed before is tried again.
@@ -208,6 +219,8 @@ pub struct Sandboxes {
     /// What gets boxes ready for their projects.
     pub preparing: prepare::Preparing,
     pub costs: cost::Costs,
+    /// Finds boxes that run although Kybern put them to sleep.
+    patrol: patrol::Patrol,
     /// What the user's machines tell each other about them.
     pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
@@ -223,6 +236,8 @@ pub struct Sandboxes {
     pub settling: tokio::sync::Mutex<()>,
     /// What clients show about the sandboxes of a thread's agents.
     agents: tokio::sync::broadcast::Sender<SandboxAgentsSummary>,
+    /// The list of the sandboxes themselves.
+    list: list::Listed,
     /// Accounts used in place of those, in tests.
     services: RwLock<BTreeMap<String, Arc<dyn SandboxService>>>,
     boxes: Mutex<HashMap<Uuid, Arc<BoxHandle>>>,
@@ -254,6 +269,9 @@ pub struct Sandboxes {
     /// In a box: what it says about its disk, as tests want it.
     #[cfg(test)]
     pub box_disk: Mutex<Option<BoxDisk>>,
+    /// In a box: how many seconds ago a person did something there, as tests want it.
+    #[cfg(test)]
+    pub visitor: Mutex<Option<u64>>,
 }
 
 impl Default for Sandboxes {
@@ -263,6 +281,7 @@ impl Default for Sandboxes {
         Self {
             preparing: Default::default(),
             costs: Default::default(),
+            patrol: Default::default(),
             shared: Default::default(),
             calls: Default::default(),
             timing: RwLock::default(),
@@ -271,6 +290,7 @@ impl Default for Sandboxes {
             choosing: Default::default(),
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
+            list: Default::default(),
             services: RwLock::default(),
             boxes: Mutex::default(),
             terminals: Mutex::default(),
@@ -290,6 +310,8 @@ impl Default for Sandboxes {
             free: Mutex::default(),
             #[cfg(test)]
             box_disk: Mutex::default(),
+            #[cfg(test)]
+            visitor: Mutex::default(),
         }
     }
 }
@@ -407,6 +429,11 @@ impl Sandboxes {
         self.agents.subscribe()
     }
 
+    /// Says when `sandboxes.list` answers something else.
+    pub fn subscribe_list(&self) -> tokio::sync::watch::Receiver<()> {
+        self.list.subscribe()
+    }
+
     pub fn agents_watched(&self) -> bool {
         self.agents.receiver_count() > 0
     }
@@ -451,6 +478,7 @@ impl Sandboxes {
                 nudge: Notify::new(),
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
+                link: Mutex::default(),
             });
             let _ = self.born.send(handle.clone());
             handle
@@ -635,6 +663,7 @@ pub async fn run(state: AppState) {
     }
     let mut workers = tokio::task::JoinSet::new();
     workers.spawn(shared::run(state.clone()));
+    workers.spawn(list::run(state.clone()));
     let mut settings = state.settings.subscribe();
     let mut limit = state.settings.get().sandboxes.monthly_limit;
     loop {

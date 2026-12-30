@@ -222,6 +222,8 @@ pub struct BoxInfo {
     pub work_dir: String,
     /// The service's own agent sign-ins it was made with. `None`: some, and only a look into the box tells which.
     pub service_sign_ins: Option<BTreeSet<ProviderKind>>,
+    /// Since when it has been running without a break. `None`: it isn't, or the service doesn't say.
+    pub running_since: Option<DateTime<Utc>>,
 }
 
 /// A command to run in a box, as the box's normal user.

@@ -36,6 +36,9 @@ const HELD: Duration = Duration::hours(1);
 /// How long a service's prices are remembered.
 const PRICES_KEPT: Duration = Duration::hours(1);
 
+/// How long a list of sandboxes waits to hear what their sizes have.
+const SIZES_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 type Prices = (DateTime<Utc>, Vec<SizeFacts>);
 
 #[derive(Default)]
@@ -54,23 +57,39 @@ pub struct Price {
 
 /// The price of `size` now; `None` when the service doesn't say or doesn't answer.
 pub async fn price(state: &AppState, service: &dyn SandboxService, size: Option<&str>) -> Option<Price> {
+    let sizes = sizes(state, service).await?;
+    let facts = size_of(&sizes, size)?;
+    Some(Price { micros_per_hour: facts.price_micros_per_hour?, currency: facts.currency.clone()? })
+}
+
+/// What the service's sizes have and cost, asked for once an hour. `None` when it doesn't answer.
+async fn sizes(state: &AppState, service: &dyn SandboxService) -> Option<Vec<SizeFacts>> {
     let now = state.sandboxes.now();
     let known = lock(&state.sandboxes.costs.prices).get(service.id()).filter(|(at, _)| now - *at < PRICES_KEPT).cloned();
-    let sizes = match known {
-        Some((_, sizes)) => sizes,
-        None => match service.sizes().await {
-            Ok(sizes) => {
-                lock(&state.sandboxes.costs.prices).insert(service.id().into(), (now, sizes.clone()));
-                sizes
-            }
-            Err(error) => {
-                tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not read the prices of a service");
-                return None;
-            }
-        },
-    };
-    let facts = sizes.iter().find(|one| size.map_or(one.default, |size| one.id == size))?;
-    Some(Price { micros_per_hour: facts.price_micros_per_hour?, currency: facts.currency.clone()? })
+    if let Some((_, sizes)) = known {
+        return Some(sizes);
+    }
+    match service.sizes().await {
+        Ok(sizes) => {
+            lock(&state.sandboxes.costs.prices).insert(service.id().into(), (now, sizes.clone()));
+            Some(sizes)
+        }
+        Err(error) => {
+            tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not read the prices of a service");
+            None
+        }
+    }
+}
+
+/// The same for somebody who looks at sandboxes: what was heard last, however old, when the service takes long.
+pub(super) async fn sizes_soon(state: &AppState, service: &dyn SandboxService) -> Vec<SizeFacts> {
+    let fresh = tokio::time::timeout(SIZES_WAIT, sizes(state, service)).await.ok().flatten();
+    fresh.or_else(|| lock(&state.sandboxes.costs.prices).get(service.id()).map(|(_, sizes)| sizes.clone())).unwrap_or_default()
+}
+
+/// The size a box has: without one asked for, the service's usual one.
+pub(super) fn size_of<'a>(sizes: &'a [SizeFacts], size: Option<&str>) -> Option<&'a SizeFacts> {
+    sizes.iter().find(|one| size.map_or(one.default, |size| one.id == size))
 }
 
 // ---- running time ----
@@ -106,6 +125,14 @@ pub fn runs(state: &AppState, one: Counted<'_>, began: Option<DateTime<Utc>>) ->
         noted(box_id, note_price(&state, box_id));
     });
     Ok(())
+}
+
+/// When a box that is found running began to, by what its service says. Time that is counted already isn't counted again.
+/// `None`: nobody knows.
+pub fn found_began(state: &AppState, box_id: Uuid, running_since: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    let since = running_since?.min(state.sandboxes.now());
+    let counted = state.store.sandbox_running_since(since).ok()?;
+    Some(counted.iter().filter(|row| row.box_id == box_id).filter_map(|row| row.ended_at).fold(since, DateTime::max))
 }
 
 /// The box's row says what it costs an hour, for whoever shows the box.
@@ -239,13 +266,8 @@ fn zone(name: Option<&str>) -> Result<TimeZone> {
 
 /// The month that `now` is in.
 fn month(zone: &TimeZone, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-    let first = jiff::Timestamp::from_millisecond(now.timestamp_millis())?.to_zoned(zone.clone()).date().first_of_month();
-    let next = first.last_of_month().tomorrow()?;
-    let start_of = |day: jiff::civil::Date| {
-        let at = day.to_zoned(zone.clone())?.timestamp().as_millisecond();
-        DateTime::from_timestamp_millis(at).context("a month out of range")
-    };
-    Ok((start_of(first)?, start_of(next)?))
+    let first = day_of(zone, now)?.first_of_month();
+    Ok((day_starts(zone, first)?, day_starts(zone, first.last_of_month().tomorrow()?)?))
 }
 
 /// The month `now` is in, where `name` says; this machine's time zone without one.
@@ -283,6 +305,52 @@ pub(super) fn boxes(orchestrator: &Orchestrator, since: DateTime<Utc>, until: Da
         .collect())
 }
 
+/// What the days of one box cost, by its id.
+pub(super) type Days = BTreeMap<Uuid, Vec<SandboxDayCost>>;
+
+/// What this machine's boxes cost between two moments, by the day in the time zone called `name`. A stretch that isn't known
+/// whole leaves each of its days "at least".
+pub(super) fn days(orchestrator: &Orchestrator, since: DateTime<Utc>, until: DateTime<Utc>, name: Option<&str>) -> Result<Days> {
+    let (now, zone) = (orchestrator.sandboxes().now(), zone(name).unwrap_or(TimeZone::UTC));
+    let mut days = BTreeMap::<Uuid, BTreeMap<jiff::civil::Date, Sum>>::new();
+    for row in orchestrator.store().sandbox_running_since(since)? {
+        let Some(whole) = part(row.clone(), since, until, now) else { continue };
+        let from = row.started_at.max(since);
+        let to = from + Duration::milliseconds(whole.millis);
+        let box_days = days.entry(row.box_id).or_default();
+        let mut day = day_of(&zone, from)?;
+        loop {
+            let next = day.tomorrow()?;
+            let next_starts = day_starts(&zone, next)?;
+            // Cut at midnight, and read like any other stretch.
+            if let Some(part) = part(row.clone(), from.max(day_starts(&zone, day)?), to.min(next_starts), now) {
+                let amounts = part.amount.into_iter().map(|(currency, micros)| SandboxMoney { currency, micros }).collect();
+                let sum = box_days.entry(day).or_default();
+                sum.add(&SandboxSpend { amounts, at_least: part.at_least, running_seconds: 0 });
+                sum.seconds += part.millis;
+            }
+            if next_starts >= to {
+                break;
+            }
+            day = next;
+        }
+    }
+    let shown = |(day, mut sum): (jiff::civil::Date, Sum)| {
+        sum.seconds /= 1000;
+        SandboxDayCost { date: day.to_string(), cost: sum.done() }
+    };
+    Ok(days.into_iter().map(|(id, days)| (id, days.into_iter().map(shown).collect())).collect())
+}
+
+fn day_of(zone: &TimeZone, at: DateTime<Utc>) -> Result<jiff::civil::Date> {
+    Ok(jiff::Timestamp::from_millisecond(at.timestamp_millis())?.to_zoned(zone.clone()).date())
+}
+
+fn day_starts(zone: &TimeZone, day: jiff::civil::Date) -> Result<DateTime<Utc>> {
+    let at = day.to_zoned(zone.clone())?.timestamp().as_millisecond();
+    DateTime::from_timestamp_millis(at).context("a day out of range")
+}
+
 /// The threads that were ever in each box.
 pub(super) fn members(store: &Store) -> Result<HashMap<Uuid, Vec<ThreadId>>> {
     let mut members = HashMap::<Uuid, Vec<ThreadId>>::new();
@@ -312,7 +380,7 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
     let since = params.since.unwrap_or(month_start);
     let until = params.until.unwrap_or(now).max(since);
     let (others, silent) = if params.since.is_some() || params.until.is_some() {
-        heard::between(state, since, until).await
+        heard::between(state, since, until, name.as_deref()).await
     } else {
         (heard::this_month(&state.store, month_start, now).into_iter().flat_map(|report| report.boxes).collect(), false)
     };
@@ -320,7 +388,15 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
         let here = state.store.projects_list()?;
         let mut sandboxes = boxes(orchestrator, since, until)?;
         let mut names = HashMap::<ProjectId, Option<String>>::new();
+        let mut by_day = BTreeMap::<String, Sum>::new();
+        let mut add_days = |days: Vec<SandboxDayCost>| {
+            for day in days {
+                by_day.entry(day.date).or_default().add(&day.cost);
+            }
+        };
+        days(orchestrator, since, until, name.as_deref())?.into_values().for_each(&mut add_days);
         for one in others {
+            add_days(one.days);
             // The same project is one row, whichever machines have it.
             let same = |project: &&Project| {
                 project.kind != ProjectKind::Group && one.repo.is_some() && project.repo.as_ref().and_then(RepoIdentity::key) == one.repo
@@ -368,6 +444,7 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
             services,
             projects,
             sandboxes,
+            days: by_day.into_iter().map(|(date, sum)| SandboxDayCost { date, cost: sum.done() }).collect(),
             limit: limit.map(|limit| status(orchestrator, limit)).transpose()?,
         })
     };

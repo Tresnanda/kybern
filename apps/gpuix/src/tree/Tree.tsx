@@ -160,8 +160,9 @@ export const TreeLines = memo(function TreeLines({ shape, motion: own }: { shape
   const color = treeLine(t)
   const context = useContext(TreeMotion)
   const motion = own === undefined ? context : own
-  const line = lineAt(useScaleFactor())
-  const segments = useMemo(() => treeSegments(shape, line), [shape, line])
+  const scale = useScaleFactor()
+  const line = lineAt(scale)
+  const segments = useMemo(() => treeSegments(shape, line, scale), [shape, line, scale])
   // Pieces present at mount enter only when the row's group is opening; pieces that appear later (a child arrived
   // below, the row gained children) draw in. Once animated, a piece keeps its transform at rest.
   const life = useRef<{ mounted: Set<string> | null; animated: Map<string, number>; leaving: boolean }>({ mounted: null, animated: new Map(), leaving: false })
@@ -254,6 +255,7 @@ export function TreeRise({ children }: { children: ReactNode }) {
 interface GroupState {
   /** The stem's x and where ticks end, in the items' coordinates. */
   x: number
+  indent?: readonly number[]
   tickEnd: number
   /** Space above the first item inside the group (its slice reaches up over it) and between items (a flex gap). */
   inset: number
@@ -279,7 +281,7 @@ export const ARRIVAL_LEAD = 0.05
  * Children of a parent row, hung from one stem at `x` (the parent icon's centre, relative to the items' left edge).
  * Pass `open` when the group stays mounted while its container collapses, so its rows draw out in reverse.
  */
-export function TreeGroup({ x, tickEnd, inset = 0, gap = 0, open = true, rise, arrive = false, children }: { x: number; tickEnd: number; inset?: number; gap?: number; open?: boolean; rise?: number; /** Rows that arrive later use `ARRIVAL` (fade, 4 px rise, 65 ms stagger) instead of their own entrance. */ arrive?: boolean; children: ReactNode }) {
+export function TreeGroup({ x, indent, tickEnd, inset = 0, gap = 0, open = true, rise, arrive = false, children }: { x: number; /** `TreeShape.indent`: from the box that draws the parent's stem to the items. Pass a constant. */ indent?: readonly number[]; tickEnd: number; inset?: number; gap?: number; open?: boolean; rise?: number; /** Rows that arrive later use `ARRIVAL` (fade, 4 px rise, 65 ms stagger) instead of their own entrance. */ arrive?: boolean; children: ReactNode }) {
   const [mountedAt] = useState(() => performance.now())
   const [entered] = useState(() => mountedAt - openedAt < OPEN_WINDOW_MS)
   const mode = !open ? 'leave' : entered ? 'enter' : null
@@ -290,7 +292,7 @@ export function TreeGroup({ x, tickEnd, inset = 0, gap = 0, open = true, rise, a
     queue.current = start
     return (start - now) / 1000
   } : undefined), [arrive])
-  const value = useMemo<GroupState>(() => ({ x, tickEnd, inset, gap, mode, mountedAt, rise, arrive: schedule }), [x, tickEnd, inset, gap, mode, mountedAt, rise, schedule])
+  const value = useMemo<GroupState>(() => ({ x, indent, tickEnd, inset, gap, mode, mountedAt, rise, arrive: schedule }), [x, indent, tickEnd, inset, gap, mode, mountedAt, rise, schedule])
   return <Group.Provider value={value}>{children}</Group.Provider>
 }
 
@@ -309,7 +311,7 @@ export function TreeItem({ joint, last, index, count, anchor, tickEnd, fresh = t
   const [delay] = useState(() => (arrived && group?.arrive ? group.arrive() : null))
   const slot = useMemo<Slot | null>(() => {
     if (!group) return null
-    const shape: TreeShape = { branch: { x: group.x, joint, last, tickEnd: tickEnd ?? group.tickEnd }, anchor, top: index === 0 ? -group.inset : 0, overlap: group.gap }
+    const shape: TreeShape = { branch: { x: group.x, joint, last, tickEnd: tickEnd ?? group.tickEnd }, indent: group.indent, anchor, top: index === 0 ? -group.inset : 0, overlap: group.gap }
     // Only its connectors draw on arrival: a live row brings its own entrance (`Rise`).
     const motion: TreeMotionState | null = group.mode === 'leave' ? { mode: 'leave', index, count, rise: group.rise }
       : arrived ? (delay !== null ? { mode: 'enter', index: 0, count: 1, lead: delay, arrival: true } : { mode: 'enter', index: 0, count: 1, rise: 0, lead: ARRIVAL_LEAD })
@@ -321,7 +323,7 @@ export function TreeItem({ joint, last, index, count, anchor, tickEnd, fresh = t
 
 /** The rest of a row after its head (prose under a "Thought" line): the stem only runs past it. */
 function restOf(shape: TreeShape): TreeShape {
-  return { anchor: shape.anchor, rails: shape.rails, overlap: shape.overlap, ...(shape.branch ? { branch: { ...shape.branch, joint: 'pass' } } : {}) }
+  return { anchor: shape.anchor, indent: shape.indent, rails: shape.rails, overlap: shape.overlap, ...(shape.branch ? { branch: { ...shape.branch, joint: 'pass' } } : {}) }
 }
 
 /**

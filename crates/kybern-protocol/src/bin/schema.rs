@@ -450,6 +450,8 @@ fn main() {
     method::<SandboxDelete>(&mut methods);
     method::<SandboxCheckOut>(&mut methods);
     method::<SandboxesCost>(&mut methods);
+    method::<SandboxesList>(&mut methods);
+    method::<SandboxesPreparedDelete>(&mut methods);
     method::<SandboxRetry>(&mut methods);
     method::<SandboxRunHere>(&mut methods);
     method::<SchedulesList>(&mut methods);

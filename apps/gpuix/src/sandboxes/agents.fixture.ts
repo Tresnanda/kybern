@@ -1,7 +1,7 @@
 // Agents at work in sandboxes, for the sandboxes fixture: a chat ("Rebuild the checkout") whose five agents work in two
 // sandboxes and whose sixth ended, and the two cards such a chat asks with. Made-up data only.
 //
-// `SANDBOX_AGENTS=unpriced|one|starting|settled` changes what is there; `SANDBOX_CARD=agents|pull|pull-short` puts a card in it.
+// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short` puts a card in it.
 import type { SandboxAgentsSummary, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 const now = Date.now()
@@ -22,11 +22,11 @@ const all: Agent[] = [
 /** `SANDBOX_ASKS=approval|question|three`: requests of the agents, answered in the lead chat; `env|env-none`: the project's env files card on it. */
 const ASKS = process.env.SANDBOX_ASKS ?? ''
 const asking: Record<string, string[]> = { approval: ['agent-pay'], question: ['agent-pay'], three: ['agent-pay', 'agent-e2e', 'agent-perf'] }
-let agents = KIND === 'one' ? all.filter((agent) => ['agent-e2e', 'agent-audit'].includes(agent.id)) : KIND === 'settled' ? all.map((agent) => ({ ...agent, done: true, asks: false })) : KIND === 'starting' ? all.map((agent) => (agent.done ? agent : { ...agent, box: null })) : all
+let agents = KIND === 'one' ? all.filter((agent) => ['agent-e2e', 'agent-audit'].includes(agent.id)) : KIND === 'thirteen' ? Array.from({ length: 13 }, (_, i): Agent => ({ id: `agent-${i + 1}`, title: `Part ${i + 1} of the checkout`, provider: 'claude-code', model: 'claude-opus-5-6', box: 'box-heavy', service: 'instabox', minutes: 90 - i })) : KIND === 'settled' ? all.map((agent) => ({ ...agent, done: true, asks: false })) : KIND === 'starting' ? all.map((agent) => (agent.done ? agent : { ...agent, box: null })) : all
 
 if (ASKS) agents = agents.map((agent) => ({ ...agent, asks: (asking[ASKS] ?? []).includes(agent.id) }))
 
-const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
+const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8', size: agent.box === 'box-heavy' ? (agent.service === 'boat' ? 'l' : '16x32') : agent.service === 'boat' ? 'm' : '4x8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
 const child = (agent: Agent) => ({
   id: agent.id, project_id: 'web', title: agent.title, provider: { kind: agent.provider, instance: 'default' }, model: agent.model, permission_mode: 'supervised', cwd: `/fixture/${agent.id}`, pinned: false,
   status: agent.done ? 'idle' : agent.asks ? 'awaiting-approval' : 'running', created_at: ago(agent.minutes), updated_at: ago(1), last_seq: 4, parent_thread_id: agent.parent ?? LEAD, sandbox: box(agent),

@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use kybern_git::Repo;
+use kybern_protocol::methods::Empty;
 use kybern_protocol::*;
 use kybern_store::{BoxThreadRow, PreparedBoxRow, PreparedState, SandboxBoxRow};
 use tokio::sync::mpsc;
@@ -119,6 +120,17 @@ impl Preparing {
     /// The project's setup steps are other ones now.
     pub fn changed(&self, project: ProjectId) {
         let _ = self.changes.send(project);
+    }
+
+    /// As while a prepared box is copied.
+    #[cfg(all(test, unix))]
+    pub(super) async fn copied(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.copying.read().await
+    }
+
+    /// Keeps prepared boxes from being copied for as long as it is held. An error when one is being copied now.
+    pub(super) fn alone(&self) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>, tokio::sync::TryLockError> {
+        self.copying.try_write()
     }
 
     /// Whether a prepared box is being looked after now.
@@ -713,13 +725,7 @@ fn used_at(state: &AppState, project: Option<ProjectId>) -> HashSet<(ProjectId, 
 pub fn refresh(state: &AppState, project: ProjectId, service: &str) {
     let (state, service) = (state.clone(), service.to_string());
     tokio::spawn(async move {
-        let _building = {
-            let key = (project, service.clone());
-            if !lock(&state.sandboxes.preparing.building).insert(key.clone()) {
-                return;
-            }
-            Building { state: state.clone(), key }
-        };
+        let Some(_building) = Building::begin(&state, project, &service) else { return };
         tokio::select! {
             _ = state.shutdown.cancelled() => {}
             done = keep_fresh(&state, project, &service) => if let Err(error) = done {
@@ -734,9 +740,19 @@ struct Building {
     key: (ProjectId, String),
 }
 
+impl Building {
+    /// `None` while somebody else looks after the project's prepared box at this service.
+    fn begin(state: &AppState, project: ProjectId, service: &str) -> Option<Self> {
+        let key = (project, service.to_string());
+        lock(&state.sandboxes.preparing.building).insert(key.clone()).then(|| Self { state: state.clone(), key })
+    }
+}
+
 impl Drop for Building {
     fn drop(&mut self) {
         lock(&self.state.sandboxes.preparing.building).remove(&self.key);
+        // It was made, replaced or removed, or nothing changed.
+        self.state.sandboxes.list.changed();
     }
 }
 
@@ -885,6 +901,7 @@ async fn make(state: &AppState, service: &dyn SandboxService, project: &Project,
     let admitted = cost::admit_prepared(&state.orchestrator, row, price.as_ref());
     drop(naming);
     let Some(row) = admitted? else { return Ok(Made::AtLimit) };
+    state.sandboxes.list.changed();
     let made = build(state, service, project, steps, &row).await;
     if let Err(error) = made {
         let (detail, passes) = (format!("{error:#}"), passes(&error));
@@ -1079,7 +1096,29 @@ async fn remove(state: &AppState, service: &dyn SandboxService, row: &PreparedBo
     left::service_of(state, &row.service, &row.data).map_err(|problem| anyhow!(problem.detail.unwrap_or_default()))?;
     let _alone = state.sandboxes.preparing.copying.write().await;
     delete_at_service(state, service, row).await?;
-    state.store.sandbox_prepared_update(row.id, |row| row.deleted_at = Some(chrono::Utc::now())).map(drop)
+    let deleted = state.store.sandbox_prepared_update(row.id, |row| row.deleted_at = Some(chrono::Utc::now())).map(drop);
+    state.sandboxes.list.changed();
+    deleted
+}
+
+/// `sandboxes.prepared.delete`. The next new sandbox of the project has another one made.
+pub async fn delete(state: &AppState, params: SandboxesPreparedDeleteParams) -> Result<Empty, RpcError> {
+    let row = state.store.sandbox_prepared_by_id(params.box_id).map_err(RpcError::internal)?;
+    let Some(row) = row.filter(|row| row.deleted_at.is_none()) else { return Ok(Empty {}) };
+    let _alone = Building::begin(state, row.project_id, &row.service).ok_or_else(|| {
+        let problem = Problem::new(ProblemKind::Conflict, "the prepared box is being made")
+            .with_subject(sandbox_subjects::BOX_UNAVAILABLE)
+            .with_copy("This sandbox is still being set up", "Delete it when that is done.");
+        super::refusal(&problem)
+    })?;
+    let service = left::service_of(state, &row.service, &row.data).map_err(|problem| super::refusal(&problem))?;
+    if let Err(error) = remove(state, service.as_ref(), &row).await {
+        let problem = Problem::new(ProblemKind::Offline, format!("{error:#}"))
+            .with_subject(sandbox_subjects::UNREACHABLE)
+            .with_copy(format!("{} didn't delete this sandbox", services::name(&row.service)), "Try again in a moment.");
+        return Err(super::refusal(&problem));
+    }
+    Ok(Empty {})
 }
 
 async fn delete_at_service(state: &AppState, service: &dyn SandboxService, row: &PreparedBoxRow) -> Result<()> {

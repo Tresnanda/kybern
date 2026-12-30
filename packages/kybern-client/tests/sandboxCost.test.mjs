@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  higherSandboxLimit, parseSandboxMoney, sandboxCostByProject, sandboxCurrencySign, sandboxLimitCardInput, sandboxLimitMeta, sandboxMoney, sandboxMonthlyLimit, sandboxSpendFigure, sandboxSpendText,
+  higherSandboxLimit, parseSandboxMoney, sandboxCurrencySign, sandboxLimitCardInput, sandboxLimitMeta, sandboxMoney, sandboxMonthlyLimit, sandboxSpendFigure, sandboxSpendText,
 } from "../src/sandboxCost.ts";
 
 const usd = (dollars) => ({ currency: "USD", micros: Math.round(dollars * 1_000_000) });
@@ -22,19 +22,6 @@ test("an amount is read the way people type it, and nothing else is", () => {
   for (const [typed, dollars] of [["25", 25], ["$12.50", 12.5], ["12,50", 12.5], ["1,000", 1000], [" 1,000.5 ", 1000.5], [".5", 0.5]]) assert.equal(parseSandboxMoney(typed), dollars * 1_000_000, typed);
   for (const typed of ["", "0", "abc", "-5", "1.2.3", "12.345", "$"]) assert.equal(parseSandboxMoney(typed), null, typed);
   assert.equal(sandboxCurrencySign("USD"), "$");
-});
-
-test("a service opens into its own projects, each with the sandboxes people can name", () => {
-  const box = (box_id, project_id, dollars, over = {}) => ({ box_id, service: "boat", project_id, prepared: false, threads: [box_id], awake: false, cost: spend(dollars), ...over });
-  const cost = {
-    projects: [{ project_id: "web", project_name: "web", cost: spend(9) }, { project_id: "api", project_name: "api", cost: spend(3) }],
-    sandboxes: [box("elsewhere", "web", 8, { service: "instabox" }), box("a", "api", 1.5), box("b", "api", 0.8), box("lost", "api", 0.5), box("c", "web", 0.4), box("ahead", "web", 0.6, { prepared: true }), box("old", "gone", 0.1), box("d", "api", 0.2), box("e", "api", 0.1)],
-  };
-  const titles = { a: "Fix the login", b: "Speed up CI", c: "Tidy", d: "More", e: "Even more", old: "Old" };
-  const rows = sandboxCostByProject(cost, "boat", (item) => titles[item.box_id]);
-  assert.deepEqual(rows.map((row) => [row.label, sandboxSpendFigure(row.cost)]), [["api", "$3.10"], ["web", "$1.00"], ["Removed project", "$0.10"]]);
-  assert.deepEqual(rows[0].sandboxes.map((row) => [row.label, sandboxSpendFigure(row.cost)]), [["Fix the login", "$1.50"], ["Speed up CI", "$0.80"], ["More", "$0.20"], ["2 others", "$0.60"]]);
-  assert.deepEqual(rows[1].sandboxes.map((row) => row.label), ["Tidy", "Set up ahead for new threads"]);
 });
 
 const card = (spent, over = {}) => ({
