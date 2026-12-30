@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.36.0-dev.1
+
+<!-- kybern-release-title: Threads in the cloud -->
+<!-- kybern-release-summary: Run a thread in a cloud sandbox on your own instabox or Boat account. It keeps working while your computer is off. -->
+
+- **Run a thread in a sandbox.** Connect instabox or Boat once, then pick a size next to the model when you start a thread. The agent works in the cloud on your own account, and goes on while your computer sleeps or is offline.
+- **Your work comes home.** The conversation, the branch and unsaved changes are kept on your computer. A sandbox sleeps when it has nothing to do and wakes when you reply. If it's deleted or lost, reply to go on in a new one.
+- **Several agents, several sandboxes.** An agent that hands out work can start sandboxes for its helpers, once you allow it for the project. You set how many and how large.
+- **Everything as usual.** Approvals, files, changes, terminals and web pages from a sandbox open in Kybern like those of any other thread.
+- **You see the cost.** Settings → Sandboxes shows this month's estimate for each service and project, and a monthly limit if you want one.
+- **What a sandbox gets.** Your agent's sign-in, and your GitHub login when the project is on GitHub. You can turn GitHub off for all projects or for one. Env files go along only if you say so.
+- **Stopping Claude during a command** no longer shows a red error with technical text.
+- **Queued messages** leave the list when they start.
+
+This is a first version for the Dev track. Your data is upgraded, so an older Kybern can't open it afterwards.
+
 ## 0.35.1
 
 <!-- kybern-release-title: Delegated agents that say when they're done -->

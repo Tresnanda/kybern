@@ -3403,8 +3403,8 @@ pub struct Settings {
     /// per-project and per-thread choices. Per machine.
     #[serde(default, skip_serializing_if = "crate::mcp::McpGatewaySettings::is_empty")]
     pub mcp_gateway: crate::mcp::McpGatewaySettings,
-    /// Threads that run in a cloud sandbox. Per machine; off by default.
-    #[serde(default, skip_serializing_if = "crate::SandboxSettings::is_default")]
+    /// Threads that run in a cloud sandbox. Per machine. Always sent: a client reads `enabled` from it.
+    #[serde(default)]
     pub sandboxes: crate::SandboxSettings,
 }
 

@@ -197,7 +197,7 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
         settings.auto_update_harnesses = false;
         settings.check_harness_versions = false;
         settings.worktrees_default = false;
-        settings.sandboxes = SandboxSettings::default();
+        settings.sandboxes = SandboxSettings { enabled: false, ..Default::default() };
         Some((settings, ()))
     })?;
     note_start(state)?;

@@ -884,7 +884,7 @@ export const SANDBOX_SUBJECTS = {
   unreachable: "sandbox_unreachable",
   unsupported: "sandbox_unsupported",
 } as const;
-/** Sandboxes on this machine. Off by default. */
+/** Sandboxes on this machine. On by default; older daemons leave it out. */
 export interface SandboxSettings {
   enabled?: boolean;
   /** Sandboxes get the user's GitHub login. Absent: when there is one. Change it with `sandbox.github.set`. */
