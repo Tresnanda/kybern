@@ -15,6 +15,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type AsyncQuestionRequest,
+  type Thread,
 } from "../state/protocol";
 import { errorText, loadThread, rpc } from "../state/runtime";
 import { ApprovalCard, QuestionChoices } from "../components/beui/ApprovalCard";
@@ -68,6 +69,9 @@ import {
   Tap,
 } from "../ui/primitives";
 import { radius, space, useTheme } from "../ui/theme";
+import { router } from "expo-router";
+import { ProviderMark } from "../ui/ProviderMark";
+import type { SurfacedRequest } from "../../../../packages/kybern-client/src/surfacedRequests";
 
 export function AsyncQuestions({
   request,
@@ -573,5 +577,43 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
         </>
       )}
     </RequestCardShell>
+  );
+}
+
+/**
+ * A delegated agent's request, answered in the thread the person started: the agent's own card under its title,
+ * which opens the agent's thread. A visual that asks lives in the agent's thread, so that one only leads there.
+ */
+export function DelegatedRequest({ request }: { request: SurfacedRequest }) {
+  const { colors } = useTheme();
+  const { approval, owner } = request;
+  // The phone looks agents up among full threads, so the owner carries its harness.
+  const provider = (owner as Partial<Thread>).provider?.kind;
+  const title = owner.title || "Agent";
+  const open = () => router.push({ pathname: "/thread/[id]", params: { id: owner.id } });
+  const visual = visualAnswerInput(approval);
+  return (
+    <View>
+      <Tap
+        label={`Open ${title}`}
+        onPress={open}
+        feedback="highlight"
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingHorizontal: space.md, paddingVertical: 6 }}
+      >
+        {provider && <ProviderMark kind={provider} size={12} color={colors.secondary} />}
+        <T variant="caption" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {title}
+        </T>
+        <Icon name="chevron.right" size={9} color={colors.muted} />
+      </Tap>
+      {visual ? (
+        <RequestCardShell>
+          <RequestHeader icon="viewfinder" title={answerStubTitle(answerKind(visual.schema ?? null), agentFor(approval.thread_id), visual.title)} />
+          <Button onPress={open}>Open thread</Button>
+        </RequestCardShell>
+      ) : (
+        <ApprovalPanel approval={approval} />
+      )}
+    </View>
   );
 }

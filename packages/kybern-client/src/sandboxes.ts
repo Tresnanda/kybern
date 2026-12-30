@@ -269,3 +269,11 @@ export function sandboxSetupCardInput(approval: Pick<ApprovalRequest, "tool_name
   const input = approval.input as unknown as SandboxSetupCardInput | null;
   return input && typeof input === "object" && Array.isArray(input.steps) ? input : null;
 }
+
+/** The env files a project normally runs with, in any folder: only these start ticked on the env files card. Any other
+ *  (`.env.production`, `.env.keys`, …) is left for the person to tick, so a reflex Enter never sends secrets. */
+const USUAL_ENV_FILES: ReadonlySet<string> = new Set([".env", ".env.local", ".env.development", ".env.development.local"]);
+export const isUsualEnvFile = (path: string): boolean => USUAL_ENV_FILES.has(path.slice(path.lastIndexOf("/") + 1));
+
+/** What the env files card ticks at first, whatever the daemon marked: an older one marked every file. */
+export const defaultEnvFiles = (input: Pick<SandboxEnvCardInput, "env_files">): string[] => input.env_files.map((file) => file.path).filter(isUsualEnvFile);

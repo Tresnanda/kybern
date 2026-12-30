@@ -135,7 +135,6 @@ test("the menu sleeps and deletes only what is there", () => {
 test("the cards answer with what the daemon takes", () => {
   const env = sandboxEnvCardInput(envCard);
   assert.deepEqual(sandbox.envCardAnswer(env, ["apps/web/.env.local", "elsewhere"]), { decision: "submit", response: { env_files: ["apps/web/.env.local"] } });
-  assert.deepEqual([sandbox.envCopyLabel(1), sandbox.envCopyLabel(2)], ["Copy 1 file", "Copy 2 files"]);
   const setup = sandboxSetupCardInput(setupCard);
   assert.deepEqual(sandbox.setupCardAnswer(setup), { decision: "submit", response: { steps: setup.steps } });
 });

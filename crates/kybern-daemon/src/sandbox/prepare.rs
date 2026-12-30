@@ -137,6 +137,8 @@ async fn may_start(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, s
     if unasked.is_empty() {
         return Ok(true);
     }
+    // One question per project and service: this thread waits for its answer, wherever it is asked.
+    project::waits_for_env_files(&state.store, here)?;
     project::ask_env_files(&state.orchestrator, here.thread_id, &project, (&row.service, service_name), unasked)?;
     // Without a message there is nothing the answer holds up, and the first message must not be refused.
     if super::place::has_waiting(&state.store, here.thread_id) {
@@ -353,9 +355,9 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
         state.store.sandbox_box_update(row.id, |row| row.data["plugins"] = wanted.into()).map_err(failed)?;
     }
     logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common)).await?;
-    if let Some(allowed) = project::env_files(&state.store, project.id, &row.service).map_err(failed)? {
-        project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
-    }
+    // With no env files too: the user's own ignore rules go along.
+    let allowed = project::env_files(&state.store, project.id, &row.service).map_err(failed)?.unwrap_or_default();
+    project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
     if let Some(notice) = project_files::left_out_notice(&start) {
         state.orchestrator.sandbox_notice(here.thread_id, notice, None);
     }
@@ -493,8 +495,10 @@ async fn take_proposal(state: &AppState, thread_id: ThreadId) -> Result<()> {
                 project_id,
                 &SandboxSetup { state: SandboxSetupState::Proposed, steps: steps.clone(), decided_at: None },
             )?;
+            // Asked where the person is: the topmost thread they started.
+            let on = state.orchestrator.sandbox_card_thread(thread_id, None)?.unwrap_or(thread_id);
             state.orchestrator.sandbox_card_open(
-                thread_id,
+                on,
                 SANDBOX_SETUP_TOOL,
                 setup::card(&project, steps),
                 "Set up new sandboxes like this?",

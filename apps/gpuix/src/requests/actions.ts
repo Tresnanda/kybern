@@ -40,7 +40,7 @@ export function threadProvider(threadId: ThreadId): string | undefined {
     const thread = getPaneState(id).open.thread
     if (thread?.id === threadId) return thread.provider.kind
   }
-  return getState().threads.find((thread) => thread.id === threadId)?.provider.kind
+  return (getState().threads.find((thread) => thread.id === threadId) ?? getNav().children[threadId])?.provider.kind
 }
 
 export function cardFor(approval: ApprovalRequest): CardModel | null {

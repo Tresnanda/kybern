@@ -71,13 +71,34 @@ impl Orchestrator {
         crate::sandbox::project::answered(self, card, decision)
     }
 
-    /// Nobody answers the cards of a thread that was archived or left its sandbox. The next sandbox asks again.
+    /// The cards of a thread that was archived or left its sandbox: a project's question moves to another thread that waits
+    /// for it; one nobody else waits for is dropped, and the next sandbox asks again.
     pub(super) fn sandbox_cards_drop(&self, thread_id: ThreadId, why: &str) -> Result<()> {
         for card in self.inner.store.approvals_pending(Some(thread_id))?.iter().filter(|card| is_ours(&card.tool_name)) {
+            if let Some(to) = crate::sandbox::project::moves_to(self, card, thread_id)? {
+                self.sandbox_card_close(card, ApprovalDecision::Deny { reason: Some(why.into()) })?;
+                self.sandbox_card_open(to, &card.tool_name, card.input.clone(), &card.summary)?;
+                continue;
+            }
             crate::sandbox::project::dropped(self, card)?;
             self.sandbox_card_close(card, ApprovalDecision::Deny { reason: Some(why.into()) })?;
         }
         Ok(())
+    }
+
+    /// Where a project's question is asked for `thread_id`: the topmost thread the person started that it works for, so
+    /// it is answered where the person is, once. `leaving` and archived threads are passed over; `None` when
+    /// `thread_id` is one of them.
+    pub(crate) fn sandbox_card_thread(&self, thread_id: ThreadId, leaving: Option<ThreadId>) -> Result<Option<ThreadId>> {
+        let usable = |thread: &Thread| Some(thread.id) != leaving && thread.status != ThreadStatus::Archived;
+        let Some(mut thread) = self.inner.store.thread_get(thread_id)?.filter(usable) else { return Ok(None) };
+        // Deeper than any delegation goes; a loop in bad data ends here too.
+        for _ in 0..12 {
+            let Some(parent) = thread.parent_thread_id else { break };
+            let Some(parent) = self.inner.store.thread_get(parent)?.filter(usable) else { break };
+            thread = parent;
+        }
+        Ok(Some(thread.id))
     }
 
     pub(crate) fn store(&self) -> &Store {

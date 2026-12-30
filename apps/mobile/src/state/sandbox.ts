@@ -147,7 +147,6 @@ export const setupCardAnswer = (input: SandboxSetupCardInput): SandboxCardAnswer
   decision: "submit",
   response: { steps: input.steps.map(({ name, run }) => ({ name, run })) },
 });
-export const envCopyLabel = (files: number): string => (files === 1 ? "Copy 1 file" : `Copy ${files} files`);
 
 /** A pull request's own headings as bold lines, so that none of them outweighs its title on the card. Code keeps its `#`. */
 export const quietHeadings = (body: string): string =>

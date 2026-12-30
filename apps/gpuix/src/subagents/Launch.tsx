@@ -20,7 +20,8 @@ import { N } from '../nav/glyphs.ts'
 import { Tip } from '../nav/overlay.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { fadeTo } from '../shell/motion.ts'
-import { usePaneAccess } from '../state.ts'
+import { useApp, usePaneAccess } from '../state.ts'
+import { summonFromRow, summonedByTap, useWaitingSince } from '../requests/surfaced.ts'
 import { openTabFromPane } from '../tabs/open.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
@@ -60,7 +61,13 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   const workspace = !delegated ? null : place.kind === 'sandbox' ? (service ? null : 'Sandbox') : info ? workspaceLabel(info) : asked === 'worktree' ? workspaceLabel({ workspace: asked }) : null
   const sentence = delegated ? placeSentence(place, (id) => machineHub().set.displayName(id) ?? id) : null
   const meta = delegated ? '' : [subagentTypeLabel(thread?.subagent?.agent_type), model].filter(Boolean).join(' · ')
-  const start = thread?.subagent ? subagentSpan(thread) : thread ? { startedAt: childStartedAt(thread), endedAt: childEndedAt(thread) } : state.phase === 'working' ? { startedAt: Date.parse(block.at), endedAt: null } : null
+  // Waiting on the person is not working: the clock stops when the agent began to wait.
+  const waitingSince = useWaitingSince(delegated ? id : undefined)
+  const waitedFrom = state.phase === 'waiting' ? waitingSince ?? (thread ? Date.parse(thread.updated_at) : null) : null
+  const start = thread?.subagent ? subagentSpan(thread) : thread ? { startedAt: childStartedAt(thread), endedAt: waitedFrom ?? childEndedAt(thread) } : state.phase === 'working' ? { startedAt: Date.parse(block.at), endedAt: null } : null
+  // "Needs input" brings the agent's card up in this thread; the rest of the row opens the agent's thread.
+  const root = useApp((s) => s.selectedId)
+  const open = id ? () => { if (!summonedByTap()) openThread(id, thread?.machineId) } : undefined
   const override = info?.default_override ? defaultOverrideText(info.default_override, catalog) : null
   if (!delegated) {
     const row = <div testId={`launch-member-${block.id}`} role="button" aria-label={`${id ? 'Open ' : ''}${title}, ${state.word}`} tabIndex={0} onClick={id ? () => openThread(id, thread?.machineId) : undefined} onKeyDown={event => { if (id && (event.key === 'enter' || event.key === 'space')) openThread(id, thread?.machineId) }} style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 8, height: grouped ? 32 : 40, paddingLeft: 6, paddingRight: 6, borderRadius: 8, minWidth: 0, cursor: id ? 'pointer' : 'default', hover: { backgroundColor: t.buttonSecondaryHover } }}>
@@ -75,7 +82,7 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   }
   // Avatar · title over meta · then one trailing column pinned to the card's edge: the status word over the elapsed clock, both
   // right-aligned, so every row's status lines up under the group's chevron however long its title is.
-  const row = (pin: ReactNode) => <div testId={`launch-member-${block.id}`} role="button" aria-label={`${id ? 'Open ' : ''}${title}${sentence ? `. ${sentence}` : ''}, ${state.word}`} tabIndex={0} onClick={id ? () => openThread(id, thread?.machineId) : undefined} style={{ display: 'flex', gap: 10, alignItems: 'center', flexGrow: 1, minHeight: 44, paddingLeft: 6, paddingRight: 5, borderRadius: 8, minWidth: 0, cursor: id ? 'pointer' : 'default', hover: { backgroundColor: t.buttonSecondaryHover } }}>
+  const row = (pin: ReactNode) => <div testId={`launch-member-${block.id}`} role="button" aria-label={`${id ? 'Open ' : ''}${title}${sentence ? `. ${sentence}` : ''}, ${state.word}`} tabIndex={0} onClick={open} style={{ display: 'flex', gap: 10, alignItems: 'center', flexGrow: 1, minHeight: 44, paddingLeft: 6, paddingRight: 5, borderRadius: 8, minWidth: 0, cursor: id ? 'pointer' : 'default', hover: { backgroundColor: t.buttonSecondaryHover } }}>
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: 12, backgroundColor: t.buttonSecondary, flexShrink: 0 }}>
       <ProviderMark kind={provider} size={12} />
       {machineId && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><MachineBadge glyph={glyphOfMachine(machineId)} size={12} name={machineName} testId={`launch-machine-${block.id}`} /></div>}
@@ -88,7 +95,11 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
     {!!info?.conflicts?.length && <Label color={t.red} size={11} style={{ flexShrink: 0 }}>{conflictsLabel(info.conflicts.length)}</Label>}
     {pin}
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
-      <SwapOnChange active={state.word} style={{ flexShrink: 0 }}><Label color={state.phase === 'failed' ? t.red : state.phase === 'waiting' ? t.text : muted(t)} size={12} lineHeight={18} weight={state.phase === 'waiting' ? 500 : 400}>{state.word}</Label></SwapOnChange>
+      <SwapOnChange active={state.word} style={{ flexShrink: 0 }}>{state.phase === 'waiting' && id && root
+        ? <div testId={`launch-needs-${block.id}`} role="button" tabIndex={0} aria-label={`Answer ${title} here`} onClick={() => summonFromRow(root, id)} onKeyDown={(event) => { if (event.key === 'enter' || event.key === 'space') summonFromRow(root, id) }} style={{ display: 'flex', borderRadius: 5, paddingLeft: 4, paddingRight: 4, marginRight: -4, cursor: 'pointer', hover: { backgroundColor: t.buttonSecondaryHover } }}>
+          <Label color={t.text} size={12} lineHeight={18} weight={500}>{state.word}</Label>
+        </div>
+        : <Label color={state.phase === 'failed' ? t.red : state.phase === 'waiting' ? t.text : muted(t)} size={12} lineHeight={18} weight={state.phase === 'waiting' ? 500 : 400}>{state.word}</Label>}</SwapOnChange>
       {start?.startedAt && <Elapsed startedAt={start.startedAt} endedAt={start.endedAt} tabular />}
     </div>
     <Icon source={T.chevronRight} size={14} color={id ? muted(t) : 'rgba(0, 0, 0, 0)'} style={{ flexShrink: 0 }} />

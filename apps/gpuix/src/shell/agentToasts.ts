@@ -9,7 +9,8 @@ import { environmentKey } from './environment.ts'
 // predate this window, one announcement per event sequence, the "Finished
 // working" toast once per turn, and nothing at all when the daemon's `notifications` setting is off.
 // A delegated agent's question or approval is announced on its top-level thread
-// ("Fix login · Parser audit needs your input"), since nobody watches the agent's own thread.
+// ("Fix login · Parser audit needs your input"), since nobody watches the agent's own thread, and opens that thread with the
+// agent's card up: it is answered there (`requests/surfaced.ts`).
 // Questions say "Needs your input", approvals "Needs approval: …".
 import type { ApprovalRequest, Problem, ProviderKind, Settings, Thread, ThreadEvent, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { describeTurnFailure } from '../../../../packages/kybern-client/src/problems.ts'
@@ -26,6 +27,7 @@ import { startReceivedNotices } from '../machines/utilities.ts'
 import { questionLine, waitingLine } from './waitingLine.ts'
 import { agentName } from '../requests/model.ts'
 import { createThreadNotices } from './threadNotices.ts'
+import { summonAgentRequest } from '../requests/surfaced.ts'
 
 const DONE_MS = 6000
 
@@ -98,13 +100,20 @@ export function startAgentToasts() {
   stops.push(subscribe(() => { if (waiting.size) clearViewed() }))
   stops.push(() => { if (watch) clearInterval(watch); watch = null; waiting.clear() })
   const finished = new Map<ThreadId, string>()
+  /** The agent whose card comes up when a thread opens from its notification. */
+  const summoning = new Map<ThreadId, ThreadId>()
+  const openTarget = (threadId: ThreadId) => {
+    const agent = summoning.get(threadId)
+    if (agent) summonAgentRequest(threadId, agent)
+    openThread(threadId)
+  }
   const targets = new Map<string, { environment: string; thread: string }>()
   stops.push(notifications.onClick(id => {
     // A click on a post older than the remembered ones reports its group, which is the thread (`group` below).
     const target = targets.get(id) ?? (knownThread(id) ? { environment: environmentKey(), thread: id } : undefined)
     // The native delegate activates the app/window. Never open a thread on a
     // different daemon after an environment switch.
-    if (target?.environment === environmentKey()) openThread(target.thread)
+    if (target?.environment === environmentKey()) openTarget(target.thread)
   }))
   let enabled = true
 
@@ -126,6 +135,7 @@ export function startAgentToasts() {
     if (event.kind === 'approval_resolved') {
       const id = `agent-input:${event.approval_id}`
       forget(event.thread_id, id)
+      for (const threadId of [...waiting.keys()]) if (waiting.get(threadId)?.has(id)) forget(threadId, id)
       // Answered anywhere, so the notification that asked is stale too.
       if (notices.resolved(event.thread_id, event.approval_id)) void notifications.dismiss(event.thread_id)
       return toast.dismiss(id)
@@ -164,9 +174,12 @@ export function startAgentToasts() {
     const title = thread.title || 'Thread'
     const named = agentName(thread.provider.kind)
     const agent = delegatedName ?? named.charAt(0).toUpperCase() + named.slice(1)
+    // A delegated agent's request is answered in the thread it works for: that thread opens, with the agent's card up.
+    const target = delegated ? thread.id : event.thread_id
+    if (delegated) summoning.set(target, event.thread_id)
     if (!isWindowFocused()) {
       const id = `agent:${event.thread_id}:${event.seq}`
-      targets.set(id, { environment: environmentKey(), thread: event.thread_id })
+      targets.set(id, { environment: environmentKey(), thread: target })
       if (targets.size > 256) targets.delete(targets.keys().next().value!)
       const body = event.kind === 'turn_failed' ? failureLine(event, thread.provider.kind)
         : event.kind === 'approval_requested' ? waitingLine(event.approval, agent)
@@ -184,10 +197,10 @@ export function startAgentToasts() {
     }
     // Visible but not focused: the system notification above says it, and a toast would only sit on the page being read.
     if (viewing && isWindowVisible()) return
-    const open = { label: 'Open thread', onClick: () => openThread(event.thread_id) }
+    const open = { label: 'Open thread', onClick: () => openTarget(target) }
     if (event.kind === 'user_input_requested' || event.kind === 'approval_requested') {
       const id = `agent-input:${event.approval.id}`
-      waiting.set(event.thread_id, (waiting.get(event.thread_id) ?? new Set()).add(id))
+      waiting.set(target, (waiting.get(target) ?? new Set()).add(id))
       watch ??= setInterval(clearViewed, 1000)
       toast(title, {
         id,

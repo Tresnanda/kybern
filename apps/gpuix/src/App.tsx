@@ -70,6 +70,7 @@ import { TitleBar, usePanelOpen } from './nav/TitleBar.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { startAgentToasts } from './shell/agentToasts.ts'
 import { startRequestProgress } from './requests/progress.ts'
+import { startSurfacedRequests } from './requests/surfaced.ts'
 import { ConnectionBanner, useWelcome, Welcome, type WelcomeKind } from './shell/Connection.tsx'
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx'
 import { useSidebarDragging, useSidebarWidth } from './shell/layout.ts'
@@ -181,6 +182,7 @@ function Workspace() {
     startLive()
     startSandboxes()
     startAgentToasts()
+    startSurfacedRequests()
     startRequestProgress()
     installWindowSurface()
   }, [connectionStatus])
