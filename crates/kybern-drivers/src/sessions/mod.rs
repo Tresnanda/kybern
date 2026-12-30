@@ -1,6 +1,7 @@
 //! Native saved-session discovery and transcript readers. These never send a
 //! prompt or replay a tool. Each reader follows its harness own storage/API.
 mod acp_agent;
+mod agy_conversation;
 pub(crate) mod antigravity;
 #[cfg(test)]
 mod antigravity_tests;
