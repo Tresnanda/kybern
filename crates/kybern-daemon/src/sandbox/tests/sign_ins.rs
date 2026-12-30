@@ -411,6 +411,24 @@ async fn the_services_sign_ins_come_first_and_a_box_has_every_one_of_them() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_none_the_service_no_longer_stands_by_is_forgotten_at_once() {
+    let world = World::new().await;
+    // What 0.36.0-dev.1 kept for a key it took for a workspace's.
+    world.service.signs_in([], true);
+    world.asks_again().await;
+    assert_eq!(world.through(ClaudeCode).await.1, Some(false));
+    // Now the service says it can't tell, and the person has Claude Code there.
+    world.service.signs_in([ClaudeCode], false);
+    world.asks_again().await;
+    assert_eq!(world.through(ClaudeCode).await.1, None, "not after a day");
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    assert!(world.newest_is_the_services());
+    assert_eq!(world.service.sign_ins(world.box_of(id).await).await, [ClaudeCode].into());
+    assert_eq!(world.through(ClaudeCode).await, (SandboxSignInThrough::Service, Some(true)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_service_that_cannot_say_what_it_has_is_tried_and_kyberns_fills_in() {
     let world = World::new().await;
     world.service.signs_in([Codex], false);

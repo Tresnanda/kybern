@@ -1036,7 +1036,9 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             if crate::sandbox::sign_in::share::is_record(&params.name) {
                 crate::sandbox::sign_in::share::accept(state, link, params)?;
             } else {
+                let name = params.name.clone();
                 super::broker::serve_secrets_put(state, &link.machine_id, params)?;
+                crate::sandbox::services::connect::arrived(state, &name);
             }
             ok(Empty {})
         }
