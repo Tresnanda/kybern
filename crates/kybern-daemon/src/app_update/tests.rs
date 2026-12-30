@@ -513,7 +513,10 @@ async fn a_package_install_and_a_development_build_are_not_started() {
         reason: Some("Updates are off".into()),
     });
     assert_eq!(crate::network::updates::start_self(&dev.state, Some("99.0.0")).await.reason.as_deref(), Some("Updates are off"));
-    // Already there wins.
+    // Already there wins. On the Dev track, so this also holds while the version here is a dev build.
+    let mut settings = dev.state.settings.get();
+    settings.update_track = UpdateTrack::Dev;
+    dev.state.settings.set(settings).unwrap();
     assert_eq!(crate::network::updates::start_self(&dev.state, Some(CURRENT_VERSION)).await.reason.as_deref(), Some("Already up to date"));
 }
 
