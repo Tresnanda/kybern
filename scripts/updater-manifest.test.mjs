@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const version = readFileSync(join(root, 'Cargo.toml'), 'utf8').match(/^version = "([^"]+)"/m)[1]
+/** What this version writes: a dev release has a feed of its own. */
+const feed = version.includes('-') ? 'latest-dev.json' : 'latest.json'
 const mac = `kybern-gpuix_${version}_aarch64.app.tar.gz`
 const macFiles = { [mac]: 'x', [`${mac}.sig`]: 'mac-sig' }
 
@@ -15,7 +17,7 @@ function manifest(files) {
   const dist = mkdtempSync(join(tmpdir(), 'kybern-manifest-'))
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dist, name), body)
   execFileSync('node', [join(root, 'scripts/updater-manifest.mjs'), '--dist', dist, '--tag', `v${version}`, '--repo', 'o/r'], { stdio: 'pipe' })
-  return JSON.parse(readFileSync(join(dist, 'latest.json'), 'utf8'))
+  return JSON.parse(readFileSync(join(dist, feed), 'utf8'))
 }
 
 test('without any signed GPUIX asset there is no manifest', () => {
