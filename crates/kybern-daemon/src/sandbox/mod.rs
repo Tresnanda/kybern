@@ -17,6 +17,7 @@ pub mod box_mode;
 mod box_push;
 pub mod box_work;
 pub mod calls;
+pub mod chips;
 pub mod cost;
 #[cfg(test)]
 // Some of its helpers are for tests that need Unix.

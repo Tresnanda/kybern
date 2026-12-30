@@ -873,12 +873,16 @@ impl Orchestrator {
         } else {
             self.provider_message(message, live)
         };
+        let homes = crate::network::skill_sync::SkillHomes::default().resolve();
+        let copy = match crate::sandbox::chips::skills_here(&copy, std::path::Path::new(&thread.cwd), &homes) {
+            Some(here) => std::borrow::Cow::Owned(here),
+            None => copy,
+        };
         // A skill from another agent's folder travels as its text (#219); the agent's own skills keep their native form.
-        let copy =
-            match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
-                Some(framed) => std::borrow::Cow::Owned(framed),
-                None => copy,
-            };
+        let copy = match crate::skill_frame::expand(&copy, thread.provider.kind, &homes) {
+            Some(framed) => std::borrow::Cow::Owned(framed),
+            None => copy,
+        };
         // The notes the thread's MCP Apps set (`ui/update-model-context`) that this session has not received, ahead of
         // the message (T3 Code); they count as delivered once the turn completes.
         let notes = self.inner.store.mcp_app_context_for_thread(thread.id).unwrap_or_else(|error| {

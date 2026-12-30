@@ -517,7 +517,7 @@ async fn forward(
             }
             // It can end up in the queue there.
             place::mark(state, message.id, Given::Theirs).map_err(RpcError::internal)?;
-            place::give_files(state, &link, &mut message.message).await.map_err(answer_of)?;
+            place::give_files(state, &link, &mut message).await.map_err(answer_of)?;
             params = serde_json::to_value(message).map_err(RpcError::internal)?;
         }
         TerminalsCreate::NAME => {
@@ -629,7 +629,7 @@ async fn queued(state: &AppState, thread_id: ThreadId, method: &str, params: Val
                 let mut message: QueuedMessage = parse(params)?;
                 edited = Some(message.clone());
                 state.orchestrator.ensure_attachments_here(&message.message).map_err(crate::rpc::bad)?;
-                place::give_files(state, &link, &mut message.message).await.map_err(answer_of)?;
+                place::give_files(state, &link, &mut message).await.map_err(answer_of)?;
                 serde_json::to_value(message).map_err(RpcError::internal)?
             }
             _ => params,

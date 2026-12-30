@@ -434,6 +434,29 @@ impl Orchestrator {
         self.record_admitted(&after, &SessionTarget { effort: after.effort.clone(), ..chosen })
     }
 
+    /// The copy of a message for an agent in a sandbox: what it names on this machine is written out, under the rules of
+    /// [`Self::provider_message`]. The box does the rest itself.
+    pub(crate) fn message_for_sandbox(&self, message: &UserMessage) -> Option<UserMessage> {
+        let items = self.expand_items(message, true);
+        let about = |part: &ContentPart| match part {
+            ContentPart::ThreadReference { title, .. } => {
+                Some(format!("[the Kybern thread \"{title}\", which can't be read from this sandbox]"))
+            }
+            ContentPart::Mention { path, .. } if path == crate::computer::MENTION_PATH => Some(
+                "[@Computer] The user asked you to use apps on their computer, which an agent in a sandbox can't do. \
+Tell them so; a thread on their own machine can."
+                    .to_string(),
+            ),
+            _ => None,
+        };
+        let copy = items.as_ref().unwrap_or(message);
+        if !copy.parts.iter().any(|part| about(part).is_some()) {
+            return items;
+        }
+        let parts = copy.parts.iter().map(|part| about(part).map_or_else(|| part.clone(), |text| ContentPart::Text { text })).collect();
+        Some(UserMessage { parts })
+    }
+
     /// This machine's last catalog of an agent for the project. Nothing is probed here.
     fn models_here(&self, project_id: ProjectId, kind: ProviderKind) -> Vec<ProviderModel> {
         let statuses = self.inner.provider_catalogs.last_known(&project_id.to_string()).map(|(statuses, _)| statuses).unwrap_or_default();

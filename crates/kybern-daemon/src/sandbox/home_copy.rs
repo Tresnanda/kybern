@@ -290,6 +290,7 @@ impl HomeCopy {
                 match verdict {
                     Verdict::Keep(mut payload) => {
                         self.note_sign_in(state, &thread, &mut payload).await.map_err(failed)?;
+                        super::chips::as_written(state, &mut payload).map_err(failed)?;
                         if let EventPayload::MessageQueued { message } = &*payload
                             && state.store.queue_receipt(message.id).map_err(failed)?.is_none()
                         {

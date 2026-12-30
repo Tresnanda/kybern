@@ -9,6 +9,7 @@ use kybern_protocol::methods::*;
 use kybern_protocol::*;
 use kybern_store::Store;
 
+use super::chips;
 use super::home_copy::{HomeCopy, their_error};
 use super::life::Event;
 use super::link::{EventStream, FromThread, Link, LinkError};
@@ -236,13 +237,16 @@ async fn give_messages(
 }
 
 async fn offer(state: &AppState, link: &Link, mut message: QueuedMessage) -> Result<(), LinkError> {
-    give_files(state, link, &mut message.message).await?;
+    give_files(state, link, &mut message).await?;
     link.call_typed::<QueueAdd>(&message).await.map(drop)
 }
 
-/// Make a message complete for the box: its pictures inside it, its attachments sent ahead.
-pub async fn give_files(state: &AppState, link: &Link, message: &mut UserMessage) -> Result<(), LinkError> {
-    state.store.inline_message(message).map_err(|error| LinkError::Refused(RpcError::internal(format!("{error:#}"))))?;
+/// Make a message complete for the box: the notes and pictures inside it, its attachments sent ahead.
+pub async fn give_files(state: &AppState, link: &Link, queued: &mut QueuedMessage) -> Result<(), LinkError> {
+    let message = &mut queued.message;
+    chips::for_box(state, queued.thread_id, queued.id, message)
+        .and_then(|()| state.store.inline_message(message))
+        .map_err(|error| LinkError::Refused(RpcError::internal(format!("{error:#}"))))?;
     crate::network::asset_push::carry_to_box(state, link, message).await
 }
 
