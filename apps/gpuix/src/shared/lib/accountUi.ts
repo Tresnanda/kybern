@@ -54,6 +54,8 @@ export type PickerTab =
       signedOutOn?: string
       /** The agent isn't set up: selecting it opens its setup. */
       notSetUp: boolean
+      /** In a sandbox: the agent can be chosen now and asks for its sign-in when the message is sent. */
+      signInOnSend?: boolean
       /** Another agent while the thread can't change agent. */
       disabled: boolean
     }
@@ -76,6 +78,7 @@ export function pickerTabs({
   canPickProvider,
   starredView,
   machineName,
+  sandboxSignInsMissing,
 }: {
   agents: readonly PickerAgent[]
   accounts: readonly AccountSummary[]
@@ -84,6 +87,9 @@ export function pickerTabs({
   starredView: boolean
   /** The thread runs on another machine: list only the agents installed there, and mark one that is signed out there. */
   machineName?: string
+  /** The thread runs in a sandbox: `agents` are the ones that run there, each with one sign-in and no accounts; these wait for
+   *  theirs. */
+  sandboxSignInsMissing?: readonly ProviderKind[]
 }): PickerTab[] {
   const tabs: PickerTab[] = [{ type: "starred", key: "starred", selected: starredView, label: "Starred", tooltip: "Starred models" }]
   // Agents that aren't installed follow the ones that are, each group in its own order, so the usable rows come first.
@@ -106,7 +112,8 @@ export function pickerTabs({
       const name = cli ? CLI_ACCOUNT_NAME : account.name
       // The CLI account is the machine's own login: on another machine, "signed out" there is worth saying.
       const signedOutThere = !!machineName && cli && hasSignIn(agent.kind) && (account.status === "signed_out" || account.status === "needs_sign_in")
-      const needsSignIn = accountNeedsSignIn(account) || signedOutThere
+      const signInOnSend = !!sandboxSignInsMissing?.includes(agent.kind)
+      const needsSignIn = accountNeedsSignIn(account) || signedOutThere || signInOnSend
       const selected = !starredView && isCurrentKind && listed && (!multi || instance === currentInstance)
       const base = multi ? `${agent.display_name} · ${name}` : agent.display_name
       const tooltip = !agent.available
@@ -134,6 +141,7 @@ export function pickerTabs({
         needsSignIn,
         ...(signedOutThere ? { signedOutOn: machineName } : {}),
         notSetUp: !agent.available,
+        ...(signInOnSend ? { signInOnSend } : {}),
         disabled: !isCurrentKind && !canPickProvider,
       })
     }

@@ -1,0 +1,102 @@
+// The scenes of `sandboxes.shots.ts` for the model picker of a thread that runs in a sandbox, on a computer with several
+// accounts, Antigravity, Grok Build and pi not installed (`SANDBOX_HOME=busy`): the agents a sandbox runs, one each, the mark on
+// the ones without a sign-in, the sign-in when the message goes, and the computer's choice coming back.
+import assert from 'node:assert/strict'
+import type { launchFixture } from '../requests/harness.ts'
+
+type App = Awaited<ReturnType<typeof launchFixture>>['app']
+interface Tools { a: App; page: (id: string) => Promise<void>; click: (id: string) => Promise<void>; shot: (name: string) => Promise<void>; text: (id: string) => Promise<string>; type: (id: string, text: string) => Promise<void>; gone: (id: string) => Promise<void> }
+type Run = (theme: string, env: Record<string, string>, steps: (tools: Tools) => Promise<void>) => Promise<void>
+
+const BUSY = { SANDBOX_DEMO: 'used', SANDBOX_HOME: 'busy' }
+
+/** The Run on picker is there once the model chip has moved it over. */
+async function runOn({ a, click }: Tools) {
+  await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
+  const place = async () => JSON.stringify(await a.getByTestId('machine-picker').bounds())
+  for (let last = ''; last !== (last = await place());) await Bun.sleep(150)
+  await click('machine-picker')
+  await a.getByTestId('machine-picker-menu').waitFor({ timeoutMs: 15_000 })
+}
+
+async function toSandbox(tools: Tools) {
+  await runOn(tools)
+  await tools.click('place-boat')
+  await Bun.sleep(400)
+  await tools.click('sandbox-new-boat-m')
+  await tools.gone('machine-picker-menu')
+}
+
+async function toComputer(tools: Tools) {
+  await runOn(tools)
+  // With one computer its row in the rail chooses it.
+  await tools.click('place-machines')
+  await Bun.sleep(400)
+  if (await tools.a.getByTestId('machine-only').count()) await tools.click('machine-only')
+  await tools.gone('machine-picker-menu')
+}
+
+const painted = async (a: App) => String((await a.call('getPaintedText', {})).text)
+
+const tabs = async (a: App) => {
+  const out: string[] = []
+  for (const id of ['claude-code:default', 'claude-code:beme', 'codex:default', 'codex:work', 'cursor:default', 'opencode:default', 'pi:default', 'antigravity:default', 'grok-build:default'])
+    if (await a.getByTestId(`model-tab-${id}`).count()) out.push(id)
+  return out
+}
+
+export const modelScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
+  /** The computer's picker, as it always was: its accounts, Grok Build, pi not installed. */
+  'model-computer': (theme) => run(theme, BUSY, async (tools) => {
+    const { a, click, shot } = tools
+    await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
+    await click('model-picker')
+    await a.getByTestId('model-tabs').waitFor()
+    assert.ok((await tabs(a)).includes('claude-code:beme'), 'the computer lists its accounts')
+    await shot('model-computer')
+  }),
+  /** A new sandbox: each agent it runs once, the ones without a sign-in marked; choosing one asks for its sign-in at Send. */
+  'model-sandbox': (theme) => run(theme, BUSY, async (tools) => {
+    const { a, click, shot } = tools
+    await toSandbox(tools)
+    await click('model-picker')
+    await a.getByTestId('model-tabs').waitFor()
+    await shot('model-sandbox')
+    assert.deepEqual(await tabs(a), ['claude-code:default', 'codex:default', 'cursor:default', 'opencode:default', 'pi:default'])
+    assert.equal(await a.getByTestId('model-tab-pi:default-signin').count(), 1, 'pi waits for a sign-in')
+    assert.equal(await a.getByTestId('model-tab-codex:default-signin').count(), 0)
+    // The sandbox's own list of Codex models.
+    await click('model-tab-codex:default')
+    await a.getByTestId('model-row-gpt-5.6-codex').waitFor()
+    await shot('model-sandbox-codex')
+    await click('model-tab-pi:default')
+    await a.getByTestId('model-row-default').waitFor()
+    await shot('model-sandbox-signed-out')
+    await a.call('keystrokes', { keys: 'escape' })
+    await a.getByTestId('composer').fill('Move the image pipeline to workers')
+    await a.getByTestId('composer').press('enter')
+    await a.getByTestId('sandbox-sign-in').waitFor({ timeoutMs: 8000 })
+    await shot('model-sandbox-send')
+    await a.call('keystrokes', { keys: 'escape' })
+    await tools.gone('sandbox-sign-in')
+    assert.match(await painted(a), /image pipeline/, 'the message stays')
+    // Back on the computer: its agent and account, as they were.
+    await toComputer(tools)
+    assert.match(await a.getByTestId('model-label').textContent(), /Claude Opus 5\.6/)
+    await click('model-picker')
+    await a.getByTestId('model-tabs').waitFor()
+    assert.ok((await tabs(a)).includes('grok-build:default'))
+  }),
+  /** Grok Build can't run in a sandbox: the thread gets the agent last used there, and Grok Build is back on the computer. */
+  'model-sandbox-fallback': (theme) => run(theme, { ...BUSY, SANDBOX_AGENT: 'grok-build' }, async (tools) => {
+    const { a, click, shot } = tools
+    await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
+    await a.getByTestId('composer').fill('Port the settings page')
+    await toSandbox(tools)
+    assert.match(await a.getByTestId('model-label').textContent(), /Claude Opus 5\.6/)
+    await shot('model-sandbox-fallback')
+    await toComputer(tools)
+    assert.match(await a.getByTestId('model-label').textContent(), /Grok Build 2/)
+    assert.match(await painted(a), /settings page/, 'the message stays')
+  }),
+})

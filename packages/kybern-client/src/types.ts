@@ -983,6 +983,9 @@ export interface SandboxSignIn {
   prefer?: SandboxSignInPreference;
   /** Every connected service that can run this agent. */
   services?: SandboxServiceSignIn[];
+  /** The models the last sandbox reported for this agent. */
+  models?: ProviderModel[];
+  default_model?: string | null;
 }
 /** A browser sign-in for sandboxes while it runs, and for a few minutes after. */
 export interface SandboxSignInFlow {

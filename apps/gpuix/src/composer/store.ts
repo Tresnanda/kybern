@@ -71,6 +71,10 @@ export interface DraftChoices {
   sandboxSizes?: Record<string, string>
   /** The new chat was opened from the Sandboxes page. */
   sandboxNext?: boolean
+  /** The agent a chat in a sandbox gets, apart from the computer's (`packages/kybern-client/src/sandboxAgentChoice.ts`). */
+  sandboxAgent?: ProviderKind
+  /** Models chosen in a sandbox's list, apart from the computer's. */
+  sandboxModels?: Partial<Record<ProviderKind, { model?: string; effort?: string }>>
 }
 
 /** What the composer reads from another machine: its agents, accounts and settings (the local ones are `ComposerData`'s own). */

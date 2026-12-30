@@ -98,14 +98,23 @@ const talk = (id: string) => (id === LEAD ? leadTalk() : queue[id] ? [] : [
 ].filter((item) => id !== ENDED || item.role !== 'assistant'))
 
 const provider = (kind: ProviderKind, display_name: string): ProviderStatus => ({ kind, display_name, available: true, supported_permission_modes: ['supervised', 'full-access'], supports_fork: true, supports_steering: true, models: [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true }] }) as unknown as ProviderStatus
-const providers = [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
+/** `SANDBOX_HOME=busy`: a computer with several accounts, Antigravity and Grok Build, and pi not installed; a sandbox reported
+ *  Codex's models. `SANDBOX_AGENT` is the agent the new thread had on the computer. */
+const BUSY = process.env.SANDBOX_HOME === 'busy'
+const claudeModels = [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true, efforts: ['low', 'medium', 'high', 'max'], default_effort: 'high' }, { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }]
+const providers = BUSY
+  ? [{ ...provider('claude-code', 'Claude Code'), models: claudeModels }, provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), { ...provider('pi', 'pi'), available: false, models: [], supported_permission_modes: [] }, provider('antigravity', 'Antigravity'), { ...provider('grok-build', 'Grok Build'), models: [{ id: 'grok-build-2', display_name: 'Grok Build 2', is_default: true }] }] as ProviderStatus[]
+  : [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
 const account = (kind: string, instance: string, name: string, email: string, plan: string, is_default: boolean) => ({ provider: { kind, instance }, name, status: 'signed_in', is_default, projects: [], managed: instance !== 'default', can_sign_out: false, identity: { email, plan }, key: `${kind}:${email}` })
-const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false)]
+const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false),
+  ...(BUSY ? [account('claude-code', 'beme', 'BeMe Claude', 'sam@beme.example', 'Team', false), ...['Personal', 'Studio', 'Lab'].map((name, i) => account('antigravity', i ? name.toLowerCase() : 'default', i ? name : 'CLI account', `${name.toLowerCase()}@hey.example`, 'Pro', !i))] : [])]
+if (BUSY) Object.assign(signIns.find((item) => item.agent === 'codex')!, { models: [{ id: 'gpt-5.6-codex', display_name: 'GPT-5.6 Codex', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'gpt-5.6-mini', display_name: 'GPT-5.6 mini' }], default_model: 'gpt-5.6-codex' })
 const settings: Record<string, unknown> = {
   default_provider: 'claude-code', default_permission_mode: 'full-access', worktrees_default: false, generate_titles: true, notifications: false, auto_update_harnesses: false, check_harness_versions: false, auto_update_daemon: false,
   providers: {}, background: { session_idle_minutes: 10, max_idle_sessions: 4, terminal_idle_minutes: 60, daemon_idle_exit_minutes: 0, save_power_on_battery: false }, access: { tailscale: false }, computer_use: { enabled: false, foreground: 'ask', show_cursor: false },
   orchestration: { max_active_children: 4, lead_max_children: 6, max_depth: 2, lead_autonomy: 'propose_large', lead_workspace: 'shared', lead_push_without_asking: false, rotation_budget_tokens: 200000 }, tell_agents_about_kybern: true, sandboxes: { enabled: true, monthly_limit: monthlyLimit }, mcp_gateway: { enabled: true, servers: {} },
 }
+if (process.env.SANDBOX_AGENT) settings.default_provider = process.env.SANDBOX_AGENT
 const size = (id: string, cpus: number, gb: number, price: number, isDefault = false) => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price, currency: 'USD', ...(isDefault ? { default: true } : {}) })
 const SIZES: Record<string, object[]> = {
   boat: [size('s', 2, 4, 17_000), size('m', 4, 8, 34_000, true), size('l', 8, 16, 68_000)],

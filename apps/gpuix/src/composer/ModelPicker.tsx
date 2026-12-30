@@ -84,6 +84,11 @@ type ListEntry = { kind: 'header'; key: string; block: Block } | { kind: 'row'; 
 export interface ModelPickerProps {
   /** The thread runs on another machine: its tabs list only the agents installed there and mark the signed-out ones. */
   machineName?: string
+  /** The thread runs in a sandbox: `providers` are the agents that run there, with no accounts, and their models are the last
+   *  list a sandbox reported. */
+  inSandbox?: boolean
+  /** In a sandbox: the agents that wait for a sign-in, which they ask for when the message is sent. */
+  sandboxSignInsMissing?: readonly ProviderKind[]
   provider: ProviderInstance
   providers: ProviderStatus[]
   instances?: Partial<Record<ProviderKind, string>>
@@ -173,6 +178,8 @@ function ModelPickerPanel({
   onAccountChange,
   onReload,
   machineName,
+  inSandbox,
+  sandboxSignInsMissing,
   close,
 }: ModelPickerProps & { close: () => void }) {
   const t = useTheme()
@@ -375,8 +382,9 @@ function ModelPickerPanel({
         canPickProvider,
         starredView: showFavorites,
         ...(machineName ? { machineName } : {}),
+        ...(sandboxSignInsMissing ? { sandboxSignInsMissing } : {}),
       }),
-    [accountInstance, accounts, canPickProvider, machineName, provider.kind, provider.instance, providers, showFavorites],
+    [accountInstance, accounts, canPickProvider, machineName, sandboxSignInsMissing, provider.kind, provider.instance, providers, showFavorites],
   )
   const follow = followLine({ accounts, current: { kind: provider.kind, instance: accountInstance ?? provider.instance }, followsDefaults: accountFollowsDefaults, kept: accountKept })
 
@@ -397,7 +405,8 @@ function ModelPickerPanel({
       void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('agents'))
       return
     }
-    if (tab.needsSignIn) {
+    // In a sandbox the agent is chosen now; its sign-in opens when the message is sent (`sandboxes/choice.ts` `readyToSend`).
+    if (tab.needsSignIn && !tab.signInOnSend) {
       if (tab.signedOutOn) return
       close()
       // Antigravity's own login is the machine's terminal login: signed in from Accounts, where it is asked for as that.
@@ -466,7 +475,8 @@ function ModelPickerPanel({
         <Label color={muted(t, 0.5)} size={13}>{`Showing ${SEARCH_RESULT_LIMIT} of ${results.length}. Add a word to narrow the list.`}</Label>
       </div>
     )])
-  if (!showFavorites && catalog.length === 0 && !query.trim())
+  // A sandbox that hasn't reported its models yet has only the agent's default: nothing to reload here.
+  if (!showFavorites && catalog.length === 0 && !query.trim() && !inSandbox)
     notes.push(['note:empty', (
       <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 8 }}>
         <Label color={muted(t, 0.6)} size={13} lineHeight={17.875} style={{ flexShrink: 1, minWidth: 0 }}>
