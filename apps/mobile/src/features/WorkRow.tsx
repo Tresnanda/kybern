@@ -15,7 +15,7 @@ import { AuthedImage } from "../ui/AuthedImage";
 import { signInRequestMessage, type LoginRecipe } from "../../../../packages/kybern-client/src/loginRecipes";
 import { toolLine, toolLineCounts, unwrapShellCommand } from "../../../../packages/kybern-client/src/toolActivity";
 import { runtimeTaskStatusWord } from "../../../../packages/kybern-client/src/statusWords";
-import { launchCounts, launchGroupTitle, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
+import { launchCounts, launchGroupTitle, STARTING, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
 import { delegateTitle, orchestrationTool, parseSendInput, parseSendResult, sendStateWord } from "../../../../packages/kybern-client/src/orchestrationTools";
 import { findSubagentFor, subagentGroupTitle } from "../../../../packages/kybern-client/src/subagents";
 import { purposeLabel } from "../../../../packages/kybern-client/src/delegations";
@@ -412,12 +412,18 @@ export const AgentsGroupRow = memo(function AgentsGroupRow({
   const children = useContext(LaunchChildren);
   const records = useRemoteRecords();
   const fetched = useLaunchResults(threadId, launches);
+  let starting = 0;
   const phases: ChildPhase[] = launches.map((block) => {
     if (block.kind === "runtime_task") {
       const phase = runtimeStatus(block.task.status).phase;
       return phase === "queued" ? "working" : (phase as ChildPhase);
     }
-    if (block.kind === "tool") return launchOf(block, children, records, fetched(block)).state.phase;
+    if (block.kind === "tool") {
+      const { state } = launchOf(block, children, records, fetched(block));
+      // One whose sandbox is being made ready isn't working yet.
+      if (state.word === STARTING) starting += 1;
+      return state.phase;
+    }
     return "done";
   });
   const counts = launchCounts(phases);
@@ -427,7 +433,8 @@ export const AgentsGroupRow = memo(function AgentsGroupRow({
   const title = delegated ? launchGroupTitle(launches.length) : subagents ? subagentGroupTitle(launches.length) : count(launches.length, "agent");
   const parts = [
     asking ? needInputLabel(asking) : null,
-    counts.working > asking ? `${counts.working - asking} working` : null,
+    counts.working > asking + starting ? `${counts.working - asking - starting} working` : null,
+    starting ? `${starting} starting` : null,
     counts.failed ? `${counts.failed} failed` : null,
     counts.done && (counts.working || counts.failed) ? `${counts.done} done` : null,
   ].filter(Boolean);

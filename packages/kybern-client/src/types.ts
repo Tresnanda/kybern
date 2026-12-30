@@ -464,11 +464,16 @@ export type SandboxStep =
   | "preparing_box"
   | "connecting"
   | "copying_project"
+  | "copying_skills"
   | "installing_agent"
   | "setting_up"
   | "signing_in"
   | "restoring"
   | "starting_agent";
+export interface SandboxProgress {
+  done: number;
+  total: number;
+}
 export interface ThreadSandbox {
   /** The service's id, such as `instabox` or `boat`. Show an unknown one by its id. */
   service: string;
@@ -484,6 +489,8 @@ export interface ThreadSandbox {
   stage: SandboxStage;
   /** While `stage` is `starting`. */
   step?: SandboxStep | null;
+  /** How far `step` is, when it has a real count, such as 40 of 190 skills. */
+  progress?: SandboxProgress | null;
   /** While `stage` is `failed`. */
   problem?: Problem | null;
   /** When `stage` began. */

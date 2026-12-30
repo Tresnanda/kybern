@@ -46,6 +46,7 @@ pub enum Op {
     Delete,
     Run,
     OpenLink,
+    GrowDisk,
 }
 
 pub struct FakeService {
@@ -157,6 +158,7 @@ impl FakeService {
                 names_sign_ins: true,
                 sign_ins_bring_others: false,
                 activity_probe: None,
+                grow_disk: None,
             }),
             account: Mutex::default(),
         })
@@ -301,6 +303,16 @@ impl FakeService {
     pub async fn daemon(&self, box_id: Uuid) -> Option<AppState> {
         let boxes = self.boxes.lock().await;
         boxes.values().find(|one| one.spec.id == box_id)?.daemon.as_ref().map(|daemon| daemon.state.clone())
+    }
+
+    /// What the box says about its disk from now on.
+    pub async fn disk(&self, box_id: Uuid, free_gb: f64, total_gb: u32) {
+        let daemon = self.daemon(box_id).await.expect("a box that runs");
+        let disk = kybern_protocol::BoxDisk {
+            free_bytes: (free_gb * super::disk::GB as f64) as u64,
+            total_bytes: u64::from(total_gb) * super::disk::GB,
+        };
+        *daemon.sandboxes.box_disk.lock().unwrap() = Some(disk);
     }
 
     /// What the box was asked for with.
@@ -707,6 +719,23 @@ impl SandboxService for FakeService {
         let until = chrono::Utc::now() + wanted.min(longest);
         self.boxes.lock().await.get_mut(id).ok_or_else(gone)?.lease = Some(until);
         Ok(until)
+    }
+
+    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
+        self.begin(Op::GrowDisk)?;
+        {
+            let mut boxes = self.boxes.lock().await;
+            let one = awake(boxes.get_mut(id))?;
+            if let Some(daemon) = &one.daemon {
+                let mut disk = daemon.state.sandboxes.box_disk.lock().unwrap();
+                let total = u64::from(gb) * super::disk::GB;
+                if let Some(disk) = disk.as_mut().filter(|disk| disk.total_bytes < total) {
+                    disk.free_bytes += total - disk.total_bytes;
+                    disk.total_bytes = total;
+                }
+            }
+        }
+        self.end(Op::GrowDisk).await
     }
 }
 

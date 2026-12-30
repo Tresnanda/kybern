@@ -40,16 +40,17 @@ export function SandboxNoticeRow({ threadId, block }: { threadId: string; block:
 
 const NO_QUEUE: QueuedMessage[] = [];
 
-/** Messages that wait for the thread's sandbox stand in the conversation; the rest of the queue stays in its tray. */
+/** The first message that waits for the thread's sandbox stands in the conversation; the rest stay in the queue's tray. */
 export function useSandboxWaiting(thread: Thread | null | undefined, queued: readonly QueuedMessage[], pending: readonly PendingSend[]) {
   const id = thread?.id;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const project = useMemo(() => createWaitingSends(), [id]);
   const waits = waitsForSandbox(thread);
   const waiting = waits ? queued : NO_QUEUE;
+  const after = useMemo(() => (waits ? queued.slice(1) : queued), [waits, queued]);
   return {
     pending: project(waiting, pending, thread?.sandbox?.since ?? ""),
-    queued: waits ? NO_QUEUE : queued,
+    queued: after,
     line: sandboxWaitLine(thread, waiting.length > 0),
     hasWaiting: waiting.length > 0,
   };

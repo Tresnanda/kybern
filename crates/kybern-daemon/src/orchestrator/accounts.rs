@@ -414,6 +414,11 @@ impl Orchestrator {
         }
         // The MCP gateway's routes: a change reopens the session at the next turn. Empty while it is off.
         input.extend(self.mcp_gateway_fingerprint(thread)?.into_bytes());
+        // Skills that arrived in a sandbox after the session started: a harness that reads them once sees them next turn.
+        let arrived = self.inner.skills_arrived.load(std::sync::atomic::Ordering::Relaxed);
+        if arrived > 0 {
+            input.extend(arrived.to_be_bytes());
+        }
         let bytes = Sha256::digest(input);
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }

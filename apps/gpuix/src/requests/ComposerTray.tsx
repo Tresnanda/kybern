@@ -18,7 +18,7 @@ import { N } from '../nav/glyphs.ts'
 import { createContext, memo, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { QueuedMessage, RuntimeTask, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { commandSummary, queuedPreview, trayDefaultOpen, traySummary, type TrayCounts } from '../../../../packages/kybern-client/src/composerTray.ts'
-import { childEndedAt, childStartedAt } from '../../../../packages/kybern-client/src/delegations.ts'
+import { childEndedAt, childStartedAt, childStarting } from '../../../../packages/kybern-client/src/delegations.ts'
 import type { SandboxAgentsGroup } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
 import { stoppableSubagents, subagentCounts, subagentDetail, subagentSpan, subagentThreadPhase, subagentTypeLabel, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
 import { Icon } from '../icons.tsx'
@@ -434,7 +434,7 @@ const SandboxAgentRow = memo(function SandboxAgentRow({ thread, rootId }: { thre
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       <Row testId={`sandbox-agent-${thread.id}`} onOpen={() => { if (!summonedByTap()) openThread(thread.id, (thread as StateThread).machineId) }} glyph={asks ? <AttentionDot /> : <ProviderMark kind={thread.provider.kind} size={14} />}
-        trailing={<Clock startedAt={childStartedAt(thread)} endedAt={asks ? since ?? Date.parse(thread.updated_at) : childEndedAt(thread)} />}>
+        trailing={childStarting(thread) && !asks ? undefined : <Clock startedAt={childStartedAt(thread)} endedAt={asks ? since ?? Date.parse(thread.updated_at) : childEndedAt(thread)} />}>
         <Title>{thread.title || 'Untitled'}</Title>
         {asks && <NeedsYou question={waiting === 'question'} agent={thread} rootId={rootId} />}
       </Row>

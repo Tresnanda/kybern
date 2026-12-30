@@ -5,7 +5,7 @@ import { getState } from '../state.ts'
 // ChildRow). Tree ordering, phases, result clamps and workspace copy are shared.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  canRemoveWorktree, canStopDelegation, childState, childStartedAt, childEndedAt,
+  canRemoveWorktree, canStopDelegation, childStarting, childState, childStartedAt, childEndedAt,
   delegationRoleLabel, diffstatLabel, lineageCounts, lineageRows, lineageSummary,
   resultNeedsClamp, stoppableDescendants, workspaceLabel, type LineageRow,
 } from '../../../../packages/kybern-client/src/delegations.ts'
@@ -206,7 +206,8 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
           </div>
           {info && <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>{thread.sandbox && <ServiceTile service={thread.sandbox.service} size={12} />}<Label color={muted(t, 0.7)} size={10} truncate>{`${thread.sandbox ? sandboxServiceName(thread.sandbox.service) : workspaceLabel(info)}${info.diffstat ? ` · ${diffstatLabel(info.diffstat)}` : ''}`}</Label></div>}
         </div>
-        <Elapsed startedAt={childStartedAt(thread)} endedAt={ended} color={muted(t, 0.6)} />
+        {/* The clock runs from when the agent starts, not while its sandbox is made ready. */}
+        {!childStarting(thread) && <Elapsed startedAt={childStartedAt(thread)} endedAt={ended} color={muted(t, 0.6)} />}
         <Chevron open={detailOpen} color={muted(t, 0.6)} size={12} />
       </div>
     </div>

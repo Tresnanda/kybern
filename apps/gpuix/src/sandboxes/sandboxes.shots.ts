@@ -437,6 +437,12 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
     await shot('thread-starting')
   }),
+  /** Skills on their way with a count, and two messages that wait: one line, no clock, the second message queued. */
+  'starting-skills': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'starting', SANDBOX_STEP: 'copying_skills', SANDBOX_PROGRESS: '40/190', SANDBOX_QUEUED: '2' }, async ({ a, shot, text }) => {
+    await a.getByTestId('sandbox-line').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('sandbox-line'), /Copying your skills… 40 of 190/)
+    await shot('thread-starting-skills')
+  }),
   /** The page and the first sheet without a pointer. */
   keyboard: (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, shot }) => {
     await page('rail-sandboxes')

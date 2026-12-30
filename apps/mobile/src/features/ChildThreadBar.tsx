@@ -7,6 +7,7 @@ import { threadPlace } from "../../../../packages/kybern-client/src/threadPlace"
 import {
   canStopDelegation,
   childEndedAt,
+  childStarting,
   childStartedAt,
   childState,
   delegationRoleLabel,
@@ -45,7 +46,8 @@ export function ChildThreadBar({ thread }: { thread?: Thread | null }) {
   if (!thread || (!thread.subagent && !thread.delegation)) return null;
   const started = childStartedAt(thread);
   const ended = childEndedAt(thread);
-  const elapsed = started ? (ended ?? now) - started : null;
+  // The clock runs from when the agent starts, not while its sandbox is made ready.
+  const elapsed = started && !childStarting(thread) ? (ended ?? now) - started : null;
   let label: string;
   let detail: string | null;
   const state = childState(thread);

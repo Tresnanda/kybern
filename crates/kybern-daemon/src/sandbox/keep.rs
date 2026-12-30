@@ -580,6 +580,9 @@ async fn upload(link: &Link, from: &Path, to: &str) -> Result<(), LinkError> {
 async fn activity(state: &AppState, box_id: Uuid) -> Option<Vec<(ThreadId, Activity)>> {
     let thread = state.store.sandbox_box_threads(box_id).ok()?.first()?.thread_id;
     let seen = link(state, thread).await.ok()?.call_typed::<methods::BoxActivity>(&Empty {}).await.ok()?;
+    if let Some(disk) = seen.disk {
+        super::disk::seen(state, box_id, disk).await;
+    }
     let seen = seen.threads.into_iter();
     Some(seen.map(|one| (one.thread_id, Activity { terminals: one.terminals, previews: one.previews, jobs: one.jobs })).collect())
 }

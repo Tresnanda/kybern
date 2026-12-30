@@ -14,8 +14,10 @@ use crate::state::AppState;
 const LONGEST_BASE: usize = 40;
 /// The most of a name that is kept and shown.
 const LONGEST: usize = 80;
-/// What stands in front of the id of a prepared box, and of every box before they had names.
+/// What stood in front of the id of a prepared box, and of every box before they had names.
 const PREPARED: &str = "kybern-prepared-";
+/// What follows the project's name in the name of its prepared box, which new sandboxes are copies of.
+const TEMPLATE: &str = "-template";
 const UNNAMED: &str = "kybern-";
 
 /// Letters that names of projects often have, and the plain ones they are read as.
@@ -65,6 +67,42 @@ pub fn for_new(store: &Store, project: &str) -> Result<String> {
     Ok(numbered(&slug(project, LONGEST_BASE), 0, &used(store)?))
 }
 
+/// The names of all boxes and prepared boxes that still exist.
+fn used_with_templates(store: &Store) -> Result<HashSet<String>> {
+    let mut used = used(store)?;
+    used.extend(store.sandbox_prepared(None)?.into_iter().map(|row| row.name.to_lowercase()));
+    Ok(used)
+}
+
+/// The name of a new prepared box of `project`, as people see it at the service: `acme-web-template`, numbered only when
+/// that is taken. Hold [`super::Sandboxes::naming`] until its row is stored.
+pub fn for_template(store: &Store, project: &str) -> Result<String> {
+    let base = format!("{}{TEMPLATE}", slug(project, LONGEST_BASE));
+    let used = used_with_templates(store)?;
+    Ok(if used.contains(&base) { numbered(&base, 1, &used) } else { base })
+}
+
+/// The service has a box of another owner called `taken`: the next name for the prepared box.
+pub fn next_template(store: &Store, taken: &str) -> Result<String> {
+    let (base, number) = split_number(taken);
+    let mut used = used_with_templates(store)?;
+    used.insert(taken.to_lowercase());
+    Ok(numbered(base, number.max(1), &used))
+}
+
+/// Whether a box at a service is called like a prepared box: a copy is, until the service renames it.
+pub fn is_template(store: &Store, name: &str) -> bool {
+    id_in(name, PREPARED).is_some() || store.sandbox_prepared(None).is_ok_and(|rows| rows.iter().any(|row| row.name == name))
+}
+
+/// `acme-web-2` is `acme-web` and 2; a name without a number has 0.
+fn split_number(name: &str) -> (&str, u32) {
+    match name.rsplit_once('-') {
+        Some((base, number)) if number.len() <= 4 && number.parse::<u32>().is_ok() => (base, number.parse().unwrap_or(0)),
+        _ => (name, 0),
+    }
+}
+
 /// The name of the box that takes the place of the deleted `old` one: the same, unless another box has it now.
 pub fn for_replacement(store: &Store, old: &SandboxBoxRow) -> Result<String> {
     if !old.name.is_empty() && id_in(&old.name, UNNAMED).is_none() && !used(store)?.contains(&old.name.to_lowercase()) {
@@ -79,10 +117,7 @@ pub fn for_replacement(store: &Store, old: &SandboxBoxRow) -> Result<String> {
 pub fn take_next(state: &AppState, row: &SandboxBoxRow, last: bool) -> Result<String> {
     let _naming = state.sandboxes.naming();
     let row = state.store.sandbox_box(row.id)?.context("the box is gone")?;
-    let (base, number) = match row.name.rsplit_once('-') {
-        Some((base, number)) if number.len() <= 4 && number.parse::<u32>().is_ok() => (base, number.parse()?),
-        _ => (row.name.as_str(), 0),
-    };
+    let (base, number) = split_number(&row.name);
     let base = slug(base, LONGEST_BASE);
     let name = match last {
         true => format!("{base}-{}", tail(&row.id.simple().to_string())),
@@ -100,7 +135,7 @@ fn tail(id: &str) -> &str {
 pub fn note(state: &AppState, box_id: Uuid, name: &str) -> Result<()> {
     match clean(name) {
         // A copy the service has not renamed yet is still called like the prepared box it comes from.
-        Some(name) if id_in(&name, PREPARED).is_none() => store(state, box_id, &name),
+        Some(name) if !is_template(&state.store, &name) => store(state, box_id, &name),
         _ => Ok(()),
     }
 }
@@ -177,6 +212,8 @@ mod tests {
         let used = ["acme-web-1", "acme-web-3"].map(String::from).into();
         assert_eq!(numbered("acme-web", 0, &used), "acme-web-2");
         assert_eq!(numbered("acme-web", 2, &used), "acme-web-4");
+        assert_eq!(split_number("acme-web-template-2"), ("acme-web-template", 2));
+        assert_eq!(split_number("acme-web-template"), ("acme-web-template", 0));
         // Fits instabox's 63 characters, with the end of an id as well.
         assert!(slug(&"a".repeat(80), LONGEST_BASE).len() + 9 <= 63);
     }

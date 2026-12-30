@@ -650,6 +650,8 @@ struct Inner {
     /// Creates that carry a client-chosen thread id, one at a time per id (`with_client_thread_id`).
     client_thread_ids: std::sync::Mutex<HashMap<ThreadId, Arc<Mutex<()>>>>,
     thread_updates: std::sync::Mutex<()>,
+    /// In a sandbox: how often skills arrived after agents may have started (`sandbox::skills`).
+    skills_arrived: std::sync::atomic::AtomicU64,
     store: Store,
     drivers: DriverRegistry,
     events: crate::bounded_broadcast::Sender<ThreadEvent>,
@@ -1276,6 +1278,7 @@ impl Orchestrator {
                 lead_commands: Mutex::new(()),
                 client_thread_ids: std::sync::Mutex::new(HashMap::new()),
                 thread_updates: std::sync::Mutex::new(()),
+                skills_arrived: Default::default(),
                 store,
                 drivers,
                 events,

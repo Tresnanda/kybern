@@ -60,6 +60,8 @@ pub mod sandbox_subjects {
     pub const UNREACHABLE: &str = "sandbox_unreachable";
     /// Kybern can't do this for a thread that runs in a sandbox.
     pub const UNSUPPORTED: &str = "sandbox_unsupported";
+    /// The disk of a sandbox is almost full and can't grow.
+    pub const DISK_FULL: &str = "sandbox_disk_full";
 }
 
 /// `ProblemAction.id`: open Settings → Sandboxes; `params.service` names the service it is about, when there is one.
@@ -126,12 +128,27 @@ pub enum SandboxStep {
     PreparingBox,
     Connecting,
     CopyingProject,
+    // The user's skills; [`ThreadSandbox::progress`] counts them while that takes a while.
+    CopyingSkills,
     // The box came without the thread's agent.
     InstallingAgent,
     SettingUp,
     SigningIn,
     Restoring,
     StartingAgent,
+}
+
+/// A step this version doesn't know is none: the thread then says that its sandbox is starting.
+fn known_step<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxStep>, D::Error> {
+    let step = Option::<Value>::deserialize(deserializer)?;
+    Ok(step.and_then(|step| serde_json::from_value(step).ok()))
+}
+
+/// How much of a [`SandboxStep`] is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxProgress {
+    pub done: u32,
+    pub total: u32,
 }
 
 /// The sandbox record of a thread (`Thread.sandbox`). Only the home machine's daemon writes it.
@@ -156,9 +173,12 @@ pub struct ThreadSandbox {
     /// What the service last said about the box.
     pub state: SandboxBoxState,
     pub stage: SandboxStage,
-    /// While `stage` is `starting`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// While `stage` is `starting`. One a newer daemon names reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_step")]
     pub step: Option<SandboxStep>,
+    /// How far `step` is, when it has a real count, such as 40 of 190 skills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<SandboxProgress>,
     /// While `stage` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
@@ -186,6 +206,7 @@ impl ThreadSandbox {
             state: SandboxBoxState::Starting,
             stage: SandboxStage::Starting,
             step: Some(SandboxStep::CreatingBox),
+            progress: None,
             problem: None,
             since: now,
             slow_start: false,
@@ -492,6 +513,15 @@ pub struct BoxRedirectParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BoxActivityResult {
     pub threads: Vec<BoxThreadActivity>,
+    /// The disk with the box's work folder. Absent from an older box daemon, or when it can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<BoxDisk>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxDisk {
+    pub free_bytes: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -501,4 +531,20 @@ pub struct BoxThreadActivity {
     pub previews: u32,
     /// Background tasks of the agent.
     pub jobs: u32,
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_a_newer_daemon_names_reads_as_none() {
+        let mut sandbox = serde_json::to_value(ThreadSandbox::starting("boat", Utc::now())).unwrap();
+        sandbox["step"] = "copying_skills".into();
+        sandbox["progress"] = serde_json::json!({ "done": 40, "total": 190 });
+        let read: ThreadSandbox = serde_json::from_value(sandbox.clone()).unwrap();
+        assert_eq!((read.step, read.progress), (Some(SandboxStep::CopyingSkills), Some(SandboxProgress { done: 40, total: 190 })));
+        sandbox["step"] = "warming_up".into();
+        assert_eq!(serde_json::from_value::<ThreadSandbox>(sandbox).unwrap().step, None);
+    }
 }

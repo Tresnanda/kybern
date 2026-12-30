@@ -2709,10 +2709,21 @@ expression: schema_for!(ThreadEvent)
           "$ref": "#/$defs/SandboxStage"
         },
         "step": {
-          "description": "While `stage` is `starting`.",
+          "description": "While `stage` is `starting`. One a newer daemon names reads as none.",
           "anyOf": [
             {
               "$ref": "#/$defs/SandboxStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "description": "How far `step` is, when it has a real count, such as 40 of 190 skills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxProgress"
             },
             {
               "type": "null"
@@ -2822,11 +2833,32 @@ expression: schema_for!(ThreadEvent)
         "preparing_box",
         "connecting",
         "copying_project",
+        "copying_skills",
         "installing_agent",
         "setting_up",
         "signing_in",
         "restoring",
         "starting_agent"
+      ]
+    },
+    "SandboxProgress": {
+      "description": "How much of a [`SandboxStep`] is done.",
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "done",
+        "total"
       ]
     },
     "Problem": {

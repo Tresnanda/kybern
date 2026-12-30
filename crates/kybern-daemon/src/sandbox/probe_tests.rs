@@ -121,6 +121,28 @@ async fn a_box_is_busy_with_jobs_and_saves_but_not_while_it_waits_for_the_user()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_that_receives_files_between_two_jobs_stays_awake() {
+    let world = World::asking().await;
+    let id = world.thread("ask something").await;
+    world.until("the question", id, |got| !got.pending_approvals.is_empty()).await;
+    let box_id = world.box_of(id).await;
+    let there = world.service.daemon(box_id).await.unwrap();
+    world.hears(box_id, false, "nothing runs").await;
+
+    // A piece arrives, and the next one is a while on the way.
+    there.box_work.received(there.sandboxes.now());
+    there.sandboxes.pass(Time::seconds(90));
+    world.hears(box_id, true, "work is being prepared").await;
+    there.sandboxes.pass(Time::minutes(1));
+    world.hears(box_id, false, "nothing runs").await;
+
+    // The job that takes what was sent keeps it awake from then on.
+    there.box_work.received(there.sandboxes.now());
+    there.box_work.job(id, Uuid::now_v7(), async { Ok(json!(true)) }).await.unwrap();
+    world.hears(box_id, false, "nothing runs").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_box_daemon_that_is_gone_or_hangs_keeps_no_box_awake() {
     let dir = crate::network::testutil::TempDir::new("probe");
     let folder = dir.path().join("activity.d");

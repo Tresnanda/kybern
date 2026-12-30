@@ -86,9 +86,14 @@ export function shortSandboxName(name: string, most: number): string {
 export const deleteSandboxLabel = (sandbox: Pick<ThreadSandbox, "name">): string => `Delete ${shortSandboxName(sandbox.name || "sandbox", 24)}…`;
 
 /** The one live line while a sandbox starts or wakes. */
-export function sandboxStartingLine(sandbox: Pick<ThreadSandbox, "step" | "slow_start">, agent: ProviderKind): string {
+export function sandboxStartingLine(sandbox: Pick<ThreadSandbox, "step" | "slow_start" | "progress">, agent: ProviderKind): string {
   const name = providerDisplayName(agent);
   switch (sandbox.step) {
+    case "copying_skills": {
+      // The count only once there is one: "0 of 190" says nothing a moving line doesn't.
+      const { done = 0, total = 0 } = sandbox.progress ?? {};
+      return done > 0 && done < total ? `Copying your skills… ${done} of ${total}` : "Copying your skills…";
+    }
     case "waking":
       return "Waking the sandbox…";
     case "preparing_box":
@@ -168,7 +173,8 @@ export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "
     case "failed":
       return { group: "needs", word: "Couldn’t start", urgent: true };
     case "starting":
-      return { group: "working", word: sandboxStartingLine({ step: sandbox.step }, thread.provider.kind).replace(/…$/, ""), urgent: false };
+      // No agent runs yet: the line in the thread says which part is under way.
+      return { group: "working", word: "Starting", urgent: false };
     case "saving":
       return { group: "working", word: "Saving", urgent: false };
     case "working":

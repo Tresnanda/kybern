@@ -40,8 +40,13 @@ pub enum BoxTask {
     Project { project: String, copy: FullCopy, upload: Option<String> },
     /// Give a thread its checkout with the user's work in it.
     Place(PlaceTask),
-    /// Make the skill folders hold these. Answered with the versions that are missing.
-    Skills { skills: Vec<SkillEntry> },
+    /// Make the skill folders hold these. Answered with the versions that are missing. `bundle` names an upload with
+    /// many small versions in one compressed set ([`skills::BUNDLE_LIMITS`]).
+    Skills {
+        skills: Vec<SkillEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<String>,
+    },
     /// Whether the agent can run here, after installing it if asked to. Answered with a [`super::agent_apps::There`].
     Agent {
         agent: ProviderKind,
@@ -131,6 +136,9 @@ const LANE: u128 = 0x5a11_d80c_0f11_70b0;
 /// Keeps a question about models apart from the tasks that make a box ready, which a newer job on their lane would end.
 const MODELS_LANE: u128 = 0x5a11_d80c_0f11_70b1;
 
+/// Skills are put in their folders one placement at a time.
+static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `box.prepare`.
 pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJobResult, RpcError> {
     if state.box_home.is_none() {
@@ -160,11 +168,30 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             place(state, task).await?;
             Value::Null
         }
-        BoxTask::Skills { skills } => {
-            let (roots, kybern, state) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
-            let upload = move |hash: &str| uploads(&state).join(skill_upload(hash));
-            let missing = tokio::task::spawn_blocking(move || skills::put(&kybern, &roots, &skills, upload)).await??;
-            serde_json::to_value(missing)?
+        BoxTask::Skills { skills, bundle } => {
+            let bundle = bundle.map(|name| upload_path(state, &name)).transpose()?;
+            let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
+            let upload = move |hash: &str| uploads(&owned).join(skill_upload(hash));
+            let placed = tokio::task::spawn_blocking(move || {
+                // A job the home machine gave up on still finishes its part here: one at a time, or two would put the
+                // same folder in place and each save the list of what is there without the other's.
+                let _turn = PLACING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // The one before took this bundle already; what it left out is still missing below.
+                let bundle = bundle.filter(|bundle| bundle.exists());
+                let unpacked = bundle.as_deref().map(|bundle| skills::unpack_bundle(bundle, &kybern)).transpose();
+                let placed = unpacked
+                    .and_then(|unpacked| skills::put(&kybern, &roots, &skills, unpacked.as_ref().map(skills::Unpacked::path), upload));
+                if let Some(bundle) = bundle {
+                    let _ = std::fs::remove_file(bundle);
+                }
+                placed
+            })
+            .await??;
+            // A harness that reads its skills once starts again at its next turn.
+            if placed.placed > 0 {
+                state.orchestrator.skills_arrived();
+            }
+            serde_json::to_value(placed.missing)?
         }
         BoxTask::Agent { agent, install, version } => {
             serde_json::to_value(super::agent_apps::provide(state, agent, install, version).await?)?
@@ -439,6 +466,7 @@ pub fn routes() -> Router<AppState> {
 
 async fn uploaded(State(state): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
     let Ok(path) = upload_path(&state, &name) else { return StatusCode::NOT_FOUND.into_response() };
+    state.box_work.received(state.sandboxes.now());
     tokio::fs::metadata(path).await.map_or(0, |meta| meta.len()).to_string().into_response()
 }
 
@@ -470,6 +498,7 @@ async fn take_piece(
         let mut taken = 0u64;
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
+            state.box_work.received(state.sandboxes.now());
             taken += chunk.len() as u64;
             ensure!(taken <= MAX_PIECE, "the piece is too large");
             file.write_all(&chunk).await?;
