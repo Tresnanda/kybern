@@ -156,18 +156,35 @@ struct Project {
     origin: Option<String>,
     /// The host of `origin`.
     host: Option<String>,
+    /// The origins of a group's repositories, by member path. `path` is then the first of them, and `host` GitHub's when
+    /// one of them is there.
+    members: Vec<(String, Option<String>)>,
 }
 
 async fn project(state: &AppState, id: ProjectId) -> Result<Option<Project>> {
     let Some(project) = state.store.project_get(id)? else { return Ok(None) };
-    let path = PathBuf::from(project.path);
-    let origin = kybern_git::Repo::new(&path).config_get("remote.origin.url").await;
-    let host = origin
-        .as_deref()
-        .and_then(crate::network::git_transfer::normalize_remote)
-        .and_then(|remote| remote.split_once('/').map(|(host, _)| host.to_string()))
-        .filter(|host| is_host(host));
-    Ok(Some(Project { path, origin, host }))
+    let path = PathBuf::from(&project.path);
+    if project.kind != ProjectKind::Group {
+        let origin = kybern_git::Repo::new(&path).config_get("remote.origin.url").await;
+        let host = host_of(origin.as_deref());
+        return Ok(Some(Project { path, origin, host, members: Vec::new() }));
+    }
+    let mut members = Vec::new();
+    for member in &project.members {
+        let folder = crate::orchestrator::group_git::member_dir(&path, &member.path);
+        if folder.join(".git").exists() {
+            members.push((member.path.clone(), kybern_git::Repo::new(&folder).config_get("remote.origin.url").await));
+        }
+    }
+    let hosts: Vec<String> = members.iter().filter_map(|(_, origin)| host_of(origin.as_deref())).collect();
+    let host = hosts.iter().find(|host| *host == HOST).or(hosts.first()).cloned();
+    let first = members.first().map(|(member, _)| crate::orchestrator::group_git::member_dir(&path, member));
+    Ok(Some(Project { path: first.unwrap_or(path), origin: None, host, members }))
+}
+
+fn host_of(origin: Option<&str>) -> Option<String> {
+    let remote = crate::network::git_transfer::normalize_remote(origin?)?;
+    remote.split_once('/').map(|(host, _)| host.to_string()).filter(|host| is_host(host))
 }
 
 /// What git and `gh` in a box of this project work with, asked each time the home machine connects to it.
@@ -194,8 +211,14 @@ pub async fn for_box(state: &AppState, project_id: ProjectId) -> (BoxGitParams, 
             Login::Missing(problem) => (None, wanted.map(|_| *problem)),
         },
     };
-    let push_through_home = push::path(github.is_some(), project.origin.as_deref()) == push::PushPath::ThroughHome;
-    (BoxGitParams { author_name, author_email, github, push_through_home, sessions: None }, problem)
+    let through_home = |origin: Option<&str>| push::path(github.is_some(), origin) == push::PushPath::ThroughHome;
+    let members_through_home: Vec<String> =
+        project.members.iter().filter(|(_, origin)| through_home(origin.as_deref())).map(|(path, _)| path.clone()).collect();
+    let push_through_home = match project.members.is_empty() {
+        true => through_home(project.origin.as_deref()),
+        false => !members_through_home.is_empty(),
+    };
+    (BoxGitParams { author_name, author_email, github, push_through_home, members_through_home, sessions: None }, problem)
 }
 
 /// Whether the user turned the GitHub login off: for `project`, or for all sandboxes.

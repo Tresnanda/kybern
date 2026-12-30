@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ProjectId, ProviderKind, SandboxSpend, ThreadId};
+use crate::{Problem, ProjectId, ProviderKind, SandboxSpend, ThreadId};
 
 /// Notification without content: `sandboxes.list` answers something else now.
 pub const SANDBOXES_CHANGED_NOTIFICATION: &str = "sandboxes.changed";
@@ -21,7 +21,7 @@ pub struct SandboxesListParams {
 }
 
 /// The newest first, those that new ones are copied from last.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxesListResult {
     pub sandboxes: Vec<SandboxListItem>,
 }
@@ -43,7 +43,7 @@ pub enum SandboxListState {
     Deleting,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxListItem {
     /// Kybern's own id of it (`ThreadSandbox.box_id`).
     pub box_id: Uuid,
@@ -58,6 +58,12 @@ pub struct SandboxListItem {
     /// New sandboxes are copies of it. No thread runs in it; `sandboxes.prepared.delete` deletes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prepared: bool,
+    /// Made with `sandboxes.create`, and no thread is in it: `sandboxes.delete` deletes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ahead: bool,
+    /// Why one that was made ahead failed. `sandboxes.retry` goes on where it stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
     pub state: SandboxListState,
     /// Absent while the service hasn't said what its sizes have.
     #[serde(default, skip_serializing_if = "Option::is_none")]

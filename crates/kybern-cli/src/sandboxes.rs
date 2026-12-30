@@ -7,10 +7,11 @@ use clap::{Subcommand, ValueEnum};
 use kybern_client::Client;
 use kybern_protocol::methods::*;
 use kybern_protocol::{
-    SandboxAgentsGetParams, SandboxAgentsPermission, SandboxAgentsStopParams, SandboxListItem, SandboxListState, SandboxMonthlyLimit,
-    SandboxProjectGetParams, SandboxProjectInfo, SandboxProjectUpdateParams, SandboxServiceConnectParams, SandboxServiceDisconnectParams,
-    SandboxServiceInfo, SandboxServicesListParams, SandboxSetupState, SandboxSizesParams, SandboxSpend, SandboxesCostParams,
-    SandboxesCostResult, SandboxesListParams, SandboxesPreparedDeleteParams, SecretsPushState, ThreadId,
+    Problem, SandboxAgentsGetParams, SandboxAgentsPermission, SandboxAgentsStopParams, SandboxAhead, SandboxAheadStage, SandboxBoxParams,
+    SandboxListItem, SandboxListState, SandboxMonthlyLimit, SandboxProjectGetParams, SandboxProjectInfo, SandboxProjectUpdateParams,
+    SandboxServiceConnectParams, SandboxServiceDisconnectParams, SandboxServiceInfo, SandboxServicesListParams, SandboxSetupState,
+    SandboxSizesParams, SandboxSpend, SandboxStep, SandboxesAheadParams, SandboxesCostParams, SandboxesCostResult, SandboxesCreateParams,
+    SandboxesListParams, SandboxesPreparedDeleteParams, SandboxesRenameParams, SecretsPushState, ThreadId,
 };
 
 #[derive(Subcommand)]
@@ -58,6 +59,50 @@ pub enum SandboxesCmd {
         /// Whether agents may put the agents they delegate to into sandboxes.
         #[arg(long, value_enum)]
         agents: Option<AgentsMay>,
+    },
+    /// Make a sandbox for a project before a thread needs it. It is set up, then sleeps, and the project's new threads
+    /// start in it.
+    Create {
+        /// Project id, path or name.
+        project: String,
+        /// `boat` or `instabox`.
+        service: String,
+        /// How large it is, an id from `kybern sandboxes sizes`.
+        #[arg(long, value_name = "ID")]
+        size: Option<String>,
+        /// What it is called. Without it: the project's name and a number.
+        #[arg(long)]
+        name: Option<String>,
+        /// Let only this env file be copied to the service, now and for later sandboxes. Repeat it for more.
+        #[arg(long = "env-file", value_name = "PATH")]
+        env_files: Vec<String>,
+        /// Let no env file be copied there.
+        #[arg(long, conflicts_with = "env_files")]
+        no_env_files: bool,
+        /// Don't wait until it is ready.
+        #[arg(long)]
+        detach: bool,
+    },
+    /// List the sandboxes that were made before a thread needed them.
+    Ahead {
+        /// Project id, path or name.
+        project: Option<String>,
+    },
+    /// Go on with one that could not be made.
+    Retry {
+        /// Its name or id.
+        sandbox: String,
+    },
+    /// Delete one that no thread is in.
+    Delete {
+        /// Its name or id.
+        sandbox: String,
+    },
+    /// Name a sandbox. It keeps the name, whatever the service calls it.
+    Rename {
+        /// Its name or id.
+        sandbox: String,
+        name: String,
     },
     /// Show the sandboxes that the agents of a thread work in, or stop those agents.
     Agents {
@@ -258,8 +303,127 @@ fn show(info: &SandboxProjectInfo) {
     }
 }
 
+fn step(step: SandboxStep) -> &'static str {
+    match step {
+        SandboxStep::CreatingBox => "Creating the sandbox",
+        SandboxStep::Waking => "Waking it",
+        SandboxStep::PreparingBox => "Installing Kybern's program",
+        SandboxStep::Connecting => "Connecting",
+        SandboxStep::CopyingProject => "Copying the project",
+        SandboxStep::CopyingSkills => "Copying your skills",
+        SandboxStep::InstallingAgent => "Installing the agents",
+        SandboxStep::SettingUp => "Running the setup steps",
+        _ => "Finishing",
+    }
+}
+
+fn ahead_line(one: &SandboxAhead) -> String {
+    let how = match one.stage {
+        _ if one.deleting => "being deleted".to_string(),
+        SandboxAheadStage::Making => one.step.map_or("being made".into(), |now| step(now).to_lowercase()),
+        SandboxAheadStage::Ready if one.threads > 0 => format!("ready, {} thread{}", one.threads, if one.threads == 1 { "" } else { "s" }),
+        SandboxAheadStage::Ready => "ready".into(),
+        SandboxAheadStage::Failed => one.problem.as_ref().map_or("failed".into(), words),
+        SandboxAheadStage::Deleted => "deleted".into(),
+    };
+    format!("{}  {}  {}  {how}", one.box_id, one.name, one.service)
+}
+
+fn words(problem: &Problem) -> String {
+    let said: Vec<&str> = [&problem.title, &problem.hint].into_iter().flatten().map(|part| part.trim_end_matches('.')).collect();
+    if said.is_empty() { problem.detail.clone().unwrap_or_else(|| "It failed".into()) } else { said.join(". ") + "." }
+}
+
+/// Say what happens until it is ready, or why it isn't.
+async fn follow(client: &Client, box_id: uuid::Uuid) -> Result<SandboxAhead> {
+    let mut said = None;
+    loop {
+        let there = client.call::<SandboxesAhead>(SandboxesAheadParams::default()).await?.sandboxes;
+        let one = there.into_iter().find(|one| one.box_id == box_id).context("The sandbox was deleted")?;
+        match one.stage {
+            SandboxAheadStage::Failed => {
+                let detail = one.problem.as_ref().and_then(|problem| problem.detail.clone()).unwrap_or_default();
+                bail!(
+                    "{}\n{detail}\nTry again with: kybern sandboxes retry {}",
+                    one.problem.as_ref().map(words).unwrap_or_default(),
+                    one.box_id
+                )
+            }
+            SandboxAheadStage::Making => {
+                if one.step != said {
+                    if let Some(now) = one.step {
+                        eprintln!("{}…", step(now));
+                    }
+                    said = one.step;
+                }
+            }
+            _ => return Ok(one),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    }
+}
+
 pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
     match cmd {
+        SandboxesCmd::Create { project, service, size, name, env_files, no_env_files, detach } => {
+            let project_id = crate::resolve_project(client, &project, false).await?;
+            if no_env_files || !env_files.is_empty() {
+                let params = SandboxProjectUpdateParams {
+                    project_id,
+                    service: service.clone(),
+                    setup: None,
+                    forget_setup: false,
+                    env_files: Some(env_files),
+                    agents: None,
+                };
+                client.call::<SandboxProjectUpdate>(params).await?;
+            } else {
+                let params = SandboxProjectGetParams { project_id, service: service.clone() };
+                let there = client.call::<SandboxProjectGet>(params).await?;
+                if !there.env_files_decided && !there.env_files.is_empty() {
+                    let files = there.env_files.iter().map(|file| format!("  {}", file.path)).collect::<Vec<_>>().join("\n");
+                    bail!("The project has env files:\n{files}\nAllow some with --env-file PATH, or pass --no-env-files to copy none.");
+                }
+            }
+            let mut made = client.call::<SandboxesCreate>(SandboxesCreateParams { project_id, service, size, name }).await?;
+            if !detach {
+                made = follow(client, made.box_id).await?;
+            }
+            if json { println!("{}", serde_json::to_string_pretty(&made)?) } else { println!("{}", ahead_line(&made)) }
+        }
+        SandboxesCmd::Ahead { project } => {
+            let project_id = match project {
+                Some(project) => Some(crate::resolve_project(client, &project, false).await?),
+                None => None,
+            };
+            let result = client.call::<SandboxesAhead>(SandboxesAheadParams { project_id }).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                return Ok(());
+            }
+            if result.sandboxes.is_empty() {
+                println!("None. Make one with: kybern sandboxes create PROJECT SERVICE");
+            }
+            result.sandboxes.iter().for_each(|one| println!("{}", ahead_line(one)));
+        }
+        SandboxesCmd::Retry { sandbox } => {
+            let box_id = crate::sandbox::any(client, &sandbox).await?;
+            client.call::<SandboxesRetry>(SandboxBoxParams { box_id }).await?;
+            let made = follow(client, box_id).await?;
+            if json { println!("{}", serde_json::to_string_pretty(&made)?) } else { println!("{}", ahead_line(&made)) }
+        }
+        SandboxesCmd::Delete { sandbox } => {
+            let box_id = crate::sandbox::any(client, &sandbox).await?;
+            client.call::<SandboxesDelete>(SandboxBoxParams { box_id }).await?;
+            if !json {
+                println!("Kybern deletes it now.");
+            }
+        }
+        SandboxesCmd::Rename { sandbox, name } => {
+            let box_id = crate::sandbox::any(client, &sandbox).await?;
+            let result = client.call::<SandboxesRename>(SandboxesRenameParams { box_id, name }).await?;
+            if json { println!("{}", serde_json::to_string_pretty(&result)?) } else { println!("Renamed to {}.", result.name) }
+        }
         SandboxesCmd::SignedIn(cmd) => return crate::sandbox_sign_ins::run(client, cmd, json).await,
         SandboxesCmd::Services { check } => {
             let result = client.call::<SandboxServicesList>(SandboxServicesListParams { check }).await?;

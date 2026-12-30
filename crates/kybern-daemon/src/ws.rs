@@ -677,6 +677,7 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     let mut sandbox_connects = ctx.principal.has(Scope::AccessWrite).then(|| state.sandbox_connects.subscribe());
     let mut sandbox_agents = ctx.principal.has(Scope::OrchestrationRead).then(|| state.sandboxes.subscribe_agents());
     let mut sandbox_list = ctx.principal.has(Scope::OrchestrationRead).then(|| state.sandboxes.subscribe_list());
+    let mut sandboxes_ahead = ctx.principal.has(Scope::OrchestrationRead).then(|| state.sandboxes.subscribe_ahead());
     let mut account_logins = ctx.principal.has(Scope::OrchestrationRead).then(|| state.account_logins.subscribe());
     let mut session_imports = ctx.principal.has(Scope::OrchestrationRead).then(|| state.session_imports.subscribe());
     let mut storage_progress = ctx.principal.has(Scope::OrchestrationRead).then(|| state.storage.subscribe());
@@ -982,6 +983,19 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
                 match changed {
                     Ok(()) => { let _ = ctx.out.notify(kybern_protocol::SANDBOXES_CHANGED_NOTIFICATION, kybern_protocol::methods::Empty {}).await; }
                     Err(_) => sandbox_list = None,
+                }
+            }
+            one = async {
+                match sandboxes_ahead.as_mut() {
+                    Some(ahead) => ahead.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match one {
+                    Ok(one) => { let _ = ctx.out.notify(kybern_protocol::SANDBOX_AHEAD_CHANGED_NOTIFICATION, one).await; }
+                    // `sandboxes.ahead` answers the same, so a missed one is recovered.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => sandboxes_ahead = None,
                 }
             }
             login = async {

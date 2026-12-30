@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::service::{BoxInfo, SandboxService};
 use super::shared::heard;
-use super::{cost, keep, lock, prepare, services, worker};
+use super::{ahead, cost, keep, lock, prepare, services, worker};
 use crate::state::AppState;
 
 /// What this store knows about a box that carries one of its ids.
@@ -151,7 +151,9 @@ fn forget_unborn(state: &AppState) {
         let places = state.store.sandbox_box_threads(row.id).unwrap_or_default();
         let unborn = |thread| matches!(state.store.thread_get(thread), Ok(None));
         let old = chrono::Utc::now() - row.created_at > chrono::Duration::hours(1);
-        if old && row.service_box_id.is_none() && places.iter().all(|place| unborn(place.thread_id)) {
+        // Made ahead of time, it has none yet. Its project says whether anybody still wants it.
+        let ahead = ahead::is_ahead(&row) && !matches!(state.store.project_get(row.project_id), Ok(None));
+        if old && !ahead && row.service_box_id.is_none() && places.iter().all(|place| unborn(place.thread_id)) {
             worker::gone(state, row.id, worker::Gone::Deleted);
         }
     }

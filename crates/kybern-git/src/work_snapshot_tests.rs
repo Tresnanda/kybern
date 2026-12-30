@@ -74,7 +74,7 @@ impl World {
     }
 
     fn rules(&self) -> Rules<'_> {
-        Rules { secret: &secret, generated: &self.generated }
+        Rules { secret: &secret, generated: &self.generated, large_folders: true }
     }
 
     async fn capture(&self, name: &str) -> WorkSnapshot {
@@ -279,6 +279,24 @@ async fn logins_dependencies_and_what_leads_outside_stay_behind() {
     assert_eq!(files.iter().map(|file| file.rel.as_str()).collect::<Vec<_>>(), ["data/dev.db"]);
     assert!(left.contains(&LeftOut { path: "data/large.db".into(), reason: LeftOutReason::TooLarge }));
     assert!(left.contains(&LeftOut { path: ".env".into(), reason: LeftOutReason::Secret }));
+}
+
+#[tokio::test]
+async fn a_large_untracked_folder_stays_whole_or_goes_whole() {
+    let world = World::new();
+    let one = world.path("box");
+    write(&one, "films/first/frame.txt", "small");
+    write(&one, "films-of-mine/note.txt", "small");
+    // Together they are too large, and no file is by itself.
+    for name in ["a", "b"] {
+        std::fs::File::create(one.join("films").join(name)).unwrap().set_len(SNAPSHOT_SKIP_BYTES / 2).unwrap();
+    }
+    let work = capture(&world.repo("box"), &Rules { large_folders: false, ..world.rules() }).await.unwrap();
+    assert_eq!(git(&one, &["ls-tree", "-r", "--name-only", &work.untracked]), "films-of-mine/note.txt");
+    assert_eq!(work.left_out, [LeftOut { path: "films".into(), reason: LeftOutReason::TooLarge }]);
+    // What an agent made in a box comes home.
+    let work = world.capture("box").await;
+    assert_eq!(git(&one, &["ls-tree", "-r", "--name-only", &work.untracked]).lines().count(), 4);
 }
 
 #[tokio::test]
@@ -593,4 +611,77 @@ fn branch_names_are_checked_without_git() {
     ] {
         assert!(!is_plain_branch_name(bad), "{bad:?}");
     }
+}
+
+#[test]
+fn the_files_beside_repositories_are_found_without_what_is_in_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for rel in ["AGENTS.md", "docs/plan.md", ".env", "node_modules/a.js", "api/.git/HEAD", "api/a.txt", "other/.git/HEAD", "other/b.txt"] {
+        write(folder, rel, "x\n");
+    }
+    let rules = Rules { secret: &secret, generated: &[], large_folders: true };
+    let names = |found: &[SourceFile]| found.iter().map(|file| file.rel.clone()).collect::<Vec<_>>();
+    let members = ["api".to_string()];
+    let (found, left) = loose_files(folder, &members, None, &rules, 1 << 20);
+    assert_eq!(names(&found), ["AGENTS.md", "docs/plan.md"]);
+    let mut left: Vec<_> = left.into_iter().map(|left| (left.path, left.reason)).collect();
+    left.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(left, [(".env".into(), LeftOutReason::Secret), ("other".into(), LeftOutReason::NestedRepository)]);
+
+    let named = ["AGENTS.md".to_string(), "missing.md".to_string(), "api".to_string()];
+    let (found, left) = loose_files(folder, &members, Some(&named), &rules, 1 << 20);
+    assert_eq!((names(&found), left), (vec!["AGENTS.md".to_string()], vec![]));
+}
+
+/// A folder with members and many other checkouts: none of the others is looked into, whatever kind it is.
+#[test]
+fn no_repository_beside_the_members_is_entered() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for rel in [
+        "api/.git/HEAD",
+        "gone/left.txt",
+        "group/ui/.git/HEAD",
+        "group/notes.md",
+        "wt-one/node_modules/big.js",
+        "wt-one/src/a.ts",
+        "other/.git/HEAD",
+        "other/b.txt",
+        "docs/plan.md",
+        "docs/wt-deep/c.txt",
+        "docs/node_modules/d.js",
+        "mirror.git/HEAD",
+        "mirror.git/objects/x",
+        "mirror.git/refs/x",
+        "todo.txt",
+    ] {
+        write(folder, rel, "x\n");
+    }
+    write(folder, "wt-one/.git", "gitdir: /nowhere/.git/worktrees/one\n");
+    write(folder, "docs/wt-deep/.git", "gitdir: /nowhere/.git/worktrees/deep\n");
+    let rules = Rules { secret: &secret, generated: &[], large_folders: true };
+    let members = ["api", "gone", "group/ui"].map(String::from);
+    let (found, left) = loose_files(folder, &members, None, &rules, 1 << 20);
+    let mut found: Vec<_> = found.into_iter().map(|file| file.rel).collect();
+    found.sort();
+    assert_eq!(found, ["docs/plan.md", "group/notes.md", "todo.txt"]);
+    assert!(left.iter().all(|left| left.reason == LeftOutReason::NestedRepository));
+    let mut left: Vec<_> = left.into_iter().map(|left| left.path).collect();
+    left.sort();
+    assert_eq!(left, ["docs/wt-deep", "mirror.git", "other", "wt-one"]);
+}
+
+#[test]
+fn files_directly_beside_the_members_come_before_those_in_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "AGENTS.md", &"a".repeat(600));
+    for n in 0..20 {
+        write(dir.path(), &format!("Assets/{n:02}.txt"), &"b".repeat(100));
+    }
+    let rules = Rules { secret: &secret, generated: &[], large_folders: true };
+    let (found, left) = loose_files(dir.path(), &[], None, &rules, 1000);
+    let found: Vec<_> = found.into_iter().map(|file| file.rel).collect();
+    assert_eq!(found, ["AGENTS.md", "Assets/00.txt", "Assets/01.txt", "Assets/02.txt", "Assets/03.txt"]);
+    assert!(left.len() == 16 && left.iter().all(|left| left.reason == LeftOutReason::TooLarge));
 }

@@ -2,7 +2,6 @@
 //! `sandboxes.sizes`, and the answers to this machine's own cards (`orchestrator::sandbox_cards`).
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -12,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{refusal, setup};
 use crate::orchestrator::Orchestrator;
-use crate::orchestrator::provision::detect_env_files;
+use crate::orchestrator::provision::project_env_files;
 use crate::state::AppState;
 
 // ---- env files ----
@@ -33,7 +32,7 @@ pub async fn unasked_env_files(store: &Store, project: &Project, service: &str) 
     if env_files(store, project.id, service)?.is_some() {
         return Ok(Vec::new());
     }
-    let there = detect_env_files(Path::new(&project.path)).await;
+    let there = project_env_files(project).await;
     Ok(there.into_iter().map(|file| SandboxEnvFile { allowed: is_usual_env_file(&file.path), path: file.path, size: file.size }).collect())
 }
 
@@ -246,7 +245,7 @@ fn find(state: &AppState, id: ProjectId) -> Result<Project, RpcError> {
 pub async fn get(state: &AppState, params: SandboxProjectGetParams) -> Result<SandboxProjectInfo, RpcError> {
     let project = find(state, params.project_id)?;
     let allowed = env_files(&state.store, project.id, &params.service).map_err(RpcError::internal)?;
-    let there = detect_env_files(Path::new(&project.path)).await;
+    let there = project_env_files(&project).await;
     let is_allowed = |path: &String| allowed.as_ref().is_some_and(|allowed| allowed.contains(path));
     let env_files =
         there.into_iter().map(|file| SandboxEnvFile { allowed: is_allowed(&file.path), path: file.path, size: file.size }).collect();
@@ -282,7 +281,7 @@ pub async fn update(state: &AppState, params: SandboxProjectUpdateParams) -> Res
         state.sandboxes.shared.changed.notify_one();
     }
     if let Some(mut allowed) = params.env_files {
-        let there = detect_env_files(Path::new(&project.path)).await;
+        let there = project_env_files(&project).await;
         if let Some(unknown) = allowed.iter().find(|path| there.iter().all(|file| file.path != **path)) {
             return Err(RpcError::invalid_params(format!("{unknown} is not an env file of this project")));
         }

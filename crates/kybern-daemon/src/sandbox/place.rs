@@ -264,7 +264,14 @@ async fn open_params(state: &AppState, place: &Place, thread: &Thread) -> anyhow
     let project_dir = box_project_dir(&row).context("the box has no project folder")?;
     let base_branch = base_branch(&here);
     // The same answer that `sign_in::give` sends to the box.
-    let push_through_home = super::sign_in::github::for_box(state, project.id).await.0.push_through_home;
+    let git = super::sign_in::github::for_box(state, project.id).await.0;
+    let members = thread.members.iter().map(|member| BoxMember {
+        path: member.path.clone(),
+        name: member.name.clone(),
+        base_branch: member.base_branch.clone().filter(|_| !member.missing),
+        push_through_home: git.members_through_home.contains(&member.path),
+        missing: member.missing || !member.included,
+    });
     Ok(BoxOpenParams {
         project_id: project.id,
         project_name: project.name,
@@ -278,7 +285,8 @@ async fn open_params(state: &AppState, place: &Place, thread: &Thread) -> anyhow
         model: state.orchestrator.sandbox_model(thread)?,
         effort: thread.effort.clone(),
         permission_mode: thread.permission_mode,
-        push_through_home,
+        push_through_home: git.push_through_home,
+        members: members.collect(),
     })
 }
 

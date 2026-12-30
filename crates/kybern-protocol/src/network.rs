@@ -121,6 +121,10 @@ pub mod features {
     pub const SANDBOXES_V1: &str = "sandboxes.v1";
     /// A new sandbox can be told which of an agent's sign-ins to use (`SandboxRequest.sign_in`).
     pub const SANDBOX_SIGN_IN_CHOICE_V1: &str = "sandbox.sign_in_choice.v1";
+    /// A project of several repositories can run in a sandbox like any other. Without it `threads.create` refuses one.
+    pub const SANDBOX_GROUPS_V1: &str = "sandboxes.groups.v1";
+    /// Makes sandboxes ahead of time and renames them: `sandboxes.create`, `.ahead`, `.retry`, `.delete` and `.rename`.
+    pub const SANDBOX_AHEAD_V1: &str = "sandboxes.ahead.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
     /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.

@@ -1,41 +1,29 @@
-// The Sandboxes page: the two setup steps until a thread can run, then what the sandboxes cost this month and the sandboxes
+// The Sandboxes page: the two setup steps until a sandbox can be made, then what the sandboxes cost this month and the sandboxes
 // themselves, whichever machine keeps them. Threads are in the sidebar; here a sandbox only says who uses it. Services, sign-ins
 // and the monthly limit are kept in Settings → Sandboxes.
 import { useWindowSize } from '@gpuix/react'
 import { useState } from 'react'
-import { isFreeChatProject } from '../../../../packages/kybern-client/src/types.ts'
-import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import { Button } from '../kit/Button.tsx'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
 import { N } from '../nav/glyphs.ts'
-import { newThread } from '../nav/history.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { ProblemLine } from '../problems/Line.tsx'
-import { getState } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { startInSandbox } from './choice.ts'
 import { useSandboxList } from './list.ts'
 import { SandboxMonth } from './SandboxMonth.tsx'
 import { SandboxRow } from './SandboxRow.tsx'
 import { SetupSteps, useSetupState } from './Setup.tsx'
-import { useSandboxes, useSandboxesOn } from './store.ts'
+import { showSandboxSheet, useSandboxes, useSandboxesOn } from './store.ts'
 
 const COLUMN = 720
-/** A new thread in the project of the last sandbox thread, else the most recent one that can run in a sandbox. */
-function newSandboxThread() {
-  const { projects, threads } = getState()
-  const can = new Set(projects.filter((project) => project.is_git && !isGroupProject(project) && !isFreeChatProject(project.id)).map((project) => project.id))
-  const recent = threads.filter((thread) => can.has(thread.project_id))
-  newThread((recent.find((thread) => thread.sandbox) ?? recent[0])?.project_id ?? [...can][0])
-  startInSandbox()
-}
+const newSandbox = () => showSandboxSheet({ kind: 'new' })
 
 export function SandboxesPage() {
   const list = useSandboxList()
   const loaded = useSandboxes((s) => s.loaded)
   const failed = useSandboxes((s) => !!s.error)
   const setup = useSetupState()
-  // The steps stay, checked, until the person leaves or starts a thread: finishing one doesn't make the page jump.
+  // The steps stay, checked, until the person leaves or makes a sandbox: finishing one doesn't make the page jump.
   const [settingUp, setSettingUp] = useState(false)
   const { sandboxes, cost, problem, costProblem } = list
   if (list.ready && (sandboxes.length || problem)) return <InUse {...list} />
@@ -47,9 +35,9 @@ export function SandboxesPage() {
   return <Empty testId="sandboxes-empty">
     <EmptyHeader play={false}>
       <EmptyMedia variant="icon" icon={N.sandboxes} />
-      <EmptyTitle>No threads in a sandbox</EmptyTitle>
+      <EmptyTitle>No sandboxes</EmptyTitle>
     </EmptyHeader>
-    <EmptyContent><Button size="lg" variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button></EmptyContent>
+    <EmptyContent><Button size="lg" variant="primary" testId="sandboxes-new" onClick={newSandbox}>New sandbox</Button></EmptyContent>
   </Empty>
 }
 
@@ -61,7 +49,7 @@ function NotSetUp({ ready }: { ready: boolean }) {
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ textAlign: 'center' }}>Run threads in the cloud</Label>
       <div style={{ ...settingsCardStyle(t, g), display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 480, marginTop: 32, padding: 20, borderRadius: 16 }}><SetupSteps /></div>
       {/* Its place is kept, so finishing the second step moves nothing. */}
-      <div style={{ display: 'flex', height: 32, marginTop: 24 }}>{ready && <Button size="lg" variant="primary" testId="sandboxes-start" onClick={newSandboxThread}>New thread</Button>}</div>
+      <div style={{ display: 'flex', height: 32, marginTop: 24 }}>{ready && <Button size="lg" variant="primary" testId="sandboxes-start" onClick={newSandbox}>New sandbox</Button>}</div>
     </div>
   </virtual-list>
 }
@@ -76,7 +64,7 @@ function InUse({ sandboxes, cost, problem, costProblem, again }: ReturnType<type
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
     <div key="title" style={{ ...inset, flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 40, paddingBottom: 20 }}>
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ flexGrow: 1, minWidth: 0 }}>Sandboxes</Label>
-      {here && <Button testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
+      {here && <Button testId="sandboxes-new" onClick={newSandbox}>New sandbox</Button>}
     </div>
     {cost && cost.total.running_seconds > 0
       ? <div key="month" style={{ ...inset, paddingTop: 16, paddingBottom: 40 }}><SandboxMonth cost={cost} /></div>

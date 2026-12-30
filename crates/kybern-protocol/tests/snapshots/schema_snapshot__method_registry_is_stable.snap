@@ -354,6 +354,11 @@ expression: names
 - sandboxes.prepared.delete
 - sandbox.retry
 - sandbox.run_here
+- sandboxes.create
+- sandboxes.ahead
+- sandboxes.retry
+- sandboxes.delete
+- sandboxes.rename
 - schedules.list
 - schedules.get
 - schedules.create

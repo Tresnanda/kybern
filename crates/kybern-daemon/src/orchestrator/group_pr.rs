@@ -289,19 +289,24 @@ impl Orchestrator {
         names: &[String],
     ) -> Result<(String, String)> {
         let diff = github::diff_against_base(&target.dir, base).await.unwrap_or_default();
-        let others: Vec<&str> = names.iter().map(String::as_str).filter(|name| *name != target.name).collect();
+        self.member_pr_text_of(thread, &target.name, &diff, names).await
+    }
+
+    /// The same from a diff, for a member that is changed elsewhere.
+    pub(crate) async fn member_pr_text_of(&self, thread: &Thread, member: &str, diff: &str, names: &[String]) -> Result<(String, String)> {
+        let others: Vec<&str> = names.iter().map(String::as_str).filter(|name| *name != member).collect();
         let context = if others.is_empty() {
             String::new()
         } else {
             format!(
                 "This pull request is part of a change across repositories; the others get their own pull requests: {}. Describe only the changes in {}.\n\n",
                 others.join(", "),
-                target.name
+                member
             )
         };
         let prompt = format!(
             "Write a pull request title and description for the diff below, from the repository {}. Format exactly as:\nTITLE: <under 70 characters>\nBODY:\n<markdown with a short summary and a bullet list of changes>\n\n{context}Thread request: {}\n\nDiff:\n{}",
-            target.name,
+            member,
             thread.title,
             diff.chars().take(24000).collect::<String>()
         );
@@ -378,6 +383,15 @@ impl Orchestrator {
         })
     }
 
+    /// Commit everything that changed in one member, with a message written for it.
+    pub(crate) async fn commit_member(&self, thread: &Thread, target: &RepoTarget) -> Result<()> {
+        let message = match self.generate_member_commit_message(thread, target).await {
+            Ok(message) if !message.is_empty() => message,
+            _ => thread.title.clone(),
+        };
+        github::commit_all_excluding(&target.dir, &message, &target.exclude).await.map(drop)
+    }
+
     /// One member's pull request and the body it was opened with, or the
     /// sentence explaining why it was skipped.
     async fn member_pr(
@@ -405,11 +419,7 @@ impl Orchestrator {
             return Err("No changes".into());
         }
         if p.commit_first && dirty {
-            let message = match self.generate_member_commit_message(thread, target).await {
-                Ok(message) if !message.is_empty() => message,
-                _ => thread.title.clone(),
-            };
-            github::commit_all_excluding(dir, &message, &target.exclude).await.map_err(|e| format!("Couldn't commit: {e}"))?;
+            self.commit_member(thread, target).await.map_err(|e| format!("Couldn't commit: {e}"))?;
         }
         github::push_current(dir).await.map_err(|e| format!("Couldn't push: {e}"))?;
         let (title, body) = self.generate_member_pr_text(thread, target, &base, names).await.unwrap_or_else(|error| {

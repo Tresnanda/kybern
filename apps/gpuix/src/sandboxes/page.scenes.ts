@@ -80,6 +80,86 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
     await click('sandbox-delete-confirm')
     await gone('sandbox-row-b0')
   }),
+  /** New sandbox: the project, two services and their sizes; the row is there at once and says how far it is. */
+  'new-sandbox': (theme) => run(theme, { ...USED, SANDBOX_GROUP_TOO: '1' }, async (tools) => {
+    const { a, click, shot, text, gone } = tools
+    await ready(tools)
+    await click('sandboxes-new')
+    await a.getByTestId('sandbox-new-size-m').waitFor()
+    await shot('new-sandbox')
+    await click('sandbox-new-project-trigger')
+    await a.getByTestId('sandbox-new-project-option-repos').waitFor()
+    await shot('new-sandbox-projects')
+    await click('sandbox-new-project-option-repos')
+    await click('sandbox-new-service-instabox')
+    await shot('new-sandbox-instabox')
+    await click('sandbox-new-size-8x16')
+    await click('sandbox-new-create')
+    await gone('sandbox-new-create')
+    await a.getByTestId('sandbox-row-made-1').waitFor()
+    assert.match(await text('sandbox-row-made-1'), /8 CPUs, 16 GB · acme-repos.*Setting up/s)
+    await shot('new-sandbox-making')
+    await until('it sleeps once it is ready', async () => /Asleep/.test(await text('sandbox-row-made-1')))
+  }),
+  /** One service: the sizes alone. The keys choose a size, and Return makes it. */
+  'new-sandbox-one': (theme) => run(theme, { SANDBOX_DEMO: 'ready' }, async ({ a, page, click, shot, gone }) => {
+    await page('rail-sandboxes')
+    await a.getByTestId('sandboxes-new').waitFor({ timeoutMs: 15_000 })
+    await shot('page-empty')
+    await click('sandboxes-new')
+    await a.getByTestId('sandbox-new-sizes').waitFor()
+    assert.equal(await a.getByTestId('sandbox-new-service-boat').count(), 0)
+    await shot('new-sandbox-one')
+    await a.getByTestId('sandbox-new-sizes').press('down')
+    await shot('new-sandbox-keys')
+    await a.getByTestId('sandbox-new-sizes').press('enter')
+    await gone('sandbox-new-create')
+    await a.getByTestId('sandbox-row-made-1').waitFor()
+  }),
+  /** Env files nobody decided about are asked for in the same sheet; a refusal stays in it. */
+  'new-sandbox-env': async (theme) => {
+    await run(theme, { ...USED, SANDBOX_ENV_FILES: 'ask' }, async (tools) => {
+      const { a, click, shot, gone } = tools
+      await ready(tools)
+      await click('sandboxes-new')
+      await click('sandbox-new-create')
+      await a.getByTestId('sandbox-new-env-go').waitFor()
+      await shot('new-sandbox-env')
+      await click('sandbox-new-env-go')
+      await gone('sandbox-new-env-go')
+      await a.getByTestId('sandbox-row-made-1').waitFor()
+    })
+    await run(theme, { ...USED, SANDBOX_CREATE: 'limit' }, async (tools) => {
+      await ready(tools)
+      await tools.click('sandboxes-new')
+      await tools.click('sandbox-new-create')
+      await tools.a.getByTestId('sandbox-new-problem').waitFor()
+      await tools.shot('new-sandbox-limit')
+    })
+  },
+  /** One that couldn't be made says why, goes on where it stopped, and takes a name. */
+  'page-ahead-failed': (theme) => run(theme, { ...USED, SANDBOX_AHEAD: 'failed' }, async (tools) => {
+    const { a, click, shot, text, gone } = tools
+    await ready(tools, 'ahead')
+    assert.match(await text('sandbox-row-ahead-problem'), /The setup step “Install” failed/)
+    await shot('page-ahead-failed')
+    await click('sandbox-row-ahead-again')
+    await gone('sandbox-row-ahead-problem')
+    await until('it is ready', async () => /Asleep/.test(await text('sandbox-row-ahead')))
+    await click('sandbox-row-menu-ahead')
+    await a.getByTestId('sandbox-menu-rename').waitFor()
+    await shot('page-ahead-menu')
+    await click('sandbox-menu-rename')
+    await a.getByTestId('sandbox-name').fill('Shop')
+    await shot('page-ahead-rename')
+    await a.getByTestId('sandbox-name').press('enter')
+    await until('it has the name', async () => /Shop/.test(await text('sandbox-row-ahead')))
+    await click('sandbox-row-menu-ahead')
+    await click('sandbox-menu-delete')
+    assert.match(await text('sandbox-delete'), /Delete Shop\?.*No thread uses it\./s)
+    await click('sandbox-delete-confirm')
+    await gone('sandbox-row-ahead')
+  }),
   'page-sleep': (theme) => run(theme, USED, async (tools) => {
     await ready(tools, 'i1')
     await tools.click('sandbox-row-menu-i1')

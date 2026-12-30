@@ -96,6 +96,8 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::SANDBOX_SIGN_IN_CHOICE_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOXES_LIST_V1.to_string());
                     features.push(kybern_protocol::features::GROK_BUILD_V2.to_string());
+                    features.push(kybern_protocol::features::SANDBOX_GROUPS_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOX_AHEAD_V1.to_string());
                     features
                 },
             };
@@ -522,7 +524,8 @@ async fn dispatch_part_6(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
     let params = slot.take().unwrap_or_default();
     match method {
         ThreadsCreate::NAME => {
-            let p: ThreadsCreateParams = parse(params)?;
+            let mut p: ThreadsCreateParams = parse(params)?;
+            crate::sandbox::ahead::join_by_default(state, &mut p).await.map_err(internal)?;
             crate::sandbox::sign_in::give::may_join(state, &p).await.map_err(|problem| crate::sandbox::refusal(&problem))?;
             ok(state.orchestrator.create_thread(p).await.map_err(bad)?)
         }
@@ -1775,6 +1778,11 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         SandboxesPreparedDelete::NAME => ok(crate::sandbox::prepare::delete(state, parse(params)?).await?),
         SandboxRetry::NAME => ok(crate::sandbox::recover::retry(state, parse(params)?).await?),
         SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
+        SandboxesCreate::NAME => ok(crate::sandbox::ahead::create(state, parse(params)?).await?),
+        SandboxesAhead::NAME => ok(crate::sandbox::ahead::list(state, parse(params)?)?),
+        SandboxesRetry::NAME => ok(crate::sandbox::ahead::retry(state, parse(params)?)?),
+        SandboxesDelete::NAME => ok(crate::sandbox::ahead::delete(state, parse(params)?)?),
+        SandboxesRename::NAME => ok(crate::sandbox::names::rename(state, parse(params)?)?),
         _ => Err(RpcError::method_not_found(method)),
     }
 }

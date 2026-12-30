@@ -174,6 +174,15 @@ impl Member {
     }
 }
 
+/// A box that was made before any thread needed it ([`super::ahead`]), until the first one is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alone {
+    /// When it came to be as it is now: it is unused from here on.
+    pub since: DateTime<Utc>,
+    /// It is being filled, so it neither sleeps nor goes by itself.
+    pub making: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoxLife {
     awake: bool,
@@ -190,6 +199,9 @@ pub struct BoxLife {
     /// For what concerns the box itself: waking, sleeping, removing, deleting.
     retry: Retry,
     threads: BTreeMap<ThreadId, Member>,
+    /// Told before each step ([`Self::alone`]). Without it, a box without threads is one that all of them left.
+    #[serde(skip)]
+    alone: Option<Alone>,
 }
 
 impl BoxLife {
@@ -203,7 +215,13 @@ impl BoxLife {
             in_flight: None,
             retry: Retry::default(),
             threads: BTreeMap::new(),
+            alone: None,
         }
+    }
+
+    /// Whether the box waits for its first thread.
+    pub fn alone(&mut self, alone: Option<Alone>) {
+        self.alone = alone;
     }
 
     /// Bring the threads in line with the ones that have a place in the box.
@@ -262,7 +280,7 @@ impl BoxLife {
 
     /// Whether the whole box is to go, so no thread may join it.
     pub fn is_going(&self) -> bool {
-        self.ending || self.in_flight == Some(Action::Delete) || self.threads.values().all(|member| member.leaving)
+        self.ending || self.in_flight == Some(Action::Delete) || self.alone.is_none() && self.threads.values().all(|member| member.leaving)
     }
 
     /// Whether a thread's place is to go once its work is saved.
@@ -272,7 +290,8 @@ impl BoxLife {
 
     /// Whether an agent, a person or a job works in the box, so the service must not put it to sleep.
     pub fn is_busy(&self) -> bool {
-        self.awake && self.threads.values().any(|member| member.turn || member.activity.any())
+        let making = self.alone.is_some_and(|alone| alone.making);
+        self.awake && (making || self.threads.values().any(|member| member.turn || member.activity.any()))
     }
 
     /// Whether a visit at this time is one that is not known yet, and not Kybern's own.
@@ -404,7 +423,11 @@ impl BoxLife {
     }
 
     fn decide(&mut self, now: DateTime<Utc>, looked: bool) -> Option<Action> {
-        if !self.ending && self.threads.values().all(|member| !member.turn && now - member.last_used >= UNUSED) {
+        let unused = match self.alone {
+            Some(alone) => !alone.making && now - alone.since >= UNUSED,
+            None => self.threads.values().all(|member| !member.turn && now - member.last_used >= UNUSED),
+        };
+        if !self.ending && unused {
             self.end();
         }
         let going = self.is_going();
@@ -424,7 +447,7 @@ impl BoxLife {
         if let Some(thread) = save {
             return Some(Action::Save(thread));
         }
-        if !may_try {
+        if !may_try || self.alone.is_some_and(|alone| alone.making) {
             return None;
         }
         if !going && let Some((thread, _)) = self.threads.iter().find(|(_, member)| member.leaving && member.at_rest()) {

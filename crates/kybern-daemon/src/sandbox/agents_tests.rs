@@ -463,3 +463,24 @@ async fn a_sandbox_is_used_by_the_users_thread_and_not_by_each_of_its_agents() {
     assert_eq!(users.provider, ProviderKind::ClaudeCode);
     assert_eq!((users.thread_id, users.inside, users.agents.len()), (own, true, 0));
 }
+
+// `ahead_tests` has its helper, and runs shell commands.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_goes_into_the_sandbox_that_was_made_ahead_unless_it_names_another() {
+    let caller = Caller::new("allowed").await;
+    let world = &caller.world;
+    let made = world.ahead(json!({})).await;
+    let child = caller.start("say one", json!({})).await.unwrap();
+    assert_eq!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say two", json!({})).await.unwrap();
+    assert_eq!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say three", json!({ "sandbox": "own" })).await.unwrap();
+    assert_ne!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say four", json!({ "size": "large" })).await.unwrap();
+    assert_ne!(world.box_of(child.id).await, made.box_id, "that one has another size");
+    caller.finished(&child).await;
+}

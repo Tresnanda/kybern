@@ -17,6 +17,8 @@ const WORDS: Readonly<Record<SandboxListState, string>> = {
 };
 /** What a sandbox does, in a word. */
 export const sandboxListWord = (state: SandboxListState): string => WORDS[state] ?? "On";
+/** The same for one in the list. Making one ahead of its threads takes minutes: the project is copied and its setup runs. */
+export const listedWord = ({ state, ahead }: Pick<SandboxListItem, "state" | "ahead">): string => (ahead && state === "starting" ? "Setting up" : sandboxListWord(state));
 
 /** The person has to act. */
 export const sandboxNeedsYou = (state: SandboxListState): boolean => state === "waiting" || state === "failed";
@@ -167,6 +169,12 @@ export function namedUses(used: readonly SandboxUse[], most = 3): string {
 }
 
 /** What is asked before the sandbox that new ones are copied from is deleted. */
+/** One no thread is in: there is nothing to save. */
+export const deleteAheadCopy = (item: Pick<SandboxListItem, "name" | "service">): { title: string; body: string; confirm: string } => ({
+  title: `Delete ${listedName(item)}?`,
+  body: "No thread uses it.",
+  confirm: "Delete sandbox",
+});
 export const deletePreparedCopy = (item: Pick<SandboxListItem, "name" | "service">): { title: string; body: string; confirm: string } => ({
   title: `Delete ${listedName(item)}?`,
   body: "New sandboxes are copies of it. Kybern makes another one after the next new sandbox.",

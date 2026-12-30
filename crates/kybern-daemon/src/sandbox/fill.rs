@@ -4,6 +4,7 @@
 //! is done stays done. Files too large for a call arrive first, in pieces, as uploads with a name the home machine chose;
 //! one that broke off goes on where it stopped.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -26,6 +27,7 @@ use uuid::Uuid;
 
 use super::setup::{self, FailedStep};
 use super::skills::{self, SkillEntry};
+use crate::orchestrator::group_git;
 use crate::state::AppState;
 
 /// One part of making a box ready. Folders are relative to the box's `work_dir`.
@@ -74,6 +76,28 @@ pub enum BoxTask {
     /// The models the agent's driver lists here, signed in as for `thread`. Answered with a
     /// [`super::models::BoxModels`].
     Models { thread: ThreadId, agent: ProviderKind },
+    /// [`Self::Place`] for a group: a checkout of each repository in the folder `checkout`, the one that holds the others
+    /// first.
+    PlaceGroup { thread: ThreadId, checkout: String, members: Vec<PlaceTask> },
+    /// Put a set of files beside the repositories of a group, over what is there. Not once `thread` has begun.
+    Loose {
+        checkout: String,
+        upload: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+    },
+    /// Where each repository of a thread is, after committing what changed in those of `commit`. Answered with a map from
+    /// member path to [`Head`].
+    Heads { thread: ThreadId, commit: Vec<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Head {
+    pub commit: Option<String>,
+    pub branch: Option<String>,
+    /// Whether the thread changed anything here since it began.
+    pub changed: bool,
+    pub dirty: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -104,6 +128,15 @@ pub enum Start {
     Commit(String),
     /// The user's checkout as it is: staged, unstaged and untracked files included.
     Work(Box<WorkSnapshot>),
+}
+
+impl Start {
+    pub fn head(&self) -> Option<String> {
+        match self {
+            Start::Commit(commit) => Some(commit.clone()),
+            Start::Work(work) => work.head.clone(),
+        }
+    }
 }
 
 /// An env file the user allowed.
@@ -168,6 +201,20 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             place(state, task).await?;
             Value::Null
         }
+        BoxTask::PlaceGroup { thread, checkout, members } => {
+            place_group(state, thread, &folder(state, &checkout)?, members).await?;
+            Value::Null
+        }
+        BoxTask::Loose { checkout, upload, thread } => {
+            let upload = upload_path(state, &upload)?;
+            let begun = thread.map(|thread| state.store.thread_get(thread)).transpose()?.flatten().is_some();
+            if !begun {
+                super::save::place_loose(&upload, &folder(state, &checkout)?).await?;
+            }
+            remove(Some(upload)).await;
+            Value::Null
+        }
+        BoxTask::Heads { thread, commit } => serde_json::to_value(heads(state, thread, &commit).await?)?,
         BoxTask::Skills { skills, bundle } => {
             let bundle = bundle.map(|name| upload_path(state, &name)).transpose()?;
             let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
@@ -225,13 +272,71 @@ async fn look(folder: &Path) -> Result<Known> {
     Ok(Known { exists: true, commits: work_snapshot::recent_commits(&Repo::new(folder)).await? })
 }
 
-/// Bring the work here and check it out on the thread's own branch.
+fn placed_key(thread: ThreadId) -> String {
+    format!("sandbox_placed:{thread}")
+}
+
+/// From then on the checkout is the agent's.
+fn is_placed(state: &AppState, thread: ThreadId) -> Result<bool> {
+    Ok(state.store.meta_get(&placed_key(thread))?.is_some() || state.store.thread_get(thread)?.is_some())
+}
+
 async fn place(state: &AppState, task: PlaceTask) -> Result<()> {
-    let done = format!("sandbox_placed:{}", task.thread);
-    // From here on the checkout is the agent's.
-    if state.store.meta_get(&done)?.is_some() || state.store.thread_get(task.thread)?.is_some() {
+    if is_placed(state, task.thread)? {
         return Ok(());
     }
+    let (thread, upload) = (task.thread, task.upload.clone());
+    place_one(state, task).await?;
+    state.store.meta_set(&placed_key(thread), "1")?;
+    remove(upload.map(|name| upload_path(state, &name)).transpose()?).await;
+    Ok(())
+}
+
+/// All of them or none: a try that was cut off begins again.
+async fn place_group(state: &AppState, thread: ThreadId, checkout: &Path, members: Vec<PlaceTask>) -> Result<()> {
+    if is_placed(state, thread)? {
+        return Ok(());
+    }
+    let mut uploads = Vec::new();
+    for task in &members {
+        ensure!(task.thread == thread, "a repository is for another thread");
+        uploads.extend(task.upload.as_deref().map(|name| upload_path(state, name)).transpose()?);
+    }
+    tokio::fs::create_dir_all(checkout).await?;
+    for task in members {
+        let name = task.checkout.clone();
+        place_one(state, task).await.with_context(|| format!("check out {name}"))?;
+    }
+    state.store.meta_set(&placed_key(thread), "1")?;
+    for upload in uploads {
+        remove(Some(upload)).await;
+    }
+    Ok(())
+}
+
+async fn heads(state: &AppState, thread: ThreadId, commit: &[String]) -> Result<BTreeMap<String, Head>> {
+    let thread = state.store.thread_get(thread)?.context("no such thread")?;
+    let changed = match group_git::group_diff(&state.store, &thread, None, false, None, group_git::DiffCaps::UNLIMITED_FILES).await {
+        Ok(diff) => diff.repos.into_iter().filter(|repo| repo.files > 0).map(|repo| repo.repo).collect(),
+        Err(_) => Vec::new(),
+    };
+    let mut heads = BTreeMap::new();
+    for target in group_git::targets(&thread) {
+        let mut dirty = crate::github::has_changes_excluding(&target.dir, &target.exclude).await;
+        if dirty && commit.iter().any(|path| path == target.repo_path()) {
+            state.orchestrator.commit_member(&thread, &target).await?;
+            dirty = false;
+        }
+        let repo = target.git();
+        let changed = changed.iter().any(|path| path == target.repo_path());
+        let head = Head { commit: repo.head().await, branch: repo.current_branch().await, changed, dirty };
+        heads.insert(target.repo_path().to_string(), head);
+    }
+    Ok(heads)
+}
+
+/// Bring the work here and check it out on the thread's own branch.
+async fn place_one(state: &AppState, task: PlaceTask) -> Result<()> {
     let project_dir = folder(state, &task.project)?;
     let checkout = folder(state, &task.checkout)?;
     ensure!(work_snapshot::is_plain_branch_name(&task.branch), "{:?} is not a branch name", task.branch);
@@ -270,8 +375,6 @@ async fn place(state: &AppState, task: PlaceTask) -> Result<()> {
         Start::Work(work) => work_snapshot::apply(&repo, &work, Target::Box).await?,
     }
     work_snapshot::delete_refs(&project, &arrived).await;
-    state.store.meta_set(&done, "1")?;
-    remove(upload).await;
     Ok(())
 }
 

@@ -68,7 +68,7 @@ pub fn judge(thread: &Thread, payload: EventPayload) -> Verdict {
         }
         E::CheckpointUpdated { checkpoint } if checkpoint.thread_id != thread.id => foreign,
         // Git gets these ids as arguments, also after the thread went on here.
-        E::CheckpointUpdated { checkpoint } if !names_commits(&checkpoint) => Verdict::Refuse("its checkpoint names no commit"),
+        E::CheckpointUpdated { checkpoint } if !names_commits(&checkpoint, thread) => Verdict::Refuse("its checkpoint names no commit"),
         E::WorkspaceReverted { commit, .. } if !is_object_id(&commit) => Verdict::Refuse("its checkpoint names no commit"),
         E::ApprovalRequested { approval } | E::UserInputRequested { approval } | E::ApprovalAutoAllowed { approval }
             if approval.thread_id != thread.id =>
@@ -177,9 +177,11 @@ fn is_model_name(model: &str) -> bool {
     !model.is_empty() && model.len() <= 200 && model.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-/// Whether a checkpoint holds object ids alone. A thread in a box works in one repository, so there are none by path.
-fn names_commits(checkpoint: &Checkpoint) -> bool {
-    is_object_id(&checkpoint.before) && checkpoint.after.as_deref().is_none_or(is_object_id) && checkpoint.repos.is_empty()
+/// Whether a checkpoint holds object ids alone, by path only for the repositories the thread works in.
+fn names_commits(checkpoint: &Checkpoint, thread: &Thread) -> bool {
+    let ids = |before: &str, after: &Option<String>| is_object_id(before) && after.as_deref().is_none_or(is_object_id);
+    let its_own = |repo: &str| thread.members.iter().any(|member| member.included && member.path == repo);
+    ids(&checkpoint.before, &checkpoint.after) && checkpoint.repos.iter().all(|repo| its_own(&repo.repo) && ids(&repo.before, &repo.after))
 }
 
 /// A problem in the box, as text: its fix buttons would act on this machine. A signed-out agent is worded for a sandbox.

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import type { SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult } from './model.ts'
+import type { SandboxAhead, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
+import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult, withAhead } from './model.ts'
+import { withChanged } from './ahead.ts'
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00Z`
 const thread = (id: string, stage: SandboxStage, minute: number, more: { box?: string; name?: string; size?: string; status?: ThreadStatus; project?: string } = {}): Thread => ({
@@ -66,6 +67,20 @@ describe('Run on', () => {
     expect(offers.map((offer) => [offer.name, offer.sizes.map((item) => item.id)])).toEqual([['Boat', ['s', 'm', 'l']], ['instabox', []]])
   })
 
+  test('a chat without another choice goes into the sandbox that was made for its project', () => {
+    const made = (box_id: string, more: Partial<SandboxAhead> = {}): SandboxAhead => ({ box_id, project_id: 'web', service: 'boat', name: `web-${box_id}`, state: 'asleep', stage: 'ready', since: at(1), threads: 0, ...more })
+    const threads = [thread('old', 'idle', 5), thread('going', 'saving', 6, { box: 'going' })]
+    const existing = withAhead(joinableSandboxes(threads, 'web'), [{ box: made('one') }, { box: made('box-old') }, { box: made('going') }, { box: made('broken', { stage: 'failed' }) }, { box: made('leaving', { deleting: true }) }], threads)
+    expect(existing.map((box) => [box.boxId, box.state])).toEqual([['one', 'Asleep'], ['box-old', 'Awake']])
+    expect(defaultSandbox(offers, none, existing)).toEqual({ service: 'boat', boxId: 'one' })
+    // Also after a chat went to a sandbox that is gone since, but not where the person chose a new one.
+    expect(settledTarget({ service: 'boat', size: 'l' }, offers, existing, none)).toEqual({ service: 'boat', boxId: 'one' })
+    expect(settledTarget({ service: 'boat', size: 'l', fresh: true }, offers, existing, none)).toEqual({ service: 'boat', size: 'l', fresh: true })
+    expect(settledTarget({ service: 'instabox' }, offers, existing, none)).toEqual({ service: 'instabox' })
+    expect(withChanged([made('one')], made('two', { stage: 'making' })).map((box) => box.box_id)).toEqual(['two', 'one'])
+    expect(withChanged([made('one'), made('two')], made('one', { stage: 'deleted' })).map((box) => box.box_id)).toEqual(['two'])
+  })
+
   test('starts with the size used last there, and the service’s own the first time or when that one is gone', () => {
     expect(preferredSize(offers[0]!, undefined)).toBe('m')
     expect(preferredSize(offers[0]!, 'l')).toBe('l')
@@ -96,6 +111,7 @@ describe('Run on', () => {
     expect(settledTarget({ service: 'boat', boxId: 'one' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'one' })
     expect(settledTarget({ service: 'boat', boxId: 'gone' }, offers, boxes, { sizes: { boat: 'l' } })).toEqual({ service: 'boat', size: 'l' })
     expect(settledTarget({ service: 'gone', size: 's' }, offers, boxes, none)).toEqual({ service: 'boat', size: 'm' })
+    expect(settledTarget({ service: 'boat', size: 'l', fresh: true }, offers, boxes, none)).toEqual({ service: 'boat', size: 'l', fresh: true })
   })
 
   test('a sandbox another machine keeps is joined there', () => {

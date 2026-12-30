@@ -29,8 +29,8 @@ export interface SheetAction {
   testId: string
 }
 
-export function SandboxSheetFrame({ testId, children }: { testId: string; children: ReactNode }) {
-  return <Dialog sheet onClose={close} width={440} testId={testId}>{children}</Dialog>
+export function SandboxSheetFrame({ testId, width = 440, children }: { testId: string; width?: number; children: ReactNode }) {
+  return <Dialog sheet onClose={close} width={width} testId={testId}>{children}</Dialog>
 }
 
 export function SheetStep({ testId, title, description, children, other, primary }: {

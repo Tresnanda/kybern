@@ -1,4 +1,4 @@
-// What opens over the window for sandboxes: connecting a service, signing in to an agent, limited GitHub access, and the two
+// What opens over the window for sandboxes: a new one, connecting a service, signing in to an agent, limited GitHub access, and the two
 // questions before something is taken away. One host (`SandboxDialogs`, in `App.tsx`); the setup dialog stays under a sheet
 // that one of its steps opened.
 import { useState } from 'react'
@@ -6,7 +6,8 @@ import { disconnectServiceCopy, sandboxServiceFacts, sandboxServiceName } from '
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { deletePrepared, deleteSandbox, type SandboxThread } from './actions.ts'
+import { deleteSandbox, deleteUnused, type SandboxThread } from './actions.ts'
+import { NewSandbox } from './NewSandbox.tsx'
 import { runHere } from './recover.ts'
 import { BrowserConnect } from './BrowserConnect.tsx'
 import { SetupDialog } from './Setup.tsx'
@@ -29,18 +30,19 @@ export function SandboxDialogs() {
   </>
 }
 
-const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as SandboxThread) : sheet.kind === 'delete_prepared' ? !!sandboxHomeOf(sheet.item) : false)
+const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'new' ? true : sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as SandboxThread) : sheet.kind === 'delete_unused' ? !!sandboxHomeOf(sheet.item) : false)
 
 const keyOf = (sheet: SandboxSheet) => (sheet.kind === 'connect' || sheet.kind === 'disconnect' ? `${sheet.kind}:${sheet.service}` : sheet.kind === 'sign_in' ? `${sheet.kind}:${sheet.agent}` : sheet.kind === 'delete' ? `${sheet.kind}:${sheet.thread.id}:${sheet.ask.body}` : sheet.kind)
 
 function Sheet({ sheet }: { sheet: SandboxSheet }) {
   switch (sheet.kind) {
+    case 'new': return <SandboxSheetFrame testId="sandbox-new" width={480}><NewSandbox /></SandboxSheetFrame>
     case 'connect': return <SandboxSheetFrame testId="sandbox-connect"><Connect service={sheet.service} /></SandboxSheetFrame>
     case 'sign_in': return <SandboxSheetFrame testId="sandbox-sign-in"><SignIn sheet={sheet} /></SandboxSheetFrame>
     case 'github_token': return <SandboxSheetFrame testId="sandbox-github"><LimitGithub /></SandboxSheetFrame>
     case 'disconnect': return <DisconnectDialog sheet={sheet} />
     case 'delete': return <Confirm testId="sandbox-delete" {...sheet.ask} onConfirm={() => void deleteSandbox(sheet.thread, sheet.ask.params)} />
-    case 'delete_prepared': return <Confirm testId="sandbox-delete" {...sheet.ask} onConfirm={() => void deletePrepared(sheet.item)} />
+    case 'delete_unused': return <Confirm testId="sandbox-delete" {...sheet.ask} onConfirm={() => void deleteUnused(sheet.item)} />
     case 'leave_unsaved': return <Confirm testId="sandbox-leave-unsaved" {...sheet.ask} onConfirm={() => void runHere(sheet.thread, true)} />
   }
 }

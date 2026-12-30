@@ -56,6 +56,9 @@ pub const MAX_PUSH_BYTES: u64 = 1024 * 1024 * 1024;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BundleRequest {
     pub thread_id: ThreadId,
+    /// The repository of a group, by member path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
     pub id: Uuid,
     pub commit: String,
     /// Commits that went to this box, or came from it, before.
@@ -65,6 +68,9 @@ pub struct BundleRequest {
 /// What a box asks for, as the `params` of its request: one ref of a `git push`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRequest {
+    /// The repository of a group it is from, by member path. Its origin at home still has to be `remote`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
     /// The address the box pushed to.
     pub remote: String,
     /// The full ref to update, `refs/heads/…`.
@@ -315,20 +321,28 @@ pub async fn answer(state: &AppState, box_id: Uuid, request: &BoxRequest) -> Res
 /// Get the commit out of the box and push it, if that may happen.
 pub async fn take(state: &AppState, box_id: Uuid, thread_id: ThreadId, asked: &PushRequest) -> Result<PushOutcome> {
     let place = state.store.sandbox_box_thread(box_id, thread_id)?.context("the thread isn't in the box")?;
-    let repo = super::keep::home_repo(state, &place)?;
-    let branches = box_branches(state, box_id)?;
-    let env_files = given_env_files(state, box_id).await?;
+    let repos = super::keep::home_repos(state, &place)?;
+    let member = asked.member.as_deref().unwrap_or_default();
+    let Some((_, repo)) = repos.each().into_iter().find(|(path, _)| *path == member) else {
+        return Ok(PushOutcome::Refused("this repository is not part of the project on the home machine".into()));
+    };
+    let branches = box_branches(state, box_id, member)?;
+    let env_files = given_env_files(state, box_id, member).await?;
     let Some(commit) = asked.commit.as_deref().filter(|commit| is_object_id(commit)) else {
-        return push(&repo, asked, &branches, None, Uuid::now_v7(), &[], &env_files).await;
+        return push(repo, asked, &branches, None, Uuid::now_v7(), &[], &env_files).await;
     };
     let link = state.sandboxes.link(&state.store, thread_id, false).await.map_err(|_| anyhow!("the box can't be reached"))?;
-    let sent = super::keep::sent(state, box_id, &repo).await?;
+    let sent = super::keep::sent_of(state, box_id, member, repo).await?;
     let dir = super::save::Home::new(&state.paths.root).push_dir(Uuid::now_v7()).await?;
-    let outcome = fetch_and_push(state, &repo, &link, thread_id, asked, commit, &branches, sent, &dir, &env_files).await;
+    let outcome = fetch_and_push(state, repo, &link, thread_id, asked, commit, &branches, sent, &dir, &env_files).await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     if let Ok(PushOutcome::Pushed(plan)) = &outcome {
         state.store.sandbox_box_thread_update(box_id, thread_id, |place| {
-            place.data["pushed"][&plan.branch] = plan.commit.clone().into();
+            let commit = plan.commit.clone().into();
+            match member {
+                "" => place.data["pushed"][&plan.branch] = commit,
+                member => place.data["member_pushed"][member][&plan.branch] = commit,
+            }
         })?;
     }
     outcome
@@ -351,7 +365,7 @@ async fn fetch_and_push(
     for known in [sent, Vec::new()] {
         let id = Uuid::now_v7();
         let bundle = dir.join(format!("{id}.bundle"));
-        let wanted = BundleRequest { thread_id, id, commit: commit.into(), known };
+        let wanted = BundleRequest { thread_id, member: asked.member.clone(), id, commit: commit.into(), known };
         let request = link.http(Method::POST, "/box/push-bundle", None).context("the box's address can't be used")?.json(&wanted);
         let made = super::keep::receive(link, request, &bundle, |response| {
             if response.status() == StatusCode::NO_CONTENT {
@@ -370,21 +384,30 @@ async fn fetch_and_push(
     Ok(PushOutcome::MissingBase)
 }
 
-/// The env files the project's boxes at this service are given, from the top of the repository.
-async fn given_env_files(state: &AppState, box_id: Uuid) -> Result<Vec<String>> {
+/// The env files the project's boxes at this service are given, from the top of the repository `member`.
+async fn given_env_files(state: &AppState, box_id: Uuid, member: &str) -> Result<Vec<String>> {
     let row = state.store.sandbox_box(box_id)?.context("no such box")?;
     let Some(allowed) = super::project::env_files(&state.store, row.project_id, &row.service)? else { return Ok(Vec::new()) };
     let project = state.store.project_get(row.project_id)?.context("the project isn't on this machine any more")?;
+    if !member.is_empty() && member != "." {
+        let inside = |path: String| path.strip_prefix(member)?.strip_prefix('/').map(str::to_string);
+        return Ok(allowed.into_iter().filter_map(inside).collect());
+    }
     let prefix = super::project_files::repo_prefix(Path::new(&project.path)).await?;
     Ok(allowed.into_iter().map(|path| format!("{prefix}{path}")).collect())
 }
 
-/// The branches of the threads in a box, as this machine wrote them down, here and in the boxes they had before.
-fn box_branches(state: &AppState, box_id: Uuid) -> Result<BTreeMap<String, Option<String>>> {
+/// The branches of the threads in a box in one repository, as this machine wrote them down, here and in the boxes they
+/// had before.
+fn box_branches(state: &AppState, box_id: Uuid, member: &str) -> Result<BTreeMap<String, Option<String>>> {
     let mut branches = BTreeMap::new();
     for thread in state.store.sandbox_box_threads(box_id)? {
         for place in state.store.sandbox_places_of(thread.thread_id)?.into_iter().rev() {
-            for (branch, commit) in place.data["pushed"].as_object().into_iter().flatten() {
+            for (branch, commit) in if member.is_empty() { &place.data["pushed"] } else { &place.data["member_pushed"][member] }
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
                 branches.insert(branch.clone(), commit.as_str().map(str::to_string));
             }
             if let Some(own) = place.branch {
@@ -458,7 +481,7 @@ mod tests {
     }
 
     fn asks(target: &str) -> PushRequest {
-        PushRequest { remote: "https://github.com/Owner/app".into(), target: target.into(), commit: Some(NEW.into()) }
+        PushRequest { member: None, remote: "https://github.com/Owner/app".into(), target: target.into(), commit: Some(NEW.into()) }
     }
 
     #[test]
@@ -584,7 +607,7 @@ mod tests {
             let known = [self.base.clone()];
             let bundle = self.at(&format!("{id}.bundle"));
             let made = work_snapshot::create_commit_bundle(&Repo::new(self.at("box")), commit, id, &known, &bundle, 1 << 30).await.unwrap();
-            let request = PushRequest { remote: remote.into(), target: target.into(), commit: Some(commit.into()) };
+            let request = PushRequest { member: None, remote: remote.into(), target: target.into(), commit: Some(commit.into()) };
             let home = Repo::new(self.at("home"));
             let outcome = push(&home, &request, &self.branches, made.map(|_| bundle.as_path()), id, &known, &self.env_files).await.unwrap();
             if let PushOutcome::Pushed(plan) = &outcome {

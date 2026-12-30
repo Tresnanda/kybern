@@ -93,7 +93,7 @@ impl World {
     }
 
     async fn save(&self, name: &str, saved: Option<&Manifest>) -> Manifest {
-        let known = self.home.known(self.thread, &self.checkout(), saved, &self.base).await;
+        let known = self.home.known(self.thread, &self.checkout(), saved, &whole(&self.base)).await;
         let manifest = self.prepare(name, &known).await.unwrap();
         self.fetch(name, &manifest);
         let saved = self.home.accept(self.thread, &self.checkout(), manifest, AGENT, &known).await.unwrap();
@@ -133,7 +133,7 @@ async fn a_thread_continues_in_a_new_box_with_its_work_files_and_conversation() 
     let second = world.new_box("two");
     let known = world.base.clone();
     let dir = world.dir.path().join("two/restore");
-    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &known, &dir).await.unwrap();
+    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &whole(&known), &dir).await.unwrap();
     assert_eq!(restore(&dir, &manifest, &second, &world.context("two"), &known).await.unwrap(), Continues::Conversation);
     assert_eq!(status(&second), status(&first));
     assert_eq!(std::fs::read_to_string(second.workdir.join("dev.db")).unwrap(), "database");
@@ -182,11 +182,16 @@ async fn a_github_login_in_the_box_never_comes_home() {
     // The conversation is still one the agent can read.
     let second = world.new_box("two");
     let dir = world.dir.path().join("two/restore");
-    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &world.base, &dir).await.unwrap();
+    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &whole(&world.base), &dir).await.unwrap();
     assert_eq!(restore(&dir, &manifest, &second, &world.context("two"), &world.base).await.unwrap(), Continues::Conversation);
     let conversation = std::fs::read_to_string(world.conversation("two")).unwrap();
     assert!(conversation.contains("origin https://***@github.com/owner/app.git (push)"), "{conversation}");
     assert!(cut_off.exists());
+}
+
+/// The commits both sides have, for a project that is one repository.
+fn whole(commits: &[String]) -> BTreeMap<String, Vec<String>> {
+    BTreeMap::from([(String::new(), commits.to_vec())])
 }
 
 /// What a killed `git update-ref` leaves for the refs that a bundle of `id` had.
@@ -203,7 +208,7 @@ async fn an_unchanged_save_sends_nothing_and_a_new_one_replaces_it_only_when_rec
     world.new_box("one");
     world.work("one");
     let first = world.save("one", None).await;
-    let known = world.home.known(world.thread, &world.checkout(), Some(&first), &world.base).await;
+    let known = world.home.known(world.thread, &world.checkout(), Some(&first), &whole(&world.base)).await;
     let again = world.prepare("one", &known).await.unwrap();
     assert!(world.fetch("one", &again).is_empty(), "{again:?}");
 
@@ -214,10 +219,10 @@ async fn an_unchanged_save_sends_nothing_and_a_new_one_replaces_it_only_when_rec
     let next = world.home.accept(world.thread, &world.checkout(), next, AGENT, &known).await.unwrap();
     // A crash here, before it is on record: the first one is still whole.
     let dir = world.dir.path().join("pack");
-    world.home.pack(world.thread, &world.checkout(), &first, &[], &dir).await.unwrap();
+    world.home.pack(world.thread, &world.checkout(), &first, &whole(&[]), &dir).await.unwrap();
     world.home.tidy(world.thread, &world.checkout(), Some(&next)).await;
-    world.home.pack(world.thread, &world.checkout(), &next, &[], &dir).await.unwrap();
-    assert!(world.home.pack(world.thread, &world.checkout(), &first, &[], &dir).await.is_err(), "the old one is gone");
+    world.home.pack(world.thread, &world.checkout(), &next, &whole(&[]), &dir).await.unwrap();
+    assert!(world.home.pack(world.thread, &world.checkout(), &first, &whole(&[]), &dir).await.is_err(), "the old one is gone");
 }
 
 #[tokio::test]
@@ -225,7 +230,7 @@ async fn a_save_that_is_damaged_or_of_another_conversation_is_not_kept() {
     let world = World::new();
     world.new_box("one");
     world.work("one");
-    let known = world.home.known(world.thread, &world.checkout(), None, &world.base).await;
+    let known = world.home.known(world.thread, &world.checkout(), None, &whole(&world.base)).await;
     let manifest = world.prepare("one", &known).await.unwrap();
     let accept =
         async |manifest: &Manifest, agent| world.home.accept(world.thread, &world.checkout(), manifest.clone(), agent, &known).await;
@@ -269,13 +274,13 @@ async fn an_agent_that_cannot_resume_starts_from_the_note_and_keeps_the_work() {
     world.work("one");
     let context = world.context("one");
     let agent = Agent { provider: ProviderKind::Cursor, session_id: "cursor-session", context: &context };
-    let known = world.home.known(world.thread, &world.checkout(), None, &world.base).await;
+    let known = world.home.known(world.thread, &world.checkout(), None, &whole(&world.base)).await;
     let manifest = prepare(&world.dir.path().join("one/save"), &first, Some(agent), &[], &known).await.unwrap();
     world.fetch("one", &manifest);
     let saved = world.home.accept(world.thread, &world.checkout(), manifest, ProviderKind::Cursor, &known).await.unwrap();
     let second = world.new_box("two");
     let dir = world.dir.path().join("two/restore");
-    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &world.base, &dir).await.unwrap();
+    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &whole(&world.base), &dir).await.unwrap();
     assert_eq!(restore(&dir, &manifest, &second, &world.context("two"), &world.base).await.unwrap(), Continues::Note);
     assert_eq!(status(&second), status(&first));
 }
@@ -295,7 +300,7 @@ async fn an_oh_my_pi_conversation_continues_in_a_new_box_after_the_first_is_gone
     write(conversation("one"), "{\"type\":\"session\"}\n");
     let one = context("one");
     let agent = Agent { provider: ProviderKind::Omp, session_id: SESSION, context: &one };
-    let known = world.home.known(world.thread, &world.checkout(), None, &world.base).await;
+    let known = world.home.known(world.thread, &world.checkout(), None, &whole(&world.base)).await;
     let manifest = prepare(&world.dir.path().join("one/save"), &first, Some(agent), &[], &known).await.unwrap();
     assert!(manifest.conversation.as_ref().is_some_and(|saved| saved.files.is_some()), "{manifest:?}");
     world.fetch("one", &manifest);
@@ -303,7 +308,7 @@ async fn an_oh_my_pi_conversation_continues_in_a_new_box_after_the_first_is_gone
 
     let second = world.new_box("two");
     let dir = world.dir.path().join("two/restore");
-    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &world.base, &dir).await.unwrap();
+    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &whole(&world.base), &dir).await.unwrap();
     assert_eq!(restore(&dir, &manifest, &second, &context("two"), &world.base).await.unwrap(), Continues::Conversation);
     assert_eq!(std::fs::read(conversation("two")).unwrap(), std::fs::read(conversation("one")).unwrap());
     assert_eq!(status(&second), status(&first));

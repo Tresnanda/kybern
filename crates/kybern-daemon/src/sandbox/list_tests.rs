@@ -5,7 +5,7 @@ use kybern_store::RunningRow;
 use super::*;
 
 impl World {
-    async fn list(&self) -> Vec<SandboxListItem> {
+    pub(super) async fn list(&self) -> Vec<SandboxListItem> {
         let got = self.call("sandboxes.list", json!({ "time_zone": "Europe/Berlin" })).await;
         serde_json::from_value::<SandboxesListResult>(got).unwrap().sandboxes
     }

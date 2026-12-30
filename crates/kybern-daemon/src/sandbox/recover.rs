@@ -12,15 +12,17 @@ use chrono::{DateTime, Utc};
 use kybern_git::Repo;
 use kybern_protocol::methods::BoxLeave;
 use kybern_protocol::*;
-use kybern_store::SandboxBoxRow;
+use kybern_store::{BoxThreadRow, SandboxBoxRow};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::fill::Start;
 use super::life::Event;
 use super::link::Link;
 use super::place::{self, Given};
-use super::save::Home;
+use super::save::Repos;
 use super::{Ready, keep, refusal, services, set_stage, unsupported};
+use crate::orchestrator::group_git::member_dir;
 use crate::state::AppState;
 
 // ---- try again ----
@@ -66,6 +68,8 @@ fn in_use(thread: &Thread) -> Result<(), RpcError> {
 pub struct NewHome {
     pub cwd: String,
     pub worktree: Option<WorktreeInfo>,
+    /// The repositories of a group there.
+    pub members: Vec<ThreadMember>,
     pub permission_mode: Option<PermissionMode>,
     /// What its agent reads first.
     pub note: Option<String>,
@@ -105,19 +109,20 @@ pub async fn run_here(state: &AppState, params: SandboxRunHereParams) -> Result<
     let project = state.store.project_get(thread.project_id).map_err(RpcError::internal)?.ok_or_else(|| RpcError::not_found("project"))?;
     let base = super::base_branch(last);
     let wanted = params.use_worktree.or(project.worktrees_default).unwrap_or(state.settings.get().worktrees_default);
-    let repo = Repo::new(&project.path);
+    let repos = Repos::of(&thread, Path::new(&project.path));
+    let has_base = base.is_some() || thread.members.iter().any(|member| member.base_branch.is_some());
     let mut own = Vec::new();
-    let worktree = if saved.is_some() || base.is_some() || wanted {
-        let (path, branch) = free_worktree(state, &project, &repo, thread.id).await;
+    let worktree = if saved.is_some() || has_base || wanted {
+        let (path, branch) = free_worktree(state, &project, &repos, thread.id).await;
         let made = match &saved {
             Some((saved, _)) => {
                 let folder = path.parent().map(std::fs::create_dir_all).transpose().context("make the folder for worktrees");
                 match folder {
-                    Ok(_) => Home::new(&state.paths.root).check_out(thread.id, &repo, saved, &path, &branch).await,
+                    Ok(_) => keep::check_out_at(state, &project, last, saved, &path, &branch).await,
                     Err(error) => Err(error),
                 }
             }
-            None => add_worktree(&repo, &path, &branch, base.as_deref()).await.map(|()| Vec::new()),
+            None => add_worktrees(&project, &thread, &repos, &path, &branch, base.as_deref()).await.map(|()| Vec::new()),
         };
         own = made.map_err(|error| refusal(&no_folder(&error)))?;
         Some((path, branch))
@@ -126,7 +131,7 @@ pub async fn run_here(state: &AppState, params: SandboxRunHereParams) -> Result<
     };
 
     let cwd = worktree.as_ref().map_or_else(|| project.path.clone(), |(path, _)| path.to_string_lossy().into_owned());
-    let left_out = saved.as_ref().map(|(saved, _)| keep::left_out(saved.work.left_out.clone())).unwrap_or_default();
+    let left_out = saved.as_ref().map(|(saved, _)| keep::left_out(saved.left_out())).unwrap_or_default();
     let restored_from = saved.as_ref().and_then(|(_, at)| *at);
     let moved = async {
         let had_turns = state.store.latest_turn_id(thread.id)?.is_some();
@@ -139,6 +144,7 @@ pub async fn run_here(state: &AppState, params: SandboxRunHereParams) -> Result<
             worktree: worktree
                 .as_ref()
                 .map(|(path, branch)| WorktreeInfo { path: path.to_string_lossy().into_owned(), branch: branch.clone() }),
+            members: members_at(&thread, last, worktree.as_ref()),
             permission_mode: params.permission_mode,
             note,
         };
@@ -149,8 +155,7 @@ pub async fn run_here(state: &AppState, params: SandboxRunHereParams) -> Result<
         Ok(moved) => moved,
         Err(error) => {
             if let Some((path, branch)) = &worktree {
-                let _ = repo.worktree_remove(path, true).await;
-                let _ = repo.delete_branch(branch, true).await;
+                remove_worktrees(&repos, path, branch).await;
             }
             return Err(crate::rpc::bad(error));
         }
@@ -190,14 +195,67 @@ fn no_folder(error: &anyhow::Error) -> Problem {
 }
 
 /// The name a worktree of this thread has here, or another one when it is taken.
-async fn free_worktree(state: &AppState, project: &Project, repo: &Repo, thread: ThreadId) -> (PathBuf, String) {
+async fn free_worktree(state: &AppState, project: &Project, repos: &Repos, thread: ThreadId) -> (PathBuf, String) {
     let folder = state.paths.worktrees.join(crate::orchestrator::worktree_label(&project.name));
     let named = |name: &str| (folder.join(name), format!("kybern/{name}"));
     let own = named(&thread.to_string());
-    if !own.0.exists() && repo.rev_parse(&format!("refs/heads/{}", own.1)).await.is_err() {
+    let mut free = !own.0.exists();
+    for (_, repo) in repos.each() {
+        free &= repo.rev_parse(&format!("refs/heads/{}", own.1)).await.is_err();
+    }
+    if free {
         return own;
     }
     named(&format!("sandbox-{}", &Uuid::new_v4().simple().to_string()[..8]))
+}
+
+/// The members of a group thread where it goes on: in worktrees of `worktree`, or in the project's folder.
+fn members_at(thread: &Thread, place: &BoxThreadRow, worktree: Option<&(PathBuf, String)>) -> Vec<ThreadMember> {
+    let at = |mut member: ThreadMember| {
+        if member.included
+            && let Some((path, branch)) = worktree
+        {
+            let path = member_dir(path, &member.path).to_string_lossy().into_owned();
+            member.worktree = Some(WorktreeInfo { path, branch: branch.clone() });
+            let start = serde_json::from_value::<Start>(keep::start_in(&place.data, &member.path).clone()).ok();
+            member.base_commit = start.and_then(|start| start.head()).or(member.base_commit);
+        }
+        member
+    };
+    thread.members.iter().cloned().map(at).collect()
+}
+
+/// A worktree of the project's repository; for a group a folder with one of each.
+async fn add_worktrees(project: &Project, thread: &Thread, repos: &Repos, path: &Path, branch: &str, base: Option<&str>) -> Result<()> {
+    for (member, repo) in repos.each() {
+        let own = thread.members.iter().find(|own| own.path == member).and_then(|own| own.base_branch.as_deref());
+        if let Err(error) = add_worktree(repo, &in_folder(path, member), branch, own.or(base)).await {
+            remove_worktrees(repos, path, branch).await;
+            return Err(error.context(format!("add a worktree{}", super::save::named(member))));
+        }
+    }
+    if matches!(repos, Repos::Group { .. }) {
+        crate::orchestrator::group_git::copy_own_files(project, path).await;
+    }
+    Ok(())
+}
+
+async fn remove_worktrees(repos: &Repos, path: &Path, branch: &str) {
+    for (member, repo) in repos.each().into_iter().rev() {
+        let there = in_folder(path, member);
+        if there.exists() {
+            let _ = repo.worktree_remove(&there, true).await;
+            let _ = repo.delete_branch(branch, true).await;
+        }
+    }
+    if matches!(repos, Repos::Group { .. }) {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+/// Where a repository lies in a checkout of its project: the checkout itself where there is only one.
+fn in_folder(path: &Path, member: &str) -> PathBuf {
+    if member.is_empty() { path.to_path_buf() } else { member_dir(path, member) }
 }
 
 async fn add_worktree(repo: &Repo, path: &Path, branch: &str, base: Option<&str>) -> Result<()> {
@@ -363,7 +421,7 @@ pub fn losses(state: &AppState, row: &SandboxBoxRow, now: DateTime<Utc>) -> Vec<
         let saved = keep::saved_work(&place);
         let since = place.saved_at.filter(|_| work_lost && saved.is_some()).map(|saved_at| turn.unwrap_or(saved_at));
         let lost = (work_lost || saved.is_some()).then_some(SandboxLost { found_at: now, work_lost, since });
-        let left_out = saved.map(|saved| keep::left_out(saved.work.left_out)).unwrap_or_default();
+        let left_out = saved.map(|saved| keep::left_out(saved.left_out())).unwrap_or_default();
         Loss { thread: place.thread_id, lost: lost.map(|lost| (lost.clone(), vanished(service, &lost, &left_out))) }
     };
     places.into_iter().map(of).collect()

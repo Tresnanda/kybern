@@ -1,6 +1,6 @@
 // What a sandbox thread's menu can do. Every call goes to the machine that owns the thread. The ways on after a failure are in
 // `recover.ts`.
-import { deletePreparedCopy } from '../../../../packages/kybern-client/src/sandboxList.ts'
+import { deleteAheadCopy, deletePreparedCopy } from '../../../../packages/kybern-client/src/sandboxList.ts'
 import { deleteSandboxAsk, deleteSandboxAskAgain } from '../../../../packages/kybern-client/src/sandboxRecovery.ts'
 import { canDeleteSandbox } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { MachineId, SandboxDeleteParams, SandboxListItem, Thread } from '../../../../packages/kybern-client/src/types.ts'
@@ -53,11 +53,20 @@ export async function deleteSandbox(thread: SandboxThread, params: SandboxDelete
   }
 }
 
-/** What new sandboxes are copied from has no thread to name it by. */
-export const askDeletePrepared = (item: KeptSandbox) => showSandboxSheet({ kind: 'delete_prepared', item, ask: deletePreparedCopy(item) })
-export async function deletePrepared(item: KeptSandbox) {
-  try { await callThread(null, 'sandboxes.prepared.delete', { box_id: item.box_id }, item.machineId) }
+/** What new sandboxes are copied from, and one made ahead of its threads: neither has a thread to name it by. */
+export const askDeleteUnused = (item: KeptSandbox) => showSandboxSheet({ kind: 'delete_unused', item, ask: item.ahead ? deleteAheadCopy(item) : deletePreparedCopy(item) })
+export async function deleteUnused(item: KeptSandbox) {
+  try { await callThread(null, item.ahead ? 'sandboxes.delete' : 'sandboxes.prepared.delete', { box_id: item.box_id }, item.machineId) }
   catch (error) { toastProblem(error, context(item, 'delete the sandbox')) }
+}
+export async function renameSandbox(item: KeptSandbox, name: string) {
+  try { await callThread(null, 'sandboxes.rename', { box_id: item.box_id, name }, item.machineId) }
+  catch (error) { toastProblem(error, context(item, 'rename the sandbox')) }
+}
+/** Go on with one that was made ahead, where it stopped. */
+export async function retryAhead(item: KeptSandbox) {
+  try { await callThread(null, 'sandboxes.retry', { box_id: item.box_id }, item.machineId) }
+  catch (error) { toastProblem(error, context(item, 'set up the sandbox')) }
 }
 
 /** Leads to the sandboxes of `ids`, one thread each: the question for one, the list for several. */

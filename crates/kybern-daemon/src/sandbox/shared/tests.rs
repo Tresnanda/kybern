@@ -411,3 +411,46 @@ async fn each_machine_lists_its_own_sandboxes_and_the_days_are_about_both() {
         assert_eq!(part.days.iter().map(|day| day.cost.running_seconds).sum::<i64>(), part.total.running_seconds);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_is_the_same_group_on_both_machines_and_never_one_of_its_repositories() {
+    let Some(cluster) = cluster() else { return };
+    let mut a = Machine::start(&cluster, "a").await;
+    let mut b = Machine::start(&cluster, "b").await;
+    let app = b.project;
+    let group = async |machine: &Machine, name: &str, members: [&str; 2]| {
+        let folder = cluster.dir.path().join(format!("{name}-of-{}", machine.node.id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (from, member) in ["origin", "origin-of-web"].into_iter().zip(members) {
+            let origin = cluster.dir.path().join(from);
+            if !origin.exists() {
+                crate::sandbox::tests::repository(&origin);
+                crate::sandbox::tests::git(&origin, &["commit", "-q", "--amend", "-m", "another beginning"]);
+            }
+            crate::sandbox::tests::git(&folder, &["clone", "-q", &origin.to_string_lossy(), member]);
+        }
+        let store = &machine.state().store;
+        let members = members.iter().map(|member| member.to_string()).collect();
+        let path = folder.to_string_lossy().into_owned();
+        let id = machine.state().orchestrator.add_group_project(path, Some(name.into()), None, members).unwrap().id;
+        // Its repositories are not read yet, so nobody can say which group it is.
+        store.project_set_repo_identity(id, None).unwrap();
+        assert_eq!(key_of(store, &store.project_get(id).unwrap().unwrap()).unwrap(), None);
+        crate::network::repo_identity::refresh(store, &store.project_get(id).unwrap().unwrap()).await;
+        id
+    };
+    (a.project, b.project) = (group(&a, "suite", ["app", "web"]).await, group(&b, "suite", ["app", "web"]).await);
+    let elsewhere = group(&b, "other", ["app", "pages"]).await;
+    a.setup("cd app && make");
+    a.ran(2);
+    late_enough(&[&a, &b]);
+    join(&cluster, &a, &b).await;
+    eventually("b has the group's setup", WAIT, || b.setup_run().as_deref() == Some("cd app && make")).await;
+    // The repository by itself, and the same repositories in other places, are projects of their own.
+    for other in [app, elsewhere] {
+        assert!(setup::of(&b.state().store, other).unwrap().steps.is_empty());
+    }
+    refresh(b.state()).await;
+    let cost = b.cost().await;
+    assert_eq!(cost.projects.iter().map(|project| project.project_id).collect::<Vec<_>>(), [b.project], "{cost:#?}");
+}

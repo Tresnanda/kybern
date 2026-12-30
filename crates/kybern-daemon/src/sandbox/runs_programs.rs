@@ -7,6 +7,7 @@
 //! start nothing. So is code that runs only when somebody builds or tests the project.
 
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
 use anyhow::{Result, ensure};
 use kybern_git::Repo;
@@ -151,6 +152,11 @@ impl Guard {
         Ok(guard)
     }
 
+    /// For the files beside the repositories of a group. `named` is what [`run_beside`] found.
+    pub fn of_folder(named: HashSet<String>) -> Self {
+        Self { named, below: Vec::new() }
+    }
+
     fn rule(&self, file: &TreeFile) -> Rule {
         let path = &file.path;
         let is_below = |folder: &String| path == folder || path.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/'));
@@ -180,13 +186,35 @@ impl Guard {
     }
 }
 
+/// What the settings in `folder`, the parent of a group's repositories, run: paths from that folder, which can lead into
+/// a repository. An agent that works in the folder starts them.
+pub fn run_beside(folder: &Path) -> HashSet<String> {
+    let mut named = HashSet::new();
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let own: Vec<String> =
+        entries.map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| by_name(name) != Rule::No).collect();
+    let (files, _) = work_snapshot::loose_files(folder, &[], Some(&own), &super::leave_out::rules(&[]), u64::MAX);
+    for file in files.iter().filter(|file| file.size <= LONGEST_TEXT && names_programs(&file.rel)).take(MOST_SETTINGS) {
+        if let Ok(text) = std::fs::read(&file.path) {
+            collect_names(&file.rel, &text, &mut named);
+        }
+    }
+    named
+}
+
 /// `work` as this machine may check it out, and the paths that are the project's own in it.
-pub async fn with_own_versions(repo: &Repo, work: &WorkSnapshot) -> Result<(WorkSnapshot, BTreeSet<String>, Guard)> {
+/// `named` are files of it that settings elsewhere run, as those of another repository of its group.
+pub async fn with_own_versions(
+    repo: &Repo,
+    work: &WorkSnapshot,
+    named: HashSet<String>,
+) -> Result<(WorkSnapshot, BTreeSet<String>, Guard)> {
     let own = match repo.head().await {
         Some(head) => head,
         None => work_snapshot::empty_tree(repo).await?,
     };
-    let guard = Guard::of(repo, &own).await?;
+    let mut guard = Guard::of(repo, &own).await?;
+    guard.named.extend(named);
     let mut paths = BTreeSet::new();
     let mut texts = 0;
     for commit in [&work.worktree, &work.staged] {

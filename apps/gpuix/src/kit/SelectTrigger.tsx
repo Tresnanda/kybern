@@ -3,15 +3,18 @@
 // `kit/Select` and the Settings `Select` both draw it; they own the popup and pass the input handlers in `input`.
 import type { PublicInstance, StyleDesc } from '@gpuix/react'
 import type { Ref } from 'react'
+import { Icon } from '../icons.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 
-export function SelectTrigger({ children, mark, size = 'md', open = false, disabled = false, placeholder = false, label, width, minWidth, maxWidth, input, triggerRef, testId, style }: {
+export function SelectTrigger({ children, mark, icon, size = 'md', open = false, disabled = false, placeholder = false, label, width, minWidth, maxWidth, input, triggerRef, testId, style }: {
   /** The value's display name. */
   children: string
   mark?: string
+  /** A glyph in its place. */
+  icon?: string | undefined
   size?: ControlSize
   open?: boolean
   disabled?: boolean
@@ -49,6 +52,7 @@ export function SelectTrigger({ children, mark, size = 'md', open = false, disab
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1, pointerEvents: 'none' }}>
         {mark && <ProviderMark kind={mark} size={14} />}
+        {icon && <Icon source={icon} size={16} color={disabled ? c.disabled.fg : t.iconSecondary} style={{ flexShrink: 0 }} />}
         <Label color={fg} size={g.font} lineHeight={g.line} weight={500} truncate>{children}</Label>
       </div>
       <div style={{ display: 'flex', pointerEvents: 'none' }}>

@@ -77,9 +77,10 @@ pub(super) fn boxes(
         .collect()
 }
 
-fn report(state: &AppState, cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
+fn report(state: &AppState, mut cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
+    cost::not_ahead(&state.store, &mut cost)?;
     let project = state.store.project_get(cost.project_id)?;
-    let repo = project.as_ref().and_then(|project| project.repo.as_ref()).and_then(RepoIdentity::key);
+    let repo = project.as_ref().map(|project| super::key_of(&state.store, project)).transpose()?.flatten();
     Ok(SandboxBoxReport {
         cost,
         days: Vec::new(),
