@@ -273,23 +273,30 @@ in `src/state/schedulesModel.ts`, `scheduleTime.ts` and, shared with the desktop
 A thread can run in a sandbox at a service (`Thread.sandbox`,
 [docs/design/sandboxes.md](../../docs/design/sandboxes.md)). Setting services up
 and starting a sandbox stay on the desktop. The phone shows where such a thread
-runs, takes replies (a reply wakes it), answers its two cards, and has "Sleep
-now" and "Delete sandbox" in the thread menu. When its sign-in was chosen on the
+runs, takes replies (a reply wakes it), answers what the sandbox asks, and has "Sleep
+now" and "Delete" in the thread menu. When its sign-in was chosen on the
 desktop, the model sheet names it under the agent. `src/state/sandbox.ts` holds the
 rules and words (pure, tested), `src/features/Sandbox.tsx` the calls,
-`SandboxCards.tsx` the cards. Agents that work in sandboxes are one line at the
-end of the conversation that started them, and stand by sandbox in the Agents
-sheet with the price and "Stop all" (`SandboxAgents.tsx`); whether a project's
-agents may use them and an agent's pull request are cards too
-(`SandboxAgentCards.tsx`), and so is a new sandbox at the monthly limit
-(`SandboxLimitCard.tsx`). A sandbox that failed or vanished offers "Try again"
-and "Run on" its computer; connecting a service again is said, never a button.
+`SandboxPanel.tsx` what it asks. Env files, setup steps, the monthly limit and
+whether a project's agents may use sandboxes are questions on a panel the composer
+grows into, one at a time; so is a sandbox that failed ("Try again", "Run on" its
+computer) or vanished ("Reply", "Run on"). Connecting a service again is said, never
+a button. The panel can be put away: a line above the composer keeps it, and the
+draft was never gone. The Activity page has the same questions as cards. Agents that
+work in sandboxes are one line at the end of the conversation that started them, and
+one card per sandbox in the Agents sheet, with the price and "Stop all" in its header
+(`SandboxAgents.tsx`). An agent's pull request is a card in the conversation
+(`SandboxAgentCards.tsx`).
 Settings → Usage has what sandboxes cost this month, apart from the agents'
 cost. A message that waits for the sandbox is a bubble
 with one live line, not a queued follow-up. Files, changes and terminals are the
 sandbox's own (`thread_id`), and nothing offers the project's folder on the
 computer. The logos are copies of the desktop's files in
 `src/generated/service-marks.json`; a test keeps them equal.
+
+`node --experimental-strip-types perf/sandbox-fixture.mjs` is a sample daemon with a
+thread in every one of these states, for looking at the screens;
+`KYBERN_FIXTURE_OLD=1` is a computer that knows no sandboxes.
 
 ## Follow-ups
 
