@@ -73,10 +73,11 @@ fn key_since(state: &AppState, service: &str) -> Option<chrono::DateTime<chrono:
 /// Drop the key of each service that was disconnected on another machine since it came here.
 pub(super) fn follow(state: &AppState, all: &Registers) {
     for (service, connected, at) in said(all) {
-        if !connected && key_since(state, &service).is_some_and(|since| since < at) {
-            if let Err(error) = connect::forget(state, &service) {
-                tracing::warn!(target: "kybern::sandbox", service, error = %error.message, "could not drop the key of a service that was disconnected");
-            }
+        if !connected
+            && key_since(state, &service).is_some_and(|since| since < at)
+            && let Err(error) = connect::forget(state, &service)
+        {
+            tracing::warn!(target: "kybern::sandbox", service, error = %error.message, "could not drop the key of a service that was disconnected");
         }
     }
 }

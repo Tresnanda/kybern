@@ -180,7 +180,10 @@ fn stricter(setting: &Setting, one: &Value, other: &Value) -> Value {
     }
     let first = |ahead: bool| if ahead { one.clone() } else { other.clone() };
     // Without a reason to prefer one, every machine still has to choose the same.
-    let settle = || first(one.to_string() <= other.to_string());
+    let settle = || {
+        let (one, other) = (one.to_string(), other.to_string());
+        first(one <= other)
+    };
     match setting {
         Setting::Enabled | Setting::Github | Setting::ProjectGithub(_) | Setting::Service(_) => json!(false),
         Setting::MaxSandboxes | Setting::MaxCpus | Setting::MaxChildren => first(one.as_u64() <= other.as_u64()),
