@@ -12,8 +12,8 @@
 // in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked.
 //
 // Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
-// while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `none` (the default; sandboxes on,
-// nothing connected), `same` (everything Studio PC has) or `split` (Boat here, instabox only on Studio PC).
+// while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `same` (the default: a person's machines
+// share it), `none` (it didn't hear of any yet) or `split` (Boat here, instabox only on Studio PC, as with an older Kybern there).
 //
 // For agents in sandboxes (`agents.fixture.ts`): `SANDBOX_THREAD=lead` with `SANDBOX_AGENTS=working|unpriced|one|starting|settled`,
 // and `SANDBOX_CARD=agents|pull|pull-short`. For costs, the limit and failures: `cost.fixture.ts`, with `SANDBOX_THREAD=failed|lost`.
@@ -32,7 +32,7 @@ const DEMO = process.env.SANDBOX_DEMO ?? 'none'
 const OPEN = process.env.SANDBOX_THREAD
 const CARD = process.env.SANDBOX_CARD
 const OWNER = process.env.SANDBOX_OWNER
-const HERE = process.env.SANDBOX_HERE ?? 'none'
+const HERE = process.env.SANDBOX_HERE ?? 'same'
 const MACHINES = [...new Set([...(OWNER ? [OWNER] : []), ...(process.env.SANDBOX_MACHINES ?? '').split(',').filter(Boolean)])]
 const PROJECT = process.env.SANDBOX_PROJECT
 const now = Date.now()
@@ -171,6 +171,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'projects.list': () => ({ projects: self.projects }),
       'threads.list': () => (!self.keeps ? { threads: [] } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),
+      'events.range': () => ({ events: [], has_more: false }),
       'threads.target.get': () => ({ target: { provider: known(p.thread_id)?.provider }, account_override: false, effective_permission_mode: 'full-access' }),
       'threads.messages.list': () => ({ messages: [] }), 'events.subscribe': () => { const subscription_id = `${self.id}-${subscriptions.length}`; subscriptions.push(subscription_id); if (!sockets.has(ws)) sockets.set(ws, new Map()); sockets.get(ws)!.set(subscription_id, p.thread_id); return { subscription_id, head_seq: 8, replay_ready: true } },
       'tasks.list': () => ({ tasks: [] }), 'tasks.items.list': () => ({ tasks: process.env.SANDBOX_TASK ? [task] : [] }), 'notes.list': () => ({ notes: [] }), 'terminals.list': () => ({ terminals: [] }), 'spaces.list': () => ({ spaces: [] }), 'outbox.list': () => ({ items: [] }),
@@ -192,7 +193,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       },
       ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions.filter((id) => id.startsWith(`${self.id}-`))) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
       ...workHandlers(p),
-      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting' }) : null } } },
+      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify({ ...p, daemon: self.id })); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting' }) : null } } },
       'sandboxes.agents.get': () => agentsSummary(p.thread_id),
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },
       'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) envCopied = p.env_files; return projectSandboxes(p) },

@@ -85,7 +85,7 @@ async function runThere(thread: Thread, leaveUnsaved = false) {
   try {
     await rpc("sandbox.run_here", { thread_id: thread.id, ...(leaveUnsaved ? { leave_unsaved: true } : {}) });
   } catch (e) {
-    const ask = leaveUnsaved ? null : leaveUnsavedAsk(e, computer);
+    const ask = leaveUnsaved ? null : leaveUnsavedAsk(e);
     if (ask) return confirm({ title: ask.title, message: ask.body, confirm: ask.confirm, onConfirm: () => void runThere(thread, true) });
     failedToast(e, `run it on ${computer}`, { params: { thread_id: thread.id } });
   }
@@ -146,7 +146,7 @@ async function askDelete(thread: Thread) {
 }
 
 function ask(thread: Thread, found: SandboxGetResult) {
-  const question = deleteSandboxAsk(thread, found, titleOf, computerName(computerOf(thread.id)));
+  const question = deleteSandboxAsk(thread, found, titleOf);
   confirm({ title: question.title, message: question.body, confirm: question.confirm, onConfirm: () => void remove(thread, question.params) });
 }
 

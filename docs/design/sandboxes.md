@@ -221,8 +221,11 @@ Every box costs money while it exists, so there is always a way to get rid of it
 - **Notices about the box** (lost, found again, not deleted yet) are `provider_notice` events without a turn whose `data`
   has `kind: "sandbox"`, and `lost` when it vanished with work. They stand after the thread's last turn, outside its folded
   work. A client hides a loss that the thread's card says already.
-- **Disconnecting a service** names the threads that have a box there and keeps the rows, so connecting the same account
-  again finds the boxes.
+- **Disconnecting a service** names the threads of every machine that have a box there and keeps the rows, so connecting
+  the same account again finds the boxes.
+- **A machine that was removed** from the network leaves its boxes at the service. The others keep its last report
+  (`network.sandboxes.left.<machine>`) and say so at the service in Settings (`sandbox_left_by_removed`) until the box is
+  gone there. None of them deletes it: they have neither its row nor its work.
 
 ### A box that stops without warning
 
@@ -244,12 +247,12 @@ A service may cut a box's power at any moment. The fake service always does.
   `seen_at`. A box found asleep or gone more than two minutes after that ends there and is `at_least`, because nobody
   knows when it stopped. One that still runs after this machine was off counts as running all the time. A missing price is
   asked for again at each look, and the amount is "at least" until there is one.
-- **The month** begins in the time zone of the caller, else of the limit, else of this machine.
+- **The month** begins in the time zone of the caller, else of the limit, else of this machine. It is the sum over the
+  person's machines ("One set of settings").
 - **The limit** is only looked at right before a box is created (`cost::admit`), under one lock. A new box takes its price
   for a whole hour at once (`data.held`), so two starts can't take the same room. At the limit every thread that waits
   for the box gets the card; "allow once" stays with the box (`data.limit_allowed`), a no makes the threads fail with
-  `sandbox_monthly_limit`. Waking and joining never ask, and a prepared box is quietly not made. The limit counts the
-  boxes of this machine only.
+  `sandbox_monthly_limit`. Waking and joining never ask, and a prepared box is quietly not made.
 - **Agents** are refused at the limit, before a sandbox is created and before a sleeping one wakes for them
   (`sandbox_may_spend`), and `kybern_agent_capabilities` says what is left. When the limit is reached only after that, the
   card asks the user in the new agent's thread.
@@ -288,7 +291,32 @@ What clients draw has its words and rules in `packages/kybern-client/src/sandbox
   message with one thing to do next and Run on this computer beside it. The next thing is the fix, and once that is done
   (`mended` in `sandboxes/store.ts`) Try again. When `sandbox_unsaved` refuses that, the person is asked, with the time of
   the last save and Cancel first. A vanished one has a card only when work was lost.
-- From another machine or a phone the computer is named, and what must be fixed there is said, never a button.
+- Services, sign-ins and the switch are fixed from any computer, also for a thread another one keeps. Only a GitHub login
+  is one computer's own, so there the computer is named (`sandboxFixPlace`). A phone fixes none of these and says so.
+
+## One set of settings
+
+A person has one set of sandbox settings, whatever machine they look from (`sandbox/shared.rs`, `sandbox_share.rs` in the
+protocol, feature `sandbox.settings.v1`). Shared are the switch for sandboxes, the monthly limit, the agents' limits, the
+GitHub switch, which services are connected, and for each project its setup steps, env files, GitHub switch and whether
+agents may use sandboxes. Projects are matched by `RepoIdentity::key`, so one without a repository keeps its own. The keys and
+the agents' sign-ins were shared before (`sign_in/share.rs`), `prefer` included. **A GitHub login or token never leaves its
+machine**; only the switch does.
+
+- **Registers.** `peer.sandboxes.sync` swaps signed registers, `set|<setting>`; the newest change wins. It runs when two
+  machines link, after a change, and at least every five minutes. `observe` compares what is kept here with what was agreed
+  last (`network.sandboxes.base.v1`), so a change made while a machine was off is found and sent later, whatever made it.
+- **The first time** a machine takes part it says what it had, `first|<machine>|<setting>`. While nobody changed the
+  setting since, the strictest answer counts: off before on, the lower limit, the env files that every machine allowed. What
+  nobody chose is no answer, so a machine that never had a limit takes the other's. Env files allowed elsewhere before the
+  first sync aren't copied to a machine that was never asked: it asks once.
+- **The sum.** The same call carries what a machine's boxes cost (`SandboxMachineReport`). It is asked for again before a
+  box is created and before the month is shown, for up to three seconds (`FRESH_WAIT`). A machine that can't be reached
+  counts with what it said last this month, and the amount is "at least" when a box of it was running.
+- **How far the limit can be passed.** Two machines that decide in the same moment don't see each other's box: one box's
+  first hour for each machine beyond the first. Machines that can't reach each other count what they heard last, so each of
+  them could use what was left then. Boxes that exist go on, as ever. A machine with an older Kybern isn't counted and
+  follows only its own limit.
 
 ## While the home machine is gone
 
@@ -390,7 +418,8 @@ listed and left alone.
   agents, sizes and sign-ins. The `sandbox_services` row only remembers the account and the last check. A chat whose
   process started before a service was connected is closed when idle at its next turn and resumes with sandboxes for
   its agents, as `@Computer` does for its tools.
-- Disconnecting forgets the key on this machine only. It first names the threads that still have a box there.
+- Disconnecting forgets the key on every machine; one that is off does it when it is back. It first names the threads that
+  still have a box there, on any of them.
 - The program behind `open_link` listens on `0.0.0.0` in the box: Boat doesn't reach a localhost one.
 - After `create` or `copy`, call `wake` to wait until commands run. On Boat it also closes a box that an organization
   would share with its members, so nothing secret goes in before it.

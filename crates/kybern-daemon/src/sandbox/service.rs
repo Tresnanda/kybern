@@ -406,7 +406,7 @@ impl ServiceError {
                 ProblemKind::NotFound,
                 subjects::BOX_GONE,
                 format!("This sandbox no longer exists at {service}"),
-                "The conversation is kept on this computer.".to_string(),
+                "The conversation is kept.".to_string(),
             ),
             K::NotOurs => (
                 ProblemKind::InvalidInput,

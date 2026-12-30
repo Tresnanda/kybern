@@ -576,6 +576,8 @@ expression: scopes
   - "machine:settings"
 - - peer.accounts.sync
   - "machine:settings"
+- - peer.sandboxes.sync
+  - "machine:settings"
 - - peer.groups.sync
   - "machine:settings"
 - - peer.groups.bundle

@@ -309,6 +309,15 @@ impl Store {
         })
     }
 
+    /// Everything chosen for one project, at each service.
+    pub fn sandbox_project_rows(&self, project_id: ProjectId) -> Result<Vec<SandboxProjectRow>> {
+        self.with(|c| {
+            let mut statement = c.prepare(&format!("{PROJECT_SELECT} WHERE project_id = ?1 ORDER BY service"))?;
+            let rows = statement.query_map([project_id.to_string()], project_row)?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
     /// Change one project's choices, starting from none.
     pub fn sandbox_project_update(
         &self,

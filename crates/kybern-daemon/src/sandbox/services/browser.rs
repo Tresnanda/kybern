@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::connect;
 use crate::sandbox::service::{Account, BrowserAnswer, BrowserConnect, BrowserRequest, SandboxServiceKind, ServiceError, ServiceErrorKind};
+use crate::sandbox::shared;
 use crate::secret_store::SecretSource;
 use crate::state::AppState;
 
@@ -267,6 +268,7 @@ impl Run {
         match approved.and_then(|(key, account)| self.keep(&key, account)) {
             Ok(service) => {
                 let service = connect::with_sign_ins(&self.state, self.kind.as_ref(), service).await;
+                shared::note_connected(&self.state, self.kind.id()).await;
                 let machines = connect::share(&self.state, self.kind.id()).await;
                 connects.finish(&self.id, Phase::Connected, |view| (view.connected, view.machines) = (Some(service), machines));
             }

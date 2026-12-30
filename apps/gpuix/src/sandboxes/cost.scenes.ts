@@ -162,7 +162,7 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
       await page('rail-sandboxes')
       await click('sandbox-row-menu-asleep')
       await click('sandbox-menu-delete')
-      assert.match(await text('sandbox-delete'), /Delete acme-api-1 without saving\?.*after 28 December at 14:03 isn’t saved on this computer and will be lost\./s)
+      assert.match(await text('sandbox-delete'), /Delete acme-api-1 without saving\?.*after 28 December at 14:03 isn’t saved and will be lost\./s)
       await shot('delete-unsaved')
       await click('sandbox-delete-cancel')
       await gone('sandbox-delete')

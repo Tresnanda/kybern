@@ -160,13 +160,14 @@ const SANDBOX_COPY: Record<string, [string, string, ProblemViewAction?]> = {
   [SANDBOX_SUBJECTS.monthlyLimit]: ["Sandboxes reached your monthly limit", "Try again to allow this one, or raise the limit in Settings → Sandboxes."],
   [SANDBOX_SUBJECTS.outOfCredit]: ["Your account at the sandbox service is out of credit", "Add credit there, then try again."],
   [SANDBOX_SUBJECTS.planLimit]: ["Your plan at the sandbox service doesn't allow this", "Delete a sandbox you don't need or change your plan there, then try again."],
-  [SANDBOX_SUBJECTS.unsaved]: ["Some work is only in this sandbox", "It isn't on this computer, and would be deleted with the sandbox."],
-  [SANDBOX_SUBJECTS.boxGone]: ["This sandbox no longer exists", "The conversation is kept on this computer."],
+  [SANDBOX_SUBJECTS.unsaved]: ["Some work is only in this sandbox", "It isn't saved, and would be deleted with the sandbox."],
+  [SANDBOX_SUBJECTS.boxGone]: ["This sandbox no longer exists", "The conversation is kept."],
   [SANDBOX_SUBJECTS.notReady]: ["Kybern couldn't get this sandbox ready", "Try again; your messages are kept."],
   [SANDBOX_SUBJECTS.agentNotInstalled]: ["The agent couldn't be installed in this sandbox", "If it keeps failing, start a thread with another agent."],
+  [SANDBOX_SUBJECTS.leftByRemoved]: ["A machine you removed left a sandbox", "It can cost money, so delete it at the service if you don't need it."],
   [SANDBOX_SUBJECTS.projectHasBoxes]: ["This project still has sandboxes", "Delete them first."],
   [SANDBOX_SUBJECTS.boxUnavailable]: ["This thread can't use that sandbox", "Start a new sandbox instead."],
-  [SANDBOX_SUBJECTS.unsupported]: ["This isn't possible in a sandbox yet", "Use a thread that runs on this computer for it."],
+  [SANDBOX_SUBJECTS.unsupported]: ["This isn't possible in a sandbox yet", "Use a thread without a sandbox for it."],
   [SANDBOX_SETUP_SUBJECT]: ["A setup step failed", "Ask the agent to finish the setup, or edit the steps."],
   [SANDBOX_GITHUB_SUBJECT]: ["Sign in to GitHub for sandboxes", "Until then, sandboxes can't push or use gh, but everything else in them works."],
   [SANDBOX_SUBJECTS.unreachable]: ["The sandbox can't be reached", "Check your connection, then try again."],
@@ -596,11 +597,10 @@ export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[p
  */
 /** A failure of the agent itself in a sandbox: what this computer's accounts and installs would fix doesn't apply there. */
 function sandboxTurnFailure(problem: Problem, tool: string, label: string, context: TurnFailureContext, phone: boolean): Omit<ProblemView, "kind" | "subject" | "detail" | "retryable"> | null {
-  const there = context.machine ?? "your computer"
   if (problem.kind === "signed_out" && problem.subject === tool)
     return {
       title: `${label} is signed out in sandboxes`,
-      body: phone ? `Sign in on ${there}, then send your message again.` : "Sign in, then send your message again.",
+      body: phone ? "Sign in on your computer, then send your message again." : "Sign in, then send your message again.",
       ...(phone ? {} : { action: { id: SANDBOX_SIGN_IN_ACTION, label: "Sign in", params: { agent: context.provider } } }),
     }
   if (problem.kind === "permission" && problem.subject === "rate_limit") {
@@ -610,6 +610,8 @@ function sandboxTurnFailure(problem: Problem, tool: string, label: string, conte
   }
   if (problem.kind === "update_needed" && problem.subject === tool)
     return { title: `${label} in the sandbox is older than Kybern needs`, body: "Send your message again. If it keeps happening, copy the details and report them.", action: retry("Send again"), secondary: copyDetail }
+  if (problem.kind === "offline" && problem.subject === "network")
+    return { title: `${label} couldn't be reached from the sandbox`, body: "Send your message again in a moment.", action: retry("Send again") }
   return null
 }
 
@@ -621,7 +623,10 @@ export function describeTurnFailure(failure: TurnFailure, context: TurnFailureCo
   return words
 }
 
-function turnFailureView(failure: TurnFailure, context: TurnFailureContext): ProblemView | null {
+function turnFailureView(failure: TurnFailure, given: TurnFailureContext): ProblemView | null {
+  // Nothing on the machine that keeps the thread stops an agent in a sandbox, or fixes it.
+  const { machine: _home, ...boxed } = given
+  const context: TurnFailureContext = given.sandbox ? boxed : given
   const problem = failure.problem
   if (!problem) return null
   const tool = providerTool(context.provider)

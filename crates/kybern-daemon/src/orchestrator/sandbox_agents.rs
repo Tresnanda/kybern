@@ -17,6 +17,7 @@ use super::delegation::TurnOutcome;
 use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
+use crate::sandbox::shared::heard;
 use crate::sandbox::{cost, names, place, project, save, services};
 
 /// The sandbox an agent gets for its children when it names none.
@@ -105,7 +106,7 @@ impl Orchestrator {
     fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
         let settings = self.inner.settings.get();
         if !settings.sandboxes.enabled {
-            return Ok(Some("Sandboxes are turned off on this machine. The user can turn them on in Settings → Sandboxes.".into()));
+            return Ok(Some("Sandboxes are turned off. The user can turn them on in Settings → Sandboxes.".into()));
         }
         if self.inner.sandboxes.connected().is_empty() {
             return Ok(Some("No sandbox service is connected. The user can connect one in Settings → Sandboxes.".into()));
@@ -167,7 +168,9 @@ impl Orchestrator {
         match answer {
             DaemonAnswer::Decided(ApprovalDecision::AllowOnce) => Ok(()),
             DaemonAnswer::Decided(ApprovalDecision::AllowAlways) => {
-                project::set_agents(&self.inner.store, project.id, SandboxAgentsPermission::Allowed)
+                project::set_agents(&self.inner.store, project.id, SandboxAgentsPermission::Allowed)?;
+                self.inner.sandboxes.shared.changed.notify_one();
+                Ok(())
             }
             DaemonAnswer::Decided(_) => bail!("The user declined sandboxes for agents. Don't ask again. {instead}"),
             DaemonAnswer::TurnEnded => bail!("The turn ended before the user answered. Nothing was started."),
@@ -228,8 +231,10 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// On all of the user's machines, as far as the others were heard.
     fn agent_sandboxes(&self) -> Result<u32> {
-        Ok(self.inner.store.sandbox_boxes()?.iter().filter(|row| row.agent_created && row.deleted_at.is_none()).count() as u32)
+        let here = self.inner.store.sandbox_boxes()?.iter().filter(|row| row.agent_created && row.deleted_at.is_none()).count() as u32;
+        Ok(here + heard::agents_have(self))
     }
 
     // ---- which one ----

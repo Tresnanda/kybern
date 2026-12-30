@@ -87,7 +87,7 @@ test("a failed sandbox keeps the message and names the computer it can go on on"
   const options = { waiting: true, computer: "Studio" };
   const failed = sandbox.failedSandbox(stages.failed, options);
   assert.equal(failed.problem.title, "instabox no longer accepts Kybern's connection");
-  assert.equal(failed.problem.body, "Approve Kybern there again. Do this in Kybern on Studio. Your message is kept.");
+  assert.equal(failed.problem.body, "Approve Kybern there again. Do this in Kybern on your computer. Your message is kept.");
   assert.equal(failed.problem.detail, "401 from the service");
   assert.deepEqual([failed.problem.actions, failed.again, failed.runThere], [[], "Try again", "Run on Studio"], "the phone never connects a service");
   const bare = sandbox.failedSandbox(thread("x", "x", { stage: "failed" }), { waiting: false });
@@ -102,7 +102,7 @@ test("a vanished sandbox says what went with it, and nothing when nothing did", 
   assert.equal(sandbox.lostSandbox(gone, undefined, "Studio"), null);
   assert.equal(sandbox.lostSandbox(gone, { found_at: AT, work_lost: false }, "Studio"), null);
   const lost = sandbox.lostSandbox(gone, { found_at: AT, work_lost: true, since: AT }, "Studio");
-  assert.match(lost.problem.body, /^What the agent did after .+ is lost\. Everything before that is saved on Studio\.$/);
+  assert.match(lost.problem.body, /^What the agent did after .+ is lost\. Everything before that is saved\.$/);
   assert.equal(lost.runThere, "Run on Studio");
 });
 
@@ -113,11 +113,11 @@ test("a sandbox's problems speak of the computer by name and never of machines b
   const away = model({ kind: "offline", subject: "sandbox_unreachable", title: "This sandbox can't be reached", hint: "Kybern keeps trying. Your messages are kept." });
   assert.notEqual(away.icon, "wifi.slash");
   assert.deepEqual(away.actions.map((action) => action.id), ["retry"]);
-  const no = model({ kind: "invalid_input", subject: "sandbox_unsupported", title: "This isn't possible in a sandbox yet", hint: "Use a thread that runs on this computer for it." });
-  assert.equal(no.body, "Use a thread that runs on Studio for it.");
+  const no = model({ kind: "invalid_input", subject: "sandbox_unsupported", title: "This isn't possible in a sandbox yet", hint: "Use a thread without a sandbox for it." });
+  assert.equal(no.body, "Use a thread without a sandbox for it.");
   assert.deepEqual(no.actions, []);
   const signIn = model({ kind: "signed_out", subject: "sandbox_agent_signed_out", title: "Sign in to Claude for sandboxes", hint: "Sign in once and every sandbox uses it. Then try again.", action: { id: "sandbox_sign_in", label: "Sign in" } });
-  assert.match(signIn.body, /Do this in Kybern on Studio\.$/);
+  assert.match(signIn.body, /Do this in Kybern on your computer\.$/);
   // Kybern has a sign-in there that only has to be chosen, which the phone does itself.
   const ended = { kind: "signed_out", subject: "sandbox_agent_signed_out", title: "Claude Code's sign-in at Boat has ended", hint: "Go on with Kybern's sign-in, or sign in again at Boat and send your message again.", action: { id: "sandbox_sign_in", label: "Use Kybern's sign-in", params: { agent: "claude-code", service_ended: "Boat", prefer: "kybern" } } };
   assert.equal(model(ended).body, ended.hint);

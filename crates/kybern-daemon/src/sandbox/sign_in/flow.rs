@@ -160,8 +160,7 @@ impl Drop for Scratch {
 /// Start signing `agent` in with the browser, or join the sign-in that is already running.
 pub fn start(state: &AppState, agent: ProviderKind) -> Result<SandboxSignInFlow, RpcError> {
     if agent != ProviderKind::ClaudeCode {
-        let hint =
-            if agent == ProviderKind::Codex { "Sandboxes use the ChatGPT account on this computer." } else { "Add an API key instead." };
+        let hint = if agent == ProviderKind::Codex { "Choose a ChatGPT account instead." } else { "Add an API key instead." };
         return Err(refused_key(format!("{} has no browser sign-in for sandboxes", agent.display_name()), hint));
     }
     let flows = &state.sandbox_sign_ins.flows;

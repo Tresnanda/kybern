@@ -6,7 +6,7 @@
 import { describeProblem, plainSentence, SANDBOX_SIGN_IN_ACTION, toolLabel, type ProblemView } from "../../../../packages/kybern-client/src/problems.ts";
 import { ghProblem } from "../../../../packages/kybern-client/src/prReview.ts";
 import { errorMessage, problemOf } from "../../../../packages/kybern-client/src/problem.ts";
-import { onSandboxComputer, sandboxFixedThere } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
+import { onSandboxComputer, sandboxFixPlace } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
 import { shortMachineName } from "../../../../packages/kybern-client/src/forkMachine.ts";
 import { SANDBOX_SUBJECTS, type Problem, type ProblemKind, type ProviderKind } from "../../../../packages/kybern-client/src/types.ts";
 import type { IconName } from "../ui/icons.ts";
@@ -122,10 +122,10 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
   if (view.subject?.startsWith("sandbox_")) {
     // The daemon names the service and the agent, so its words come first; they are about the computer it runs on, which has a
     // name from here.
-    const fix = sandboxFixedThere(view.subject) && !kybernsSignIn(problemOf(error)) ? ` Do this in Kybern on ${where}.` : "";
+    const place = kybernsSignIn(problemOf(error)) ? null : sandboxFixPlace(view.subject, where, true);
     // Waking is a reply, and what a sandbox can't do yet it can't do again.
     const again = view.subject === SANDBOX_SUBJECTS.asleep || view.subject === SANDBOX_SUBJECTS.unsupported ? [] : [{ id: "retry" as const, label: "Try again" }];
-    return { ...make(onSandboxComputer(view.title, where), `${onSandboxComputer(view.body, where)}${fix}`, again), ...sandboxLook(view.subject, view.kind) };
+    return { ...make(onSandboxComputer(view.title, where), [onSandboxComputer(view.body, where), place].filter(Boolean).join(" "), again), ...sandboxLook(view.subject, view.kind) };
   }
 
   switch (view.kind) {

@@ -34,7 +34,7 @@ use super::service::{BoxInfo, BoxSpec, SandboxService, ServiceError, ServiceErro
 use super::setup::{self, FailedStep};
 use super::sign_in::{at_service, give};
 use super::stages::logged;
-use super::{Place, agent_apps, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage};
+use super::{Place, agent_apps, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage, shared};
 use crate::state::AppState;
 
 /// A prepared box is made again after this long.
@@ -692,6 +692,9 @@ async fn make(state: &AppState, service: &dyn SandboxService, project: &Project,
         data: serde_json::json!({}),
     };
     let price = cost::price(state, service, None).await;
+    if state.settings.get().sandboxes.monthly_limit.is_some() {
+        shared::refresh(state).await;
+    }
     let Some(row) = cost::admit_prepared(&state.orchestrator, row, price.as_ref())? else { return Ok(false) };
     let made = build(state, service, project, steps, &row).await;
     if let Err(error) = made {

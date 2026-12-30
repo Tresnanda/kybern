@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useCallback } from "react";
 import { View } from "react-native";
+import { sandboxLabel } from "../../../packages/kybern-client/src/sandboxes";
 import { ApprovalPanel } from "../src/features/Approvals";
 import { activityRows, workParts, type ActivityRow } from "../src/features/homeModel";
 import { useSpaceLive } from "../src/features/useSpaceLive";
@@ -27,7 +28,9 @@ function WorkRow({ row, lists }: { row: ActivityRow; lists: ListsView }) {
   const parts = workParts(row);
   const project = lists.projectOf(thread)?.name;
   const machine = lists.machineOfThread(thread.id);
-  const detail = [name, ...(parts.length ? parts : ["Working"]), project, machine?.showGlyph ? machine.name : null]
+  // Where it runs, as on the thread's row: a sandbox before the computer that keeps it.
+  const where = thread.sandbox ? sandboxLabel(thread.sandbox) : machine?.showGlyph ? machine.name : null;
+  const detail = [name, ...(parts.length ? parts : ["Working"]), project, where]
     .filter(Boolean)
     .join(" · ");
   const open = useCallback(() => router.push({ pathname: "/thread/[id]", params: { id: thread.id } }), [thread.id]);

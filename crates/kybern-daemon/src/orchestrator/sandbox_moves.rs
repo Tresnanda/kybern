@@ -65,7 +65,7 @@ impl Orchestrator {
         let sandboxes = &self.inner.sandboxes;
         // No new box while it moves.
         let _one = sandboxes.reviving();
-        self.sandbox_cards_drop(seen.id, "The thread runs on this computer now.")?;
+        self.sandbox_cards_drop(seen.id, "The thread left its sandbox.")?;
         let settings = self.inner.settings.get();
         let thread = {
             let _updates = self.inner.thread_updates.lock().map_err(|_| anyhow!("thread update lock poisoned"))?;

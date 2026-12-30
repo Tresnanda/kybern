@@ -1600,6 +1600,9 @@ pub struct ThreadsListParams {
     /// Implies `include_subagents`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_thread_id: Option<ThreadId>,
+    /// Return only threads with a sandbox, delegated children included. An older daemon ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_sandbox: bool,
     /// Also return the hidden threads that record tool calls other machines made here (`Thread::inbound`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_inbound: bool,
@@ -6362,6 +6365,14 @@ method!(PeerPreferencesSync, "peer.preferences.sync", Some(Scope::MachineSetting
 // The shared account registers (`Settings.accounts_shared` and what each machine holds), exchanged like
 // `peer.preferences.sync`: signed field registers, last writer wins.
 method!(PeerAccountsSync, "peer.accounts.sync", Some(Scope::MachineSettings), PeerSpacesSyncParams, PeerSpacesSyncResult);
+// The person's one set of sandbox settings (signed registers, `sandbox.settings.v1`), and what the machine's sandboxes cost.
+method!(
+    PeerSandboxesSync,
+    "peer.sandboxes.sync",
+    Some(Scope::MachineSettings),
+    crate::sandbox_share::PeerSandboxesSyncParams,
+    crate::sandbox_share::PeerSandboxesSyncResult
+);
 // Group project member lists (signed registers, `groups.sync.v1`): a repository added to or removed from a group
 // on one machine reaches that group on every machine.
 method!(PeerGroupsSync, "peer.groups.sync", Some(Scope::MachineSettings), PeerSpacesSyncParams, PeerSpacesSyncResult);
@@ -6921,6 +6932,7 @@ registry!(
     PeerListSnapshot,
     PeerPreferencesSync,
     PeerAccountsSync,
+    PeerSandboxesSync,
     PeerGroupsSync,
     PeerGroupBundle,
     NetworkStatusMethod,

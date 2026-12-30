@@ -270,8 +270,8 @@ pub fn left_out_notice(start: &Start) -> Option<String> {
     let list = named.iter().take(5).copied().collect::<Vec<_>>().join(", ");
     match (named.is_empty(), more) {
         (true, _) => None,
-        (false, 0) => Some(format!("These files stayed on this computer and aren't in the sandbox: {list}.")),
-        (false, more) => Some(format!("These files stayed on this computer and aren't in the sandbox: {list}, and {more} more.")),
+        (false, 0) => Some(format!("These files weren't copied into the sandbox: {list}.")),
+        (false, more) => Some(format!("These files weren't copied into the sandbox: {list}, and {more} more.")),
     }
 }
 

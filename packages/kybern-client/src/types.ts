@@ -650,6 +650,8 @@ export interface SandboxServiceDisconnectResult {
 export interface SandboxGetResult {
   /** Every thread in the same sandbox: "Delete sandbox" is about all of them. Empty: it has none now. */
   threads: ThreadId[];
+  /** Their titles, agents' included. Absent from an older daemon. */
+  titles?: { [thread: ThreadId]: string };
   /** The threads with work that isn't saved on this computer yet. */
   unsaved: ThreadId[];
   /** The same threads, with the time after which nothing was saved. Show it before deleting without saving. */
@@ -874,6 +876,7 @@ export const SANDBOX_SUBJECTS = {
   rateLimited: "sandbox_rate_limited",
   boxGone: "sandbox_box_gone",
   boxUnavailable: "sandbox_box_unavailable",
+  leftByRemoved: "sandbox_left_by_removed",
   projectHasBoxes: "sandbox_project_has_boxes",
   agentSignedOut: "sandbox_agent_signed_out",
   agentNotInstalled: "sandbox_agent_not_installed",
@@ -884,7 +887,7 @@ export const SANDBOX_SUBJECTS = {
   unreachable: "sandbox_unreachable",
   unsupported: "sandbox_unsupported",
 } as const;
-/** Sandboxes on this machine. On by default; older daemons leave it out. */
+/** Sandboxes, the same on all of the user's machines. On by default; older daemons leave it out. */
 export interface SandboxSettings {
   enabled?: boolean;
   /** Sandboxes get the user's GitHub login. Absent: when there is one. Change it with `sandbox.github.set`. */
@@ -2780,6 +2783,8 @@ export interface ThreadsListParams {
   include_subagents?: boolean;
   /** Only the direct subagent and delegated children of this thread (implies `include_subagents`). */
   parent_thread_id?: ThreadId;
+  /** Only threads with a sandbox, delegated children included. An older daemon ignores it. */
+  in_sandbox?: boolean;
   /** Also return the hidden threads that record tool calls other machines made here; left out by default. */
   include_inbound?: boolean;
   /**

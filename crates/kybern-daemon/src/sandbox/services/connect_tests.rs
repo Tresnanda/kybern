@@ -96,11 +96,11 @@ async fn disconnecting_names_the_threads_that_still_have_a_box() {
     connect_of(&state, &kinds, params(KEY)).await.unwrap();
     let (_, thread_id) = a_box(&state);
     let mut ask = SandboxServiceDisconnectParams { service: "boat".into(), leave_boxes: false };
-    let kept = disconnect(&state, ask.clone()).unwrap();
+    let kept = disconnect(&state, ask.clone()).await.unwrap();
     assert_eq!((kept.disconnected, kept.threads), (false, vec![thread_id]));
     assert!(open_kind(&state.store, &state.paths.root, kinds[0].as_ref()).is_ok());
     ask.leave_boxes = true;
-    assert!(disconnect(&state, ask).unwrap().disconnected);
+    assert!(disconnect(&state, ask).await.unwrap().disconnected);
     let refused = open_kind(&state.store, &state.paths.root, kinds[0].as_ref()).err().unwrap();
     assert_eq!(refused.kind, ServiceErrorKind::NotConnected);
 }
@@ -116,7 +116,7 @@ async fn boxes_left_at_a_service_are_named_until_their_own_account_is_back() {
     let listed = async || list_of(&state, &kinds, SandboxServicesListParams::default()).await.unwrap().services.remove(0);
     assert!(listed().await.problem.is_none());
 
-    assert!(disconnect(&state, SandboxServiceDisconnectParams { service: "boat".into(), leave_boxes: true }).unwrap().disconnected);
+    assert!(disconnect(&state, SandboxServiceDisconnectParams { service: "boat".into(), leave_boxes: true }).await.unwrap().disconnected);
     let left = listed().await.problem.unwrap();
     assert_eq!(left.subject.as_deref(), Some(subjects::NOT_CONNECTED));
     assert!(left.title.unwrap().starts_with("1 sandbox is still at"));
