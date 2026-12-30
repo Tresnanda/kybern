@@ -464,6 +464,8 @@ async fn a_sandbox_is_used_by_the_users_thread_and_not_by_each_of_its_agents() {
     assert_eq!((users.thread_id, users.inside, users.agents.len()), (own, true, 0));
 }
 
+// `ahead_tests` has its helper, and runs shell commands.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_goes_into_the_sandbox_that_was_made_ahead_unless_it_names_another() {
     let caller = Caller::new("allowed").await;
