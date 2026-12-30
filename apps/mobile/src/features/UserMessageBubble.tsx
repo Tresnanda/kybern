@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ScrollView,
   View,
@@ -69,6 +69,9 @@ function bubbleMenu(text: string, threadId: string): MenuItem[] {
   ];
 }
 
+/** The message that waits for a sandbox which couldn't start, by its id. */
+export const NotStarted = createContext<string | null>(null);
+
 export function UserMessageBubble({
   block,
   threadId,
@@ -79,6 +82,7 @@ export function UserMessageBubble({
   /** Home's stand-in while a new thread opens: the thread's bubble takes the landing over. */
   provisional?: boolean;
 }) {
+  const notStarted = useContext(NotStarted) === block.id;
   const { colors } = useTheme();
   const { height, width, fontScale } = useWindowDimensions();
   const { textScale } = useTextScale();
@@ -280,7 +284,7 @@ export function UserMessageBubble({
             </View>
           </View>
         )}
-        {(failed?.state === "waiting" || failed?.state === "sending") && (
+        {!notStarted && (failed?.state === "waiting" || failed?.state === "sending") && (
           <T
             variant="caption"
             tone="muted"
@@ -290,7 +294,12 @@ export function UserMessageBubble({
             {failed.state === "waiting" ? waitingLabel(machineName(failed.machineId)) : (harnessWait ?? "Sending…")}
           </T>
         )}
-        {!failed && pending && !pending.receipt && !matching && (
+        {notStarted && failed?.state !== "failed" && (
+          <T variant="caption" tone="muted" style={{ position: "absolute", right: 0, bottom: -23 }}>
+            Not started
+          </T>
+        )}
+        {!notStarted && !failed && pending && !pending.receipt && !matching && (
           <T
             variant="caption"
             tone="muted"

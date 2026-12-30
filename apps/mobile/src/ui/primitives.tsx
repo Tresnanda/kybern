@@ -31,6 +31,7 @@ import {
   useTheme,
   useType,
 } from "./theme";
+import { glassTokens } from "./glass/mode";
 import { scaleMetrics } from "./textScale";
 import { Text, TextInput } from "./Text";
 
@@ -306,6 +307,7 @@ export function Button({
   disabled,
   role = "tinted",
   size = "large",
+  capsule = false,
   icon,
   label,
 }: PropsWithChildren<{
@@ -314,18 +316,22 @@ export function Button({
   disabled?: boolean;
   role?: ButtonRole;
   size?: "large" | "medium" | "small";
+  /** Fully round, semibold, its quiet fill made for a floating surface: the answers on a panel and what a card asks for. */
+  capsule?: boolean;
   icon?: IconName;
   /** Accessible name when the visible text alone says too little. */
   label?: string;
 }>) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   const fill =
     role === "prominent"
       ? colors.ink
       : role === "destructive"
         ? colors.negative
         : role === "tinted"
-          ? colors.raised
+          ? capsule
+            ? glassTokens(dark).well
+            : colors.raised
           : undefined;
   const inverse = role === "prominent" || role === "destructive";
   const ink = inverse ? colors.inverse : colors.ink;
@@ -339,7 +345,7 @@ export function Button({
       hitSlop={size === "small" ? { top: 6, bottom: 6 } : size === "medium" ? { top: 4, bottom: 4 } : undefined}
       style={{
         minHeight: large ? 52 : size === "small" ? 32 : 40,
-        borderRadius: large ? 18 : size === "small" ? 12 : 14,
+        borderRadius: capsule ? radius.full : large ? 18 : size === "small" ? 12 : 14,
         paddingHorizontal: filled ? (large ? 20 : size === "small" ? 12 : 14) : 0,
         backgroundColor: fill,
         flexDirection: "row",
@@ -353,7 +359,7 @@ export function Button({
       ) : (
         icon && <Icon name={icon} color={ink} size={large ? 18 : 16} />
       )}
-      <T variant="label" tone={inverse ? "inverse" : "ink"} numberOfLines={1}>
+      <T variant="label" tone={inverse ? "inverse" : "ink"} numberOfLines={1} style={capsule ? { fontWeight: "600" } : undefined}>
         {children}
       </T>
     </Tap>

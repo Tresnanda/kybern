@@ -9,7 +9,7 @@
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { problemText, visibleActions, type ProblemModel, type ProblemTone } from "../state/problems";
 import { Busy } from "./Busy";
@@ -49,7 +49,7 @@ function useFixes(problem: ProblemModel, onRetry?: () => void): Fix[] {
 }
 
 /** "Show details", and once open the technical text with its copy button. Closed by default; the text can be selected. */
-export function Details({ text, center = false }: { text: string; center?: boolean }) {
+export function Details({ text, center = false, most, onToggle }: { text: string; center?: boolean; /** Scrolls past this height, where the page around it doesn't. */ most?: number; /** It is about to open or close. */ onToggle?: (open: boolean) => void }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -70,7 +70,10 @@ export function Details({ text, center = false }: { text: string; center?: boole
       <Tap
         label={open ? "Hide details" : "Show details"}
         expanded={open}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => {
+          onToggle?.(!open);
+          setOpen((value) => !value);
+        }}
         style={{ alignSelf: center ? "center" : "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs }}
       >
         <T variant="caption" tone="secondary">
@@ -79,10 +82,12 @@ export function Details({ text, center = false }: { text: string; center?: boole
         <Icon name={open ? "chevron.up" : "chevron.down"} size={11} color={colors.secondary} />
       </Tap>
       {open && (
-        <View style={{ backgroundColor: colors.code, borderRadius: 16, paddingVertical: space.md, paddingStart: 16, paddingEnd: 48, minHeight: 48 }}>
-          <T variant="mono" tone="secondary" selectable>
-            {text}
-          </T>
+        <View style={{ backgroundColor: colors.code, borderRadius: 16, minHeight: 48 }}>
+          <ScrollView scrollEnabled={!!most} nestedScrollEnabled style={{ maxHeight: most, flexGrow: 0 }} contentContainerStyle={{ paddingVertical: space.md, paddingStart: 16, paddingEnd: 48 }}>
+            <T variant="mono" tone="secondary" selectable>
+              {text}
+            </T>
+          </ScrollView>
           <View style={{ position: "absolute", top: 0, end: 0 }}>
             <IconButton name={copied ? "checkmark" : "doc.on.doc"} label={copied ? "Copied" : "Copy details"} onPress={copy} size={18} color={colors.secondary} />
           </View>

@@ -1,7 +1,7 @@
-// What the phone does with a thread that runs in a sandbox: the messages that wait for it, one that failed or vanished, and "Sleep now"
+// What the phone does with a thread that runs in a sandbox: the messages that wait for it, why one failed or vanished, and "Sleep now"
 // and "Delete sandbox" in the thread menus. The words and rules are in `state/sandbox.ts`; every call goes to the computer the
 // thread belongs to. Nothing moves a thread out of its sandbox by itself: "Run on …" is only ever a tap.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import type { PendingSend } from "../../../../packages/kybern-client/src/pendingSends";
 import { deleteSandboxAsk, deleteSandboxAskAgain, leaveUnsavedAsk, onSandboxComputer, sandboxCardSays } from "../../../../packages/kybern-client/src/sandboxRecovery";
@@ -16,7 +16,6 @@ import { confirm } from "../ui/Alert";
 import { failedToast } from "../ui/failedToast";
 import type { MenuItem } from "../ui/menuModel";
 import { Empty, T } from "../ui/primitives";
-import { ErrorBanner, type Fix } from "../ui/Problem";
 import { showToast } from "../ui/Toast";
 
 const computerOf = (threadId: string) => machineNameFor({ thread_id: threadId });
@@ -53,31 +52,30 @@ export function useSandboxWaiting(thread: Thread | null | undefined, queued: rea
     queued: after,
     line: sandboxWaitLine(thread, waiting.length > 0),
     hasWaiting: waiting.length > 0,
+    /** The one that stands in the conversation. */
+    first: waiting[0]?.id ?? null,
   };
 }
 
 // ---- a sandbox that failed or vanished ----
 
-/** One way on at a time; saving the work into a worktree takes a moment, so the pressed one says that it is under way. */
-function useWays(thread: Thread) {
-  const [busy, setBusy] = useState<"again" | "there" | null>(null);
-  const way = (which: "again" | "there", label: string, work: () => Promise<void>): Fix => ({
-    label,
-    busy: busy === which,
-    disabled: busy !== null,
-    onPress: () => {
-      setBusy(which);
-      void work().finally(() => setBusy(null));
-    },
-  });
-  return {
-    /** The same sandbox again, or a new one with the saved work; the messages that wait go to it. */
-    again: (label: string) =>
-      way("again", label, async () => {
-        await rpc("sandbox.retry", { thread_id: thread.id }).catch((e) => failedToast(e, "start the sandbox", { params: { thread_id: thread.id } }));
-      }),
-    there: (label: string) => way("there", label, () => runThere(thread)),
-  };
+/** An answer on the panel. */
+export interface Fix {
+  label: string;
+  onPress: () => void;
+  /** Under way: saving the work into a worktree takes a moment. */
+  busy?: boolean;
+  disabled?: boolean;
+}
+
+/** A sandbox that couldn't start, or that vanished with work in it: why, and the two ways on. */
+export interface SandboxEnd {
+  service: string;
+  title: string;
+  body: string;
+  details: string;
+  no: Fix;
+  yes: Fix;
 }
 
 /** The thread goes on on its own computer. Work that is only in the sandbox stops it first, and the person decides about that. */
@@ -92,38 +90,60 @@ async function runThere(thread: Thread, leaveUnsaved = false) {
   }
 }
 
-/** After the last message: why the thread's sandbox isn't there or what went with it, and the ways on. */
-export function SandboxEnded({ thread, waiting }: { thread: Thread; waiting: boolean }) {
-  const connection = useThreadConnection(thread.id);
-  const reachable = connection.open && threadSupports(thread.id, SANDBOXES_FEATURE);
-  if (thread.status === "archived") return null;
-  if (thread.sandbox?.stage === "failed") return <SandboxFailed thread={thread} waiting={waiting} reachable={reachable} />;
+/** Why the thread's sandbox isn't there, or what went with it; null while neither is so. `onReply`: the person goes on by writing. */
+export function useSandboxEnd(thread: Thread | null | undefined, waiting: boolean, onReply: () => void): SandboxEnd | null {
+  const id = thread?.id ?? "";
+  const reachable = useThreadConnection(id).open;
+  const [busy, setBusy] = useState<"again" | "there" | null>(null);
+  const sandbox = thread?.status === "archived" ? undefined : thread?.sandbox;
   // A message that waits says it itself: a new sandbox starts for it.
-  if (thread.sandbox?.stage === "deleted" && !waiting && reachable) return <SandboxLost key={thread.sandbox.since} thread={thread} />;
-  return null;
+  const gone = sandbox?.stage === "deleted" && !waiting && threadSupports(id, SANDBOXES_FEATURE) ? sandbox : undefined;
+  const lost = useLost(id, gone?.since);
+  const reply = useRef(onReply);
+  reply.current = onReply;
+  return useMemo(() => {
+    if (!thread || !sandbox) return null;
+    const computer = computerOf(thread.id);
+    // One at a time; the pressed one says that it is under way.
+    const way = (which: "again" | "there", label: string, work: () => Promise<void>): Fix => ({
+      label,
+      busy: busy === which,
+      disabled: busy !== null || !reachable,
+      onPress: () => {
+        setBusy(which);
+        void work().finally(() => setBusy(null));
+      },
+    });
+    const there = (label: string) => way("there", label, () => runThere(thread));
+    if (sandbox.stage === "failed") {
+      const { again, runThere: label, ...words } = failedSandbox(thread, { waiting, computer });
+      // The same sandbox again, or a new one with the saved work; the messages that wait go to it.
+      const retry = async () => {
+        await rpc("sandbox.retry", { thread_id: thread.id }).catch((e) => failedToast(e, "start the sandbox", { params: { thread_id: thread.id } }));
+      };
+      return { service: sandbox.service, ...words, no: there(label), yes: way("again", again, retry) };
+    }
+    const found = gone && lostSandbox(gone, lost, computer);
+    if (!found) return null;
+    const { runThere: label, ...words } = found;
+    // A reply goes on in a new sandbox, as the composer says.
+    return { service: sandbox.service, ...words, no: there(label), yes: { label: "Reply", onPress: () => reply.current() } };
+  }, [thread, sandbox, waiting, gone, lost, busy, reachable]);
 }
 
-function SandboxFailed({ thread, waiting, reachable }: { thread: Thread; waiting: boolean; reachable: boolean }) {
-  const computer = computerOf(thread.id);
-  const ways = useWays(thread);
-  const failed = useMemo(() => failedSandbox(thread, { waiting, computer }), [thread, waiting, computer]);
-  return <ErrorBanner error={failed.problem} fixes={reachable ? [ways.again(failed.again), ways.there(failed.runThere)] : []} />;
-}
-
-/** A reply goes on in a new sandbox, as the composer says, so only the computer is offered here. */
-function SandboxLost({ thread }: { thread: Thread }) {
-  const [lost, setLost] = useState<SandboxGetResult["lost"]>();
-  const ways = useWays(thread);
+/** What went with a sandbox that is gone since `since`. */
+function useLost(threadId: string, since: string | undefined): SandboxGetResult["lost"] {
+  const [found, setFound] = useState<{ since: string; lost: SandboxGetResult["lost"] }>();
   useEffect(() => {
+    if (!since) return;
     let current = true;
     // Without an answer the thread still says that its sandbox is deleted.
-    rpc("sandbox.get", { thread_id: thread.id }).then((found) => current && setLost(found.lost), () => {});
+    rpc("sandbox.get", { thread_id: threadId }).then(({ lost }) => current && setFound({ since, lost }), () => {});
     return () => {
       current = false;
     };
-  }, [thread.id]);
-  const found = lostSandbox(thread.sandbox!, lost, computerOf(thread.id));
-  return found && <ErrorBanner error={found.problem} fixes={[ways.there(found.runThere)]} />;
+  }, [threadId, since]);
+  return found && found.since === since ? found.lost : undefined;
 }
 
 // ---- the menus ----

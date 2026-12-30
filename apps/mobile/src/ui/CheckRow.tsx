@@ -58,6 +58,7 @@ export function CheckRow({
   onToggle,
   disabled,
   trailing,
+  file = false,
 }: {
   title: string;
   /** Muted text after the title on the same line ("· main"). */
@@ -68,6 +69,8 @@ export function CheckRow({
   onToggle: () => void;
   disabled?: boolean;
   trailing?: ReactNode;
+  /** The title is a path in a well: regular weight, cut in the middle, so its own name stays, with the check at the end. */
+  file?: boolean;
 }) {
   const [pressed, setPressed] = useState(false);
   return (
@@ -89,7 +92,7 @@ export function CheckRow({
           flexDirection: "row",
           alignItems: "center",
           gap: 14,
-          minHeight: 52,
+          minHeight: file ? 48 : 52,
           paddingVertical: 10,
           opacity: disabled ? 0.38 : pressed ? 0.72 : 1,
           transitionProperty: "opacity",
@@ -97,9 +100,9 @@ export function CheckRow({
           transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
         }}
       >
-        <Check checked={checked} />
+        {!file && <Check checked={checked} />}
         <View style={{ flex: 1, gap: 3 }}>
-          <T variant="label" numberOfLines={1}>
+          <T variant={file ? "callout" : "label"} numberOfLines={1} ellipsizeMode={file ? "middle" : "tail"}>
             {title}
             {titleDetail ? (
               <T variant="footnote" tone="muted">
@@ -114,6 +117,7 @@ export function CheckRow({
           )}
         </View>
         {trailing}
+        {file && <Check checked={checked} />}
       </Animated.View>
     </Pressable>
   );

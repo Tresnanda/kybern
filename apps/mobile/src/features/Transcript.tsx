@@ -34,7 +34,8 @@ import type { LoginRecipe } from "../../../../packages/kybern-client/src/loginRe
 import { sendFollowUp } from "../state/followUp";
 import { createNote } from "../state/notes";
 import { type ApprovalDecision, type ApprovalRequest } from "../state/protocol";
-import { errorText, getState, problemFor, rpc, threadStatus, threadSupports, useThreadConnection } from "../state/runtime";
+import { errorText, getState, problemFor, rpc, threadStatus, threadSupports, useThreadConnection, useThreadValue } from "../state/runtime";
+import { isSandboxQuestion } from "../state/sandbox";
 import { mcpSignInLine } from "../state/mcpServers";
 import { agentImageSource } from "../state/machineRequests";
 import { type Block } from "../state/transcript";
@@ -524,6 +525,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
     expansions?.set(expansionKey, value);
     setExpandedValue(value);
   };
+  const question = block.kind === "approval" && !block.decision && isSandboxQuestion(block.approval) ? block.approval.id : null;
+  const onPanel = useThreadValue(threadId, (snapshot) => !!question && snapshot.pendingApprovals.some((a) => a.id === question));
   switch (block.kind) {
     case "user": {
       // Messages between agents and delegated results read as notices, not as the user's own bubble.
@@ -553,6 +556,8 @@ export const TranscriptBlock = memo(function TranscriptBlock({
         </View>
       );
     case "approval": {
+      // The panel over the composer asks it; the conversation keeps what was answered.
+      if (onPanel) return null;
       // A summoned card whose turn ended unanswered reads as its record ("ended with the turn").
       const ended = !block.decision && !threadLive(threadId) && (!!requestRecord(block.approval, null, false) || !!scheduleProposalInput(block.approval) || !!mcpProposalInput(block.approval));
       const plain =

@@ -63,12 +63,13 @@ import {
   T,
   Tap,
 } from "../ui/primitives";
-import { GlassCircleButton, GlassSurface } from "../ui/glass";
+import { GrowingSurface, type Panel } from "../components/liquid/GrowingSurface";
+import { GlassCircleButton } from "../ui/glass";
 import { GLASS_HIDDEN } from "../ui/glass/mode";
 import { useGlass } from "../ui/glass/useGlass";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTextScale, useTheme, useType } from "../ui/theme";
+import { radius, useTextScale, useTheme, useType } from "../ui/theme";
 import type { ThreadState } from "../state/transcript";
 import Animated, {
   Easing,
@@ -205,6 +206,8 @@ export const Composer = memo(function Composer({
   placeholder: placeholderOverride,
   context,
   focusKey,
+  panel,
+  onFoldPanel,
 }: {
   thread?: Thread | null;
   onSend: (message: UserMessage) => Promise<SendReceipt | void>;
@@ -225,6 +228,9 @@ export const Composer = memo(function Composer({
   context?: ReactNode;
   /** Focuses the input each time it changes (Home's project cards). */
   focusKey?: number;
+  /** What the card grows into while something has to be answered first. The draft stays under it. */
+  panel?: Panel | null;
+  onFoldPanel?: () => void;
 }) {
   const { colors } = useTheme();
   const type = useType();
@@ -1034,7 +1040,7 @@ export const Composer = memo(function Composer({
           older iOS, an opaque surface on Android. Controls inside use the
           `well` fill, never a second glass layer. */}
       <Animated.View ref={composerBounds} collapsable={false} style={composerMotion}>
-      <GlassSurface radius={COMPOSER_RADIUS} clip style={{ padding: 6 }}>
+      <GrowingSurface panel={panel} onFold={onFoldPanel} radius={COMPOSER_RADIUS} panelRadius={radius.xl} style={{ padding: 6 }}>
         {context}
         {attachments.length > 0 && (
           <View>
@@ -1373,7 +1379,7 @@ export const Composer = memo(function Composer({
             </View>
           }
         />
-      </GlassSurface>
+      </GrowingSurface>
       </Animated.View>
       {(uploading || (busy && running)) && (
         <T variant="caption" tone="secondary">
