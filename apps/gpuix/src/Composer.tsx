@@ -147,7 +147,7 @@ import { choiceFor, groupCreateParams, mappedGroupChoice } from './groups/tray.t
 import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxes.ts'
 import { keepNewSandbox, readyToSend, useSandboxChoice } from './sandboxes/choice.ts'
 import { agentBlocker } from './sandboxes/model.ts'
-import { useSandboxes } from './sandboxes/store.ts'
+import { sandboxHomeOf, useSandboxSource } from './sandboxes/store.ts'
 import { SANDBOX_INSTANCE, sandboxAgent, sandboxAgentAfterComputerPick, sandboxModelChoice, sandboxProviders, sandboxSignInsMissing } from '../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 
 export const COMPOSER_RADIUS = 19.2
@@ -202,8 +202,9 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
     () => providers.map((status) => (status.kind === provider.kind && catalog?.key === catalogKey ? catalog.status : status)),
     [providers, provider.kind, catalog, catalogKey],
   )
-  // A thread in a sandbox offers the agents that run there, with their one sign-in each and none of the computer's accounts.
-  const signIns = useSandboxes((s) => s.signIns)
+  // A thread in a sandbox offers the agents that run there, with their one sign-in each and none of the computer's accounts:
+  // the sign-ins of the machine that keeps the thread, whose daemon runs the sandbox.
+  const { signIns } = useSandboxSource(thread.sandbox ? sandboxHomeOf(thread) : undefined)
   const inBox = !!thread.sandbox && signIns.length > 0
   const boxProviders = useMemo(() => (inBox ? sandboxProviders(signIns, composerProviders) : null), [inBox, signIns, composerProviders])
   const targetChanged = !!target && (target.target.provider.kind !== thread.provider.kind || target.target.provider.instance !== thread.provider.instance)
@@ -309,7 +310,9 @@ export function useDraftTarget(stayLocal = false) {
   // A sandbox instead of a computer: only for a project the computer the person is at has. It stays on offer while another
   // computer is chosen, and choosing one brings the chat back to this computer, whose agents and accounts it uses.
   const local = chosenTarget.choices.find((choice) => choice.isLocal)
-  const sandbox = useSandboxChoice(projectId, listed, !stayLocal && (local ? local.selectable : !chosenTarget.remote))
+  // It starts from that computer, so its services, sign-ins and sizes are that daemon's.
+  const sandboxHome = sandboxHomeOf(local)
+  const sandbox = useSandboxChoice(projectId, listed, !stayLocal && (local ? local.selectable : !chosenTarget.remote), sandboxHome)
   const machine = useMemo<MachineTarget>(() => {
     if (!sandbox.wanted || !chosenTarget.remote || !local) return chosenTarget
     const { machineId: _away, groupPathsReady: _ready, groupPathsError: _error, ...rest } = chosenTarget
@@ -327,7 +330,7 @@ export function useDraftTarget(stayLocal = false) {
   )
   // In a sandbox only the agents it runs are offered, each with its one sign-in: no accounts, nothing about the computer's
   // installs. The computer's own agent, account and models stay in the draft for when a computer is chosen again.
-  const signIns = useSandboxes((s) => s.signIns)
+  const { signIns, loaded: sandboxLoaded, error: sandboxError } = useSandboxSource(sandboxHome)
   const inSandbox = sandbox.wanted && signIns.length > 0
   const service = sandbox.target?.service
   const boxProviders = useMemo(() => (inSandbox ? sandboxProviders(signIns, machineProviders) : null), [inSandbox, signIns, machineProviders])
@@ -343,7 +346,7 @@ export function useDraftTarget(stayLocal = false) {
   const choice = !provider ? undefined : inSandbox ? sandboxModelChoice({ sandbox: draft.sandboxModels?.[provider.kind], computer: draft.models[provider.kind], catalog: status?.models ?? [] }) : draft.models[provider.kind]
   return {
     draft, projectId, project, listed, machine, sandbox, providers: boxProviders ?? machineProviders, accounts: inSandbox ? NO_ACCOUNTS : accounts, listsLoading, listsLoaded,
-    provider, pinAccount, sendAccount, mode, status, useWorktree, choice, inSandbox, signIns, signInsMissing,
+    provider, pinAccount, sendAccount, mode, status, useWorktree, choice, inSandbox, signIns, signInsMissing, sandboxLoading: !sandboxLoaded && !sandboxError,
   }
 }
 
@@ -371,8 +374,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
     if (status === 'open') ensureLoaded()
   }, [status])
   const coordinator = useApp(s => s.draft.purpose === 'coordinator')
-  const { projectId, project, listed, machine, sandbox, providers, accounts, listsLoading: loading, provider, pinAccount, sendAccount, mode, useWorktree, choice, draft, inSandbox, signIns: sandboxSignIns, signInsMissing } = useDraftTarget(coordinator || !!extras.task)
-  const sandboxLoading = useSandboxes((s) => !s.loaded && !s.error)
+  const { projectId, project, listed, machine, sandbox, providers, accounts, listsLoading: loading, provider, pinAccount, sendAccount, mode, useWorktree, choice, draft, inSandbox, signIns: sandboxSignIns, signInsMissing, sandboxLoading } = useDraftTarget(coordinator || !!extras.task)
   const sandboxBlocked = !sandbox.wanted ? undefined : sandboxLoading ? 'Reading your sandboxes…' : provider && agentBlocker(provider.kind, sandboxSignIns) === 'unsupported' ? `${PROVIDER_LABEL[provider.kind] ?? 'This agent'} can’t run in a sandbox yet. Choose another agent.` : undefined
   // An unedited group spans every target member without needing to translate any source paths, even offline.
   const groupNeedsMapping = machine.groupPathsReady === false && draft.group?.projectId === projectId &&

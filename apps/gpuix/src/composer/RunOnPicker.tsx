@@ -109,7 +109,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
     <>
       <PickerPanel
         open={open}
-        onOpenChange={(next) => { if (next) loadMissingSizes(); setOpen(next) }}
+        onOpenChange={(next) => { if (next) loadMissingSizes(sandbox.home); setOpen(next) }}
         testId="machine-picker"
         panelTestId="machine-picker-menu"
         width={open && runOnPlaces(input).length > 1 ? PANEL_WIDTH : PANE_WIDTH + 2}

@@ -144,9 +144,14 @@ const openTools: ProblemActionHandler = {
 /** A sandbox can't start for want of a sign-in or a key: the sheet that fixes it, over whatever is open. */
 const sandboxSheet = (sheet: (action: ProblemViewAction) => SandboxSheet | null): ProblemActionHandler => ({
   available: (action) => sheet(action) !== null,
-  run: (action) => {
+  run: (action, context) => {
     const open = sheet(action)
-    if (open) void import('../sandboxes/store.ts').then(({ showSandboxSheet }) => showSandboxSheet(open)).catch(() => {})
+    if (!open) return
+    void Promise.all([import('../sandboxes/store.ts'), import('../state.ts')]).then(([{ showSandboxSheet }, { machineOfThreadId }]) => {
+      // A sign-in is fixed where the thread's sandbox starts from: the machine that keeps the thread.
+      const machineId = context.threadId ? machineOfThreadId(context.threadId, (context.thread as { machineId?: string } | undefined)?.machineId) : undefined
+      showSandboxSheet(open.kind === 'sign_in' && machineId ? { ...open, machineId } : open)
+    }).catch(() => {})
   },
 })
 

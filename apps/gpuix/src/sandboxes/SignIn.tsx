@@ -16,39 +16,40 @@ import { useTheme } from '../ui.tsx'
 import { AccountStep } from './AccountStep.tsx'
 import { PasteButton, SecretStep } from './SecretStep.tsx'
 import { close, IN_BROWSER, SheetProblem, SheetStep, USE_BROWSER, WaitingLine } from './sheetParts.tsx'
-import { getSandboxes, leaveAgentSignIn, setAgentKey, startAgentSignIn, submitSignInCode, useSandboxes, type SandboxSheet } from './store.ts'
+import { leaveAgentSignIn, sandboxSourceOf, setAgentKey, startAgentSignIn, submitSignInCode, useSandboxes, useSandboxSource, type SandboxHome, type SandboxSheet } from './store.ts'
 
 const ABOUT_SIGN_IN = 'Agents in your sandboxes can read this sign-in.'
 const ABOUT_KEY = 'Agents in your sandboxes can read this key.'
 
 export function SignIn({ sheet }: { sheet: Extract<SandboxSheet, { kind: 'sign_in' }> }) {
-  const { agent } = sheet
+  // The machine whose sandboxes use it: the one that keeps the thread, else this computer.
+  const { agent, machineId: home } = sheet
   const name = PROVIDER_LABEL[agent] ?? agent
-  const methods = useSandboxes((s) => s.signIns.find((item) => item.agent === agent)?.methods) ?? []
+  const methods = useSandboxSource(home).signIns.find((item) => item.agent === agent)?.methods ?? []
   const [paste, setPaste] = useState(sheet.method === 'api_key')
   const done = () => {
     close()
     if (!sheet.row) toast.success(`${name} is signed in for sandboxes`)
   }
-  if (methods.includes('account')) return <AccountStep agent={agent} onDone={done} />
-  if (!methods.includes('browser')) return <KeyStep agent={agent} name={name} onDone={done} />
+  if (methods.includes('account')) return <AccountStep agent={agent} home={home} onDone={done} />
+  if (!methods.includes('browser')) return <KeyStep agent={agent} name={name} home={home} onDone={done} />
   const token = methods.includes('setup_token')
   const key = methods.includes('api_key')
   const title = `Sign in to ${name} for sandboxes`
-  if (!paste) return <BrowserStep agent={agent} name={name} title={title} onDone={done} other={token ? key ? 'Paste token or key' : 'Paste token' : key ? 'Paste API key' : undefined} onOther={() => setPaste(true)} />
+  if (!paste) return <BrowserStep agent={agent} name={name} home={home} title={title} onDone={done} other={token ? key ? 'Paste token or key' : 'Paste token' : key ? 'Paste API key' : undefined} onOther={() => setPaste(true)} />
   // Which of the two it is, the daemon sees from its form.
   return <SecretStep
     key="paste" testId="sandbox-agent-key" title={title} description={ABOUT_SIGN_IN}
     label={token ? key ? 'Token or API key' : 'Token' : 'API key'} placeholder={token ? 'sk-ant-…' : undefined}
     hint={token ? `From claude setup-token${key ? ' or the Claude Console' : ''}` : undefined}
     action="Sign in" doing={`sign in to ${name}`} other={{ label: USE_BROWSER, testId: 'sandbox-agent-key-browser', onClick: () => setPaste(false) }}
-    save={async (value) => { await setAgentKey(agent, value); done() }}
+    save={async (value) => { await setAgentKey(agent, value, undefined, home); done() }}
   />
 }
 
-function KeyStep({ agent, name, onDone }: { agent: ProviderKind; name: string; onDone: () => void }) {
+function KeyStep({ agent, name, home, onDone }: { agent: ProviderKind; name: string; home: SandboxHome; onDone: () => void }) {
   // As it was when the sheet opened.
-  const [before] = useState(() => getSandboxes().signIns.find((item) => item.agent === agent))
+  const [before] = useState(() => sandboxSourceOf(home).signIns.find((item) => item.agent === agent))
   const variables = before?.key_variables ?? []
   const source = before?.status === 'signed_in' && before.source?.kind === 'api_key' ? before.source : undefined
   const [variable, setVariable] = useState(source?.variable ?? variables[0] ?? '')
@@ -59,18 +60,19 @@ function KeyStep({ agent, name, onDone }: { agent: ProviderKind; name: string; o
     before={several ? <Field label="Provider">
       <Select testId="sandbox-agent-key-provider" label="Provider" value={variable} onValueChange={setVariable} options={variables.map((value) => ({ value, label: keyVariableName(value) }))} width={408} />
     </Field> : undefined}
-    save={async (key) => { await setAgentKey(agent, key, several ? variable : undefined); onDone() }}
+    save={async (key) => { await setAgentKey(agent, key, several ? variable : undefined, home); onDone() }}
   />
 }
 
 const moving = (flow: SandboxSignInFlow | null) => !flow || flow.phase === 'starting' || flow.phase === 'waiting' || flow.phase === 'checking'
 
 /** A page in the browser, which finishes by itself on this computer and ends with a code on another. */
-function BrowserStep({ agent, name, title, other, onOther, onDone }: { agent: ProviderKind; name: string; title: string; other?: string; onOther: () => void; onDone: () => void }) {
+function BrowserStep({ agent, name, home, title, other, onOther, onDone }: { agent: ProviderKind; name: string; home: SandboxHome; title: string; other?: string; onOther: () => void; onDone: () => void }) {
   const t = useTheme()
   const flow = useSandboxes((s) => (s.flow?.agent === agent ? s.flow : null))
   const [started, setStarted] = useState(false)
-  const [elsewhere, setElsewhere] = useState(!activeEnvironment().local)
+  // Another machine's page can't finish on this one: it ends with a code.
+  const [elsewhere, setElsewhere] = useState(!activeEnvironment().local || !!home)
   const [problem, setProblem] = useState<Failure | null>(null)
   const [code, setCode] = useState('')
   const [sending, setSending] = useState(false)
@@ -86,7 +88,7 @@ function BrowserStep({ agent, name, title, other, onOther, onDone }: { agent: Pr
   useEffect(() => () => leaveAgentSignIn(), [])
   const start = async () => {
     setStarted(true); setProblem(null); setCode('')
-    try { await startAgentSignIn(agent) } catch (error) { setProblem(failure(`sign in to ${name}`, error)); setStarted(false) }
+    try { await startAgentSignIn(agent, home) } catch (error) { setProblem(failure(`sign in to ${name}`, error)); setStarted(false) }
   }
   const send = async () => {
     const value = code.trim()
