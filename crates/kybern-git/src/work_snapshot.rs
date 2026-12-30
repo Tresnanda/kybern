@@ -265,7 +265,8 @@ pub async fn capture(repo: &Repo, rules: &Rules<'_>) -> Result<WorkSnapshot> {
     for path in &large {
         work.leave_out(path, LeftOutReason::TooLarge);
     }
-    let in_large = |path: &str| large.iter().any(|large| path.strip_prefix(large).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+    let in_large =
+        |path: &str| large.iter().any(|large| path.strip_prefix(large).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let listed = repo.git(&["ls-files", "-z", "-o", "--exclude-standard"]).await?;
     let index = scratch.index("untracked");
     let env = [("GIT_INDEX_FILE", index.text.as_str())];
