@@ -230,7 +230,7 @@ async fn a_claude_subscription_goes_to_claude_code_only() {
         write(&store_of(&a), agent, &Record { version: 1, credential, prefer: Default::default() }, &SecretSource::Local).unwrap();
         asks_to_sign_in(&for_box(&a.state, agent, &a_box("any", &[])).await.unwrap_err(), agent);
     }
-    // Codex has neither, and Claude Code itself takes a real API key.
+    // Codex takes neither, and Claude Code itself takes a real API key.
     assert!(call::<SandboxSignInSetKey>(&a, json!({ "agent": "codex", "key": token("subscription") })).await.is_err());
     call::<SandboxSignInSetKey>(&a, json!({ "agent": "claude-code", "key": "sk-ant-api03-made-up" })).await.unwrap();
 }
@@ -469,6 +469,25 @@ async fn antigravity_runs_on_a_key_in_a_box_and_never_on_an_account() {
     assert!(!Credential::Account { key: None, instance: "default".into() }.fits(ProviderKind::Antigravity));
 }
 
+/// Codex reads no variable: the driver signs it in, and what Codex runs must not find the key.
+#[tokio::test]
+async fn codex_gets_an_api_key_through_its_driver_and_opencode_its_own_services() {
+    use kybern_drivers::codex::KEY_LOGIN_ENV;
+    let (logins, _) = in_a_box();
+    let key = |variable: &str| BoxAgentSignIn::Login {
+        login: SandboxAgentLogin::ApiKey { variable: variable.into(), key: SecretText("made-up-key".into()) },
+    };
+    logins.give(ProviderKind::Codex, key("OPENAI_API_KEY"));
+    let mut env = Default::default();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Codex, &mut env).await.unwrap(), None);
+    assert_eq!((env[KEY_LOGIN_ENV].as_str(), env["OPENAI_API_KEY"].as_str()), ("made-up-key", ""));
+
+    logins.give(ProviderKind::Opencode, key("OPENCODE_API_KEY"));
+    let mut env = Default::default();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Opencode, &mut env).await.unwrap(), None);
+    assert_eq!((env["OPENCODE_API_KEY"].as_str(), env["OPENAI_API_KEY"].as_str()), ("made-up-key", ""));
+}
+
 #[tokio::test]
 async fn threads_that_share_a_refused_login_ask_for_a_new_one_once() {
     use kybern_drivers::login_lend::{RenewReason, lookup, unregister};
@@ -546,9 +565,14 @@ async fn a_key_is_checked_kept_and_given_without_showing_it() {
 
     let refused = call::<SandboxSignInSetKey>(&a, json!({ "agent": "antigravity", "key": "made-up-bad" })).await.unwrap_err();
     assert_eq!(refused.problem().unwrap().title.as_deref(), Some("That key was refused"), "Google's header is checked too");
-    for (agent, variable) in
-        [("cursor", "CURSOR_API_KEY"), ("opencode", "OPENROUTER_API_KEY"), ("pi", "ANTHROPIC_API_KEY"), ("antigravity", "GEMINI_API_KEY")]
-    {
+    for (agent, variable) in [
+        ("cursor", "CURSOR_API_KEY"),
+        ("opencode", "OPENROUTER_API_KEY"),
+        ("opencode", "OPENCODE_API_KEY"),
+        ("pi", "ANTHROPIC_API_KEY"),
+        ("antigravity", "GEMINI_API_KEY"),
+        ("codex", "OPENAI_API_KEY"),
+    ] {
         let params = json!({ "agent": agent, "variable": variable, "key": " made-up-good\n" });
         let saved = call::<SandboxSignInSetKey>(&a, params).await.unwrap();
         assert_eq!(saved["source"], json!({ "kind": "api_key", "variable": variable }));

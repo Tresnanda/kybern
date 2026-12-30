@@ -233,6 +233,7 @@ import json, os, sys
 out = os.environ["FAKE_OUT"]
 borrowed_env = os.environ.get("KYBERN_BORROWED_LOGIN")
 open(os.path.join(out, "env"), "w").write(borrowed_env or "unset")
+open(os.path.join(out, "all"), "w").write(json.dumps([sys.argv[1:], sorted(os.environ.items())]))
 
 def send(frame):
     sys.stdout.write(json.dumps(frame) + "\n")
@@ -297,6 +298,31 @@ async fn codex_gets_its_tokens_over_the_app_server_and_answers_the_refresh_reque
     assert_eq!(*source.renewals.lock().unwrap(), vec![RenewReason::Unauthorized]);
     session.close().await.unwrap();
     login_lend::unregister(&handle);
+}
+
+/// An API key goes over the app-server's own connection: what Codex runs would inherit a variable, and a login it saves
+/// would replace the one in `auth.json`.
+#[tokio::test]
+async fn codex_signs_in_with_an_api_key_that_only_its_connection_carries() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let binary = script(dir.path(), "codex", FAKE_CODEX);
+    let env = HashMap::from([
+        (kybern_drivers::codex::KEY_LOGIN_ENV.to_string(), "sk-made-up".to_string()),
+        ("FAKE_OUT".to_string(), out.to_string_lossy().into_owned()),
+    ]);
+    let spawned = kybern_drivers::codex::CodexDriver.spawn(config(&binary, dir.path(), env)).await.unwrap();
+    let login: serde_json::Value = serde_json::from_str(&read(&out, "login")).unwrap();
+    assert_eq!(login, serde_json::json!({ "type": "apiKey", "apiKey": "sk-made-up" }));
+    let all = read(&out, "all");
+    assert!(!all.contains("sk-made-up"), "neither an argument nor a variable: {all}");
+    assert!(all.contains("cli_auth_credentials_store"), "kept in memory");
+    spawned.session.close().await.unwrap();
 }
 
 #[tokio::test]

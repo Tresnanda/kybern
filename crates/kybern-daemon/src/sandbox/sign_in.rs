@@ -10,7 +10,7 @@
 //! | Agent | What a box gets |
 //! | --- | --- |
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
-//! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. |
+//! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. Or an OpenAI API key. |
 //! | Cursor, OpenCode, Pi | An API key. |
 //! | Antigravity | A Gemini API key. `agy` takes no short-lived token from outside, and its Google login renews itself in the box: that one never goes there. |
 //!
@@ -202,7 +202,7 @@ fn ensure_agent(agent: ProviderKind) -> Result<(), RpcError> {
 fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
-        ProviderKind::Codex => vec![SandboxSignInMethod::Account],
+        ProviderKind::Codex => vec![SandboxSignInMethod::Account, SandboxSignInMethod::ApiKey],
         _ => vec![SandboxSignInMethod::ApiKey],
     }
 }
@@ -211,12 +211,18 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
 fn key_variables(agent: ProviderKind) -> &'static [&'static str] {
     match agent {
         ProviderKind::ClaudeCode => &["ANTHROPIC_API_KEY"],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Antigravity => {
-            crate::provider_accounts::credential_keys(agent)
-        }
+        ProviderKind::Codex => &["OPENAI_API_KEY"],
+        ProviderKind::Opencode => &OPENCODE_KEYS,
+        ProviderKind::Cursor | ProviderKind::Pi | ProviderKind::Antigravity => crate::provider_accounts::credential_keys(agent),
         _ => &[],
     }
 }
+
+/// The makers' keys OpenCode takes, and the one of OpenCode's own service.
+static OPENCODE_KEYS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let makers = crate::provider_accounts::credential_keys(ProviderKind::Opencode);
+    makers.iter().copied().chain([at_service::OPENCODE_KEY]).collect()
+});
 
 /// A Claude sign-in rather than an API key.
 fn is_subscription(key: &str) -> bool {
@@ -597,7 +603,7 @@ pub async fn dispatch(state: &AppState, method: &str, params: Value) -> Result<V
         SandboxSignInRemove::NAME => {
             let agent = parse::<SandboxSignInRemove>(params)?.agent;
             ensure_agent(agent)?;
-            // Codex would go on with this machine's account, so taking it away has to be remembered.
+            // Codex would go on with this machine's account, so taking its sign-in away has to be remembered.
             let left = (agent == ProviderKind::Codex).then_some(Credential::Off);
             change(state, agent, |record| record.credential = left).map_err(not_saved)?;
             answer::<SandboxSignInRemove>(view(state, agent).await)
@@ -647,7 +653,7 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
     let name = agent.display_name();
     let variables = key_variables(agent);
     let Some(usual) = variables.first() else {
-        return Err(refused_key(format!("{name} doesn't take an API key here"), "Sandboxes use the ChatGPT account on this computer."));
+        return Err(refused_key(format!("{name} doesn't take an API key here"), "Sign in to it another way."));
     };
     // A setup token is known by its own form, whichever kind of key it was pasted as.
     let pasted = (agent == ProviderKind::ClaudeCode).then(|| claude_credential(&params.key.0)).flatten();

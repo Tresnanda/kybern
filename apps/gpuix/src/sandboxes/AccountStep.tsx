@@ -7,12 +7,12 @@ import { failure, type Failure } from '../problems/Line.tsx'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { isCliInstance } from '../shared/lib/accounts.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
-import { close, SheetProblem, SheetStep } from './sheetParts.tsx'
+import { close, SheetProblem, SheetStep, type SheetAction } from './sheetParts.tsx'
 import { chooseAgentAccount, useSandboxes } from './store.ts'
 
 export const accountTitle = (account: Pick<AccountSummary, 'name' | 'identity' | 'provider'>) => (isCliInstance(account.provider.instance) ? account.identity?.email ?? account.name : account.name)
 
-export function AccountStep({ agent, onDone }: { agent: ProviderKind; onDone: () => void }) {
+export function AccountStep({ agent, other, onDone }: { agent: ProviderKind; other?: SheetAction; onDone: () => void }) {
   useAccountsFeed()
   const name = PROVIDER_LABEL[agent] ?? agent
   const accounts = useAccounts(agent).filter((account) => account.status === 'signed_in' || account.status === 'unknown')
@@ -27,11 +27,11 @@ export function AccountStep({ agent, onDone }: { agent: ProviderKind; onDone: ()
     try { await chooseAgentAccount(agent, chosen.provider.instance); onDone() } catch (error) { setProblem(failure(`use ${name} in sandboxes`, error)); setBusy(false) }
   }
   if (!accounts.length) return <SheetStep
-    testId="sandbox-account" title={`Sign in to ${name} on this computer`} description="Sandboxes then use the same ChatGPT account."
+    testId="sandbox-account" title={`Sign in to ${name} on this computer`} description="Sandboxes then use the same ChatGPT account." other={other}
     primary={{ label: 'Sign in…', testId: 'sandbox-account-sign-in', focus: true, onClick: () => { close(); showDialog({ kind: 'account', provider: agent }) } }}
   />
   return <SheetStep
-    testId="sandbox-account" title={`Choose an account for ${name}`} description="What sandboxes use counts toward its limits."
+    testId="sandbox-account" title={`Choose an account for ${name}`} description="What sandboxes use counts toward its limits." other={other}
     primary={{ label: 'Use account', testId: 'sandbox-account-save', focus: true, busy, onClick: () => void save() }}
   >
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

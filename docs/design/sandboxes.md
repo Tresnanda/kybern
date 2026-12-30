@@ -655,8 +655,8 @@ uses the service's.
 | What | Comes from | A box gets |
 | --- | --- | --- |
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
-| Codex | The ChatGPT account of the home machine | An access token that ends by itself. What renews it stays at home. |
-| Cursor, OpenCode, Pi | An API key | The key |
+| Codex | The ChatGPT account of the home machine, or an OpenAI API key | An access token that ends by itself. What renews it stays at home. A key goes to the app-server over its own connection and is kept in memory (`cli_auth_credentials_store="ephemeral"`), so no command Codex runs has it in its environment. |
+| Cursor, OpenCode, Pi | An API key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
 | Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 
