@@ -10,7 +10,9 @@ import {
   sandboxAgentsStopped,
   type SandboxAgentsGroup,
 } from "../../../../packages/kybern-client/src/sandboxAgents";
-import { threadRow, type AgentRow } from "../state/agents";
+import type { ThreadWait } from "../../../../packages/kybern-client/src/surfacedRequests";
+import { threadRow } from "../state/agents";
+import type { AgentBox } from "./agentsListModel";
 import { SANDBOX_AGENTS_CHANGED_NOTIFICATION, SANDBOXES_FEATURE, type SandboxAgentsSummary, type Thread } from "../state/protocol";
 import { rpc, threadClient, threadMachine, threadSupports, useThreadLive } from "../state/runtime";
 import { failedToast } from "../ui/failedToast";
@@ -89,8 +91,8 @@ export function useSandboxAgents(threadId: string, known: readonly Thread[] = NO
 }
 
 /** The groups as the Agents sheet lists them. */
-export const sandboxRows = (groups: readonly SandboxAgentsGroup<Thread>[], now: number): { key: string; service?: string; title: string; rows: AgentRow[] }[] =>
-  groups.map(({ key, service, title, agents }) => ({ key, service, title, rows: agents.map((thread) => threadRow(thread, now)) }));
+export const sandboxRows = (groups: readonly SandboxAgentsGroup<Thread>[], now: number, waits: ReadonlyMap<string, ThreadWait>): AgentBox[] =>
+  groups.map(({ key, service, title, agents }) => ({ key, service, title, rows: agents.map((thread) => threadRow(thread, now, waits.get(thread.id))) }));
 
 /** "2 sandboxes · 5 agents · about $0.25 an hour", at the end of the conversation. */
 export function SandboxAgentsRow({ threadId, childThreads, active, onPress }: { threadId: string; childThreads: readonly Thread[]; active: boolean; onPress: () => void }) {

@@ -4,10 +4,11 @@
 // come first (oldest first, so they don't jump), then finished ones (newest first).
 // Pure, so the rules are testable and the thread footer, the sheet and the transcript's
 // "3 processes running" row agree on the counts.
-import { childState, type ChildPhase } from "../../../../packages/kybern-client/src/delegations.ts";
+import { childState, withPending, type ChildPhase } from "../../../../packages/kybern-client/src/delegations.ts";
 import { displayCommand } from "../../../../packages/kybern-client/src/displayCommand.ts";
 import { runtimeTaskState } from "../../../../packages/kybern-client/src/statusWords.ts";
 import { formatElapsed, subagentDetail } from "../../../../packages/kybern-client/src/subagents.ts";
+import type { ThreadWait } from "../../../../packages/kybern-client/src/surfacedRequests.ts";
 import type { ProviderKind, RuntimeTask, Thread } from "./protocol";
 
 export type AgentRow = {
@@ -63,8 +64,9 @@ function line(word: string, active: boolean, started: number, ended: number, now
 
 const isActive = (phase: ChildPhase) => phase === "working" || phase === "waiting";
 
-export function threadRow(child: Thread, now: number): AgentRow {
-  const state = childState(child);
+/** `wait`: what the agent waits on the person for. Waiting is not working, so its clock stands still from then on. */
+export function threadRow(child: Thread, now: number, wait?: ThreadWait): AgentRow {
+  const state = withPending(childState(child), wait?.kind);
   const active = isActive(state.phase);
   const started = time(child.delegation?.started_at ?? child.subagent?.started_at ?? child.created_at);
   const ended = time(child.delegation?.completed_at ?? child.subagent?.completed_at ?? child.updated_at);
@@ -74,7 +76,7 @@ export function threadRow(child: Thread, now: number): AgentRow {
     target: { thread: child.id },
     title: child.title || "Agent",
     mono: false,
-    subtitle: line(state.word, active, started, ended, now, live),
+    subtitle: line(state.word, active, started, ended, state.phase === "waiting" && wait ? wait.since : now, live),
     phase: state.phase,
     active,
     provider: child.provider.kind,
@@ -116,14 +118,19 @@ function order(rows: AgentRow[], started: Map<string, number>) {
  * thread's runtime tasks) describe. A subagent thread stands for its own agent
  * task, so that task is not listed twice.
  */
-export function agentsModel(children: readonly Thread[], tasks: readonly RuntimeTask[], now = Date.now()): AgentsModel {
+export function agentsModel(
+  children: readonly Thread[],
+  tasks: readonly RuntimeTask[],
+  now = Date.now(),
+  waits?: ReadonlyMap<string, ThreadWait>,
+): AgentsModel {
   const started = new Map<string, number>();
   const mirrored = new Set(children.map((child) => child.subagent?.task_id).filter(Boolean));
   const agents: AgentRow[] = [];
   const processes: AgentRow[] = [];
   for (const child of children) {
     if (child.status === "archived" && !child.delegation && !child.subagent) continue;
-    const row = threadRow(child, now);
+    const row = threadRow(child, now, waits?.get(child.id));
     started.set(row.key, time(child.delegation?.started_at ?? child.subagent?.started_at ?? child.created_at));
     agents.push(row);
   }

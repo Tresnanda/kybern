@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { Linking, View } from "react-native";
 import {
   array,
@@ -584,7 +584,7 @@ function DecisionPanel({ approval }: { approval: ApprovalRequest }) {
  * A delegated agent's request, answered in the thread the person started: the agent's own card under its title,
  * which opens the agent's thread. A visual that asks lives in the agent's thread, so that one only leads there.
  */
-export function DelegatedRequest({ request }: { request: SurfacedRequest }) {
+export function DelegatedRequest({ request, titleRef }: { request: SurfacedRequest; /** Where a screen reader goes when the card is brought up. */ titleRef?: Ref<View> }) {
   const { colors } = useTheme();
   const { approval, owner } = request;
   // The phone looks agents up among full threads, so the owner carries its harness.
@@ -595,6 +595,7 @@ export function DelegatedRequest({ request }: { request: SurfacedRequest }) {
   return (
     <View>
       <Tap
+        ref={titleRef}
         label={`Open ${title}`}
         onPress={open}
         feedback="highlight"

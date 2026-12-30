@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentsModel } from "../src/state/agents.ts";
-import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment } from "../src/features/agentsListModel.ts";
+import { agentGroups, agentSections, agentsSegments, answersHere, liveProcessesOnly, rowParts, shownSegment } from "../src/features/agentsListModel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const at = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -74,4 +74,34 @@ test("a settled row's age moves to the trailing time; a live row keeps its elaps
   });
   assert.deepEqual(rowParts({ subtitle: "Working · 1m 04s", active: true }), { status: "Working · 1m 04s", time: "" });
   assert.deepEqual(rowParts({ subtitle: "Stopped", active: false }), { status: "Stopped", time: "" });
+});
+
+const waits = new Map([["asks", { kind: "question", since: NOW - 4 * 60_000 }]]);
+const working = (id, workspace = "shared") => child(id, "running", { status: "running", started_at: at(10), workspace });
+
+test("a waiting agent says what it waits for, and its clock stands still from then on", () => {
+  const [row] = agentsModel([working("asks")], [], NOW, waits).agents;
+  assert.equal(row.subtitle, "Needs input · 6m 00s", "ten minutes since it started, four of them waiting");
+  assert.equal(row.phase, "waiting");
+  assert.equal(agentsModel([working("asks")], [], NOW + 60_000, waits).agents[0].subtitle, row.subtitle);
+  // An ended agent whose request is still open somewhere has ended.
+  const ended = child("asks", "idle", { status: "completed", started_at: at(10), completed_at: at(2) });
+  assert.equal(agentsModel([ended], [], NOW, waits).agents[0].phase, "done");
+});
+
+test("an agent in a sandbox that waits stands under Needs you, not under its sandbox", () => {
+  const box = (key, ids, service) => ({ key, title: key, ...(service ? { service } : {}), rows: agentsModel(ids.map((id) => working(id, "sandbox")), [], NOW, waits).agents });
+  const model = agentsModel([working("home"), working("asks", "sandbox"), working("busy", "sandbox")], [], NOW, waits);
+  const groups = agentGroups(model.agents, [box("acme-6", ["asks", "busy"], "boat"), box("acme-7", ["asks"], "boat"), box("starting", ["asks"])]);
+  assert.deepEqual(groups.needsYou.map((row) => row.title), ["asks"]);
+  assert.deepEqual(groups.working.map((row) => row.title), ["home"]);
+  // A sandbox that costs money keeps its heading; the one for sandboxes still being made has nobody left to name.
+  assert.deepEqual(groups.boxes.map((one) => [one.key, one.rows.map((row) => row.title)]), [["acme-6", ["busy"]], ["acme-7", []]]);
+});
+
+test("a tap on a waiting agent answers it in the thread; every other row opens", () => {
+  const [asks, busy] = agentsModel([working("asks"), working("busy")], [], NOW, waits).agents;
+  assert.equal(answersHere(asks, waits), "asks");
+  assert.equal(answersHere(busy, waits), null);
+  assert.equal(answersHere(asks, new Map()), null, "its request isn't known here, so its thread has to show it");
 });

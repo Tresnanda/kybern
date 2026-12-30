@@ -27,6 +27,7 @@ export default function AgentsSheet() {
           segment={segment}
           onSegment={setSegment}
           beforeOpen={() => router.back()}
+          onAnswer={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: threadId } })}
           onOpen={(row) => {
             // Close the sheet first so the destination is pushed on the stack, not under it.
             router.back();

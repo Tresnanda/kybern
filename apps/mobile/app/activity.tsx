@@ -1,12 +1,16 @@
 import { router } from "expo-router";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 import { ApprovalPanel } from "../src/features/Approvals";
 import { activityRows, workParts, type ActivityRow } from "../src/features/homeModel";
 import { useSpaceLive } from "../src/features/useSpaceLive";
 import { agentsModel } from "../src/state/agents";
 import type { ListsView } from "../src/state/machineLists";
-import { useApp, useThreadValue } from "../src/state/runtime";
+import { requestPlace } from "../src/state/agentRequests";
+import type { ApprovalRequest } from "../src/state/protocol";
+import { threadMachine, useApp, useThreadValue } from "../src/state/runtime";
+import { summonAgentRequest, useAgentThreads } from "../src/state/surfaced";
+import { onePerQuestion } from "../../../packages/kybern-client/src/surfacedRequests";
 import type { ThreadState } from "../src/state/transcript";
 import { Empty, Group, Row } from "../src/ui/primitives";
 import { ChromePage, PageChrome } from "../src/ui/glass/PageChrome";
@@ -35,6 +39,22 @@ function WorkRow({ row, lists }: { row: ActivityRow; lists: ListsView }) {
 }
 
 /**
+ * The thread a request is answered in, with the agent that asks under its title. An agent's card comes up in that thread; the
+ * agent's own thread is one tap further, from the card.
+ */
+function RequestRow({ approval, lists }: { approval: ApprovalRequest; lists: ListsView }) {
+  const find = useAgentThreads();
+  const { threadId, title, agent } = requestPlace(approval.thread_id, find);
+  const machine = lists.machineOfThread(threadId);
+  const detail = [agent?.title, machine?.showGlyph ? machine.name : null].filter(Boolean).join(" · ");
+  const open = () => {
+    if (agent) summonAgentRequest(threadId, agent.id);
+    router.push({ pathname: "/thread/[id]", params: { id: threadId } });
+  };
+  return <Row title={title} detail={detail || undefined} icon="text.bubble" onPress={open} />;
+}
+
+/**
  * Approvals waiting on the computer the phone is at, and every thread at work
  * in the active space on every linked machine. The working list is
  * `activityRows` over `useSpaceLive`, the same selector Home's Activity tile
@@ -44,7 +64,9 @@ export default function Activity() {
   const app = useApp();
   const { lists, live, isWorking } = useSpaceLive();
   const working = activityRows(live, lists.activity, isWorking);
-  const idle = !app.approvals.length && !working.length;
+  // Several threads can wait on one answer (the month's limit for one sandbox): it is asked once.
+  const approvals = useMemo(() => onePerQuestion(app.approvals, (a) => threadMachine(a.thread_id)), [app.approvals]);
+  const idle = !approvals.length && !working.length;
   return (
     <PageChrome title="Activity" variant="large">
       {/* One empty state when nothing is happening: no intro, no empty section headers. */}
@@ -53,15 +75,11 @@ export default function Activity() {
           <Empty icon="checkmark.circle" title="Nothing running" detail="Approvals and agents at work show up here." />
         ) : (
           <>
-            {app.approvals.length ? (
+            {approvals.length ? (
               <Group title="Needs your attention">
-                {app.approvals.map((a) => (
+                {approvals.map((a) => (
                   <View key={a.id} style={{ gap: 10, marginBottom: 20 }}>
-                    <Row
-                      title={lists.threads.find((t) => t.id === a.thread_id)?.title || "Open thread"}
-                      icon="text.bubble"
-                      onPress={() => router.push({ pathname: "/thread/[id]", params: { id: a.thread_id } })}
-                    />
+                    <RequestRow approval={a} lists={lists} />
                     <ApprovalPanel approval={a} />
                   </View>
                 ))}

@@ -11,6 +11,7 @@
 // Agents: running and needs-you agents first, always open; finished ones fold
 // under a "Finished N ›" disclosure that starts closed.
 import type { AgentRow, AgentsModel } from "../state/agents";
+import type { Thread } from "../state/protocol";
 
 export type AgentsSegment = "agents" | "processes";
 
@@ -40,6 +41,33 @@ export function shownSegment(model: Pick<AgentsModel, "processes">, requested: A
 export function agentSections(rows: readonly AgentRow[]): { live: AgentRow[]; finished: AgentRow[] } {
   return { live: rows.filter((row) => row.active), finished: rows.filter((row) => !row.active) };
 }
+
+/** Agents under the sandbox they work in. */
+export type AgentBox = { key: string; service?: string; title: string; rows: AgentRow[] };
+
+/**
+ * Where each agent stands: those that wait on the reader first, wherever they work; then the working ones, those in a sandbox
+ * under it (`boxes`). A sandbox that is on stays without a working agent, because it costs money too; the heading for the ones
+ * still being made goes with its last agent.
+ */
+export function agentGroups(rows: readonly AgentRow[], boxes: readonly AgentBox[]) {
+  const boxed = new Map(boxes.flatMap((box) => box.rows.map((row) => [row.key, row] as const)));
+  const { live, finished } = agentSections(rows.filter((row) => !boxed.has(row.key)));
+  const waits = (row: AgentRow) => row.phase === "waiting";
+  return {
+    needsYou: [...live.filter(waits), ...[...boxed.values()].filter(waits)],
+    working: live.filter((row) => !waits(row)),
+    boxes: boxes.flatMap((box) => {
+      const left = box.rows.filter((row) => !waits(row));
+      return left.length || box.service || !box.rows.length ? [{ ...box, rows: left }] : [];
+    }),
+    finished,
+  };
+}
+
+/** The agent to answer in the thread when its row is tapped; null for a row that opens. `asks`: the threads with an open request. */
+export const answersHere = (row: AgentRow, asks: { has(id: string): boolean }): Thread["id"] | null =>
+  row.phase === "waiting" && "thread" in row.target && asks.has(row.target.thread) ? row.target.thread : null;
 
 /**
  * A row's subtitle split for the inbox anatomy: the status ("Done · 11m 03s") under

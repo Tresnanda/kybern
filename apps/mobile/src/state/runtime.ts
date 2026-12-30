@@ -1,6 +1,7 @@
 import { receiveUpdateStatus, initializeUpdateStorage } from "../machines/updateRun";
 import { EARLIER_HISTORY_ENTRIES, FIRST_PAGE_BUDGET } from "../../../../packages/kybern-client/src/historyPaging";
 import { applyThreadList, hasListCursor, moreParams, refreshParams, type ThreadListState } from "../../../../packages/kybern-client/src/threadListCursor";
+import { alsoAnswered } from "../../../../packages/kybern-client/src/surfacedRequests";
 import { createLinger, createPrefetchQueue, PREFETCH_TOP_ROWS } from "../../../../packages/kybern-client/src/threadWarmth";
 import type { TranscriptCache } from "../../../../packages/kybern-client/src/transcriptCache";
 import { createTranscriptDisk, defaultTranscriptStore, isCachedThread, readSavedSync, savedThread, TRANSCRIPT_SCHEMA, type CachedThread, type PhoneTranscriptStore } from "./transcriptDisk";
@@ -781,10 +782,16 @@ export async function decideApproval(
   decision: ApprovalDecision,
 ): Promise<{ read: Promise<void> }> {
   const owner = threadMachine(approval.thread_id);
-  await rpc("approvals.respond", { approval_id: approval.id, ...decision }, owner ?? hub?.primaryMachineId);
+  const machine = owner ?? hub?.primaryMachineId;
+  // "Allow for this project" answers the same card of its other agents too. One that is gone meanwhile needs nothing.
+  const asked = state.approvals.find((a) => a.id === approval.id);
+  const others = asked ? alsoAnswered(asked, decision, state.approvals.filter((a) => threadMachine(a.thread_id) === owner)) : [];
+  await rpc("approvals.respond", { approval_id: approval.id, ...decision }, machine);
+  await Promise.all(others.map((a) => rpc("approvals.respond", { approval_id: a.id, ...decision }, machine).catch(() => {})));
   const entry = owner && remoteApprovals.get(owner);
   if (entry) {
-    remoteApprovals.set(owner, { key: entry.key, approvals: entry.approvals.filter((a) => a.id !== approval.id) });
+    const answered = new Set([approval.id, ...others.map((a) => a.id)]);
+    remoteApprovals.set(owner, { key: entry.key, approvals: entry.approvals.filter((a) => !answered.has(a.id)) });
     publishApprovals();
   }
   const read = Promise.all([refresh(owner), loadThread(approval.thread_id)]).then(

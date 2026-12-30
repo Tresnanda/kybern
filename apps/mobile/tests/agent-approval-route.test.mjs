@@ -24,6 +24,13 @@ const runtime = await import("../src/state/runtime.ts");
 const sockets = [];
 const project = (id) => ({ id, name: id, path: `/${id}`, is_git: true, brief_in_all_threads: false, repo: { root_commit: `r-${id}` }, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" });
 const entry = (id, project_id) => ({ id, project_id, last_seq: 1, status: "running", pinned: false, title: id, provider: { kind: "codex" }, updated_at: "2026-10-03T00:00:00Z" });
+const card = (id, thread_id, tool_name, input = {}) => ({ id, thread_id, turn_id: "t", tool_name, input, summary: id, suggestions: [], created_at: "2026-10-03T00:00:00Z" });
+const boat = { project_id: "p", service: "boat" };
+/** What waits on each machine. The daemon closes only the card it is answered on. */
+const waiting = {
+  host: [card("agents-mac", "mac-child", "kybern_sandbox_agents", boat)],
+  other: [card("env-card", "child", "kybern_sandbox_env_files"), ...["agents-1", "agents-2", "agents-3"].map((id) => card(id, `${id}-thread`, "kybern_sandbox_agents", boat))],
+};
 class Socket {
   readyState = 0; sent = []; url;
   constructor(url) { this.url = url; this.machine = url.includes("other") ? "other" : "host"; sockets.push(this); }
@@ -45,8 +52,13 @@ class Socket {
         ? { threads: [entry("parent", "o1")], activity: [{ thread_id: "parent", active_agents: 1, active_processes: 0, active_monitors: 0, pending_child_request: "question" }] }
         : { threads: [entry("thread", "project")] }; break;
       case "projects.list": result = { projects: [project(other ? "o1" : "project")] }; break;
-      case "approvals.list": result = { approvals: other ? [{ id: "env-card", thread_id: "child", kind: "tool", tool_name: "kybern_sandbox_env_files", title: "Copy env files" }] : [] }; break;
-      case "approvals.respond": if (!other) return void queueMicrotask(() => this.fail(request)); result = {}; break;
+      case "approvals.list": result = { approvals: waiting[this.machine] }; break;
+      case "approvals.respond": {
+        const { approval_id } = request.params;
+        if (!waiting[this.machine].some((a) => a.id === approval_id)) return void queueMicrotask(() => this.fail(request));
+        waiting[this.machine] = waiting[this.machine].filter((a) => a.id !== approval_id);
+        result = {}; break;
+      }
       case "queue.list": result = { messages: [] }; break;
       case "settings.get": result = { default_provider: "codex", providers: {} }; break;
       default: result = {};
@@ -60,25 +72,36 @@ class Socket {
 const until = async (met) => { while (!met()) await new Promise(setImmediate); };
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(setImmediate); };
 
-test("an agent's card on fedora, answered from Activity on a phone paired with the Mac", async (t) => {
+const socketOf = (machine) => sockets.find((s) => s.machine === machine);
+const answeredOn = (machine) => socketOf(machine).sent.filter((r) => r.method === "approvals.respond").map((r) => r.params.approval_id);
+
+test("a phone paired with the Mac answers fedora's agents", async (t) => {
   const previousSocket = globalThis.WebSocket;
   globalThis.WebSocket = Socket;
   t.after(() => { unsubscribers.forEach(fn => fn()); runtime.connect(null); runtime.resetMachineHub(); globalThis.WebSocket = previousSocket; });
   await runtime.boot();
-  const host = sockets.find(s => s.machine === "host");
+  const host = socketOf("host");
   host.open(); await tick(); host.subscribe("s"); await tick(); host.ready(); await tick();
-  const other = sockets.find(s => s.machine === "other");
-  other.open(); await tick();
-  const hub = runtime.machineHub();
-  hub.subscribe(() => {});
-  await until(() => runtime.getState().approvals.length > 0);
-  assert.deepEqual(runtime.getState().approvals.map(a => a.id), ["env-card"], "Activity lists fedora's agent card");
-  let failed = null;
-  await runtime.respondApproval({ id: "env-card", thread_id: "child" }, { decision: "deny" }).catch(e => { failed = e; });
-  assert.equal(failed, null, "the answer is accepted");
-  assert.equal(runtime.machineNameFor({ thread_id: "child" }), "fedora", "the card names the machine that asked");
-  const toHost = host.sent.filter(r => r.method === "approvals.respond").length;
-  const toOther = other.sent.filter(r => r.method === "approvals.respond").length;
-  assert.equal(toHost, 0, "the Mac never hears of it");
-  assert.equal(toOther, 1, "the answer should reach fedora");
+  socketOf("other").open(); await tick();
+  runtime.machineHub().subscribe(() => {});
+  await until(() => runtime.getState().approvals.length === 5);
+
+  await t.test("an agent's card in Activity goes to the machine that asked", async () => {
+    await runtime.respondApproval({ id: "env-card", thread_id: "child" }, { decision: "deny" });
+    assert.equal(runtime.machineNameFor({ thread_id: "child" }), "fedora", "the card names the machine that asked");
+    assert.deepEqual(answeredOn("other"), ["env-card"]);
+    assert.deepEqual(answeredOn("host"), [], "the Mac never hears of it");
+  });
+
+  await t.test("allowing sandboxes once answers the one agent", async () => {
+    await runtime.respondApproval({ id: "agents-1", thread_id: "agents-1-thread" }, { decision: "allow_once" });
+    assert.deepEqual(answeredOn("other").slice(1), ["agents-1"]);
+  });
+
+  await t.test("allowing them for the project answers its other agents on that machine too", async () => {
+    await runtime.respondApproval({ id: "agents-2", thread_id: "agents-2-thread" }, { decision: "allow_always" });
+    assert.deepEqual(answeredOn("other").slice(2), ["agents-2", "agents-3"]);
+    assert.deepEqual(answeredOn("host"), [], "the Mac keeps its own answer for the project");
+    assert.deepEqual(runtime.getState().approvals.map((a) => a.id), ["agents-mac"]);
+  });
 });

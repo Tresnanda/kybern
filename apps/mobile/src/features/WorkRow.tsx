@@ -18,9 +18,9 @@ import { runtimeTaskStatusWord } from "../../../../packages/kybern-client/src/st
 import { launchCounts, launchGroupTitle, type ChildPhase } from "../../../../packages/kybern-client/src/delegations";
 import { delegateTitle, orchestrationTool, parseSendInput, parseSendResult, sendStateWord } from "../../../../packages/kybern-client/src/orchestrationTools";
 import { findSubagentFor, subagentGroupTitle } from "../../../../packages/kybern-client/src/subagents";
-import { purposeLabel } from "../../../../packages/kybern-client/src/delegations";
+import { purposeLabel, withPending } from "../../../../packages/kybern-client/src/delegations";
 import { needInputLabel } from "../../../../packages/kybern-client/src/surfacedRequests";
-import { summonAgentRequest } from "../state/surfaced";
+import { summonAgentRequest, useThreadWaits } from "../state/surfaced";
 import { sendFollowUp } from "../state/followUp";
 import { count } from "../state/format";
 import type { JsonValue, RuntimeTask, Thread } from "../state/protocol";
@@ -314,9 +314,11 @@ export const DelegationRow = memo(function DelegationRow({ block, threadId }: { 
   const children = useContext(LaunchChildren);
   const records = useRemoteRecords();
   const fetched = useLaunchResults(threadId, useMemo(() => [block], [block]));
-  const { result, child, state } = launchOf(block, children, records, fetched(block));
+  const { result, child, state: launched } = launchOf(block, children, records, fetched(block));
   const title = delegateTitle(block.call.input, result);
   const target = child?.id ?? result?.threadId;
+  const waits = useThreadWaits();
+  const state = withPending(launched, target ? waits.get(target)?.kind : null);
   return (
     <WorkLine
       glyph={<StatusGlyph phase={state.phase} size={14} animated={state.phase === "working"} />}
