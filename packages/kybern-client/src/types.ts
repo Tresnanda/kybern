@@ -938,6 +938,10 @@ export interface SandboxListItem {
   project_name?: string;
   /** New sandboxes are copies of it. No thread runs in it; `sandboxes.prepared.delete` deletes it. */
   prepared?: boolean;
+  /** Made with `sandboxes.create`, and no thread is in it: `sandboxes.delete` deletes it. */
+  ahead?: boolean;
+  /** Why one that was made ahead failed. `sandboxes.retry` goes on where it stopped. */
+  problem?: Problem;
   state: SandboxListState;
   /** Absent while the service hasn't said what its sizes have. */
   cpus?: number;

@@ -211,11 +211,15 @@ async fn one_that_fails_says_why_and_can_be_tried_again_or_deleted() {
     let failed = |one: &SandboxAhead| one.stage == SandboxAheadStage::Failed && one.state == SandboxBoxState::Asleep;
     let step = world.ahead_until(made.box_id, "the step fails, and it sleeps", failed).await.problem.unwrap();
     assert_eq!(step.title.as_deref(), Some("The setup step “Install” failed"));
-    assert!(step.detail.unwrap().contains("no such package"));
+    assert!(step.detail.as_ref().unwrap().contains("no such package"));
+    let listed = world.list().await.remove(0);
+    assert_eq!((listed.box_id, listed.ahead, listed.state, listed.problem), (made.box_id, true, SandboxListState::Failed, Some(step)));
 
     std::fs::write(world.service.work_dir(made.box_id).await.join("projects/app/allowed"), "").unwrap();
     world.call("sandboxes.retry", json!({ "box_id": made.box_id })).await;
     world.rested(made.box_id).await;
+    let listed = world.list().await.remove(0);
+    assert_eq!((listed.ahead, listed.state, listed.problem), (true, SandboxListState::Asleep, None));
 
     // Its project can't go before it, and the refusal names it.
     let error = world.refused("projects.remove", json!({ "project_id": world.project.id })).await;

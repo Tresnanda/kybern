@@ -93,7 +93,8 @@ pub fn unused_at(store: &Store, service: &str) -> Result<u32> {
     Ok(unused)
 }
 
-fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
+/// The box as clients see it, if it was made ahead of time.
+pub(super) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
     let Some(mark) = Mark::of(row) else { return Ok(None) };
     let threads = store.sandbox_box_threads(row.id)?.len() as u32;
     let stage = match mark.stage {
@@ -125,7 +126,13 @@ fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
 pub fn changed(orchestrator: &Orchestrator, box_id: Uuid) {
     let store = orchestrator.store();
     match store.sandbox_box(box_id).and_then(|row| row.map_or(Ok(None), |row| view(store, &row))) {
-        Ok(Some(one)) => drop(orchestrator.sandboxes().ahead.send(one)),
+        Ok(Some(one)) => {
+            // Progress isn't in the list.
+            if one.progress.is_none() {
+                orchestrator.sandboxes().list.changed();
+            }
+            drop(orchestrator.sandboxes().ahead.send(one));
+        }
         Ok(None) => {}
         Err(error) => tracing::warn!(target: "kybern::sandbox", %box_id, %error, "could not tell how a sandbox is"),
     }

@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use super::service::SizeFacts;
-use super::{cost, names};
+use super::{ahead, cost, names};
 use crate::state::AppState;
 
 /// Many threads of one sandbox change at the same moment. Clients hear of it once.
@@ -128,8 +128,11 @@ fn items(
         let facts = facts(&row.service, row.size.as_deref());
         // What the box itself says counts a disk that grew, too.
         let price = (row.data["price"]["micros"].as_i64(), row.data["price"]["currency"].as_str().map(str::to_string));
+        let ahead = if threads.is_empty() { ahead::view(store, &row)? } else { None };
         items.push(SandboxListItem {
-            state: state_of(&row, &threads),
+            state: state_of(&row, &threads, ahead.as_ref()),
+            ahead: ahead.is_some(),
+            problem: ahead.and_then(|ahead| ahead.problem),
             used_by: used_by(store, &threads)?,
             box_id: row.id,
             name: names::shown(&row.name),
@@ -155,6 +158,8 @@ fn items(
             project_id: row.project_id,
             project_name: projects.get(&row.project_id).cloned(),
             prepared: true,
+            ahead: false,
+            problem: None,
             cpus: facts.map(|facts| facts.cpus),
             memory_mb: facts.map(|facts| facts.memory_mb),
             cost: costs.remove(&row.id).unwrap_or_default(),
@@ -167,16 +172,18 @@ fn items(
     Ok(items)
 }
 
-/// What the box does. Its threads say it (`ThreadSandbox::stage`); the box alone knows only whether it is awake.
-fn state_of(row: &SandboxBoxRow, threads: &[Thread]) -> SandboxListState {
+/// What the box does. Its threads say it (`ThreadSandbox::stage`), or how far one is that was made ahead of them; the box
+/// alone knows only whether it is awake.
+fn state_of(row: &SandboxBoxRow, threads: &[Thread], ahead: Option<&SandboxAhead>) -> SandboxListState {
+    let is = |stage| ahead.is_some_and(|ahead| ahead.stage == stage);
     let stage = |stage| threads.iter().filter_map(|thread| thread.sandbox.as_ref()).any(|sandbox| sandbox.stage == stage);
     if row.closing_at.is_some() || stage(SandboxStage::Saving) {
         SandboxListState::Deleting
     } else if threads.iter().any(|thread| thread.status == ThreadStatus::AwaitingApproval) {
         SandboxListState::Waiting
-    } else if stage(SandboxStage::Failed) {
+    } else if stage(SandboxStage::Failed) || is(SandboxAheadStage::Failed) {
         SandboxListState::Failed
-    } else if stage(SandboxStage::Starting) || row.state == SandboxBoxState::Starting {
+    } else if stage(SandboxStage::Starting) || is(SandboxAheadStage::Making) || row.state == SandboxBoxState::Starting {
         SandboxListState::Starting
     } else if row.state != SandboxBoxState::Awake {
         SandboxListState::Asleep
