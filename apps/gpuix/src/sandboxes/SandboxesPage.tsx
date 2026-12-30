@@ -18,7 +18,7 @@ import { startInSandbox } from './choice.ts'
 import { placeLabel, sandboxGroups, type SandboxRow } from './model.ts'
 import { ServiceTile } from './ServiceTile.tsx'
 import { SetupSteps, useSetupState } from './Setup.tsx'
-import { useSandboxes } from './store.ts'
+import { useSandboxes, useSandboxesOn } from './store.ts'
 import { SandboxMenuItems } from './ThreadItems.tsx'
 
 const COLUMN = 720
@@ -69,12 +69,14 @@ function NotSetUp({ ready }: { ready: boolean }) {
 
 function InUse({ groups }: { groups: ReturnType<typeof sandboxGroups> }) {
   const t = useTheme()
+  // Only another machine's threads are in a sandbox: this computer can't start one.
+  const here = useSandboxesOn()
   const width = useWindowSize({ intervalMs: 300 }).width - 60
   const gutter = Math.max(width < 640 ? 12 : 32, (width - COLUMN) / 2)
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
     <div key="title" style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 40, paddingBottom: 12 }}>
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ flexGrow: 1, minWidth: 0 }}>Sandboxes</Label>
-      <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>
+      {here && <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
     </div>
     {groups.flatMap((group) => [
       <div key={`group:${group.id}`} testId={`sandboxes-group-${group.id}`} style={{ display: 'flex', paddingLeft: gutter + 12, paddingRight: gutter + 12, paddingTop: 20, paddingBottom: 6 }}>

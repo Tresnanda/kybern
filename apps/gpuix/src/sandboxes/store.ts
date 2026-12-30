@@ -56,6 +56,12 @@ export function useSandboxesOn(): boolean {
   return useApp((s) => s.status === 'open') && on
 }
 
+/** The Sandboxes page has something to show: threads can run in a sandbox here, or another machine keeps one that does. */
+export function useSandboxesPage(): boolean {
+  const elsewhere = useApp((s) => s.threads.some((thread) => !!thread.sandbox))
+  return useSandboxesOn() || elsewhere
+}
+
 // ---- following the daemon ----
 
 let followed: KybernClient | null = null
