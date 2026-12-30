@@ -71,7 +71,8 @@ export function useRequestActivity(threadId: string | null) {
   const active = tasks.filter(isActiveTask).filter(task => !strip || task.kind !== 'agent')
   // Between turns, a thread whose account isn't usable on its machine asks what to do; it never switches on its own.
   const accounts = useAccountsView()
-  const own = thread && thread.id === threadId && !thread.subagent && !turnRunning && !target?.quota_limited ? thread : null
+  // A sandbox has its one sign-in per agent: this computer's accounts are never away there.
+  const own = thread && thread.id === threadId && !thread.subagent && !thread.sandbox && !turnRunning && !target?.quota_limited ? thread : null
   const awayMachine = machineId ?? accounts.primaryId
   const awayFeatures = accounts.machines.find((m) => m.machineId === awayMachine)?.features
   const away = own ? accountAway(accounts.machines, accounts.groups, awayMachine, target?.target.provider ?? own.provider, daemonSaysUnavailable(target, awayFeatures)) : null

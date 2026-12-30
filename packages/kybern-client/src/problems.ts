@@ -569,6 +569,8 @@ export interface TurnFailureContext {
   machine?: string
   /** A phone: it can't run a fix, so the words say what to do on `machine` and no buttons are offered. */
   phone?: boolean
+  /** The agent ran in a sandbox: it has the sandboxes' one sign-in, no other account, and Kybern installs it there. */
+  sandbox?: boolean
 }
 
 const PROVIDER_TOOLS: Record<ProviderKind, string> = {
@@ -592,6 +594,25 @@ export const providerTool = (provider: ProviderKind): string => PROVIDER_TOOLS[p
  * else is `describeProblem`'s copy for "send your message". The body only tells the person what to do next: Kybern does not
  * send the message again by itself.
  */
+/** A failure of the agent itself in a sandbox: what this computer's accounts and installs would fix doesn't apply there. */
+function sandboxTurnFailure(problem: Problem, tool: string, label: string, context: TurnFailureContext, phone: boolean): Omit<ProblemView, "kind" | "subject" | "detail" | "retryable"> | null {
+  const there = context.machine ?? "your computer"
+  if (problem.kind === "signed_out" && problem.subject === tool)
+    return {
+      title: `${label} is signed out in sandboxes`,
+      body: phone ? `Sign in on ${there}, then send your message again.` : "Sign in, then send your message again.",
+      ...(phone ? {} : { action: { id: SANDBOX_SIGN_IN_ACTION, label: "Sign in", params: { agent: context.provider } } }),
+    }
+  if (problem.kind === "permission" && problem.subject === "rate_limit") {
+    const reset = problem.hint ? /^Your limit resets [^.]+\./.exec(problem.hint)?.[0] : undefined
+    const hint = "Wait for the limit to reset, or choose another model, then send your message again."
+    return { title: `${label} reached its usage limit`, body: reset ? `${reset} ${hint}` : hint }
+  }
+  if (problem.kind === "update_needed" && problem.subject === tool)
+    return { title: `${label} in the sandbox is older than Kybern needs`, body: "Send your message again. If it keeps happening, copy the details and report them.", action: retry("Send again"), secondary: copyDetail }
+  return null
+}
+
 export function describeTurnFailure(failure: TurnFailure, context: TurnFailureContext): ProblemView | null {
   const view = turnFailureView(failure, context)
   if (!view || !context.phone) return view
@@ -625,6 +646,10 @@ function turnFailureView(failure: TurnFailure, context: TurnFailureContext): Pro
   // The agent runs in a sandbox: what stopped it there is the sandbox's, and so is the sign-in to fix.
   const sandbox = sandboxCopy(problem)
   if (sandbox) return view(sandbox)
+  if (context.sandbox) {
+    const boxed = sandboxTurnFailure(problem, tool, label, context, phone)
+    if (boxed) return view(boxed)
+  }
   if (problem.kind === "signed_out" && problem.subject === tool) {
     return view({
       title: `${label} is signed out${where}`,
