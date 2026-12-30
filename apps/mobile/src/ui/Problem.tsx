@@ -49,7 +49,7 @@ function useFixes(problem: ProblemModel, onRetry?: () => void): Fix[] {
 }
 
 /** "Show details", and once open the technical text with its copy button. Closed by default; the text can be selected. */
-export function Details({ text, center = false, most, onToggle }: { text: string; center?: boolean; /** Scrolls past this height, where the page around it doesn't. */ most?: number; /** It is about to open or close. */ onToggle?: (open: boolean) => void }) {
+export function Details({ text, center = false, fill, most, onToggle }: { text: string; center?: boolean; /** What the text stands on, where it isn't the page: `tokens.well` on a raised surface. */ fill?: string; /** Scrolls past this height, where the page around it doesn't. */ most?: number; /** It is about to open or close. */ onToggle?: (open: boolean) => void }) {
   const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -82,7 +82,7 @@ export function Details({ text, center = false, most, onToggle }: { text: string
         <Icon name={open ? "chevron.up" : "chevron.down"} size={11} color={colors.secondary} />
       </Tap>
       {open && (
-        <View style={{ backgroundColor: colors.code, borderRadius: 16, minHeight: 48 }}>
+        <View style={{ backgroundColor: fill ?? colors.code, borderRadius: 16, minHeight: 48 }}>
           <ScrollView scrollEnabled={!!most} nestedScrollEnabled style={{ maxHeight: most, flexGrow: 0 }} contentContainerStyle={{ paddingVertical: space.md, paddingStart: 16, paddingEnd: 48 }}>
             <T variant="mono" tone="secondary" selectable>
               {text}

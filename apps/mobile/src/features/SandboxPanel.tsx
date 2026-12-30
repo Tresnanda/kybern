@@ -376,6 +376,7 @@ export function SandboxQuestionCard({ approval }: { approval: ApprovalRequest })
 
 function End({ end }: { end: SandboxEnd }) {
   const { grow } = useGrowth();
+  const { tokens } = useGlass();
   const [open, setOpen] = useState(false);
   const button = (fix: SandboxEnd["yes"], main: boolean) => (
     <Button capsule role={main ? "prominent" : "tinted"} busy={fix.busy} disabled={fix.disabled} onPress={fix.onPress}>
@@ -393,6 +394,7 @@ function End({ end }: { end: SandboxEnd }) {
           <Details
             text={end.details}
             center
+            fill={tokens.well}
             most={200}
             onToggle={(next) => {
               grow();

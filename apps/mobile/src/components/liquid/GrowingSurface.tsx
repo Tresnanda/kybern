@@ -9,7 +9,7 @@
 // The box in the layout takes its new height at once: a footer measured around it moves the page once and not on every frame.
 // A new panel, an answer or a finger retargets the spring from where the surface is. It is critically damped: a tap carries no
 // energy to bounce with. Reduce Motion: the surface has its new size at once and fades in with its content.
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -21,8 +21,8 @@ import { DURATION, EASE_OUT, ENERGY_PT_S, FADE, project, rubberBand } from "./mo
 const GROW = { duration: 380, dampingRatio: 1, reduceMotion: ReduceMotion.System };
 /** Liquid Glass draws nothing near zero. */
 const GLASS_LOW = 0.4;
-/** What arrives this soon belongs to the page that is opening: it is there, and does not grow while the page still slides in. */
-const OPENING_MS = 900;
+/** What arrives this soon after the page is up belongs to its opening: it is there, and does not grow while the page still slides in. */
+const OPENING_MS = 1000;
 /** The part of its height a panel has to be pulled down, or thrown, to fold. */
 const FOLD_AT = 0.3;
 
@@ -148,12 +148,16 @@ export function GrowingSurface({
   const [still, setStill] = useState<string | null>(key);
   const [before, setBefore] = useState(key);
   const [leaving, setLeaving] = useState<readonly Panel[]>([]);
-  const [opened] = useState(Date.now);
+  const opened = useRef(0);
+  // From when the page is up, not from when it began: a busy phone takes its time in between.
+  useEffect(() => {
+    opened.current = Date.now();
+  }, []);
   const latest = useRef<Panel | null>(null);
   if (before !== key) {
     const gone = latest.current;
     setBefore(key);
-    if (still === before && Date.now() - opened < OPENING_MS) setStill(key);
+    if (still === before && (!opened.current || Date.now() - opened.current < OPENING_MS)) setStill(key);
     else {
       setLeaving([...leaving.filter((other) => other.key !== key && other.key !== before), ...(gone && gone.key === before ? [gone] : [])]);
       setStill(null);
