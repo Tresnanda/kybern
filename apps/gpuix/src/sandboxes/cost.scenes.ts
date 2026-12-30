@@ -143,6 +143,8 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
       await click('sandbox-menu-delete')
       await click('sandbox-delete-confirm')
       await gone('sandbox-delete')
+      // The sheet closes when the call leaves, which can be before the daemon wrote it down.
+      for (const until = Date.now() + 8000; !(existsSync(sent) && readFileSync(sent, 'utf8').endsWith('}'));) { assert.ok(Date.now() < until, 'the sandbox is deleted'); await Bun.sleep(50) }
       const { without_saving, threads } = JSON.parse(readFileSync(sent, 'utf8'))
       assert.deepEqual([threads, without_saving], [['asleep'], [{ thread_id: 'asleep', saved_at: new Date(new Date().getFullYear(), 11, 28, 14, 3).toISOString() }]])
     })
