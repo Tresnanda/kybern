@@ -312,7 +312,7 @@ function treePlace(chunk: WorkChunk): { joint: Joint; anchor: number; tickEnd?: 
 /** The stem leaving below a 16px row icon when its group is open (`RowLine`, the "Worked for" header): 3px under the glyph. */
 export const HEADER_STEM: TreeShape = { anchor: 12, below: { x: 8, from: 19 + TICK_GAP, to: ROW_LINE } }
 /** A group's children sit 22px in; their stem is the parent icon's centre line and ticks stop 3px short of their own icons. */
-export const GROUP_TREE = { x: 8 - 22, tickEnd: 1 - TICK_GAP } as const
+export const GROUP_TREE = { x: 8 - 22, indent: [22], tickEnd: 1 - TICK_GAP } as const
 
 /** Muted label that brightens on hover, like `TONE`. */
 /** The generic approval's `IconSwap`: the matrix loader, then `<CheckIcon className="t-success" />` once answered. The check

@@ -13,6 +13,20 @@ export const HAIRLINE = 0.5
  * painted in different ways (at rest, or after drawing in) can round to different ones: there a line is a whole pixel.
  */
 export const lineAt = (scale: number | null) => (scale === 1 ? 1 : HAIRLINE)
+
+/** The device pixels the renderer gives a length: it rounds every one by itself, halves toward zero (`to_taffy`). */
+const pixels = (length: number, scale: number) => Math.sign(length) * Math.max(0, Math.ceil(Math.abs(length) * scale - 0.5))
+/**
+ * The left edge of a child's stem, in the pixel column its parent's piece is in. The parent draws its piece `x - line` into
+ * its own box; a child sits `indent` further in, and that sum of separately rounded lengths can come out a pixel away
+ * (13.5 px is 24 device pixels at 90 % on a 2x display, 22 - 8.5 is 40 - 15).
+ */
+function stemLeft(x: number, line: number, indent: readonly number[] | undefined, scale: number | null): number {
+  if (!indent || !scale) return x - line
+  const parent = indent.reduce((sum, length) => sum + length, x) - line
+  return indent.reduce((sum, length) => sum - pixels(length, scale), pixels(parent, scale)) / scale
+}
+
 /** Radius of the last child's elbow, and the stem's gap around a chevron sitting on its junction. */
 export const ELBOW = 6
 /** Space between a tick's end and the icon it points at. */
@@ -31,6 +45,8 @@ export interface TreeShape {
   rails?: readonly number[]
   /** The row's connector to its parent's stem at `x`; absent for a root row. */
   branch?: { x: number; joint: Joint; last: boolean; tickEnd: number }
+  /** The margins and paddings between the box that draws the parent's stem and this row's, when they aren't the same box. */
+  indent?: readonly number[]
   /** y of the joint: the centre line of the row's icon. */
   anchor: number
   /** A stem leaving below this row's own icon for its open children, from `from` to `to` (default: the row's bottom). */
@@ -57,7 +73,7 @@ export interface Segment {
 }
 
 /** The pieces of one row. A line at `x` covers [x - line, x], so a whole-pixel x paints exactly one device pixel. */
-export function treeSegments(shape: TreeShape, line = HAIRLINE): Segment[] {
+export function treeSegments(shape: TreeShape, line = HAIRLINE, scale: number | null = null): Segment[] {
   const top = shape.top ?? 0
   // Slices that continue run this far past the bottom edge (0, not -0, when there is no gap).
   const past = shape.overlap ? -shape.overlap : 0
@@ -67,18 +83,19 @@ export function treeSegments(shape: TreeShape, line = HAIRLINE): Segment[] {
   if (branch) {
     const { x, joint, last, tickEnd } = branch
     const knee = shape.anchor - ELBOW
+    const left = stemLeft(x, line, shape.indent, scale)
     if (joint === 'pass') {
-      if (!last) out.push({ key: 'stem', left: x - line, top, width: line, bottom: past, draw: 'down' })
+      if (!last) out.push({ key: 'stem', left, top, width: line, bottom: past, draw: 'down' })
     } else {
-      out.push({ key: 'stem', left: x - line, top, width: line, height: Math.max(0, knee - top), draw: 'down' })
+      out.push({ key: 'stem', left, top, width: line, height: Math.max(0, knee - top), draw: 'down' })
       if (joint === 'toggle') {
-        if (!last) out.push({ key: 'tee', left: x - line, top: shape.anchor + ELBOW, width: line, bottom: past, draw: 'down' })
+        if (!last) out.push({ key: 'tee', left, top: shape.anchor + ELBOW, width: line, bottom: past, draw: 'down' })
         out.push({ key: 'tick', left: x + ELBOW, top: shape.anchor - line, width: Math.max(0, tickEnd - x - ELBOW), height: line, draw: 'right' })
       } else if (last) {
-        out.push({ key: 'elbow', left: x - line, top: knee, width: Math.max(ELBOW, tickEnd - x + line), height: ELBOW, corner: ELBOW, draw: 'corner' })
+        out.push({ key: 'elbow', left, top: knee, width: Math.max(ELBOW, tickEnd - left), height: ELBOW, corner: ELBOW, draw: 'corner' })
       } else {
-        out.push({ key: 'tee', left: x - line, top: knee, width: line, bottom: past, draw: 'down' })
-        out.push({ key: 'tick', left: x, top: shape.anchor - line, width: Math.max(0, tickEnd - x), height: line, draw: 'right' })
+        out.push({ key: 'tee', left, top: knee, width: line, bottom: past, draw: 'down' })
+        out.push({ key: 'tick', left: left + line, top: shape.anchor - line, width: Math.max(0, tickEnd - left - line), height: line, draw: 'right' })
       }
     }
   }

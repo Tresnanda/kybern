@@ -43,6 +43,7 @@ export const RUN_TICK_END = 2 - TICK_GAP
 const RUN_STEM: TreeShape = { anchor: RUN_ANCHOR, below: { x: 8, from: RUN_ANCHOR + 6 + TICK_GAP } }
 /** Members sit 22 px in; ticks stop short of the verb. */
 const MEMBER_INSET = 22
+const MEMBER_INDENT = [MEMBER_INSET]
 const MEMBER_LINE = 24
 const MEMBER_ANCHOR = 1 + MEMBER_LINE / 2
 
@@ -91,7 +92,7 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
       </div>
       <Collapse open={open} testId={`work-run-panel-${first.id}`}>
         <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2, marginLeft: MEMBER_INSET }}>
-          <TreeGroup x={8 - MEMBER_INSET} tickEnd={-TICK_GAP} inset={2} open={open} arrive>
+          <TreeGroup x={8 - MEMBER_INSET} indent={MEMBER_INDENT} tickEnd={-TICK_GAP} inset={2} open={open} arrive>
             {blocks.map((block, i) => (
               <RunMember key={block.id} block={block} ctx={ctx} index={i} count={blocks.length} live={block.id === liveThinkingId} />
             ))}
