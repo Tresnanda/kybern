@@ -25,19 +25,20 @@ test("a waiting question outranks whatever the sandbox does", () => {
   assert.equal(sandboxThreadState(thread("idle", "idle")).urgent, false);
   assert.equal(sandboxThreadState(thread("failed", "idle")).urgent, true);
   assert.equal(sandboxThreadState(thread("idle", "deleted")), null);
+  // An agent that is done reports to the thread that started it, so nobody waits for the person.
+  assert.deepEqual(sandboxThreadState({ ...thread("idle", "idle"), delegation: { parent_thread_id: "lead" } }), { group: "working", word: "Awake", urgent: false });
 });
 
-test("deleting names every thread and says where the work goes", () => {
+test("deleting names every thread and says what is kept", () => {
   const one = deleteSandboxCopy(["Fix login"], 0);
   assert.equal(one.title, "Delete this sandbox?");
-  assert.match(one.body, /^“Fix login” runs in it\. The conversation and the saved work stay on this computer\./);
+  assert.match(one.body, /^“Fix login” runs in it\. The conversation and the saved work are kept\./);
   const two = deleteSandboxCopy(["Fix login", ""], 1);
   assert.equal(two.title, "Delete the sandbox of 2 threads?");
-  assert.match(two.body, /^“Fix login” and “Untitled” run in it\. Kybern saves their work on this computer first\. Reply to continue in a new sandbox\.$/);
-  assert.match(deleteSandboxCopy(["Fix login"], 1, "Studio").body, /saves its work on Studio first/, "a phone names the computer");
-  const named = deleteSandboxCopy(["Fix login", "Tests"], 0, undefined, "acme-web-2");
+  assert.match(two.body, /^“Fix login” and “Untitled” run in it\. Kybern saves their work first\. Reply to continue in a new sandbox\.$/);
+  const named = deleteSandboxCopy(["Fix login", "Tests"], 0, "acme-web-2");
   assert.equal(named.title, "Delete acme-web-2?");
-  assert.match(named.body, /^“Fix login” and “Tests” run in it\. The conversations and the saved work stay on this computer\./);
+  assert.match(named.body, /^“Fix login” and “Tests” run in it\. The conversations and the saved work are kept\./);
   assert.equal(namedThreads(["A", "B", "C", "D", "E"]), "“A”, “B” and 3 others");
 });
 

@@ -142,7 +142,7 @@ export interface SandboxThreadState {
 }
 
 /** Where a sandbox thread is on the page; `null` when it isn't on it (no sandbox, or none any more). */
-export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "provider">): SandboxThreadState | null {
+export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "provider" | "delegation">): SandboxThreadState | null {
   const sandbox = thread.sandbox;
   if (!sandbox || thread.status === "archived") return null;
   if (thread.status === "awaiting-approval") return { group: "needs", word: "Waiting for your answer", urgent: true };
@@ -158,6 +158,8 @@ export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "
     case "asleep":
       return { group: "asleep", urgent: false };
     case "idle":
+      // An agent reports to the thread that started it; only its sandbox is still there.
+      if (thread.delegation) return { group: "working", word: "Awake", urgent: false };
       return thread.status === "failed" ? { group: "needs", word: "Stopped with a problem", urgent: true } : { group: "needs", word: "Finished", urgent: false };
     case "deleted":
       return null;
@@ -180,15 +182,14 @@ export function namedThreads(titles: readonly string[], most = 3): string {
   return parts.length < 2 ? parts[0] ?? "" : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
-/** What "Delete sandbox" says: the sandbox's name, every thread it is about, and what becomes of the work. `computer` is where the
- *  thread's home is, for a client that isn't on it. */
-export function deleteSandboxCopy(titles: readonly string[], unsaved: number, computer = "this computer", name?: string | null): { title: string; body: string; confirm: string } {
+/** What "Delete sandbox" says: the sandbox's name, every thread it is about, and what becomes of the work. */
+export function deleteSandboxCopy(titles: readonly string[], unsaved: number, name?: string | null): { title: string; body: string; confirm: string } {
   const several = titles.length > 1;
   return {
     title: name ? `Delete ${name}?` : several ? `Delete the sandbox of ${titles.length} threads?` : "Delete this sandbox?",
     body: [
       several ? `${namedThreads(titles)} run in it.` : `${namedThreads(titles)} runs in it.`,
-      unsaved ? `Kybern saves ${several ? "their" : "its"} work on ${computer} first.` : `The ${several ? "conversations" : "conversation"} and the saved work stay on ${computer}.`,
+      unsaved ? `Kybern saves ${several ? "their" : "its"} work first.` : `The ${several ? "conversations" : "conversation"} and the saved work are kept.`,
       "Reply to continue in a new sandbox.",
     ].join(" "),
     confirm: "Delete sandbox",
@@ -202,8 +203,8 @@ export function disconnectServiceCopy(service: string, titles: readonly string[]
     body: !titles.length
       ? `Kybern keeps a sandbox ready there for the next thread and can’t delete it after this. Delete it at ${service}.`
       : titles.length === 1
-        ? `Kybern can’t wake or delete the sandbox of ${namedThreads(titles)} after this, so delete it first if you don’t need it. The conversation and saved work stay here.`
-        : `Kybern can’t wake or delete the sandboxes of ${namedThreads(titles)} after this, so delete the ones you don’t need first. Conversations and saved work stay here.`,
+        ? `Kybern can’t wake or delete the sandbox of ${namedThreads(titles)} after this, so delete it first if you don’t need it. The conversation and saved work are kept.`
+        : `Kybern can’t wake or delete the sandboxes of ${namedThreads(titles)} after this, so delete the ones you don’t need first. Conversations and saved work are kept.`,
     confirm: `Disconnect ${service}`,
   };
 }

@@ -98,14 +98,14 @@ export const computerName = (computer?: string): string => computer ?? "your com
 
 /** What the phone says and offers for a sandbox that failed. What has to be fixed on the computer is said, never a button. */
 export function failedSandbox(thread: Pick<Thread, "sandbox">, { waiting, computer }: { waiting: boolean; computer?: string }): { problem: ProblemModel; again: string; runThere: string } {
-  const { view, again, runHere } = sandboxFailure(thread.sandbox?.problem, { waiting, computer: computerName(computer) });
+  const { view, again, runHere } = sandboxFailure(thread.sandbox?.problem, { waiting, computer: computerName(computer), phone: true });
   const { kind, subject, title, body, detail } = view;
   return { problem: { kind, ...(subject ? { subject } : {}), ...sandboxLook(subject ?? "", kind), title, body, actions: [], detail }, again: again.label, runThere: runHere.label };
 }
 
 /** What went with a sandbox that vanished; `null` when nothing was lost. */
 export function lostSandbox(sandbox: ThreadSandbox, lost: SandboxGetResult["lost"], computer?: string): { problem: ProblemModel; runThere: string } | null {
-  const copy = sandboxLostCopy(sandbox, lost, computerName(computer));
+  const copy = sandboxLostCopy(sandbox, lost);
   return copy && { problem: { kind: "not_found", tone: "warning", icon: "exclamationmark.triangle", ...copy, actions: [], detail: "" }, runThere: runHereLabel(computerName(computer)) };
 }
 
