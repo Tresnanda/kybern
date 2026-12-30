@@ -51,7 +51,11 @@ export function waitsForSandbox(thread: Pick<Thread, "sandbox"> | null | undefin
   return !!thread?.sandbox && !UP.has(thread.sandbox.stage);
 }
 
-/** Bubbles for messages that wait at the daemon. The same message keeps the same object, so its row never redraws. */
+/**
+ * Bubbles for messages that wait at the daemon. Only the first stands in the conversation, under the
+ * starting line; the others stay in the queue after it, so no turn of the conversation looks under
+ * way before the agent is. The same message keeps the same object, so its row never redraws.
+ */
 export function createWaitingSends() {
   let known = new Map<string, { item: QueuedMessage; send: PendingSend }>();
   let last: readonly PendingSend[] = [];
@@ -61,10 +65,12 @@ export function createWaitingSends() {
       return pending;
     }
     const next = new Map<string, { item: QueuedMessage; send: PendingSend }>();
-    // One this phone just sent already stands there under the same id.
+    const [first, ...later] = queued;
+    const after = new Set(later.map((item) => item.id));
+    // One this phone just sent already stands there under the same id; a later one waits in the queue, unless it failed.
     const own = new Set(pending.map((send) => send.id));
-    const list: PendingSend[] = [...pending];
-    for (const item of queued) {
+    const list: PendingSend[] = pending.filter((send) => !after.has(send.id) || send.state === "failed");
+    for (const item of [first]) {
       if (own.has(item.id)) continue;
       const before = known.get(item.id);
       const entry =

@@ -29,7 +29,7 @@ test("the bundled marks are the desktop's own files", () => {
 test("a row says what the sandbox does, and asleep is neither offline nor an error", () => {
   const text = Object.fromEntries(Object.entries(stages).map(([stage, value]) => [stage, sandbox.sandboxRowText(value)]));
   assert.deepEqual(text, {
-    starting: "Copying your project",
+    starting: "Starting",
     working: "shop-1",
     idle: "instabox",
     asleep: "shop-1 · Asleep",
@@ -76,9 +76,13 @@ test("a message that waits for the sandbox is a bubble with one live line", () =
   const own = [{ id: "m-own", threadId: "s-asleep", message: queued("m-own").message, at: "", delivery: "send", state: "accepted" }];
   const one = queued("m1");
   assert.equal(project([], own, ""), own);
-  const first = project([one, queued("m-own")], own, "t1");
-  assert.deepEqual(first.map((send) => send.id), ["m-own", "m1"], "the phone's own send isn't there twice");
-  assert.equal(project([one, queued("m-own")], own, "t2"), first, "the same messages keep the same rows");
+  const first = project([queued("m-own"), one], own, "t1");
+  assert.deepEqual(first.map((send) => send.id), ["m-own"], "the phone's own send isn't there twice, and the next one waits in the queue");
+  assert.equal(project([queued("m-own"), one], own, "t2"), first, "the same messages keep the same rows");
+  const behind = project([one, queued("m-own")], own, "t3");
+  assert.deepEqual(behind.map((send) => send.id), ["m1"], "only the first stands in the conversation");
+  const failedOwn = [{ ...own[0], state: "failed" }];
+  assert.deepEqual(project([one, queued("m-own")], failedOwn, "t3").map((send) => send.id), ["m-own", "m1"], "a failed send stays where it can be retried");
   const edited = project([{ ...one, message: { parts: [{ type: "text", text: "new words" }] } }], [], "t2");
   assert.equal(edited[0].message.parts[0].text, "new words");
 });

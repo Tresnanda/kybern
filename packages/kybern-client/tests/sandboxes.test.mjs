@@ -19,6 +19,19 @@ test("one live line says what a sandbox does while it starts", () => {
   assert.equal(sandboxStartingLine({ step: "connecting", slow_start: true }, "codex"), line("connecting"));
 });
 
+test("copying skills counts only while there is something to count", () => {
+  const skills = (progress) => sandboxStartingLine({ step: "copying_skills", progress }, "claude-code");
+  assert.equal(skills(undefined), "Copying your skills…");
+  assert.equal(skills({ done: 0, total: 190 }), "Copying your skills…", "no count before the first arrives");
+  assert.equal(skills({ done: 40, total: 190 }), "Copying your skills… 40 of 190");
+  assert.equal(skills({ done: 190, total: 190 }), "Copying your skills…", "never a finished count while the line is still up");
+});
+
+test("a starting sandbox says Starting in lists, not Working", () => {
+  const starting = { status: "idle", provider: { kind: "codex" }, sandbox: { stage: "starting", step: "copying_skills", since: "", state: "awake", service: "boat" } };
+  assert.deepEqual(sandboxThreadState(starting), { group: "working", word: "Starting", urgent: false });
+});
+
 test("a waiting question outranks whatever the sandbox does", () => {
   const thread = (status, stage) => ({ status, provider: { kind: "codex" }, sandbox: { stage, since: "", state: "awake", service: "boat" } });
   assert.deepEqual(sandboxThreadState(thread("awaiting-approval", "starting")), { group: "needs", word: "Waiting for your answer", urgent: true });

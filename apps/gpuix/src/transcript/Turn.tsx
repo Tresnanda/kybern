@@ -162,7 +162,9 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   const waiting = sandbox ? sandbox.line : send?.state === 'waiting' ? (isHeldCreate(chat?.outboxId) ? heldWaitingLabel : waitingLabel)(chat?.machineName ?? machineName(send.machineId)) : harnessWait
   // A long live turn can start before the loaded page, so its user message (and
   // with it `running`) is missing; the thread's status still says it is live.
-  const running = !failed && !sandbox?.failed && (group.running || (threadRunning && isLast && !group.end))
+  // A message that waits behind another for its sandbox is no turn yet: it shows nothing but itself.
+  const held = !!sandbox && !sandbox.line && !sandbox.failed
+  const running = !failed && !held && !sandbox?.failed && (group.running || (threadRunning && isLast && !group.end))
   const tasksByToolCall = useMemo(() => tasksOf(group.work), [group.work])
   const hierarchy = useMemo(() => buildWorkHierarchy(group.work), [group.work])
   // A context refresh lands in the turn it followed but is its own row below the turn (`Transcript.tsx`), not part of its work;

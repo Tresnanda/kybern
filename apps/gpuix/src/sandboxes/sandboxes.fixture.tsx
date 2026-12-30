@@ -9,7 +9,8 @@
 // For the Run on picker: `SANDBOX_MACHINES` adds other computers, each a second made-up daemon (`studio` has acme-web, `build`
 // doesn't, `travel` has it and is offline; `mini`, `rack`, `office` and `lab` are like `studio`), `SANDBOX_PROJECT=plain|group` makes acme-web a folder without git or a group,
 // `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes, `SANDBOX_TASK` puts a task
-// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked.
+// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked. The starting thread takes
+// `SANDBOX_STEP`, `SANDBOX_PROGRESS=40/190` and `SANDBOX_QUEUED=2` (messages that wait for it).
 //
 // For agents in sandboxes (`agents.fixture.ts`): `SANDBOX_THREAD=lead` with `SANDBOX_AGENTS=working|unpriced|one|starting|settled`,
 // and `SANDBOX_CARD=agents|pull|pull-short`. For costs, the limit and failures: `cost.fixture.ts`, with `SANDBOX_THREAD=failed|lost`.
@@ -69,7 +70,7 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   thread('approve', 'web', 'Add coupon codes to the checkout', 3, { status: 'awaiting-approval', sandbox: box('boat', 'working', 3, 'b1', { size: 'm' }) }),
   thread('failed', 'api', 'Rate limit the public endpoints', 6, { sandbox: box(process.env.SANDBOX_PROBLEM === 'key' ? 'instabox' : 'boat', 'failed', 6, null, { checkout: null, state: 'gone', problem: failedProblem(NO_CAPACITY) }) }),
   thread('done', 'web', 'Fix the totals when a percentage coupon and free shipping are used on the same order in the old checkout', 21, { sandbox: box('instabox', 'idle', 21, 'i1', { size: '4x8' }) }),
-  thread('starting', 'web', 'Move the image pipeline to workers', 1, { status: CARD ? 'awaiting-approval' : 'idle', sandbox: box('boat', 'starting', 1, 'b2', { step: process.env.SANDBOX_STEP ?? 'copying_project', state: 'starting', slow_start: !!AT }) }),
+  thread('starting', 'web', 'Move the image pipeline to workers', 1, { status: CARD ? 'awaiting-approval' : 'idle', sandbox: box('boat', 'starting', 1, 'b2', { step: process.env.SANDBOX_STEP ?? 'copying_project', state: 'starting', slow_start: !!AT, ...progress() }) }),
   thread('shared-1', 'web', 'Port the settings page', 14, { status: 'running', sandbox: box('instabox', 'working', 14, 'i2', { size: '8x16' }) }),
   thread('shared-2', 'web', 'Write tests for the settings page', 9, { status: 'running', provider: { kind: 'codex', instance: 'default' }, sandbox: box('instabox', 'working', 9, 'i2', { size: '8x16' }) }),
   thread('asleep', 'api', 'Explain the billing webhooks', 200, { sandbox: box('boat', 'asleep', 200, 'b3') }),
@@ -81,10 +82,15 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   ...(process.env.SANDBOX_AGENTS || OPEN === LEAD ? [leadThread] : []),
 ]
 /** The threads a list leaves out: agents another chat started. */
+function progress() {
+  const [done, total] = (process.env.SANDBOX_PROGRESS ?? '').split('/').map(Number)
+  return total ? { progress: { done, total } } : {}
+}
+const waits = ['Resize images in a worker instead of the request, and keep the old URLs working.', 'Then add a test for the largest image we accept.', 'And log how long each resize takes.']
 const known = (id: string) => threads.find((item) => item.id === id) ?? agentThreads().find((item) => item.id === id)
 const queue: Record<string, { id: string; thread_id: string; message: unknown }[]> = {
   failed: [{ id: 'q-failed', thread_id: 'failed', message: { parts: [{ type: 'text', text: 'Add a rate limit of 60 requests a minute to every public endpoint, with a clear error.' }] } }],
-  starting: [{ id: 'q-starting', thread_id: 'starting', message: { parts: [{ type: 'text', text: 'Resize images in a worker instead of the request, and keep the old URLs working.' }] } }],
+  starting: waits.slice(0, Number(process.env.SANDBOX_QUEUED ?? 1)).map((text, n) => ({ id: n ? `q-starting-${n}` : 'q-starting', thread_id: 'starting', message: { parts: [{ type: 'text', text }] } })),
 }
 const cards: Record<string, unknown[]> = {
   starting: CARD === 'limit' ? [limitCard('starting')] : CARD === 'env' ? [{ id: 'card', thread_id: 'starting', turn_id: '00000000-0000-0000-0000-000000000000', tool_name: 'kybern_sandbox_env_files', summary: 'Copy env files to Boat?', created_at: ago(1), input: { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', env_files: [{ path: '.env', size: 812, allowed: false }, { path: 'apps/web/.env.local', size: 240, allowed: false }] } }]
