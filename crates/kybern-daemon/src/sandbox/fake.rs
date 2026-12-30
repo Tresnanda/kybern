@@ -481,6 +481,7 @@ impl FakeService {
             size: Some(one.spec.size.clone().unwrap_or_else(|| "small".into())),
             work_dir: one.dir.to_string_lossy().into_owned(),
             service_sign_ins: shown.then(|| one.sign_ins.clone()),
+            running_since: None,
         }
     }
 
@@ -623,6 +624,7 @@ impl SandboxService for FakeService {
                 size: None,
                 work_dir: String::new(),
                 service_sign_ins: Some(BTreeSet::new()),
+                running_since: None,
             },
         })
     }

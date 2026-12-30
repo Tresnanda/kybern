@@ -415,3 +415,19 @@ async fn only_a_shared_workspaces_key_says_which_sign_ins_there_are() {
     assert_eq!(service.agent_sign_ins().await.unwrap(), None, "an older server with orgId");
     assert_eq!(service.agent_sign_ins().await.unwrap(), None, "an older server");
 }
+
+#[tokio::test]
+async fn a_box_that_runs_says_since_when_and_one_that_was_paused_does_not() {
+    let fake = Fake::start().await;
+    let service = InstaboxKind::at(&fake.base).connect(KEY);
+    let since = "2026-12-30T07:49:02Z";
+    let known = |state: &str| {
+        let (status, mut answer) = labelled(state);
+        answer["runStartedAt"] = json!(since);
+        (status, answer)
+    };
+    fake.on(&format!("GET /v1/machines/{ID}"), [known("running"), known("suspended"), labelled("running")]);
+    assert_eq!(service.state(ID).await.unwrap().running_since, Some(since.parse().unwrap()));
+    assert_eq!(service.state(ID).await.unwrap().running_since, None);
+    assert_eq!(service.state(ID).await.unwrap().running_since, None);
+}
