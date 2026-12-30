@@ -1,4 +1,5 @@
 // Resume a session another coding agent saved on the computer.
+import { oneGrokBuild } from "../../../packages/kybern-client/src/grokBuild";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -109,7 +110,7 @@ export default function Sessions() {
               marginBottom: 20,
             }}
           >
-            {providers.map((p) => (
+            {oneGrokBuild(providers).map((p) => (
               <Tap
                 key={p.kind}
                 label={p.available ? p.display_name : `${p.display_name}, not set up`}

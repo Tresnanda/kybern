@@ -281,7 +281,6 @@ expression: schema_for!(PeerDelegateParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

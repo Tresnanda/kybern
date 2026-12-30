@@ -65,7 +65,7 @@ struct GuardState {
     last_publish: HashMap<ThreadId, Instant>,
     /// Children with a trailing `ThreadUpdated` scheduled.
     trailing: HashSet<ThreadId>,
-    /// Names of Cursor ACP tool calls, whose paths are only known at completion.
+    /// Names of Grok Build tool calls, whose paths are only known at completion.
     call_names: HashMap<(ThreadId, String), String>,
 }
 
@@ -727,7 +727,7 @@ impl Orchestrator {
         self.guard_record_edits(thread_id, paths);
     }
 
-    /// A tool call finished. Cursor's ACP reports the files it wrote only now.
+    /// A tool call finished. Grok Build can report the files it wrote only now.
     pub(super) fn guard_tool_completed(&self, thread_id: ThreadId, tool_call_id: &str, output: &Value) {
         let name = {
             let mut guard = self.inner.messaging.guard.lock().unwrap_or_else(|error| error.into_inner());

@@ -5,7 +5,7 @@ import { agentLine, defaultAgent, machineAgents, machineChoiceDetail, noAgentWar
 const account = (kind, status) => ({ provider: { kind, instance: "default" }, name: "default", status, is_default: true, projects: [], managed: false, can_sign_out: false });
 const harness = (kind, available = true) => ({ kind, available });
 
-test("only Claude, Codex and Cursor can be signed out", () => {
+test("only agents with an account of their own can be signed out", () => {
   assert.equal(signedInOf("claude-code", [account("claude-code", "signed_out")]), false);
   assert.equal(signedInOf("codex", [account("codex", "signed_in")]), true);
   assert.equal(signedInOf("omp", [account("omp", "signed_out")]), null);

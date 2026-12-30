@@ -1,5 +1,6 @@
 // Sidebar organization: the user's project order and thread filter. Pure
 // helpers so the ordering and matching rules are testable without React.
+import { agentKind } from "../../../../../packages/kybern-client/src/grokBuild.ts"
 import type { ProjectId, ProviderKind, Thread, ThreadActivityState } from "@/protocol"
 
 export type ThreadFilter = "all" | "pinned" | "working"
@@ -29,7 +30,7 @@ export function readSidebarFilter(value: unknown): SidebarFilter | undefined {
 
 /** Working means the agent is doing something or waiting on you. */
 export function threadMatchesFilter(thread: Thread, filter: SidebarFilter, activity?: ThreadActivityState): boolean {
-  if (filter.agent && thread.provider.kind !== filter.agent) return false
+  if (filter.agent && agentKind(thread.provider.kind) !== agentKind(filter.agent)) return false
   switch (filter.threads) {
     case "pinned":
       return thread.pinned

@@ -218,8 +218,7 @@ fn oh_my_pi_runs_in_sandboxes_with_an_api_key_of_its_own() {
     for agent in SANDBOX_AGENTS {
         assert!(!methods(agent).is_empty(), "{agent:?}");
         assert!(!methods(agent).contains(&SandboxSignInMethod::ApiKey) || !key_variables(agent).is_empty(), "{agent:?}");
-        // Cursor's SDK has code of its own.
-        assert!(agent == ProviderKind::Cursor || crate::sandbox::agent_apps::installer(agent).is_some(), "{agent:?}");
+        assert!(crate::sandbox::agent_apps::installer(agent).is_some(), "{agent:?}");
     }
     assert_eq!(methods(ProviderKind::Omp), [SandboxSignInMethod::ApiKey]);
     let key = Credential::ApiKey { variable: "OPENROUTER_API_KEY".into(), key: SecretText("sk-or-v1-made-up".into()) };

@@ -91,7 +91,7 @@ test("rate limits, a lost connection and an old agent name the agent and what to
   assert.equal(badModelPhone.body, "Choose another model, then send your message again.");
   assert.equal(badModelPhone.action, undefined);
   const network = describeTurnFailure(failure({ kind: "offline", subject: "network" }), { provider: "cursor" });
-  assert.equal(network.title, "Couldn't reach Cursor");
+  assert.equal(network.title, "Couldn't reach Grok Build");
   assert.equal(network.action.id, "retry");
   const old = describeTurnFailure(failure({ kind: "update_needed", subject: "claude" }), { provider: "claude-code" });
   assert.equal(old.title, "Update Claude Code");
@@ -111,7 +111,7 @@ test("a missing agent offers the installer and an unnamed failure still reads as
 test("every harness has a tool name the daemon's subjects use", () => {
   assert.deepEqual(
     ["claude-code", "codex", "opencode", "pi", "omp", "cursor", "antigravity", "grok-build"].map(providerTool),
-    ["claude", "codex", "opencode", "pi", "omp", "cursor", "antigravity", "grok"],
+    ["claude", "codex", "opencode", "pi", "omp", "grok", "antigravity", "grok"],
   );
 });
 

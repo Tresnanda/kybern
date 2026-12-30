@@ -31,11 +31,12 @@ export function findModel<T extends Pick<ProviderModel, "id" | "resolved_id" | "
     catalog.find((model) => model.resolved_id === id) ??
     catalog.find((model) => model.variants?.some((variant) => sameCursorModel(variant.id, id))) ??
     catalog.find((model) => sameCursorModel(model.id, id)) ??
-    catalog.find((model) => !!model.resolved_id && withoutContext(model.resolved_id) === base)
+    catalog.find((model) => !!model.resolved_id && withoutContext(model.resolved_id) === base) ??
+    findNamed(catalog, id)
   );
 }
 
-/** Parameters Cursor models use for effort. Keep in step with `EFFORT_PARAMS` in the Cursor SDK host. */
+/** Parameters that carried effort in the selectors Cursor's SDK stored (`cursor-model:…`). */
 const CURSOR_EFFORT_PARAMS = ["effort", "reason_effort", "reasoning_effort", "reasoningEffort", "reasoning"];
 
 interface CursorSelection {
@@ -52,6 +53,15 @@ function decodeCursorSelector(selector: string): CursorSelection | undefined {
     return typeof selection.id === "string" && Array.isArray(selection.params) ? selection : undefined;
   } catch { return undefined; }
 }
+
+/** The plain id in a selector Cursor's SDK stored, or the id itself: what to show for a model no catalog lists any more. */
+export const plainModelId = (id: string): string => decodeCursorSelector(id)?.id ?? id;
+
+/** The row of the plain id Grok Build lists for a stored selector. */
+const findNamed = <T extends Pick<ProviderModel, "id">>(catalog: readonly T[], id: string): T | undefined => {
+  const named = decodeCursorSelector(id)?.id;
+  return named === undefined ? undefined : catalog.find((model) => model.id === named);
+};
 
 /** Older Cursor threads stored each effort as an opaque variant selector. */
 function cursorModelKey(selector: string): string | undefined {
@@ -251,7 +261,7 @@ const BACKEND_LABELS: Record<string, string> = {
   anthropic: "Anthropic",
   apple: "Apple",
   azure: "Azure",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   deepseek: "DeepSeek",
   github: "GitHub",
   "github-copilot": "GitHub Copilot",
@@ -300,7 +310,7 @@ export function catalogBackends(catalog: readonly Pick<ProviderModel, "provider"
 
 /**
  * A short qualifier for a model whose display name repeats under another
- * backend (Grok 4.7 from Cursor and from OpenRouter), or null when the name
+ * backend (Grok 4.7 from Grok Build and from OpenRouter), or null when the name
  * is already unique.
  */
 export function modelQualifier(
@@ -371,8 +381,8 @@ export function modelSections<T extends Pick<ProviderModel, "id" | "display_name
 }
 
 /**
- * Every query word must appear in the name, id or backend, so "grok cursor"
- * narrows to Cursor's Grok models. Names that start with the query rank first.
+ * Every query word must appear in the name, id or backend, so "grok openrouter"
+ * narrows to OpenRouter's Grok models. Names that start with the query rank first.
  */
 export function searchModels<T extends Pick<ProviderModel, "id" | "display_name" | "provider">>(
   catalog: readonly T[],
@@ -411,7 +421,7 @@ export function isFavorite(favorites: readonly FavoriteModel[], kind: string, id
 
 /** Whether a favorite names this row, directly or through a variant id stored before models were folded into one row. */
 export function favoriteMatches(favorite: Pick<FavoriteModel, "id">, model: Pick<ProviderModel, "id" | "resolved_id" | "variants">): boolean {
-  if (favorite.id === model.id) return true;
+  if (favorite.id === model.id || plainModelId(favorite.id) === model.id) return true;
   if (!model.variants?.length) return false;
   return model.resolved_id === favorite.id || model.variants.some((variant) => variant.id === favorite.id || sameCursorModel(variant.id, favorite.id));
 }

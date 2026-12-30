@@ -849,14 +849,14 @@ mod lifecycle_tests {
             // A live descendant announces readiness and cannot expire during
             // the assertion. Cleanup is tested directly, not against a touch
             // racing an 80 ms startup timeout on a loaded CI runner.
-            kybern_protocol::process::write_executable(&binary, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 0.80.5; exit 0; fi\nsleep 300 &\nchild=$!\nprintf '%s %s' \"$$\" \"$child\" > ready.tmp\nmv ready.tmp ready\ncat >/dev/null\nwait\n").unwrap();
+            let version = if kind == ProviderKind::Cursor { "2.0.31" } else { "0.80.5" };
+            kybern_protocol::process::write_executable(&binary, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit 0; fi\nsleep 300 &\nchild=$!\nprintf '%s %s' \"$$\" \"$child\" > ready.tmp\nmv ready.tmp ready\ncat >/dev/null\nwait\n")).unwrap();
             let config = SessionConfig {
                 cwd: root.path().into(),
                 model: None,
                 effort: None,
                 permission_mode: match kind {
-                    // Cursor runs in Auto; Grok Build works in any mode.
-                    ProviderKind::Cursor | ProviderKind::GrokBuild => PermissionMode::Auto,
+                    ProviderKind::Cursor => PermissionMode::Auto,
                     ProviderKind::Antigravity => PermissionMode::FullAccess,
                     _ => PermissionMode::Supervised,
                 },
@@ -866,20 +866,7 @@ mod lifecycle_tests {
                 fork: false,
                 rewind: None,
                 binary: Some(binary.clone()),
-                env: if kind == ProviderKind::Cursor {
-                    // A scratch SDK folder holding the pinned version, so the test never reads
-                    // (or starts an update of) the SDK in the real home folder.
-                    let sdk = root.path().join("cursor-sdk");
-                    let package = sdk.join("node_modules/@cursor/sdk");
-                    std::fs::create_dir_all(&package).unwrap();
-                    std::fs::write(package.join("package.json"), format!(r#"{{"version":"{}"}}"#, crate::cursor::SDK_VERSION)).unwrap();
-                    std::collections::HashMap::from([
-                        ("KYBERN_CURSOR_NODE".into(), binary.display().to_string()),
-                        ("KYBERN_CURSOR_SDK_DIR".into(), sdk.display().to_string()),
-                    ])
-                } else {
-                    std::collections::HashMap::new()
-                },
+                env: Default::default(),
                 compaction: Default::default(),
                 mcp_gateway: None,
             };

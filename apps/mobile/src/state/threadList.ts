@@ -2,6 +2,7 @@
 // sidebar: which threads show (space, scope, agent, search, archived), in what
 // order, which children nest under them, and how projects are ordered. Pure, so
 // it runs in tests; callers pass what "working" means (runtime activity).
+import { agentKind } from "../../../../packages/kybern-client/src/grokBuild.ts";
 import { nestedThreadRows } from "../../../../packages/kybern-client/src/threadRows.ts";
 import { isChildThread, visibleSubagentThreads } from "../../../../packages/kybern-client/src/subagents.ts";
 import { inSpace } from "../../../../packages/kybern-client/src/spaces.ts";
@@ -59,7 +60,7 @@ export function filterThreads({
       if (isChildThread(t)) return false;
       if (filter.archived ? t.status !== "archived" : t.status === "archived") return false;
       if (!inSpace(t.project_id, projects, spaceId)) return false;
-      if (filter.agent && t.provider.kind !== filter.agent) return false;
+      if (filter.agent && agentKind(t.provider.kind) !== agentKind(filter.agent)) return false;
       if (filter.scope === "pinned" && !t.pinned) return false;
       if (filter.scope === "working" && !isWorking(t)) return false;
       if (!needle) return true;
@@ -118,8 +119,8 @@ export function threadRows(
 /** Agents to filter by: those with threads here, plus the chosen one, by name. */
 export function threadAgents(threads: readonly Thread[], chosen: ProviderKind | null): ProviderKind[] {
   const kinds = new Set<ProviderKind>();
-  for (const t of threads) if (!isChildThread(t)) kinds.add(t.provider.kind);
-  if (chosen) kinds.add(chosen);
+  for (const t of threads) if (!isChildThread(t)) kinds.add(agentKind(t.provider.kind));
+  if (chosen) kinds.add(agentKind(chosen));
   const name = (kind: ProviderKind) => providerDisplayName(kind) ?? kind;
   return [...kinds].sort((a, b) => name(a).localeCompare(name(b)));
 }

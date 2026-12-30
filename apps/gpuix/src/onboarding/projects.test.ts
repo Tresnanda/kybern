@@ -158,7 +158,7 @@ describe('harness chips', () => {
   test('scanning wins over done; unavailable harnesses fold into one list', () => {
     const out = chipsFor([status({ provider: 'claude-code', state: 'scanning', sessions: 3 }), status({ provider: 'cursor', state: 'unavailable', error: 'not found' }), status({ provider: 'pi', state: 'pending' })])
     expect(out.chips.map((c) => [c.provider, c.state])).toEqual([['claude-code', 'scanning'], ['pi', 'scanning']])
-    expect(out.missing).toEqual([{ provider: 'cursor', name: 'Cursor', error: 'not found' }])
+    expect(out.missing).toEqual([{ provider: 'cursor', name: 'Grok Build', error: 'not found' }])
   })
 })
 

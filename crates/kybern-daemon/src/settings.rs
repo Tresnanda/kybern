@@ -15,17 +15,24 @@ pub struct SettingsStore {
     /// Held for each whole write, so writes never interleave and [`SettingsStore::update`] reads what it replaces.
     writer: Arc<Mutex<()>>,
     changed: tokio::sync::broadcast::Sender<Settings>,
+    /// The entry an older Kybern has for Grok Build, written back with every save (`one_grok_build`).
+    old_grok_build: Arc<Option<Value>>,
     /// Where the stamps of shared-field changes are kept once the daemon attaches its store (S1).
     stamps: Arc<OnceLock<Store>>,
 }
 
 impl SettingsStore {
     pub fn load(path: &Path) -> Result<Self> {
+        let mut old_grok_build = None;
         let settings = match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?,
+            Ok(text) => {
+                let mut document: Value = serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+                old_grok_build = crate::one_grok_build::join(&mut document);
+                serde_json::from_value(document).with_context(|| format!("parse {}", path.display()))?
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let s = Settings::default();
-                write_atomic(path, &s)?;
+                write_atomic(path, &s, None)?;
                 s
             }
             Err(e) => return Err(e.into()),
@@ -36,6 +43,7 @@ impl SettingsStore {
             current: Arc::new(RwLock::new(settings)),
             writer: Arc::new(Mutex::new(())),
             changed: tokio::sync::broadcast::channel(32).0,
+            old_grok_build: Arc::new(old_grok_build),
             stamps: Arc::new(OnceLock::new()),
         })
     }
@@ -141,7 +149,7 @@ impl SettingsStore {
         crate::provider_accounts::validate(&settings)?;
         let _cache_guard = crate::network::list_cache::CACHE_LOCK.lock().unwrap();
         let before = self.current.read().unwrap().clone();
-        write_atomic(&self.path, &settings)?;
+        write_atomic(&self.path, &settings, self.old_grok_build.as_ref().as_ref())?;
         *self.current.write().unwrap() = settings.clone();
         if let Some(store) = self.stamps.get() {
             crate::settings_share::note_local_change(store, &before, &settings);
@@ -238,9 +246,11 @@ fn validate_orchestration(orchestration: &kybern_protocol::OrchestrationSettings
     Ok(())
 }
 
-fn write_atomic(path: &Path, settings: &Settings) -> Result<()> {
+fn write_atomic(path: &Path, settings: &Settings, old_grok_build: Option<&Value>) -> Result<()> {
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(settings)?)?;
+    let mut document = serde_json::to_value(settings)?;
+    crate::one_grok_build::keep(&mut document, old_grok_build);
+    std::fs::write(&tmp, serde_json::to_string_pretty(&document)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }

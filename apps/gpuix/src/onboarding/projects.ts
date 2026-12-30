@@ -284,7 +284,7 @@ export function chipsFor(providers: readonly ScanProviderStatus[]): Chips {
   return { chips, missing, failed: chips.filter((chip) => chip.state === 'failed') }
 }
 
-/** `Codex history couldn’t be read.` / `Codex and Cursor histories couldn’t be read.` */
+/** `Codex history couldn’t be read.` / `Codex and Grok Build histories couldn’t be read.` */
 export function failureLine(failed: readonly { name: string }[]): string {
   const names = failed.map((f) => f.name)
   if (names.length === 0) return ''

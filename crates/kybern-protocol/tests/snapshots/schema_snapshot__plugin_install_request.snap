@@ -113,7 +113,6 @@ expression: schema_for!(PluginInstallRequest)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

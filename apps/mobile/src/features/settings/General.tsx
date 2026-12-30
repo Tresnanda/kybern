@@ -1,4 +1,5 @@
 // General: what a new thread starts with, and how agents behave on this computer.
+import { oneGrokBuild } from "../../../../../packages/kybern-client/src/grokBuild";
 import { ASK_DEADLINE_DEFAULTS, askDeadlineOptions } from "../../../../../packages/kybern-client/src/requestCards";
 import { OLDER_AFTER_CHOICES, olderAfter } from "../../../../../packages/kybern-client/src/older";
 import { providerDisplayName, type Settings } from "../../state/protocol";
@@ -34,7 +35,7 @@ function GeneralBody() {
           title="Agent"
           leading={<ProviderMark kind={settings.default_provider} size={20} />}
           value={provider?.display_name ?? providerDisplayName(settings.default_provider) ?? settings.default_provider}
-          valueMenu={providers
+          valueMenu={oneGrokBuild(providers, { current: settings.default_provider })
             .filter((p) => p.available || p.kind === settings.default_provider)
             .map((p) => ({
               title: p.display_name,

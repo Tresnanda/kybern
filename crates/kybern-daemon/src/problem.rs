@@ -210,9 +210,9 @@ fn tool_label(tool: &str) -> String {
         "claude" => "Claude Code".into(),
         "codex" => "Codex".into(),
         "opencode" => "OpenCode".into(),
-        "cursor-agent" | "cursor" => "Cursor".into(),
         "agy" | "antigravity" => "Antigravity".into(),
-        "grok" => "Grok Build".into(),
+        // `cursor` is what Kybern called it before.
+        "grok" | "grok-build" | "cursor" | "cursor-agent" => "Grok Build".into(),
         "pi" => "Pi".into(),
         "omp" => "Oh My Pi".into(),
         other => other.into(),
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!((missing.kind, missing.subject.as_deref()), (ProblemKind::ToolMissing, Some("claude")));
         assert_eq!(missing.action.unwrap().label, "Install Claude Code");
         let sentence = problem_from(&anyhow::Error::new(DriverError::BinaryNotFound(
-            "Cursor’s SDK installs with npm, which comes with Node.js.".into(),
+            "This conversation runs on Cursor’s SDK, which needs Node.js 22.13 or newer".into(),
         )));
         assert_eq!((sentence.kind, sentence.subject), (ProblemKind::ToolMissing, None));
         let old = DriverError::VersionTooOld { found: "1.0".into(), required: "2.0".into() };

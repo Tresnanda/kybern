@@ -23,7 +23,7 @@ import { someoneIsTyping } from './ui.ts'
 /** The provider kind behind the harness's display name in the input ("Claude Code" → `claude-code`), for its mark. */
 export function harnessKind(harness: string): string | undefined {
   const name = harness.toLowerCase()
-  return name.startsWith('claude') ? 'claude-code' : name.startsWith('codex') ? 'codex' : name.startsWith('opencode') ? 'opencode' : name.startsWith('cursor') ? 'cursor' : name === 'pi' || name.startsWith('pi ') ? 'pi' : name.startsWith('omp') ? 'omp' : undefined
+  return name.startsWith('claude') ? 'claude-code' : name.startsWith('codex') ? 'codex' : name.startsWith('opencode') ? 'opencode' : name.startsWith('grok') || name.startsWith('cursor') ? 'cursor' : name === 'pi' || name.startsWith('pi ') ? 'pi' : name.startsWith('omp') ? 'omp' : undefined
 }
 
 /** "Claude" for "Claude Code": the agent's short name for the lock line. */

@@ -1,3 +1,4 @@
+import { oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { splitFocusedPane, splitPane, closePane, maximizePane, canSplitPane, useSplitRoot, useGroup, collectThreadPanes } from '../split/store.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { isLowerLeaf, usePaneNarrower, usePaneRects } from '../split/Workspace.tsx'
@@ -304,7 +305,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
   }
   const ancestors = ancestorsOf(thread)
   const mainThread = thread.subagent ? undefined : ancestors[0]
-  const others = providers.filter((p) => p.available && p.kind !== thread.provider.kind)
+  const others = oneGrokBuild(providers.filter((p) => p.available), { current: thread.provider.kind }).filter((p) => p.kind !== thread.provider.kind)
   const compactHandoff = inSplit || narrow
   const box = size === 'md' ? 28 : 24
   const commitRename = () => {

@@ -95,15 +95,7 @@ pub(crate) struct ConfigSelection {
     pub(crate) model: Option<String>,
 }
 
-/// An extension request (`x.ai/…`, `cursor/…`) the flavor handles.
-pub(crate) enum Extension {
-    /// Answered at once, without a card.
-    Answer(Value),
-    /// Shown to the user as a card; the agent gets the answer.
-    Ask(Box<dyn ExtensionAsk>),
-}
-
-/// An extension request shown to the user. Questions and plans reach the user whatever the permission mode.
+/// An extension request (`x.ai/…`) shown to the user as a card; the agent gets the answer. Questions and plans reach the user whatever the permission mode.
 pub(crate) trait ExtensionAsk: Send + Sync + 'static {
     fn kind(&self) -> Ask;
     /// The card Kybern shows.
@@ -162,6 +154,14 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     /// the agent's reply to it closes, and a reply it starts with no prompt open is a turn of its own
     /// (`ResponseStarted`), ended the same way. Every reply of such an agent ends with `usage_update`.
     const BACKGROUND_REPLIES: bool = false;
+    /// The agent names the reply an update belongs to ([`AcpFlavor::reply_id`]): only output of a reply it
+    /// started itself opens a turn (`BACKGROUND_REPLIES`), and that reply's completion notice ends it.
+    const NAMES_REPLIES: bool = false;
+    /// Updates for another session than the thread's are a subagent's own conversation: they reach its
+    /// thread, as the runtime task with that id, and never the parent's transcript.
+    const CHILD_SESSIONS: bool = false;
+    /// Steering goes through [`AcpFlavor::interjection`], not the next prompt.
+    const INTERJECTS: bool = false;
     /// Fail a prompt whose agent says nothing, runs no tool and asks nothing for this long.
     const INACTIVITY_LIMIT: Option<Duration> = None;
     /// End the session as soon as the agent's process is gone (its stderr closed), so the daemon starts
@@ -221,6 +221,31 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
     /// The config writes for a model and effort, from the session's options; `None` sets option
     /// `model` and `EFFORT_OPTION` as given.
     fn config_selection(&self, _model: Option<&str>, _effort: Option<&str>, _options: &[SessionConfigOption]) -> Option<ConfigSelection> {
+        None
+    }
+    /// The model and effort to ask the agent for, when what Kybern stored isn't the agent's own id.
+    fn selection(&self, model: Option<String>, effort: Option<String>) -> (Option<String>, Option<String>) {
+        (model, effort)
+    }
+    /// The reply an update belongs to, when the agent started it by itself (see `NAMES_REPLIES`).
+    fn reply_id(&self, _update: &SessionNotification) -> Option<String> {
+        None
+    }
+    /// What the agent's own notice means for the thread: its background commands and subagents, context.
+    fn notice_events(&self, _method: &str, _params: &Value) -> Vec<DriverEvent> {
+        vec![]
+    }
+    /// The context in use after a prompt, from its answer's `_meta`.
+    fn context_usage(&self, _meta: Option<&Meta>) -> Option<ContextUsage> {
+        None
+    }
+    /// The request that puts `blocks` into the running prompt (see `INTERJECTS`); `None` when they can't go
+    /// that way (an image), so they are sent as a follow-up.
+    fn interjection(&self, _session_id: &str, _blocks: &[ContentBlock]) -> Option<(&'static str, Value)> {
+        None
+    }
+    /// The request that stops one background command or subagent.
+    fn stop_task(&self, _session_id: &str, _task: &RuntimeTask) -> Option<(&'static str, Value)> {
         None
     }
     /// A tool that goes on after its prompt answers (see `BACKGROUND_REPLIES`).
@@ -350,7 +375,7 @@ pub(crate) trait AcpFlavor: Send + Sync + Sized + 'static {
         permission_response(self.name(), None, options, decision)
     }
     /// An extension request this flavor handles.
-    fn extension_request(&self, _method: &str, _params: &Value) -> Option<Extension> {
+    fn extension_request(&self, _method: &str, _params: &Value) -> Option<Box<dyn ExtensionAsk>> {
         None
     }
 }
@@ -444,6 +469,8 @@ struct Shared {
     /// The agent's process while it runs (0: not started, or gone).
     pid: std::sync::atomic::AtomicU32,
     cost: std::sync::Mutex<SessionCost>,
+    /// The thread's own session, once `session/new` or `session/load` named it.
+    session_id: std::sync::OnceLock<String>,
 }
 
 impl Shared {
@@ -458,6 +485,7 @@ impl Shared {
             woke: tokio::sync::Notify::new(),
             pid: std::sync::atomic::AtomicU32::new(0),
             cost: std::sync::Mutex::new(SessionCost::default()),
+            session_id: std::sync::OnceLock::new(),
         }
     }
 
@@ -505,12 +533,16 @@ impl Shared {
 
     /// The agent sent output with no turn open: it started a reply by itself, which opens one
     /// (`BACKGROUND_REPLIES`). Returns whether it did.
-    fn open_background_turn(&self) -> bool {
+    fn open_background_turn(&self, reply_id: Option<String>) -> bool {
         let mut activity = self.lock_activity();
         if activity.turn_open {
+            if activity.background && activity.reply_id.is_none() {
+                activity.reply_id = reply_id;
+            }
             return false;
         }
         activity.turn_open = true;
+        activity.reply_id = reply_id;
         activity.background = true;
         activity.reply_open = true;
         activity.last_progress = tokio::time::Instant::now();
@@ -541,6 +573,8 @@ struct Connection<F> {
 /// replaces only its own text, never the text before the tool (T3 Code's segments by message id).
 #[derive(Default)]
 struct MessageIds {
+    /// In front of every id: a subagent's messages are never its parent's.
+    prefix: String,
     count: u64,
     open: bool,
     /// Another message began since the last run, and the session has not yet said so.
@@ -566,7 +600,11 @@ impl MessageIds {
             self.sources = Default::default();
             self.streamed = Default::default();
         }
-        format!("m{}", self.count)
+        self.id()
+    }
+
+    fn id(&self) -> String {
+        format!("{}m{}", self.prefix, self.count)
     }
 
     /// The run a chunk of `part` belongs to, with `delta` added. `source` is the agent's message id:
@@ -596,12 +634,7 @@ impl MessageIds {
             self.streamed[slot] = text;
             let [streamed, thinking] = std::mem::take(&mut self.streamed);
             let thinking = (!thinking.is_empty()).then_some(thinking);
-            return DriverEvent::MessageCompleted {
-                message_id: format!("m{}", self.count),
-                origin: EventOrigin::Root,
-                text: streamed,
-                thinking,
-            };
+            return DriverEvent::MessageCompleted { message_id: self.id(), origin: EventOrigin::Root, text: streamed, thinking };
         }
         self.split |= self.open;
         self.open = false;
@@ -730,7 +763,24 @@ struct Control<'a, F> {
     cx: &'a ConnectionTo<Agent>,
     session_id: &'a SessionId,
     flavor: &'a F,
+    shared: &'a Shared,
     started: std::time::Instant,
+}
+
+/// Send a request of the agent's own without holding the turn up for its answer.
+fn send_own_request(
+    cx: &ConnectionTo<Agent>,
+    method: &str,
+    params: Value,
+    reply: oneshot::Sender<Result<()>>,
+    refused: fn(String) -> DriverError,
+) {
+    let request = UntypedMessage { method: method.to_owned(), params };
+    let answer = cx.send_request(request);
+    let _ = cx.spawn(async move {
+        let _ = reply.send(answer.block_task().await.map(|_| ()).map_err(|error| refused(error.to_string())));
+        Ok(())
+    });
 }
 
 impl<'a, F: AcpFlavor> turn::PromptControl<'a> for Control<'a, F> {
@@ -739,7 +789,22 @@ impl<'a, F: AcpFlavor> turn::PromptControl<'a> for Control<'a, F> {
     }
 
     fn steer(&mut self, blocks: Vec<ContentBlock>) -> Option<(String, turn::PromptAnswer<'a>)> {
-        Some(send_prompt(self.cx, self.session_id, self.flavor, blocks, self.started))
+        (!F::INTERJECTS).then(|| send_prompt(self.cx, self.session_id, self.flavor, self.shared, blocks, self.started))
+    }
+
+    fn interject(
+        &mut self,
+        blocks: Vec<ContentBlock>,
+        reply: oneshot::Sender<Result<()>>,
+    ) -> Option<(Vec<ContentBlock>, oneshot::Sender<Result<()>>)> {
+        let Some((method, params)) = self.flavor.interjection(&self.session_id.0, &blocks) else { return Some((blocks, reply)) };
+        // An agent that can't take it now hands it back, and the daemon sends it as a follow-up.
+        send_own_request(self.cx, method, params, reply, |_| DriverError::SteerFallback);
+        None
+    }
+
+    fn request(&mut self, method: &'static str, params: Value, reply: oneshot::Sender<Result<()>>) {
+        send_own_request(self.cx, method, params, reply, DriverError::Protocol);
     }
 }
 
@@ -748,6 +813,7 @@ fn send_prompt<'a, F: AcpFlavor>(
     cx: &'a ConnectionTo<Agent>,
     session_id: &SessionId,
     flavor: &'a F,
+    shared: &'a Shared,
     blocks: Vec<ContentBlock>,
     started: std::time::Instant,
 ) -> (String, turn::PromptAnswer<'a>) {
@@ -756,6 +822,10 @@ fn send_prompt<'a, F: AcpFlavor>(
     let answer = async move {
         match prompt.block_task().await {
             Ok(r) => {
+                if let Some(context) = flavor.context_usage(r.meta.as_ref()) {
+                    let usage = ProviderUsage { context: Some(context), limits: None, prompt_cache: None };
+                    let _ = shared.events.send(DriverEvent::UsageUpdated(usage)).await;
+                }
                 let mut turn_usage = flavor.turn_usage(r.meta.as_ref());
                 let stop_reason = turn::stop_reason(r.stop_reason);
                 // A stopped turn's counts are what the agent got to, not a whole turn's.
@@ -898,6 +968,8 @@ async fn apply_config<F: AcpFlavor>(
         }
         set
     };
+    let (model, effort) = flavor.selection(model, effort.map(str::to_owned));
+    let effort = effort.as_deref();
     let options = shared.lock_config().options.clone();
     if let Some(selection) = flavor.config_selection(model.as_deref(), effort, &options) {
         for (id, value) in &selection.writes {
@@ -926,6 +998,109 @@ async fn apply_config<F: AcpFlavor>(
         Some(notice) => Err((model, notice)),
         None => Ok(model),
     }
+}
+
+/// What a session update means for the transcript it belongs to, whose messages `messages` counts.
+fn update_events<F: AcpFlavor>(
+    flavor: &F,
+    shared: &Shared,
+    messages: &mut MessageIds,
+    update: SessionUpdate,
+    v2: bool,
+) -> Vec<DriverEvent> {
+    let mut before = None;
+    let event = match update {
+        SessionUpdate::AgentMessageChunk(c) => {
+            if F::AGENT_IMAGES
+                && let ContentBlock::Image(image) = &c.content
+            {
+                let source = format!("data:{};base64,{}", image.mime_type, image.data);
+                let image = DriverEvent::ImageReceived { id: uuid::Uuid::new_v4().to_string(), origin: EventOrigin::Root, source };
+                before = Some(image);
+            }
+            let (source, whole) = chunk_source(&c, v2);
+            // An image Kybern shows needs no placeholder; any other block that is not text
+            // reads as T3 Code's (`acpContentBlockDisplayText`).
+            if F::AGENT_IMAGES && matches!(c.content, ContentBlock::Image(_)) {
+                None
+            } else if whole {
+                Some(messages.whole(Part::Text, source.as_deref(), wire::chunk_text(&c.content)))
+            } else {
+                let delta = wire::chunk_text(&c.content);
+                let message_id = messages.chunk(Part::Text, source.as_deref(), &delta);
+                Some(DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta })
+            }
+        }
+        SessionUpdate::AgentThoughtChunk(c) => {
+            let (source, whole) = chunk_source(&c, v2);
+            let text = wire::chunk_text(&c.content);
+            if whole {
+                Some(messages.whole(Part::Thinking, source.as_deref(), text))
+            } else {
+                let message_id = messages.chunk(Part::Thinking, source.as_deref(), &text);
+                Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text })
+            }
+        }
+        SessionUpdate::ToolCall(tc) => {
+            messages.tool_started();
+            let (name, input) = flavor.tool_call(&tc);
+            Some(DriverEvent::ToolStarted(ToolCall { id: tc.tool_call_id.to_string(), name, input, parent_id: None }))
+        }
+        SessionUpdate::ToolCallUpdate(u) => {
+            let status = u.fields.status.map(|s| format!("{s:?}").to_lowercase());
+            if matches!(status.as_deref(), Some("completed") | Some("failed")) {
+                let diff = diff::content_diff(u.fields.content.as_ref());
+                let (mut output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
+                // A flavor whose output is text (Antigravity's, as `-p` reports it) keeps it beside the diff;
+                // an empty one is left out, so clients still see a result to open.
+                if let (Some(_), Value::String(text)) = (&diff, &output) {
+                    output = if text.is_empty() { json!({}) } else { json!({ "output": text }) };
+                }
+                if let (Some(diff), Some(object)) = (diff, output.as_object_mut()) {
+                    object.entry("diff").or_insert(Value::String(diff));
+                }
+                Some(DriverEvent::ToolCompleted { tool_call_id: u.tool_call_id.to_string(), output, is_error })
+            } else {
+                None
+            }
+        }
+        SessionUpdate::AvailableCommandsUpdate(update) => Some(command_update(update)),
+        SessionUpdate::UsageUpdate(u) => {
+            let mut cost = shared.lock_cost();
+            if let Some(amount) = usage_update_cost(&u) {
+                cost.last = Some(amount);
+            }
+            let context = usage_update_context(&u, &mut cost.window);
+            Some(DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }))
+        }
+        other => flavor.other_update(other),
+    };
+    before.into_iter().chain(event).collect()
+}
+
+/// A subagent's update as an event of its own conversation. Its commands, context and settings stay out.
+fn subagent_events<F: AcpFlavor>(
+    flavor: &F,
+    shared: &Shared,
+    children: &mut HashMap<String, MessageIds>,
+    child: &str,
+    update: SessionUpdate,
+    v2: bool,
+) -> Vec<DriverEvent> {
+    if !matches!(
+        update,
+        SessionUpdate::AgentMessageChunk(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::ToolCall(_)
+            | SessionUpdate::ToolCallUpdate(_)
+    ) {
+        return vec![];
+    }
+    let messages = children.entry(child.to_owned()).or_insert_with(|| MessageIds { prefix: format!("{child}:"), ..MessageIds::default() });
+    update_events(flavor, shared, messages, update, v2)
+        .into_iter()
+        .map(|event| DriverEvent::SubagentOnly { task_id: child.to_owned(), event: Box::new(event) })
+        .collect()
 }
 
 impl<F: AcpFlavor> Connection<F> {
@@ -994,6 +1169,8 @@ impl<F: AcpFlavor> Connection<F> {
         let (completions_tx, mut completions) = mpsc::unbounded_channel::<F::Completion>();
 
         let on_update = {
+            // Each subagent's own messages, by its session id.
+            let mut children: HashMap<String, MessageIds> = HashMap::new();
             let (flavor, shared, events, messages, loading, last_replay, wire) = (
                 flavor.clone(),
                 shared.clone(),
@@ -1017,6 +1194,13 @@ impl<F: AcpFlavor> Connection<F> {
                     if !matches!(n.update, SessionUpdate::AvailableCommandsUpdate(_) | SessionUpdate::UsageUpdate(_)) {
                         return Ok(());
                     }
+                }
+                if F::CHILD_SESSIONS && shared.session_id.get().is_some_and(|own| *own != *n.session_id.0) {
+                    let sent = subagent_events(&*flavor, &shared, &mut children, &n.session_id.0, n.update, v2);
+                    for event in sent {
+                        let _ = events.send(event).await;
+                    }
+                    return Ok(());
                 }
                 let output = matches!(
                     n.update,
@@ -1046,79 +1230,15 @@ impl<F: AcpFlavor> Connection<F> {
                     }
                 }
                 // A reply the agent starts by itself, with no prompt open, is a turn of its own.
-                if F::BACKGROUND_REPLIES && output && shared.open_background_turn() {
+                let reply_id = flavor.reply_id(&n);
+                let own_reply = !F::NAMES_REPLIES || reply_id.is_some();
+                if F::BACKGROUND_REPLIES && output && own_reply && shared.open_background_turn(reply_id) {
                     let _ = events.send(DriverEvent::ResponseStarted).await;
                 }
-                let event = match n.update {
-                    SessionUpdate::AgentMessageChunk(c) => {
-                        if F::AGENT_IMAGES
-                            && let ContentBlock::Image(image) = &c.content
-                        {
-                            let source = format!("data:{};base64,{}", image.mime_type, image.data);
-                            let image =
-                                DriverEvent::ImageReceived { id: uuid::Uuid::new_v4().to_string(), origin: EventOrigin::Root, source };
-                            let _ = events.send(image).await;
-                        }
-                        let (source, whole) = chunk_source(&c, v2);
-                        // An image Kybern shows needs no placeholder; any other block that is not text
-                        // reads as T3 Code's (`acpContentBlockDisplayText`).
-                        if F::AGENT_IMAGES && matches!(c.content, ContentBlock::Image(_)) {
-                            None
-                        } else if whole {
-                            Some(messages.lock().await.whole(Part::Text, source.as_deref(), wire::chunk_text(&c.content)))
-                        } else {
-                            let delta = wire::chunk_text(&c.content);
-                            let message_id = messages.lock().await.chunk(Part::Text, source.as_deref(), &delta);
-                            Some(DriverEvent::TextDelta { message_id, origin: EventOrigin::Root, delta })
-                        }
-                    }
-                    SessionUpdate::AgentThoughtChunk(c) => {
-                        let (source, whole) = chunk_source(&c, v2);
-                        let text = wire::chunk_text(&c.content);
-                        if whole {
-                            Some(messages.lock().await.whole(Part::Thinking, source.as_deref(), text))
-                        } else {
-                            let message_id = messages.lock().await.chunk(Part::Thinking, source.as_deref(), &text);
-                            Some(DriverEvent::ThinkingDelta { message_id, origin: EventOrigin::Root, delta: text })
-                        }
-                    }
-                    SessionUpdate::ToolCall(tc) => {
-                        messages.lock().await.tool_started();
-                        let (name, input) = flavor.tool_call(&tc);
-                        Some(DriverEvent::ToolStarted(ToolCall { id: tc.tool_call_id.to_string(), name, input, parent_id: None }))
-                    }
-                    SessionUpdate::ToolCallUpdate(u) => {
-                        let status = u.fields.status.map(|s| format!("{s:?}").to_lowercase());
-                        if matches!(status.as_deref(), Some("completed") | Some("failed")) {
-                            let diff = diff::content_diff(u.fields.content.as_ref());
-                            let (mut output, is_error) = flavor.tool_output(status.as_deref(), u.fields);
-                            // A flavor whose output is text (Antigravity's, as `-p` reports it) keeps it beside the diff;
-                            // an empty one is left out, so clients still see a result to open.
-                            if let (Some(_), Value::String(text)) = (&diff, &output) {
-                                output = if text.is_empty() { json!({}) } else { json!({ "output": text }) };
-                            }
-                            if let (Some(diff), Some(object)) = (diff, output.as_object_mut()) {
-                                object.entry("diff").or_insert(Value::String(diff));
-                            }
-                            Some(DriverEvent::ToolCompleted { tool_call_id: u.tool_call_id.to_string(), output, is_error })
-                        } else {
-                            None
-                        }
-                    }
-                    SessionUpdate::AvailableCommandsUpdate(update) => Some(command_update(update)),
-                    SessionUpdate::UsageUpdate(u) => {
-                        let mut cost = shared.lock_cost();
-                        if let Some(amount) = usage_update_cost(&u) {
-                            cost.last = Some(amount);
-                        }
-                        let context = usage_update_context(&u, &mut cost.window);
-                        Some(DriverEvent::UsageUpdated(ProviderUsage { context: Some(context), limits: None, prompt_cache: None }))
-                    }
-                    other => flavor.other_update(other),
-                };
-                if let Some(event) = event {
+                let mut messages = messages.lock().await;
+                for event in update_events(&*flavor, &shared, &mut messages, n.update, v2) {
                     // A new message of the agent's is a new block, not more of the one before.
-                    if messages.lock().await.take_split() {
+                    if messages.take_split() {
                         let _ = events.send(DriverEvent::ResponseBoundary).await;
                     }
                     let _ = events.send(event).await;
@@ -1128,12 +1248,18 @@ impl<F: AcpFlavor> Connection<F> {
         };
 
         let on_notice = {
-            let flavor = flavor.clone();
+            let (flavor, events, loading) = (flavor.clone(), shared.events.clone(), loading.clone());
             async move |n: UntypedMessage, _cx| {
+                // A replayed notice is history: its tasks ended with the session that ran them.
+                if loading.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Ok(());
+                }
+                for event in flavor.notice_events(&n.method, &n.params) {
+                    let _ = events.send(event).await;
+                }
                 if let Some(complete) = flavor.completion(&n.method, &n.params) {
                     let _ = completions_tx.send(complete);
                 }
-                // Other extension notices (setup phases, MCP status, background tasks) are not used yet.
                 Ok(())
             }
         };
@@ -1141,7 +1267,7 @@ impl<F: AcpFlavor> Connection<F> {
         let on_permission = {
             let (flavor, shared) = (flavor.clone(), shared.clone());
             async move |req: RequestPermissionRequest, responder: Responder<RequestPermissionResponse>, cx: ConnectionTo<Agent>| {
-                if F::BACKGROUND_REPLIES && shared.open_background_turn() {
+                if F::BACKGROUND_REPLIES && shared.open_background_turn(None) {
                     let _ = shared.events.send(DriverEvent::ResponseStarted).await;
                 }
                 if let Some(ask) = flavor.permission_question(&req) {
@@ -1188,22 +1314,17 @@ impl<F: AcpFlavor> Connection<F> {
         let on_extension = {
             let (flavor, shared) = (flavor.clone(), shared.clone());
             async move |req: UntypedMessage, responder: Responder<Value>, cx: ConnectionTo<Agent>| {
-                let Some(extension) = flavor.extension_request(&req.method, &req.params) else {
+                let Some(ask) = flavor.extension_request(&req.method, &req.params) else {
                     return Ok(Handled::No { message: (req, responder), retry: false });
                 };
-                match extension {
-                    Extension::Answer(answer) => responder.respond(answer)?,
-                    Extension::Ask(ask) => {
-                        let rx = shared.ask(ask.kind(), |request_id| ask.card(request_id)).await;
-                        let shared = shared.clone();
-                        cx.spawn(async move {
-                            let decision = rx.await.ok();
-                            shared.card_closed();
-                            let _ = responder.respond(ask.response(decision));
-                            Ok(())
-                        })?;
-                    }
-                }
+                let rx = shared.ask(ask.kind(), |request_id| ask.card(request_id)).await;
+                let shared = shared.clone();
+                cx.spawn(async move {
+                    let decision = rx.await.ok();
+                    shared.card_closed();
+                    let _ = responder.respond(ask.response(decision));
+                    Ok(())
+                })?;
                 Ok(Handled::Yes)
             }
         };
@@ -1316,6 +1437,7 @@ impl<F: AcpFlavor> Connection<F> {
                     }
                 };
 
+                let _ = shared.session_id.set(session_id.to_string());
                 let modes = shared.lock_config().modes.clone();
                 if let Some(mode) = flavor.session_mode_in(config.permission_mode, modes.as_ref()) {
                     let _ = cx.send_request(SetSessionModeRequest::new(session_id.clone(), mode)).block_task().await;
@@ -1356,6 +1478,7 @@ impl<F: AcpFlavor> Connection<F> {
                         let mut activity = shared.lock_activity();
                         activity.turn_open = false;
                         activity.background = false;
+                        activity.reply_id = None;
                         // A tool whose completion never came (a stopped or failed turn, a missed update)
                         // must not hold or keep busy the turns after this one.
                         activity.tools.clear();
@@ -1394,7 +1517,7 @@ impl<F: AcpFlavor> Connection<F> {
                                     duration_ms: 0,
                                     anchors: Default::default(),
                                  turn_usage: None };
-                                let control = Control { cx: &cx, session_id: &session_id, flavor: &*flavor, started };
+                                let control = Control { cx: &cx, session_id: &session_id, flavor: &*flavor, shared: &shared, started };
                                 let settled = turn::settle_watched(
                                     std::future::pending(),
                                     "",
@@ -1446,8 +1569,8 @@ impl<F: AcpFlavor> Connection<F> {
                                 activity.reply_open = false;
                                 activity.last_progress = tokio::time::Instant::now();
                             }
-                            let (prompt_id, answer) = send_prompt(&cx, &session_id, &*flavor, blocks, started);
-                            let control = Control { cx: &cx, session_id: &session_id, flavor: &*flavor, started };
+                            let (prompt_id, answer) = send_prompt(&cx, &session_id, &*flavor, &shared, blocks, started);
+                            let control = Control { cx: &cx, session_id: &session_id, flavor: &*flavor, shared: &shared, started };
                             let settled = turn::settle_watched(
                                 answer,
                                 &prompt_id,
@@ -1492,6 +1615,9 @@ impl<F: AcpFlavor> Connection<F> {
                                 shared.lock_config().options = set.config_options.clone();
                             }
                             let _ = reply.send(set.map(|_| ()).map_err(|e| DriverError::Protocol(e.to_string())));
+                        }
+                        SessionCommand::Request { method, params, reply } => {
+                            send_own_request(&cx, method, params, reply, DriverError::Protocol);
                         }
                         SessionCommand::Close => break,
                     }
@@ -1622,6 +1748,12 @@ impl<F: AcpFlavor> AgentSession for Handle<F> {
         let (_, tx) = pending.remove(request_id).expect("checked above");
         let _ = tx.send(decision.clone());
         Ok(())
+    }
+
+    async fn stop_runtime_task(&self, task: &RuntimeTask) -> Result<()> {
+        let session = self.shared.session_id.get().map(String::as_str).unwrap_or_default();
+        let (method, params) = self.flavor.stop_task(session, task).ok_or_else(|| DriverError::Unsupported("targeted task stop".into()))?;
+        self.request(|reply| SessionCommand::Request { method, params, reply }).await
     }
 
     fn pid(&self) -> Option<u32> {

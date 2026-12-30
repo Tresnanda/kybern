@@ -89,7 +89,7 @@ impl Orchestrator {
             (thread.cwd, thread.worktree) = (home.cwd, home.worktree);
             (thread.status, thread.provider_session_id) = (ThreadStatus::Idle, None);
             // Full access was given for a sandbox. The user's own computer has its own default.
-            let usual = default_provider_permission(thread.provider.kind, settings.default_permission_mode);
+            let usual = settings.default_permission_mode;
             thread.permission_mode = match (home.permission_mode, thread.permission_mode) {
                 (Some(chosen), _) => chosen,
                 (None, PermissionMode::FullAccess) => usual,

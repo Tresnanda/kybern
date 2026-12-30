@@ -160,9 +160,6 @@ impl Orchestrator {
 
     /// The thread's harness accounts on this machine: the terminal login and every named one.
     fn switch_instances(&self, kind: ProviderKind) -> Vec<String> {
-        if kind == ProviderKind::GrokBuild {
-            return vec!["default".into()];
-        }
         let settings = self.inner.settings.get();
         std::iter::once("default".to_string())
             .chain(settings.providers.get(&kind).into_iter().flat_map(|provider| provider.accounts.keys().cloned()))

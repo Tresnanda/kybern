@@ -14,7 +14,7 @@
 //! | --- | --- |
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
 //! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. Or an OpenAI API key. |
-//! | Cursor, OpenCode, Pi, Oh My Pi | An API key. |
+//! | Grok Build, OpenCode, Pi, Oh My Pi | An API key. |
 //! | Antigravity | A Gemini API key. `agy` takes no short-lived token from outside, and its Google login renews itself in the box: that one never goes there. |
 //!
 //! * **Stored** as one sealed record per agent in the secret store (`sandbox.sign_in.<agent>`), and shared with the
@@ -211,7 +211,7 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
             vec![SandboxSignInMethod::ApiKey]
         }
         // Not in `SANDBOX_AGENTS`: nothing signs them in.
-        ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
+        ProviderKind::Acp => vec![],
     }
 }
 
@@ -224,7 +224,7 @@ fn key_variables(agent: ProviderKind) -> &'static [&'static str] {
         ProviderKind::Cursor | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
             crate::provider_accounts::credential_keys(agent)
         }
-        ProviderKind::GrokBuild | ProviderKind::Acp => &[],
+        ProviderKind::Acp => &[],
     }
 }
 
@@ -751,7 +751,11 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
         change(state, agent, |record| record.credential = Some(credential)).map_err(not_saved)?;
         return Ok(view(state, agent).await);
     }
-    let variable = params.variable.as_deref().unwrap_or(usual);
+    let variable = match agent {
+        // Its two kinds of key look different, and people paste either.
+        ProviderKind::Cursor => kybern_drivers::grok::key_variable(&pasted),
+        _ => params.variable.as_deref().unwrap_or(usual),
+    };
     let Some(variable) = variables.iter().find(|known| **known == variable) else {
         return Err(refused_key(format!("{name} doesn't use that kind of key"), "Choose another provider for the key."));
     };

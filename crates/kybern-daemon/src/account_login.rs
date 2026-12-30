@@ -1,5 +1,5 @@
 //! Browser sign-in for harness accounts, run by the daemon so a desktop or CLI
-//! client never needs a terminal. It generalizes `cursor_setup`'s sign-in.
+//! client never needs a terminal.
 //!
 //! One `Login` per attempt. A new account signs in to a staging directory
 //! (`<data>/accounts/<kind>/<id>`) that is unregistered until `finish`; signing
@@ -182,13 +182,6 @@ impl AccountLogins {
         let provider = settings.providers.get(&kind).cloned().unwrap_or_default();
         let id = uuid::Uuid::now_v7().to_string();
         let data_dir = state.settings.dir().to_path_buf();
-        ensure!(
-            params.mode != AccountLoginMode::Terminal || kind != ProviderKind::Cursor,
-            "Cursor signs in through its browser page. Choose Continue."
-        );
-        // Grok Build signs in with `grok login` (or XAI_API_KEY) on the machine itself. Kybern has no
-        // status probe for that login yet, so it cannot tell a finished sign-in from a failed one.
-        ensure!(kind != ProviderKind::GrokBuild, "{}", crate::provider_accounts::GROK_BUILD_ONE_ACCOUNT);
         // Antigravity is the one harness where Kybern signs in the machine's own CLI login, in a
         // visible terminal: `default`, or a new sign-in in Terminal mode that isn't `named` (what
         // clients before named Antigravity accounts send). A named account has its own profile and
@@ -224,7 +217,7 @@ impl AccountLogins {
             );
         }
 
-        // Claude Code, Codex and Cursor: Kybern signs the terminal login (`default`) in only while it is
+        // Claude Code, Codex and Grok Build: Kybern signs the terminal login (`default`) in only while it is
         // signed out. It never switches it to another account and never signs it out on its own.
         let terminal_login = !antigravity && params.instance.as_deref() == Some("default");
         if terminal_login {
@@ -316,14 +309,7 @@ impl AccountLogins {
         let env = crate::provider_accounts::environment(&staged, kind, &env_instance)?;
 
         let host = host_name();
-        let (binary, args) = if kind == ProviderKind::Cursor {
-            let context = ProbeContext { binary: None, cwd: None, env: env.clone() };
-            ensure!(
-                kybern_drivers::cursor::installed(&context),
-                "Cursor's SDK isn't installed on {host}. Install it in Settings › Agent providers."
-            );
-            (None, Vec::new())
-        } else {
+        let (binary, args) = {
             let binary = kybern_drivers::binary::resolve(kind, provider.binary.clone().map(PathBuf::from).as_ref())
                 .map_err(|_| anyhow!("{} isn't installed on {host}. Install it in Settings › Agent providers.", kind.display_name()))?;
             let args = if antigravity && !machine_login {
@@ -819,9 +805,7 @@ impl AccountLogins {
                         break 'attempts End::Problem(Box::new(shared_login_replaced(&buffer)));
                     }
                     let code_sent = self.lock().get(&id).is_some_and(|login| login.code_sent);
-                    let signed_in_marker = spec.kind == ProviderKind::Cursor && cursor_logged_in(&buffer);
-                    let exited_ok = if spec.kind == ProviderKind::Cursor { signed_in_marker && code == Some(0) } else { code == Some(0) };
-                    if exited_ok || spec.mode == AccountLoginMode::Terminal {
+                    if code == Some(0) || spec.mode == AccountLoginMode::Terminal {
                         break 'attempts End::Verify;
                     }
                     if spec.mode == AccountLoginMode::Paste && code_sent {
@@ -913,7 +897,7 @@ impl AccountLogins {
         let mut user_code = None;
         match spec.mode {
             AccountLoginMode::Terminal => return,
-            _ if spec.kind == ProviderKind::Cursor => url = cursor_login_url(buffer),
+            _ if spec.kind == ProviderKind::Cursor => url = printed_page(buffer),
             AccountLoginMode::DeviceCode => {
                 let (page, code) = auth::parse_device_code(buffer);
                 url = page;
@@ -934,7 +918,9 @@ impl AccountLogins {
         if url.is_none() && user_code.is_none() {
             return;
         }
-        let device_ready = spec.mode != AccountLoginMode::DeviceCode || (url.is_some() && user_code.is_some());
+        // Grok Build's page carries its own code.
+        let device_ready =
+            spec.kind == ProviderKind::Cursor || spec.mode != AccountLoginMode::DeviceCode || (url.is_some() && user_code.is_some());
         // Claude Code and Codex wait for a loopback redirect: another machine's browser can hand it over.
         let handoff = (spec.mode == AccountLoginMode::Browser && matches!(spec.kind, ProviderKind::ClaudeCode | ProviderKind::Codex))
             .then(|| url.as_deref().and_then(crate::login_handoff::loopback_redirect))
@@ -1151,24 +1137,19 @@ fn failure_sentence(spec: &Spec, code: Option<i32>, buffer: &str) -> String {
     }
 }
 
-fn cursor_lines(buffer: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
-    buffer.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
-}
-
-fn cursor_login_url(buffer: &str) -> Option<String> {
-    cursor_lines(buffer)
-        .find(|value| value["status"] == "login-url")
-        .and_then(|value| value["url"].as_str().filter(|url| url.starts_with("https://")).map(str::to_string))
-}
-
-fn cursor_logged_in(buffer: &str) -> bool {
-    cursor_lines(buffer).any(|value| value["status"] == "logged-in")
+/// The page `grok login --device-auth` prints, once its whole line arrived.
+fn printed_page(buffer: &str) -> Option<String> {
+    let complete = &buffer[..buffer.rfind('\n')?];
+    auth::extract_https_urls(&auth::strip_ansi(complete)).into_iter().next()
 }
 
 // ---- spawning ----
 
 fn spawn_attempt(state: &AppState, spec: &Spec, visible_terminal: bool) -> Result<Attempt> {
-    let mut env = spec.env.clone();
+    let mut env = match spec.kind {
+        ProviderKind::Cursor => kybern_drivers::grok::login_environment(&spec.env),
+        _ => spec.env.clone(),
+    };
     if spec.mode != AccountLoginMode::Terminal {
         let inherited = env.get("PATH").cloned().or_else(|| std::env::var("PATH").ok()).unwrap_or_default();
         let paths = std::iter::once(spec.shim.clone()).chain(std::env::split_paths(&inherited));
@@ -1215,18 +1196,8 @@ fn spawn_attempt(state: &AppState, spec: &Spec, visible_terminal: bool) -> Resul
         return Ok(Attempt { rx, task: Some(task), terminal: Some(terminal), writer_pipe: None });
     }
 
-    let mut command = if spec.kind == ProviderKind::Cursor {
-        let context = ProbeContext { binary: None, cwd: None, env: spec.env.clone() };
-        kybern_drivers::cursor::login_command(&context).map_err(|error| anyhow!(kybern_drivers::cursor::reason(error)))?
-    } else {
-        let mut command =
-            tokio::process::Command::new(spec.binary.clone().ok_or_else(|| anyhow!("The harness isn't installed."))?).no_window();
-        command.args(&spec.args).envs(&env).env_remove("NODE_OPTIONS").current_dir(&spec.cwd);
-        command
-    };
-    if spec.kind == ProviderKind::Cursor {
-        command.envs(&env);
-    }
+    let mut command = tokio::process::Command::new(spec.binary.clone().ok_or_else(|| anyhow!("The harness isn't installed."))?).no_window();
+    command.args(&spec.args).envs(&env).env_remove("NODE_OPTIONS").current_dir(&spec.cwd);
     // Stdin stays open for every mode: omp cancels when stdin closes.
     command
         .stdin(std::process::Stdio::piped())
@@ -1398,13 +1369,12 @@ async fn sign_out_folder(state: &AppState, kind: ProviderKind, folder: &Path) {
         id.clone(),
         ProviderAccount { name: "Cleanup".into(), directory: folder.to_string_lossy().into_owned(), ..Default::default() },
     );
-    let Ok(env) = crate::provider_accounts::environment(&provider, kind, &id) else { return };
+    let Ok(mut env) = crate::provider_accounts::environment(&provider, kind, &id) else { return };
+    if kind == ProviderKind::Cursor {
+        env = kybern_drivers::grok::login_environment(&env);
+    }
     let context =
         ProbeContext { binary: provider.binary.clone().map(Into::into), cwd: Some(state.settings.dir().to_path_buf()), env: env.clone() };
-    if kind == ProviderKind::Cursor {
-        let _ = kybern_drivers::cursor::sign_out(&ProbeContext { binary: None, ..context }).await;
-        return;
-    }
     if kind == ProviderKind::Antigravity {
         if let Ok(binary) = kybern_drivers::binary::resolve(kind, context.binary.as_ref()) {
             let _ = kybern_drivers::antigravity::account::sign_out(&binary, &env).await;
@@ -1549,13 +1519,14 @@ mod tests {
     }
 
     #[test]
-    fn cursor_events_are_parsed_from_ndjson() {
-        let buffer =
-            "Starting login process...\n{\"status\":\"login-url\",\"url\":\"https://cursor.com/login?x=1\"}\n{\"status\":\"logged-in\"}\n";
-        assert_eq!(cursor_login_url(buffer).as_deref(), Some("https://cursor.com/login?x=1"));
-        assert!(cursor_logged_in(buffer));
-        assert!(!cursor_logged_in("{\"status\":\"login-url\",\"url\":\"http://x\"}"));
-        assert!(cursor_login_url("{\"status\":\"login-url\",\"url\":\"http://x\"}").is_none());
+    fn grok_builds_page_is_read_once_its_line_is_complete() {
+        let line =
+            "Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%2Fx%3Fuuid%3D1&force_authkit=1";
+        assert_eq!(printed_page(line), None);
+        assert_eq!(
+            printed_page(&format!("{line}\n\nWaiting for the sign-in to finish...\n")).as_deref(),
+            Some("https://cursor.com/api/auth/login?redirect_uri=%2Fx%3Fuuid%3D1&force_authkit=1")
+        );
     }
 
     #[test]

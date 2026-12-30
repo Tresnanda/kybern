@@ -9,7 +9,7 @@ describe('a call that needs a connection the app does not have', () => {
   test('requireClient throws an offline error that names the computer', () => {
     const error = (() => { try { requireClient() } catch (e) { return e } })()
     expect(error).toBeInstanceOf(OfflineError)
-    expect(describeProblem(error, { action: 'check Cursor' })).toMatchObject({ kind: 'offline', subject: 'This computer', title: 'This computer is offline' })
+    expect(describeProblem(error, { action: 'check Codex' })).toMatchObject({ kind: 'offline', subject: 'This computer', title: 'This computer is offline' })
   })
 
   test('requireThreadClient throws the same, never a TypeError', () => {

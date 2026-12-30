@@ -1,6 +1,7 @@
 //! Grok driver tests: the pure mappings, and whole sessions against a fake `grok agent stdio`
-//! that plays ACP transcripts. The `initialize` answer is trimmed from a real `grok` 1.0.92; the
-//! `x.ai/…` messages follow T3 Code's Grok provider, since no signed-in `grok` was available.
+//! that plays ACP transcripts. The `initialize` answer and the background, subagent and steering
+//! messages are trimmed from a real `grok` 2.0.31 on a local model; questions and plans follow T3 Code's
+//! Grok provider, since no signed-in `grok` was available.
 
 use super::*;
 use crate::acp::{
@@ -153,13 +154,14 @@ fn grok_completion_notices_settle_only_named_foreground_prompts() {
         prompt_complete("_x.ai/session/prompt_complete", &json!({ "sessionId": "s1", "promptId": "kybern-1", "stopReason": "end_turn" }));
     assert_eq!(
         complete,
-        Some(PromptComplete { prompt_id: Some("kybern-1".into()), stop_reason: Some("end_turn".into()), agent_result: None })
+        Some(PromptComplete { prompt_id: Some("kybern-1".into()), stop_reason: Some("end_turn".into()), agent_result: None, usage: None })
     );
     let update = |prompt: Value| json!({ "sessionId": "s1", "update": { "sessionUpdate": "turn_completed", "prompt_id": prompt, "stop_reason": "cancelled" } });
     assert_eq!(prompt_complete("x.ai/session_notification", &update(json!("kybern-2"))).unwrap().stop_reason.as_deref(), Some("cancelled"));
     assert!(prompt_complete("_x.ai/session/update", &update(json!("kybern-2"))).is_some());
-    // A background command's wake, a turn without a prompt id, and other updates are not our prompt.
-    assert_eq!(prompt_complete("_x.ai/session_notification", &update(json!("task-completed-9"))), None);
+    // A background command's wake is a reply of its own, which ends the same way.
+    assert!(prompt_complete("_x.ai/session_notification", &update(json!("task-completed-9"))).is_some());
+    // A turn without a prompt id and other updates are not a reply's end.
     assert_eq!(prompt_complete("_x.ai/session_notification", &update(Value::Null)), None);
     assert_eq!(prompt_complete("_x.ai/session_notification", &json!({ "update": { "sessionUpdate": "task_started" } })), None);
     assert_eq!(prompt_complete("_x.ai/mcp/servers_updated", &json!({ "mcpServers": [] })), None);
@@ -175,7 +177,7 @@ fn a_grok_that_rejects_an_option_needs_an_update() {
         let tail = std::sync::Mutex::new(String::new());
         remember_stderr(&tail, stderr);
         let error = startup_exit_error(&tail);
-        let problem = crate::failure::classify_error(ProviderKind::GrokBuild, &error).unwrap();
+        let problem = crate::failure::classify_error(ProviderKind::Cursor, &error).unwrap();
         assert_eq!((problem.kind, problem.title.as_deref()), (ProblemKind::UpdateNeeded, Some("Update Grok Build")), "{stderr}");
         let action = problem.action.unwrap();
         assert_eq!((action.id.as_str(), action.params), ("update_agent", Some(json!({ "provider": "grok" }))));
@@ -211,7 +213,12 @@ fn turn_end(duration_ms: u64) -> DriverEvent {
 }
 
 fn notice(prompt_id: Option<&str>, stop: &str) -> PromptComplete {
-    PromptComplete { prompt_id: prompt_id.map(str::to_owned), stop_reason: Some(stop.into()), agent_result: Some(json!("from a notice")) }
+    PromptComplete {
+        prompt_id: prompt_id.map(str::to_owned),
+        stop_reason: Some(stop.into()),
+        agent_result: Some(json!("from a notice")),
+        usage: None,
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -353,7 +360,7 @@ async fn a_close_grok_never_answers_ends_the_turn_and_the_session() {
 #[test]
 fn completion_notices_and_failed_prompts_name_usage_limits_and_xai_errors() {
     let done = |stop: &str, result: Option<Value>| {
-        completion_event(&PromptComplete { prompt_id: None, stop_reason: Some(stop.into()), agent_result: result }, 5)
+        completion_event(&PromptComplete { prompt_id: None, stop_reason: Some(stop.into()), agent_result: result, usage: None }, 5)
     };
     assert!(matches!(done("end_turn", None), DriverEvent::TurnCompleted { stop_reason: StopReason::Completed, duration_ms: 5, .. }));
     assert!(matches!(done("cancelled", None), DriverEvent::TurnCompleted { stop_reason: StopReason::Interrupted, .. }));
@@ -463,6 +470,9 @@ async fn a_load_finishes_when_answered_or_once_its_replay_goes_quiet_and_never_h
 const FAKE_GROK: &str = r##"#!/usr/bin/env python3
 import json, os, sys
 scenario = os.environ.get("FAKE_GROK", "")
+if sys.argv[1:] == ["--version"]:
+    print("grok 2.0.31 (6601fc1d2a9d) [unified]")
+    sys.exit(0)
 with open("argv.json", "w") as f:
     json.dump({"argv": sys.argv[1:], "autoupdater": os.environ.get("GROK_DISABLE_AUTOUPDATER"), "grok_home": os.environ.get("GROK_HOME")}, f)
 if scenario == "bad_args":
@@ -495,8 +505,8 @@ while True:
     msg = read()
     method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
     if method == "initialize":
-        # Trimmed from a real grok 1.0.92.
-        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True}, "mcpCapabilities": {"http": True, "sse": True}}, "authMethods": [{"id": "grok.com", "name": "Grok", "description": "Sign in with Grok"}], "_meta": {"agentVersion": "1.0.92"}}})
+        # Trimmed from a real grok 2.0.31.
+        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True}, "mcpCapabilities": {"http": True, "sse": True}}, "authMethods": [{"id": "grok.com", "name": "Grok", "description": "Sign in with Grok"}], "_meta": {"agentVersion": "2.0.31", "modelState": {"currentModelId": "grok-4", "availableModels": [{"modelId": "grok-4", "name": "Grok 4", "_meta": {"totalContextTokens": 200000}}]}}}})
     elif method == "session/new":
         send({"id": mid, "result": {"sessionId": "s-new"}})
     elif method == "session/load":
@@ -547,6 +557,35 @@ while True:
         elif scenario == "ignores_cancel":
             # Never answers this prompt, cancelled or not.
             pass
+        elif scenario == "steer":
+            steer = read()
+            assert steer["method"] == "_x.ai/interject", steer
+            send({"id": steer["id"], "result": {"status": "queued"}})
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": ", steered"}})
+            send({"id": mid, "result": {"stopReason": "end_turn"}})
+        elif scenario == "background":
+            # A command left running, which wakes Grok for a reply of its own after the prompt ended.
+            def tell(u):
+                send({"method": "_x.ai/session_notification", "params": {"sessionId": sid, "update": u}})
+            for task in ("c0", "c1"):
+                tell({"sessionUpdate": "task_backgrounded", "tool_call_id": task, "task_id": task, "command": "sleep 3", "description": "Wait"})
+            send({"id": mid, "result": {"stopReason": "end_turn"}})
+            # The user stops one after the prompt; the other finishes.
+            stop = read()
+            assert stop["method"] == "_x.ai/task/kill" and stop["params"]["taskId"] == "c0", stop
+            send({"id": stop["id"], "result": {"outcome": "killed"}})
+            tell({"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "c0", "command": "sleep 3", "output": "", "exit_code": None, "signal": "SIGKILL", "explicitly_killed": True}})
+            tell({"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "c1", "command": "sleep 3", "output": "done\n", "exit_code": 0, "signal": None, "explicitly_killed": False}})
+            send({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "it finished"}}, "_meta": {"promptId": "task-completed-c1"}}})
+            tell({"sessionUpdate": "turn_completed", "prompt_id": "task-completed-c1", "stop_reason": "end_turn"})
+        elif scenario == "subagent":
+            def tell(u):
+                send({"method": "_x.ai/session_notification", "params": {"sessionId": sid, "update": u}})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "c2", "title": "spawn_subagent", "status": "pending", "rawInput": {"prompt": "Look at it", "description": "Look around", "subagent_type": "explore"}, "_meta": {"x.ai/tool": {"name": "spawn_subagent"}}})
+            tell({"sessionUpdate": "subagent_spawned", "subagent_id": "kid", "parent_session_id": sid, "child_session_id": "kid", "subagent_type": "explore", "description": "Look around"})
+            update("kid", {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "child words"}})
+            tell({"sessionUpdate": "subagent_finished", "subagent_id": "kid", "child_session_id": "kid", "status": "completed", "tool_calls": 2, "duration_ms": 724})
+            send({"id": mid, "result": {"stopReason": "end_turn"}})
         elif scenario == "rate_limit":
             send({"id": mid, "error": {"code": -32003, "message": "Request failed"}})
         else:
@@ -605,7 +644,13 @@ struct Fake<'a> {
 #[cfg(unix)]
 async fn spawn_fake(root: &Path, fake: &Fake<'_>) -> Result<SpawnedSession> {
     let binary = root.join("grok");
-    kybern_protocol::process::write_executable(&binary, FAKE_GROK).unwrap();
+    // The version is asked for without the session's environment, so an older one is written into the script.
+    let script = match fake.scenario {
+        "old_grok" => FAKE_GROK.replace("grok 2.0.31 (6601fc1d2a9d) [unified]", "grok 1.0.122 (6601fc1d2a9d)"),
+        "old_cursor" => FAKE_GROK.replace("grok 2.0.31 (6601fc1d2a9d) [unified]", "2026.11.17-f532c45"),
+        _ => FAKE_GROK.into(),
+    };
+    kybern_protocol::process::write_executable(&binary, script).unwrap();
     let config = SessionConfig {
         cwd: root.into(),
         model: fake.model.map(str::to_owned),
@@ -817,4 +862,80 @@ async fn a_grok_that_ignores_stop_and_close_still_ends_its_turn_and_its_process(
 
     let received = std::fs::read_to_string(root.path().join("received.jsonl")).unwrap();
     assert_eq!(received.matches("\"session/cancel\"").count(), 2, "{received}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_older_command_line_is_named_before_it_is_started() {
+    for scenario in ["old_grok", "old_cursor"] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake { scenario, mode: PermissionMode::Supervised, resume: None, env: &[], model: None };
+        let Err(error) = spawn_fake(root.path(), &fake).await else { panic!("{scenario} started") };
+        let problem = crate::failure::classify_error(ProviderKind::Cursor, &error).unwrap();
+        assert_eq!((problem.kind, problem.title.as_deref()), (ProblemKind::UpdateNeeded, Some("Update Grok Build")), "{scenario}");
+        assert!(!root.path().join("received.jsonl").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_message_while_grok_works_joins_the_running_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake { scenario: "steer", mode: PermissionMode::Supervised, resume: None, env: &[], model: None };
+    let SpawnedSession { session, mut events } = spawn_fake(root.path(), &fake).await.unwrap();
+    session.send_message("m1", &UserMessage::text("Go")).await.unwrap();
+    next_event(&mut events, |event| matches!(event, DriverEvent::TextDelta { .. })).await;
+    session.steer("m2", &UserMessage::text("Use tabs")).await.unwrap();
+    let more = next_event(&mut events, |event| matches!(event, DriverEvent::TextDelta { .. })).await;
+    assert!(matches!(more, DriverEvent::TextDelta { delta, .. } if delta == ", steered"));
+    next_event(&mut events, |event| matches!(event, DriverEvent::TurnCompleted { .. })).await;
+    // With no prompt running there is nothing to join: the daemon sends the message as the next one.
+    assert!(matches!(session.steer("m3", &UserMessage::text("Later")).await, Err(DriverError::SteerFallback)));
+    session.close().await.unwrap();
+    let received = std::fs::read_to_string(root.path().join("received.jsonl")).unwrap();
+    assert_eq!(received.matches("Use tabs").count(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_finished_background_command_wakes_grok_for_a_turn_of_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake { scenario: "background", mode: PermissionMode::Supervised, resume: None, env: &[], model: None };
+    let SpawnedSession { session, mut events } = spawn_fake(root.path(), &fake).await.unwrap();
+    session.send_message("m1", &UserMessage::text("Go")).await.unwrap();
+    next_event(&mut events, |event| matches!(event, DriverEvent::TurnCompleted { .. })).await;
+    let stopped: RuntimeTask = serde_json::from_value(json!({
+        "id": "c0", "thread_id": uuid::Uuid::nil(), "origin_turn_id": uuid::Uuid::nil(), "started_seq": 1, "updated_seq": 1,
+        "kind": "process", "status": "running", "title": "Wait", "stats": {}, "backgrounded": true,
+        "started_at": "2026-12-30T00:00:00Z", "updated_at": "2026-12-30T00:00:00Z",
+    }))
+    .unwrap();
+    session.stop_runtime_task(&stopped).await.unwrap();
+    let mut seen = Vec::new();
+    while !seen.iter().any(|event| matches!(event, DriverEvent::TurnCompleted { .. })) {
+        seen.push(next_event(&mut events, |_| true).await);
+    }
+    session.close().await.unwrap();
+    let at = |matches: &dyn Fn(&DriverEvent) -> bool| seen.iter().position(matches).expect("the event arrived");
+    let killed = at(&|event| matches!(event, DriverEvent::RuntimeTaskCompleted(task) if task.status == Some(RuntimeTaskStatus::Stopped)));
+    let done = at(&|event| matches!(event, DriverEvent::RuntimeTaskCompleted(task) if task.status == Some(RuntimeTaskStatus::Completed)));
+    let woke = at(&|event| matches!(event, DriverEvent::ResponseStarted));
+    let words = at(&|event| matches!(event, DriverEvent::TextDelta { delta, .. } if delta == "it finished"));
+    assert!(killed < done && done < woke && woke < words, "{seen:#?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_subagents_words_stay_in_its_own_conversation() {
+    let run = run_turn("subagent", PermissionMode::Supervised, None, ApprovalDecision::AllowOnce).await;
+    assert!(run.events.iter().any(|event| matches!(event, DriverEvent::RuntimeTaskStarted(task)
+        if task.id == "kid" && task.kind == RuntimeTaskKind::Agent && task.tool_call_id.as_deref() == Some("c2"))));
+    assert!(
+        run.events
+            .iter()
+            .any(|event| matches!(event, DriverEvent::SubagentPrompt { task_id, prompt } if task_id == "kid" && prompt == "Look at it"))
+    );
+    assert!(run.events.iter().any(|event| matches!(event, DriverEvent::SubagentOnly { task_id, event }
+        if task_id == "kid" && matches!(&**event, DriverEvent::TextDelta { delta, .. } if delta == "child words"))));
+    assert_eq!(run.texts(), "new answer");
 }

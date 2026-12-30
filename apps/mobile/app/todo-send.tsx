@@ -1,3 +1,4 @@
+import { oneGrokBuild } from "../../../packages/kybern-client/src/grokBuild";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -198,7 +199,7 @@ export default function SendTask() {
       </View>
     );
 
-  const providers = app.providers.filter((p) => p.available);
+  const providers = oneGrokBuild(app.providers.filter((p) => p.available), { current: config.provider });
   const provider = app.providers.find((p) => p.kind === config.provider);
   const model = findModel(provider?.models ?? [], config.model);
   const agentName = provider?.display_name ?? config.provider;

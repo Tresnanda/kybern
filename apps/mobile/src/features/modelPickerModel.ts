@@ -1,6 +1,6 @@
 // What the model sheet (ModelSheet.tsx) lists and how it names an effort,
 // kept pure so the rules are tested without a device (tests/model-picker.test.mjs).
-import { findModel, modelChoices, type ModelChoice } from "../../../../packages/kybern-client/src/models.ts";
+import { findModel, modelChoices, plainModelId, type ModelChoice } from "../../../../packages/kybern-client/src/models.ts";
 import type { ProviderModel } from "../../../../packages/kybern-client/src/types.ts";
 
 /** "high" → "High", "xhigh" → "Extra high": one effort as the sheet's short label. */
@@ -37,7 +37,7 @@ export function modelPickerRows(
  * agent's name ("Claude Code" read as "Code"): with no catalog it says "Default".
  */
 export function pillModelName(catalog: readonly ProviderModel[], model: string | null | undefined): string {
-  const chosen = model ? (findModel(catalog, model)?.display_name || model) : "";
+  const chosen = model ? (findModel(catalog, model)?.display_name || plainModelId(model)) : "";
   const name = chosen || catalog.find((m) => m.is_default)?.display_name || "";
   if (!name) return "Default";
   return name.replace(/^(?:claude|gpt|gemini)(?:[- ](?=\S)|(?=\d))/i, "") || name;

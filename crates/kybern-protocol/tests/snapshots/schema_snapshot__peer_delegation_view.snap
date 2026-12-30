@@ -134,7 +134,6 @@ expression: schema_for!(PeerDelegationView)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

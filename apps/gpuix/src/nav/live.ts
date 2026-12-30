@@ -1,4 +1,5 @@
 import { applyUsageLimits as applyLimits } from './limits.ts'
+import { namedAgents } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { environmentKey } from '../shell/environment.ts'
 // Keeps the thread panel live, like the desktop's `state/rpc.ts`:
 //
@@ -34,9 +35,6 @@ import { followSpaces, loadSpaces } from '../spaces/store.ts'
 import { followWorkspaceProgress } from '../groups/store.ts'
 import { gpuixConfigDir } from '../platform/os.ts'
 import { machineHub } from '../machines/index.ts'
-import { followCursorUpdate } from './cursorUpdate.ts'
-import { isWindowVisible, onWindowVisibility } from '../native/visibility.ts'
-import { reloadComposerCatalogs } from '../composer/store.ts'
 import { RemoteLive, activityMaps, withRemote } from './remoteLive.ts'
 import { remoteChildStore } from './remoteChildren.ts'
 import { RemoteDelegations, remoteDelegationStore } from './remoteDelegations.ts'
@@ -258,8 +256,9 @@ export async function loadProviders(forceRefresh = false) {
   const client = getClient()
   if (!client) return []
   const result = await client.call('providers.list', forceRefresh ? { force_refresh: true } : {})
-  if (getClient() === client) setNav({ providers: result.providers, providersLoaded: true })
-  return result.providers
+  const providers = namedAgents(result.providers)
+  if (getClient() === client) setNav({ providers, providersLoaded: true })
+  return providers
 }
 
 /** Ask the daemon for plan limits; `refresh` re-reads every provider now (the card does on open). */
@@ -414,14 +413,6 @@ export function startLive() {
   stops.push(followWorkspaceProgress())
   stops.push(client.onNotification(USAGE_LIMITS_CHANGED_NOTIFICATION, (params) => applyLimits(params as UsageLimitsResult)))
   stops.push(onThreadActivity(activity => { if (getClient() === client) applyActivity(activity) }))
-  const cursorUpdate = followCursorUpdate({
-    status: () => client.call('cursor.status', {}),
-    reload: () => { if (getClient() === client) { void loadProviders(true).catch(() => {}); reloadComposerCatalogs() } },
-    isVisible: isWindowVisible,
-    onVisibility: onWindowVisibility,
-  })
-  stops.push(cursorUpdate.stop)
-  stops.push(subscribeNav(() => cursorUpdate.observe(getNav().providers)))
   const onOpen = () => {
     void loadProviders().catch(() => { if (getClient() === client) setNav({ providersLoaded: true }) })
     askLimits()

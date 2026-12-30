@@ -452,7 +452,7 @@ Coordinator from its conversation menu to free the slot for a new one.
 The Coordinator's composer can switch harness, model, or effort while its thread
 is idle or failed. The switch keeps that conversation and starts a fresh
 provider session. Claude Code, OpenCode, and Pi/OMP block the Coordinator from
-editing files. Codex and Cursor cannot, so the harness list says "Edits not
+editing files. Codex and Grok Build cannot, so the harness list says "Edits not
 blocked on" them.
 
 Connect a computer supports live camera QR scanning, importing a QR image,

@@ -2,6 +2,7 @@
 // import mode asks the daemon for and what a window-material option writes. No GPUIX, no daemon: the scenes read these and
 // `model.test.ts` checks them (`.kybern-artifacts/onboarding-cinematic/SPEC.md` §3d, §4, §5, §12).
 import { ANTIGRAVITY_LOGIN_COMMAND, antigravityInstallCommand } from '../../../../packages/kybern-client/src/antigravity.ts'
+import { grokInstallCommand, isGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { hasSignIn } from '../../../../packages/kybern-client/src/machineAgents.ts'
 import type { AccountSummary, ProviderKind, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { BLUR_MAX, DEFAULT_VARIANT_MATERIAL, defaultVariantMaterial, defaultBlur, type VariantMaterial } from '../platform/translucency.ts'
@@ -48,7 +49,7 @@ export const list = (items: string[]) => new Intl.ListFormat('en-US', { style: '
 
 /** Provider order: it ranks the default agent and lays the tiles out clockwise from the top left. */
 export const AGENT_ORDER: readonly ProviderKind[] = ['claude-code', 'codex', 'opencode', 'cursor', 'omp', 'pi', 'antigravity']
-export const AGENT_NAMES: Record<ProviderKind, string> = { 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'pi', omp: 'Oh My Pi', cursor: 'Cursor', antigravity: 'Antigravity', 'grok-build': 'Grok Build', acp: 'ACP agent' }
+export const AGENT_NAMES: Record<ProviderKind, string> = { 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'pi', omp: 'Oh My Pi', cursor: 'Grok Build', antigravity: 'Antigravity', 'grok-build': 'Grok Build', acp: 'ACP agent' }
 
 export type AgentState = 'checking' | 'ready' | 'signin' | 'unknown' | 'models' | 'missing' | 'waiting' | 'installing' | 'update'
 
@@ -123,6 +124,8 @@ export const POPOVER_DEFAULT = 'New chats start with this agent. Switch agents i
 export function agentCommand(kind: ProviderKind, mode: 'install' | 'login' | 'update', platform: string = process.platform): string | null {
   // Antigravity installs and updates itself with its own script; signing in is the bare `agy`.
   if (kind === 'antigravity') return mode === 'login' ? ANTIGRAVITY_LOGIN_COMMAND : antigravityInstallCommand(platform)
+  // Its installer also replaces version 1 and Cursor's CLI, so it is the update too.
+  if (isGrokBuild(kind)) return mode === 'login' ? 'grok login' : grokInstallCommand(platform)
   const packages: Partial<Record<ProviderKind, string>> = {
     'claude-code': '@anthropic-ai/claude-code', codex: '@openai/codex', opencode: 'opencode-ai', pi: '@earendil-works/pi-coding-agent', omp: '@oh-my-pi/pi-coding-agent',
   }

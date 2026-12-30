@@ -34,7 +34,6 @@ impl DriverRegistry {
         r.register(Arc::new(crate::opencode::OpencodeDriver));
         r.register(Arc::new(crate::pi::PiDriver::pi()));
         r.register(Arc::new(crate::pi::PiDriver::omp()));
-        r.register(Arc::new(crate::cursor::CursorDriver));
         r.register(Arc::new(crate::antigravity::AntigravityDriver::default()));
         r.register(Arc::new(crate::grok::GrokDriver));
         r.register(Arc::new(crate::acp_agent::AcpAgentDriver::new(cache_dir)));

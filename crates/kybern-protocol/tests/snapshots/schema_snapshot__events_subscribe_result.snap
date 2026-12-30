@@ -555,7 +555,6 @@ expression: schema_for!(EventsSubscribeResult)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

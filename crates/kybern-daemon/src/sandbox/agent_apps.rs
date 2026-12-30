@@ -8,12 +8,12 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
 use kybern_drivers::latest::{is_newer, version_token};
-use kybern_drivers::{ProbeContext, binary, cursor};
+use kybern_drivers::{ProbeContext, binary, grok};
 use kybern_protocol::*;
 use kybern_store::Store;
 use serde::{Deserialize, Serialize};
@@ -80,10 +80,6 @@ async fn give_version(state: &AppState, target: &Target, agent: ProviderKind, ve
 
 /// The version of an agent on this machine, which a box gets as well.
 async fn version_here(state: &AppState, agent: ProviderKind) -> Option<String> {
-    // Every Kybern release has one version of Cursor's SDK.
-    if agent == ProviderKind::Cursor {
-        return None;
-    }
     let context = crate::provider_accounts::context(state, &ProviderInstance::default_for(agent)).ok()?;
     let program = binary::resolve(agent, context.binary.as_ref()).ok()?;
     version_token(&binary::version_of(&program, &["--version"]).await?)
@@ -150,11 +146,9 @@ const TIME: Duration = Duration::from_secs(15 * 60);
 /// Where the installers below put a program, ahead of an older one that came with the box.
 const FOLDERS: [&str; 3] = [".local/bin", ".opencode/bin", ".bun/bin"];
 
-/// What the box daemon starts with so that it finds agents that are installed later. Cursor's SDK is kept where a
-/// prepared box keeps the daemon: everything else of Kybern's is removed there.
-pub fn environment(work_dir: &Path) -> Vec<(&'static str, OsString)> {
-    let mut set =
-        vec![("KYBERN_CURSOR_SDK_DIR", work_dir.join(".kybern/bin").join(format!("cursor-sdk-{}", cursor::SDK_VERSION)).into_os_string())];
+/// What the box daemon starts with so that it finds agents that are installed later.
+pub fn environment() -> Vec<(&'static str, OsString)> {
+    let mut set = Vec::new();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let folders = FOLDERS.map(|folder| home.join(folder)).into_iter().chain(std::env::split_paths(&path));
@@ -178,8 +172,7 @@ fetch() {
 "#;
 
 /// Each agent's own way to install a version of it, as `get VERSION`, without questions and for this user only. A
-/// program that is running is never written to: it goes on, and the next session runs the new one. Cursor's SDK has code
-/// of its own.
+/// program that is running is never written to: it goes on, and the next session runs the new one.
 pub(super) fn installer(agent: ProviderKind) -> Option<&'static str> {
     Some(match agent {
         ProviderKind::ClaudeCode => r#"get() { fetch https://claude.ai/install.sh && bash "$dir/install" "$1"; }"#,
@@ -215,7 +208,10 @@ pub(super) fn installer(agent: ProviderKind) -> Option<&'static str> {
   if command -v openssl >/dev/null 2>&1; then sh "$dir/install" --binary --ref "v$1"; else sh "$dir/install" --source --ref "v$1"; fi
 }"#
         }
-        ProviderKind::Cursor | ProviderKind::GrokBuild | ProviderKind::Acp => return None,
+        // Version 2, each version in a file of its own below `~/.grok`. It checks the download and links `grok` into
+        // `~/.local/bin`.
+        ProviderKind::Cursor => r#"get() { fetch https://x.ai/cli/unified/install.sh && bash "$dir/install" "$1"; }"#,
+        ProviderKind::Acp => return None,
     })
 }
 
@@ -228,17 +224,22 @@ fn known(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::Opencode => "1.19.6",
         ProviderKind::Pi => "1.12.0",
         ProviderKind::Omp => "19.9.0",
+        ProviderKind::Cursor => "2.0.31",
         _ => return None,
     })
 }
 
 /// The version to have here at least: what the home machine asks for, unless this Kybern can't drive it.
 fn at_least(agent: ProviderKind, asked: Option<&str>) -> Option<String> {
-    let can = |version: &String| agent != ProviderKind::Opencode || !is_newer(version, "2.99999");
+    let can = |version: &String| match agent {
+        ProviderKind::Opencode => !is_newer(version, "2.99999"),
+        ProviderKind::Cursor => grok::runs(version),
+        _ => true,
+    };
     asked.and_then(version_token).filter(can).or_else(|| known(agent).map(str::to_string))
 }
 
-/// pi and Cursor's SDK run on Node.js of this version or a newer one. pi needs the later one.
+/// pi runs on Node.js of this version or a newer one.
 const NODE_VERSION: &str = "22.24.0";
 
 /// Leaves a Node.js that is new enough, with npm, in `$node` and first in `$PATH`: the box's own, else one below
@@ -279,17 +280,16 @@ pub async fn provide(state: &AppState, agent: ProviderKind, install: bool, asked
     let wanted = at_least(agent, asked.as_deref());
     let old = |there: &str| wanted.as_deref().is_some_and(|wanted| is_newer(wanted, there));
     let there = usable(state, agent, &context).await;
-    if agent != ProviderKind::Cursor && installer(agent).is_none() || there.as_ref().is_ok_and(|there| !old(there)) {
+    let how = installer(agent);
+    if how.is_none() || there.as_ref().is_ok_and(|there| !old(there)) {
         return Ok(There::Ready);
     }
     if !install {
         return Ok(There::Missing);
     }
     let node = if agent == ProviderKind::Pi { NODE } else { "" };
-    let installed = match installer(agent) {
-        Some(how) => run(agent, &format!("{node}{how}{GET}"), wanted.as_deref(), &context, state).await?,
-        None => cursor_sdk(state, context).await?,
-    };
+    let script = format!("{node}{}{GET}", how.unwrap_or_default());
+    let installed = run(agent, &script, wanted.as_deref(), &context, state).await?;
     let context = crate::provider_accounts::context(state, &ProviderInstance::default_for(agent))?;
     Ok(match (usable(state, agent, &context).await, installed) {
         (Ok(there), _) if !old(&there) => There::Installed,
@@ -300,41 +300,12 @@ pub async fn provide(state: &AppState, agent: ProviderKind, install: bool, asked
     })
 }
 
-/// Cursor's SDK, and a Node.js for it when the box has none that will do.
-async fn cursor_sdk(state: &AppState, mut context: ProbeContext) -> Result<Result<(), String>> {
-    if cursor::node_version(&context).await.is_err() || !cursor::npm_available(&context) {
-        if let Err(output) = run(ProviderKind::Cursor, NODE, None, &context, state).await? {
-            return Ok(Err(output));
-        }
-        let Some(folder) = home(&context).map(|home| home.join(".local/share/kybern/node/bin")).filter(|folder| folder.is_dir()) else {
-            return Ok(Err("Node.js was installed, and it isn't there.".into()));
-        };
-        let node = folder.join("node").to_string_lossy().into_owned();
-        // Sessions get it from the settings.
-        state.settings.update(|settings| {
-            let mut settings = settings.clone();
-            settings.providers.entry(ProviderKind::Cursor).or_default().env.insert("KYBERN_CURSOR_NODE".into(), node.clone());
-            Some((settings, ()))
-        })?;
-        let path = context.env.get("PATH").map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
-        let path = std::env::join_paths([folder].into_iter().chain(std::env::split_paths(&path)))?;
-        context.env.insert("PATH".into(), path.to_string_lossy().into_owned());
-        context.env.insert("KYBERN_CURSOR_NODE".into(), node);
-    }
-    Ok(cursor::install(&context).await.map(drop).map_err(|error| error.to_string()))
-}
-
 fn home(context: &ProbeContext) -> Option<PathBuf> {
     context.env.get("HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from))
 }
 
 /// Its version, if its driver would start it (empty: not known). A sign-in is not needed for that.
 async fn usable(state: &AppState, agent: ProviderKind, context: &ProbeContext) -> Result<String, String> {
-    // Cursor's probe asks for its models, which takes a sign-in.
-    if agent == ProviderKind::Cursor {
-        cursor::node_version(context).await.map_err(|error| error.to_string())?;
-        return if cursor::installed(context) { Ok(String::new()) } else { Err("its SDK isn't installed".into()) };
-    }
     let Some(driver) = state.drivers.get(agent) else { return Ok(String::new()) };
     let status = driver.probe_with_context(context).await;
     if status.available {

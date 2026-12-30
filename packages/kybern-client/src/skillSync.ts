@@ -28,7 +28,7 @@ export interface SkillHomeDetail {
 }
 
 export const SKILL_HOME_DETAILS: Record<SkillHome, SkillHomeDetail> = {
-  agents: { home: "agents", path: "~/.agents/skills", readers: ["codex", "cursor", "opencode", "omp", "antigravity", "grok-build"], universal: true },
+  agents: { home: "agents", path: "~/.agents/skills", readers: ["codex", "cursor", "opencode", "omp", "antigravity"], universal: true },
   claude: { home: "claude", path: "~/.claude/skills", readers: ["claude-code", "cursor", "opencode"], universal: false },
   codex: { home: "codex", path: "~/.codex/skills", readers: ["codex", "cursor"], universal: false },
   cursor: { home: "cursor", path: "~/.cursor/skills", readers: ["cursor"], universal: false },
@@ -37,11 +37,11 @@ export const SKILL_HOME_DETAILS: Record<SkillHome, SkillHomeDetail> = {
   omp: { home: "omp", path: "~/.omp/agent/skills", readers: ["omp"], universal: false },
 };
 
-const READER_NAME: Record<ProviderKind, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", omp: "Oh My Pi", cursor: "Cursor", antigravity: "Antigravity", "grok-build": "Grok Build", acp: "ACP agents" };
+const READER_NAME: Record<ProviderKind, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", omp: "Oh My Pi", cursor: "Grok Build", antigravity: "Antigravity", "grok-build": "Grok Build", acp: "ACP agents" };
 
 const list = (items: readonly string[]) => new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(items);
 
-/** "Claude Code, Cursor and OpenCode". */
+/** "Claude Code, Grok Build and OpenCode". */
 export function readersText(home: SkillHome): string {
   return list(SKILL_HOME_DETAILS[home].readers.map((reader) => READER_NAME[reader]));
 }

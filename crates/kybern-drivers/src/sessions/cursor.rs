@@ -1,9 +1,6 @@
 use super::*;
 use crate::cursor::{Connection, SDK_SESSION_PREFIX, sdk_id};
 
-#[cfg(test)]
-pub(super) use super::cursor_acp::parse;
-
 fn summary(value: &Value) -> Option<SavedSession> {
     let id = value["agentId"].as_str()?;
     if id.starts_with("bc-") {
@@ -22,11 +19,13 @@ fn summary(value: &Value) -> Option<SavedSession> {
     })
 }
 
+/// Saved conversations: `grok`'s own, then the ones made with Cursor's SDK while it is installed.
 pub(super) async fn list(context: &ProbeContext, cursor: Option<&str>, query: &str) -> Result<SessionsListResult> {
-    if let Some(cursor) = cursor.and_then(|s| s.strip_prefix("acp:")) {
-        let mut result = super::cursor_acp::list(context, (!cursor.is_empty()).then_some(cursor), query).await?;
-        result.next_cursor = result.next_cursor.map(|s| format!("acp:{s}"));
-        return Ok(result);
+    if let Some(cursor) = grok_page(context, cursor) {
+        return Ok(with_sdk_after(super::grok::list(context, cursor, query).await?, context));
+    }
+    if !crate::cursor::installed(context) {
+        return Ok(SessionsListResult { sessions: vec![], next_cursor: None });
     }
     let (connection, _events) = Connection::spawn(context)?;
     let result = sdk_list_with(&connection, context, cursor, query).await?;
@@ -34,14 +33,29 @@ pub(super) async fn list(context: &ProbeContext, cursor: Option<&str>, query: &s
     Ok(result)
 }
 
+/// The page of `grok`'s list a cursor names, or `None` for the SDK's (and when `grok` isn't installed).
+fn grok_page<'a>(context: &ProbeContext, cursor: Option<&'a str>) -> Option<Option<&'a str>> {
+    match cursor {
+        Some(cursor) => cursor.strip_prefix("acp:").map(|cursor| (!cursor.is_empty()).then_some(cursor)),
+        None => crate::binary::resolve(ProviderKind::Cursor, context.binary.as_ref()).is_ok().then_some(None),
+    }
+}
+
+fn with_sdk_after(mut result: SessionsListResult, context: &ProbeContext) -> SessionsListResult {
+    let next = result.next_cursor.take().map(|cursor| format!("acp:{cursor}"));
+    result.next_cursor = next.or_else(|| crate::cursor::installed(context).then(|| "sdk:".into()));
+    result
+}
+
 async fn sdk_list_with(connection: &Connection, context: &ProbeContext, cursor: Option<&str>, query: &str) -> Result<SessionsListResult> {
     let mut cursor = match cursor {
         Some(value) => Some(
             value
                 .strip_prefix("sdk:")
-                .ok_or_else(|| DriverError::Protocol("Refresh the Cursor session list before continuing.".into()))?
+                .ok_or_else(|| DriverError::Protocol("Refresh the session list before continuing.".into()))?
                 .to_string(),
-        ),
+        )
+        .filter(|cursor| !cursor.is_empty()),
         None => None,
     };
     let mut sessions = Vec::new();
@@ -64,13 +78,12 @@ async fn sdk_list_with(connection: &Connection, context: &ProbeContext, cursor: 
             return Err(DriverError::Protocol("Cursor SDK repeated a session page. Refresh and try again.".into()));
         }
     }
-    let legacy_available = crate::binary::resolve(ProviderKind::Cursor, context.binary.as_ref()).is_ok();
-    Ok(SessionsListResult { sessions, next_cursor: cursor.map(|s| format!("sdk:{s}")).or_else(|| legacy_available.then(|| "acp:".into())) })
+    Ok(SessionsListResult { sessions, next_cursor: cursor.map(|s| format!("sdk:{s}")) })
 }
 
 pub(super) async fn read(context: &ProbeContext, id: &str) -> Result<SessionHistory> {
     if !id.starts_with(SDK_SESSION_PREFIX) {
-        return super::cursor_acp::read(context, id).await;
+        return super::grok::read(context, id).await;
     }
     let (connection, _events) = Connection::spawn(context)?;
     let result = sdk_read_with(&connection, context, id).await;
@@ -87,8 +100,8 @@ async fn sdk_read_with(connection: &Connection, context: &ProbeContext, id: &str
     parse_sdk(session, &value["messages"])
 }
 
-/// One Cursor SDK sidecar and (if the legacy CLI is listed too) one `cursor-agent acp`
-/// for a whole scan or import, each started on first use.
+/// One `grok agent stdio` and (while Cursor's SDK is installed) one SDK sidecar for a whole scan or import,
+/// each started on first use.
 pub(super) struct Reader {
     context: ProbeContext,
     sdk: Option<(Connection, tokio::sync::mpsc::Receiver<crate::DriverEvent>)>,
@@ -110,7 +123,7 @@ impl Reader {
 
     async fn acp(&mut self) -> Result<&mut ReadRpc> {
         if self.acp.is_none() {
-            self.acp = Some(super::cursor_acp::connect(&self.context).await?);
+            self.acp = Some(super::grok::connect(&self.context).await?.0);
         }
         Ok(self.acp.as_mut().expect("started above"))
     }
@@ -119,15 +132,16 @@ impl Reader {
 #[async_trait::async_trait]
 impl SessionReader for Reader {
     async fn list_page(&mut self, cursor: Option<&str>) -> Result<SessionsListResult> {
-        if let Some(rest) = cursor.and_then(|s| s.strip_prefix("acp:")) {
-            let context = self.context.clone();
-            let rpc = self.acp().await?;
-            let mut result = super::cursor_acp::list_with(rpc, &context, (!rest.is_empty()).then_some(rest), "").await?;
-            self.acp_sessions.extend(result.sessions.iter().map(|s| (s.id.clone(), s.clone())));
-            result.next_cursor = result.next_cursor.map(|s| format!("acp:{s}"));
-            return Ok(result);
-        }
         let context = self.context.clone();
+        if let Some(cursor) = grok_page(&context, cursor) {
+            let rpc = self.acp().await?;
+            let result = super::grok::list_with(rpc, &context, cursor, "").await?;
+            self.acp_sessions.extend(result.sessions.iter().map(|s| (s.id.clone(), s.clone())));
+            return Ok(with_sdk_after(result, &context));
+        }
+        if !crate::cursor::installed(&context) {
+            return Ok(SessionsListResult { sessions: vec![], next_cursor: None });
+        }
         let connection = self.sdk()?;
         sdk_list_with(connection, &context, cursor, "").await
     }
@@ -140,7 +154,7 @@ impl SessionReader for Reader {
         }
         let known = self.acp_sessions.get(id).cloned();
         let rpc = self.acp().await?;
-        super::cursor_acp::read_with(rpc, &context, id, known).await
+        super::grok::read_with(rpc, &context, id, known).await
     }
 
     async fn close(mut self: Box<Self>) {

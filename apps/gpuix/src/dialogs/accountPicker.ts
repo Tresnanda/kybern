@@ -23,12 +23,14 @@ export function antigravityAccountsBlocked(namedSupported: boolean, host: string
 }
 
 /**
- * Providers offered by the Add an account picker: every sign-in agent except Grok Build. An installed
- * Antigravity is disabled with `antigravityBlocked` as its reason when one is given.
+ * Providers offered by the Add an account picker: every sign-in agent. An older daemon reports Grok Build twice:
+ * `grok-build` has one login only, so it is never offered, and `cursor` isn't either while only the other one runs.
+ * An installed Antigravity is disabled with `antigravityBlocked` as its reason when one is given.
  */
 export function accountPickerOptions(providers: readonly PickerProvider[], antigravityBlocked?: string): AccountPickerOption[] {
+  const otherRuns = providers.some((p) => p.kind === 'grok-build' && p.available)
   return providers
-    .filter((p) => p.kind !== 'grok-build' && !withoutSignIn(p.kind))
+    .filter((p) => p.kind !== 'grok-build' && !withoutSignIn(p.kind) && !(p.kind === 'cursor' && !p.available && otherRuns))
     .map((p) =>
       p.kind === 'antigravity' && p.available && antigravityBlocked
         ? { ...p, disabled: true, disabledReason: antigravityBlocked }

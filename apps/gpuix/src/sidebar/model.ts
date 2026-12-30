@@ -6,6 +6,7 @@
 // Recents (free chats). Inactive threads sit in each project's collapsed Older
 // group (`packages/kybern-client/src/older.ts`), and a project with archived
 // threads ends with its Archived row.
+import { agentKind } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import type { GoneCopy } from '../machines/merged.ts'
 import { orderProjects, threadMatchesFilter } from '@/state/sidebarOrganize'
 import { nestedThreadRows } from '../../../../packages/kybern-client/src/threadRows.ts'
@@ -93,7 +94,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   opencode: 'OpenCode',
   pi: 'pi',
   omp: 'Oh My Pi',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   'grok-build': 'Grok Build',
 }
 export const providerLabel = (kind: string) => PROVIDER_LABEL[kind] ?? kind
@@ -139,8 +140,8 @@ export interface SidebarInput {
 /** Agents to filter by: the ones that have threads, plus the chosen one. */
 export function threadAgents(threads: readonly Thread[], filter: SidebarFilter): ProviderKind[] {
   const kinds = new Set<ProviderKind>()
-  for (const thread of threads) kinds.add(thread.provider.kind)
-  if (filter.agent) kinds.add(filter.agent)
+  for (const thread of threads) kinds.add(agentKind(thread.provider.kind))
+  if (filter.agent) kinds.add(agentKind(filter.agent))
   return [...kinds].sort((a, b) => providerLabel(a).localeCompare(providerLabel(b)))
 }
 

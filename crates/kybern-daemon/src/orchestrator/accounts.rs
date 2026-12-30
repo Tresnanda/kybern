@@ -38,6 +38,10 @@ impl Orchestrator {
         let expected = self.environment_fingerprint(&receiving)?;
         let binding =
             self.inner.store.meta_get(&Self::binding_key(&receiving))?.map(|saved| serde_json::from_str::<Binding>(&saved)).transpose()?;
+        let opens = |id: Option<String>| -> Result<Option<String>> {
+            let Some(id) = id else { return Ok(None) };
+            Ok(self.native_session_opens(&receiving, &id)?.then_some(id))
+        };
         if provider == &thread.provider {
             let live_owner = self.inner.store.meta_get(&format!("live_owner:{}", thread.id))?;
             let live_fingerprint = if live_owner.as_deref() == Some(serde_json::to_string(provider)?.as_str()) {
@@ -48,12 +52,16 @@ impl Orchestrator {
             let admitted = live_fingerprint.as_deref().or(binding.as_ref().map(|binding| binding.environment_fingerprint.as_str()));
             // Legacy default threads retain their native id when no binding
             // metadata exists yet. Once recorded, compatibility is mandatory.
-            if admitted.is_none_or(|fingerprint| fingerprint == expected) {
-                return Ok(thread.provider_session_id.clone());
+            if admitted.is_none_or(|fingerprint| same_environment(provider.kind, fingerprint, &expected)) {
+                return opens(thread.provider_session_id.clone());
             }
             return Ok(None);
         }
-        Ok(binding.filter(|binding| binding.environment_fingerprint == expected).and_then(|binding| binding.session_id))
+        opens(
+            binding
+                .filter(|binding| same_environment(provider.kind, &binding.environment_fingerprint, &expected))
+                .and_then(|binding| binding.session_id),
+        )
     }
 
     /// Whether harness permission requests on this thread are allowed without
@@ -388,7 +396,18 @@ impl Orchestrator {
 
     pub(super) fn environment_fingerprint(&self, thread: &Thread) -> Result<String> {
         let bytes = Sha256::digest(serde_json::to_vec(&(&thread.cwd, self.account_environment(thread)?, self.login_binding_tag(thread)))?);
-        Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+        let version = if thread.provider.kind == ProviderKind::Cursor { ONE_GROK_BUILD } else { "" };
+        Ok(bytes.iter().map(|byte| format!("{byte:02x}")).fold(version.to_owned(), |text, byte| text + &byte))
+    }
+
+    /// Whether this machine can still open the native conversation `id` for `thread`'s account. Cursor's SDK is the
+    /// one harness Kybern no longer installs: a conversation it holds ends where the SDK or its sign-in is gone.
+    fn native_session_opens(&self, thread: &Thread, id: &str) -> Result<bool> {
+        if thread.provider.kind != ProviderKind::Cursor || !id.starts_with(kybern_drivers::cursor::SDK_SESSION_PREFIX) {
+            return Ok(true);
+        }
+        let env = self.account_environment(thread)?;
+        Ok(kybern_drivers::cursor::usable(&kybern_drivers::ProbeContext { binary: None, cwd: Some(thread.cwd.clone().into()), env }))
     }
 
     pub(super) fn session_identity(&self, thread: &Thread) -> Result<String> {
@@ -515,9 +534,13 @@ impl Orchestrator {
         let configuration_changed = live_fingerprint
             .as_deref()
             .or(binding.as_ref().map(|binding| binding.environment_fingerprint.as_str()))
-            .is_some_and(|previous| previous != fingerprint);
+            .is_some_and(|previous| !same_environment(thread.provider.kind, previous, &fingerprint));
+        let ended = match &thread.provider_session_id {
+            Some(id) if !provider_changed => !self.native_session_opens(thread, id)?,
+            _ => false,
+        };
         let model_changed = self.target_differs(thread, &target)?;
-        if !provider_changed && !model_changed && !configuration_changed {
+        if !provider_changed && !model_changed && !configuration_changed && !ended {
             return self.record_admitted(thread, &selected);
         }
         // A target selection never grants additional authority. Validate the effective
@@ -533,7 +556,7 @@ impl Orchestrator {
         thread.provider = target.provider;
         thread.model = target.model;
         thread.effort = target.effort;
-        if provider_changed || configuration_changed {
+        if provider_changed || configuration_changed || ended {
             let after = if shared_history {
                 // The receiving account reads the same conversation files: nothing to hand over.
                 thread.provider_session_id = outgoing_session;
@@ -542,7 +565,13 @@ impl Orchestrator {
                 let binding =
                     self.inner.store.meta_get(&Self::binding_key(thread))?.map(|s| serde_json::from_str::<Binding>(&s)).transpose()?;
                 let fingerprint = self.environment_fingerprint(thread)?;
-                let compatible = binding.filter(|binding| binding.environment_fingerprint == fingerprint);
+                let mut compatible =
+                    binding.filter(|binding| same_environment(thread.provider.kind, &binding.environment_fingerprint, &fingerprint));
+                if let Some(id) = compatible.as_ref().and_then(|binding| binding.session_id.as_deref())
+                    && !self.native_session_opens(thread, id)?
+                {
+                    compatible = None;
+                }
                 let after = compatible.as_ref().map_or(0, |binding| binding.through);
                 thread.provider_session_id = compatible.and_then(|binding| binding.session_id);
                 after
@@ -560,6 +589,8 @@ impl Orchestrator {
                     // changes nothing the person reads: the "Switched to" line already says it all.
                     text: if shared_history && thread.provider_session_id.is_some() {
                         String::new()
+                    } else if ended {
+                        "Cursor is now Grok Build. It continues here in a new session that has this conversation.".into()
                     } else {
                         format!(
                             "Using {} · {}. {} Conversation and workspace stay in this thread.",
@@ -831,6 +862,15 @@ impl Orchestrator {
     }
 }
 
+/// Starts the fingerprints of Grok Build threads since it and Cursor are one agent.
+const ONE_GROK_BUILD: &str = "grok-build-2:";
+
+/// Whether a thread's native session was made for the environment it would run in now. The fingerprints from before
+/// Cursor and Grok Build were one agent say nothing: joining them changed the environment of both, and no session.
+fn same_environment(kind: ProviderKind, saved: &str, now: &str) -> bool {
+    saved == now || (kind == ProviderKind::Cursor && !saved.starts_with(ONE_GROK_BUILD))
+}
+
 /// Whether `thread` (`stored` with its harness or account switched) can run in `mode`. Antigravity's
 /// rule is checked only when the harness or mode changes from `stored`'s.
 pub(super) fn validate_permission(
@@ -842,11 +882,10 @@ pub(super) fn validate_permission(
     if super::antigravity_rules::changes_mode_or_provider(Some(stored), thread.provider.kind, mode) {
         super::antigravity_rules::require_full_access(drivers, thread.provider.kind, mode)?;
     }
-    let legacy_cursor = thread.provider_session_id.as_deref().is_some_and(|id| !id.starts_with("cursor-sdk:"));
-    if thread.provider.kind == ProviderKind::Cursor && !legacy_cursor {
+    if super::runs_on_cursor_sdk(thread) {
         ensure!(
             matches!(mode, PermissionMode::Auto | PermissionMode::FullAccess),
-            "Cursor supports Auto and Full access. Choose one of those modes."
+            "This conversation started on Cursor’s SDK, which can’t ask before it acts. Choose Auto or Full access."
         );
     }
     if thread.provider.kind == ProviderKind::Pi {

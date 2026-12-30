@@ -271,7 +271,7 @@ export default function ScheduleScreen() {
     },
   }));
   const projectItems: MenuItem[] = projects.map((p) => ({ title: p.name, icon: "folder", checked: p.primary.project.id === draft.project_id, onPress: () => patch({ project_id: p.primary.project.id }) }));
-  const modes = permissionChoices(draft.provider.kind).filter((m) => !status || status.supported_permission_modes.includes(m.value));
+  const modes = permissionChoices(draft.provider.kind, status?.supported_permission_modes);
   const permissionItems: MenuItem[] = modes.map((m) => ({ title: m.label, subtitle: m.detail, icon: MODE_ICON[m.value], checked: permission === m.value, onPress: () => patch({ permission_mode: m.value }) }));
   const locked = onlyFullAccess(status ?? draft.provider.kind);
   const timing = draft.timing;

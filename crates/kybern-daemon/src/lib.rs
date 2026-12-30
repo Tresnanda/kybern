@@ -42,6 +42,7 @@ mod native_tools_mcp;
 // Transport (N3) is wired in below; the joining flows and `network.*` handlers (N4) use the rest.
 #[allow(dead_code)]
 mod network;
+mod one_grok_build;
 mod orchestrator;
 mod pi_sessions;
 mod pick;
@@ -362,7 +363,6 @@ async fn serve() -> Result<()> {
     if !orphans.is_empty() {
         tokio::spawn(account_login::remove_orphans(state.clone(), orphans));
     }
-    cursor_setup::start(&state);
     let update_worker = tokio::spawn(harness_updates::run(state.clone()));
     let self_update_worker = tokio::spawn(self_update::run(state.clone()));
     // Updates of the desktop app this daemon belongs to (ADE-125): idle until this machine is asked to update.

@@ -1,7 +1,8 @@
 // Which agents a machine can run for you (ADE-86 dogfood). A harness that exists on a machine may still be signed out
 // there, and a fork, a move or a new thread that starts a turn with it fails at once with "Failed to authenticate".
-// Only Claude, Codex, Cursor and Antigravity have an account to sign in to; omp, OpenCode and pi use whatever provider keys the
+// Only Claude, Codex, Grok Build and Antigravity have an account to sign in to; omp, OpenCode and pi use whatever provider keys the
 // machine has, so they are never reported as signed out (see `signedInOf`).
+import { oneGrokBuild } from "./grokBuild.ts";
 import { findModel, selectedVariant } from "./models.ts";
 import { providerDisplayName } from "./types.ts";
 import type { AccountSummary, HarnessSummary, ProviderKind, ProviderModel } from "./types.ts";
@@ -31,12 +32,13 @@ export function signedInOf(kind: ProviderKind, accounts: readonly AccountSummary
 
 /** The machine's harnesses (`machines.info`) with their sign-in state, installed ones first and in the harness order. */
 export function machineAgents(harnesses: readonly HarnessSummary[], accounts: readonly AccountSummary[] | null | undefined): MachineAgent[] {
-  return harnesses
+  const signedIn = (harness: HarnessSummary) => signedInOf(harness.kind, accounts) ?? harness.signed_in ?? null;
+  return oneGrokBuild(harnesses, { usable: (harness) => harness.available && signedIn(harness) !== false })
     .map((harness) => ({
       kind: harness.kind,
       label: providerDisplayName(harness.kind) ?? harness.kind,
       available: harness.available,
-      signedIn: hasSignIn(harness.kind) ? (signedInOf(harness.kind, accounts) ?? harness.signed_in ?? null) : null,
+      signedIn: hasSignIn(harness.kind) ? signedIn(harness) : null,
     }))
     .sort((a, b) => Number(b.available) - Number(a.available));
 }

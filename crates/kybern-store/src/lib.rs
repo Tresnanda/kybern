@@ -729,10 +729,15 @@ impl Store {
         }
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
+            let kind = thread.provider.kind;
+            // Rows keep the name an agent had when they were written.
+            let former = if kind == ProviderKind::Cursor { GROK_BUILD_ALIAS } else { kind.as_str() };
             if let Some(existing) = tx
                 .query_row(
-                    &format!("{THREAD_SELECT} WHERE provider_kind = ?1 AND provider_session_id = ?2 AND provider_instance = ?3 LIMIT 1"),
-                    params![thread.provider.kind.as_str(), thread.provider_session_id, thread.provider.instance],
+                    &format!(
+                        "{THREAD_SELECT} WHERE provider_kind IN (?1, ?4) AND provider_session_id = ?2 AND provider_instance = ?3 LIMIT 1"
+                    ),
+                    params![kind.as_str(), thread.provider_session_id, thread.provider.instance, former],
                     row_to_thread,
                 )
                 .optional()?
@@ -816,7 +821,11 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare("SELECT DISTINCT provider_kind FROM threads ORDER BY provider_kind")?;
             let kinds = st.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            Ok(kinds.iter().filter_map(|kind| kind.parse().ok()).collect())
+            let mut kinds: Vec<ProviderKind> = kinds.iter().filter_map(|kind| kind.parse().ok()).collect();
+            // One agent can have rows under two names.
+            kinds.sort();
+            kinds.dedup();
+            Ok(kinds)
         })
     }
 

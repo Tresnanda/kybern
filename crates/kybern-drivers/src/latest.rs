@@ -28,7 +28,7 @@ pub enum Source {
     CodexStandalone,
     /// Antigravity's updater manifest for one platform (`linux_amd64`, `darwin_arm64`, `windows_amd64`).
     Antigravity { platform: String },
-    /// Grok Build's channel file (`stable`, `alpha` or `enterprise`).
+    /// Grok Build's channel file. Version 2 is on `unified`.
     Grok { channel: String },
     /// pi's managed installer.
     PiManaged,
@@ -42,8 +42,6 @@ pub enum Source {
     Npm { package: String },
     /// A Homebrew formula or cask.
     Homebrew { package: String, cask: bool },
-    /// Cursor publishes no feed; its install script names the version it installs.
-    CursorInstallPage { windows: bool },
 }
 
 impl Source {
@@ -59,8 +57,8 @@ impl Source {
                 vec![format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json")]
             }
             Source::Grok { channel } => vec![
-                format!("https://x.ai/cli/{channel}"),
-                format!("https://storage.googleapis.com/grok-build-public-artifacts/cli/{channel}"),
+                format!("https://x.ai/cli/{channel}/latest"),
+                format!("https://storage.googleapis.com/grok-build-public-artifacts/cli/{channel}/latest"),
             ],
             Source::PiManaged => vec!["https://pi.dev/api/installer/releases/latest".into()],
             Source::OmpScript { target } => vec![format!("https://build.stencil.so/api/products/omp/latest/{target}?channel=stable")],
@@ -69,8 +67,6 @@ impl Source {
             Source::Npm { package } => vec![format!("https://registry.npmjs.org/{package}/latest")],
             Source::Homebrew { package, cask: false } => vec![format!("https://formulae.brew.sh/api/formula/{package}.json")],
             Source::Homebrew { package, cask: true } => vec![format!("https://formulae.brew.sh/api/cask/{package}.json")],
-            Source::CursorInstallPage { windows: false } => vec!["https://cursor.com/install".into()],
-            Source::CursorInstallPage { windows: true } => vec!["https://cursor.com/install?win32=true".into()],
         }
     }
 
@@ -92,7 +88,6 @@ impl Source {
             Source::Homebrew { cask: true, .. } => {
                 field(&json()?, &["version"]).map(|v| v.split(',').next().unwrap_or_default().to_string())
             }
-            Source::CursorInstallPage { .. } => cursor_install_version(body),
         }?;
         let version = strip_prefix(version.trim()).to_string();
         let accepted = match self {
@@ -101,14 +96,6 @@ impl Source {
         };
         (looks_like_version(&version) && accepted).then_some(version)
     }
-}
-
-/// `downloads.cursor.com/lab/<version>/` in the shell script, `$version = '<version>'` in the PowerShell one.
-fn cursor_install_version(body: &str) -> Option<String> {
-    let after = |marker: &str, end: char| body.split_once(marker).and_then(|(_, rest)| rest.split_once(end)).map(|(v, _)| v.to_string());
-    after("downloads.cursor.com/lab/", '/')
-        .filter(|v| looks_like_version(v))
-        .or_else(|| after("$version = '", '\'').filter(|v| looks_like_version(v)))
 }
 
 fn strip_prefix(version: &str) -> &str {
@@ -205,6 +192,10 @@ pub fn update_available(kind: ProviderKind, latest: &str, installed: &str) -> bo
             return false;
         }
     }
+    // A `grok` 1, or the command line Cursor had before (numbered by date), is behind any version 2.
+    if kind == ProviderKind::Cursor && !crate::grok::runs(installed) {
+        return crate::grok::runs(latest);
+    }
     is_newer(latest, installed)
 }
 
@@ -218,8 +209,7 @@ pub fn npm_package(kind: ProviderKind) -> Option<&'static str> {
         ProviderKind::Opencode => "opencode-ai",
         ProviderKind::Pi => "@earendil-works/pi-coding-agent",
         ProviderKind::Omp => "@oh-my-pi/pi-coding-agent",
-        // Its `latest` is the stable channel `grok update` installs (T3 Code, 3e2dff4206).
-        ProviderKind::GrokBuild => "@xai-official/grok",
+        ProviderKind::Cursor => "@xai-official/grok",
         _ => return None,
     })
 }
@@ -263,8 +253,7 @@ fn within(resolved: &str, dir: &Path) -> bool {
     inside(dir) || std::fs::canonicalize(dir).is_ok_and(|real| inside(&real))
 }
 
-/// How the binary on PATH was installed, and its feed. Follows symlinks first: the `agent` command of Cursor
-/// and of Grok Build share a name, and only the resolved path tells them apart.
+/// How the binary on PATH was installed, and its feed. Follows symlinks first.
 pub fn detect(kind: ProviderKind, binary: &Path, places: &Places) -> Install {
     let canonical = std::fs::canonicalize(binary).unwrap_or_else(|_| binary.to_path_buf());
     let (shown, resolved) = (slashes(binary), slashes(&canonical));
@@ -279,13 +268,16 @@ pub fn detect(kind: ProviderKind, binary: &Path, places: &Places) -> Install {
         // A symlink into `node_modules/<package>`, or a Windows `.cmd` shim beside its `node_modules`.
         let beside = binary.parent().is_some_and(|dir| dir.join("node_modules").join(package).is_dir());
         if resolved.contains(&format!("/node_modules/{package}/")) || beside {
+            // npm's `latest` stayed at version 1 when version 2 came out; Kybern moves it to the installer's.
+            if kind == ProviderKind::Cursor {
+                return Install::new(HarnessInstall::Npm, Some(Source::Grok { channel: UNIFIED.into() }));
+            }
             let source = if kind == ProviderKind::Opencode { Source::OpencodeV1 } else { Source::Npm { package: package.into() } };
             return Install::new(HarnessInstall::Npm, Some(source));
         }
     }
     let home = places.home.as_deref();
     let under_home = |relative: &str| home.is_some_and(|home| within(&resolved, &home.join(relative)));
-    let windows = places.os == "windows";
     let source = match kind {
         ProviderKind::ClaudeCode if under_home(".local/share/claude/versions/") => {
             return Install::new(HarnessInstall::Native, Some(Source::ClaudeNative { channel: claude_channel(home) }));
@@ -299,9 +291,10 @@ pub fn detect(kind: ProviderKind, binary: &Path, places: &Places) -> Install {
                 .any(|candidate| slashes(candidate) == shown || slashes(candidate) == resolved);
             script.then(|| Source::Antigravity { platform: antigravity_platform(places.os, places.arch) })
         }
-        ProviderKind::GrokBuild => {
+        ProviderKind::Cursor => {
             let grok = crate::binary::grok_home(home, places.grok_home.as_deref());
-            let script = resolved.contains("/.grok/") || grok.as_deref().is_some_and(|grok| within(&resolved, grok));
+            let script = ["/.grok/", "cursor-agent"].iter().any(|part| resolved.contains(part))
+                || grok.as_deref().is_some_and(|grok| within(&resolved, grok));
             script.then(|| Source::Grok { channel: grok_channel(grok.as_deref()) })
         }
         ProviderKind::Pi => {
@@ -316,10 +309,6 @@ pub fn detect(kind: ProviderKind, binary: &Path, places: &Places) -> Install {
         ProviderKind::Opencode if resolved.contains("/.opencode/") => {
             let shim = [binary.parent(), canonical.parent()].into_iter().flatten().any(|dir| dir.join("opencode2").exists());
             Some(if shim || resolved.ends_with("/opencode2") { Source::OpencodeV2 } else { Source::OpencodeV1 })
-        }
-        // Grok Build installs an `agent` command too; only Cursor's own layout counts.
-        ProviderKind::Cursor if resolved.contains("cursor-agent") && !resolved.contains("/.grok/") => {
-            Some(Source::CursorInstallPage { windows })
         }
         _ => None,
     };
@@ -341,8 +330,11 @@ fn claude_channel(home: Option<&Path>) -> String {
     }
 }
 
-/// Grok Build's `channel` from `config.toml` in its folder (`$GROK_HOME`, else `~/.grok`): `stable` (its
-/// default), `alpha` or `enterprise`.
+/// The channel of version 2, whose feed names the newest one.
+const UNIFIED: &str = "unified";
+
+/// Grok Build's `channel` from `config.toml` in its folder (`$GROK_HOME`, else `~/.grok`): `unified` or a
+/// variant of it. The channels of version 1 (`stable`, `alpha`, `enterprise`) have no version 2.
 fn grok_channel(grok_home: Option<&Path>) -> String {
     let text = grok_home.and_then(|grok| std::fs::read_to_string(grok.join("config.toml")).ok()).unwrap_or_default();
     let channel = text.lines().find_map(|line| {
@@ -350,8 +342,8 @@ fn grok_channel(grok_home: Option<&Path>) -> String {
         (key.trim() == "channel").then(|| value.trim().trim_matches(['"', '\'']).to_string())
     });
     match channel.as_deref() {
-        Some(channel @ ("alpha" | "enterprise")) => channel.into(),
-        _ => "stable".into(),
+        Some(channel) if channel.starts_with(UNIFIED) && channel.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => channel.into(),
+        _ => UNIFIED.into(),
     }
 }
 
@@ -382,9 +374,8 @@ pub fn install_script(kind: ProviderKind, windows: bool) -> Option<&'static str>
     Some(match (kind, windows) {
         (ProviderKind::Antigravity, false) => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
         (ProviderKind::Antigravity, true) => "irm https://antigravity.google/cli/install.ps1 | iex",
-        (ProviderKind::GrokBuild, false) => "curl -fsSL https://x.ai/cli/install.sh | bash",
-        (ProviderKind::Cursor, false) => "curl https://cursor.com/install -fsS | bash",
-        (ProviderKind::Cursor, true) => "irm 'https://cursor.com/install?win32=true' | iex",
+        (ProviderKind::Cursor, false) => "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+        (ProviderKind::Cursor, true) => "irm https://x.ai/cli/unified/install.ps1 | iex",
         _ => return None,
     })
 }
@@ -439,38 +430,32 @@ mod tests {
         file(&bin.join("agy"));
         assert_eq!(at(ProviderKind::Antigravity, "agy").source, Some(Source::Antigravity { platform: "linux_amd64".into() }));
 
-        // Grok Build: ~/.grok/bin → ~/.grok/downloads, on its configured channel.
-        let grok = home.join(".grok/downloads/1.4.0/grok");
+        // Grok Build: ~/.grok/bin → ~/.grok/downloads. A channel of version 1 has no version 2.
+        let grok = home.join(".grok/downloads/agent-host-2.0.31-linux-x86_64");
         file(&grok);
         link(&grok, &home.join(".grok/bin/grok"));
-        std::fs::write(home.join(".grok/config.toml"), "[update]\nchannel = \"alpha\"\n").unwrap();
-        let found = detect(ProviderKind::GrokBuild, &home.join(".grok/bin/grok"), &places(&home));
-        assert_eq!(found, Install::new(HarnessInstall::Script, Some(Source::Grok { channel: "alpha".into() })));
+        std::fs::write(home.join(".grok/config.toml"), "[cli]\nchannel = \"alpha\"\n").unwrap();
+        let unified = |channel: &str| Some(Source::Grok { channel: channel.into() });
+        let found = detect(ProviderKind::Cursor, &home.join(".grok/bin/grok"), &places(&home));
+        assert_eq!(found, Install::new(HarnessInstall::Script, unified("unified")));
         // One installed under a custom GROK_HOME reads its channel there.
-        let custom = home.join("xai/downloads/1.5.0/grok");
+        let custom = home.join("xai/downloads/agent-host-2.0.31-linux-x86_64");
         file(&custom);
         link(&custom, &home.join("xai/bin/grok"));
-        std::fs::write(home.join("xai/config.toml"), "channel = \"enterprise\"\n").unwrap();
+        std::fs::write(home.join("xai/config.toml"), "[cli]\nchannel = \"unified-beta\"\n").unwrap();
         let grok_home = Places { grok_home: Some("~/xai".into()), ..places(&home) };
-        let found = detect(ProviderKind::GrokBuild, &home.join("xai/bin/grok"), &grok_home);
-        assert_eq!(found, Install::new(HarnessInstall::Script, Some(Source::Grok { channel: "enterprise".into() })));
-        // Grok's npm package.
+        let found = detect(ProviderKind::Cursor, &home.join("xai/bin/grok"), &grok_home);
+        assert_eq!(found, Install::new(HarnessInstall::Script, unified("unified-beta")));
+        // Its npm package has only version 1, so the newest version is the installer's.
         let npm = home.join(".npm-global/lib/node_modules/@xai-official/grok/bin/grok");
         file(&npm);
         link(&npm, &bin.join("grok"));
-        assert_eq!(
-            at(ProviderKind::GrokBuild, "grok"),
-            Install::new(HarnessInstall::Npm, Some(Source::Npm { package: "@xai-official/grok".into() }))
-        );
-
-        // Grok's `agent` is not Cursor's; Cursor's own layout is.
-        link(&grok, &bin.join("agent"));
-        assert_eq!(at(ProviderKind::Cursor, "agent"), Install::new(HarnessInstall::Other, None));
-        std::fs::remove_file(bin.join("agent")).unwrap();
+        assert_eq!(at(ProviderKind::Cursor, "grok"), Install::new(HarnessInstall::Npm, unified("unified")));
+        // Cursor's old command line moves to Grok Build too.
         let cursor = home.join(".local/share/cursor-agent/versions/2026.11.17-f532c45/cursor-agent");
         file(&cursor);
         link(&cursor, &bin.join("agent"));
-        assert_eq!(at(ProviderKind::Cursor, "agent").source, Some(Source::CursorInstallPage { windows: false }));
+        assert_eq!(at(ProviderKind::Cursor, "agent").source, unified("unified"));
 
         // pi's managed installer leaves its marker.
         file(&bin.join("pi"));
@@ -565,7 +550,7 @@ mod tests {
             .as_deref(),
             Some("1.0.12")
         );
-        assert_eq!(parse(Source::Grok { channel: "stable".into() }, "0.1.207").as_deref(), Some("0.1.207"));
+        assert_eq!(parse(Source::Grok { channel: UNIFIED.into() }, "0.1.207").as_deref(), Some("0.1.207"));
         assert_eq!(parse(Source::PiManaged, r#"{"version":"0.70.2","assets":[]}"#).as_deref(), Some("0.70.2"));
         assert_eq!(
             parse(
@@ -599,11 +584,6 @@ mod tests {
                 .as_deref(),
             Some("2.1.330")
         );
-        let sh = "#!/usr/bin/env bash\nDOWNLOAD_URL=\"https://downloads.cursor.com/lab/2026.11.17-f532c45/${OS}/${ARCH}/agent-cli-package.tar.gz\"\n";
-        assert_eq!(parse(Source::CursorInstallPage { windows: false }, sh).as_deref(), Some("2026.11.17-f532c45"));
-        let ps = "$ErrorActionPreference = 'Stop'\n$version = '2026.11.17-f532c45'\n";
-        assert_eq!(parse(Source::CursorInstallPage { windows: true }, ps).as_deref(), Some("2026.11.17-f532c45"));
-        assert_eq!(parse(Source::CursorInstallPage { windows: false }, "echo nothing to see"), None);
     }
 
     #[test]
@@ -646,7 +626,7 @@ mod tests {
             Source::ClaudeNative { channel: "stable".into() },
             Source::CodexStandalone,
             Source::Antigravity { platform: "linux_amd64".into() },
-            Source::Grok { channel: "stable".into() },
+            Source::Grok { channel: UNIFIED.into() },
             Source::PiManaged,
             Source::OmpScript { target: "linux-x86_64".into() },
             Source::OpencodeV2,
@@ -654,8 +634,6 @@ mod tests {
             Source::Homebrew { package: "opencode".into(), cask: false },
             Source::Homebrew { package: "codex".into(), cask: true },
             Source::Homebrew { package: "claude-code".into(), cask: true },
-            Source::CursorInstallPage { windows: false },
-            Source::CursorInstallPage { windows: true },
         ];
         let mut missing = Vec::new();
         for source in sources {

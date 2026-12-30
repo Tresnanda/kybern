@@ -1,5 +1,5 @@
 // The scenes of `sandboxes.shots.ts` for the model picker of a thread that runs in a sandbox, on a computer with several
-// accounts, Antigravity, Grok Build and pi not installed (`SANDBOX_HOME=busy`): the agents a sandbox runs, one each, the mark on
+// accounts, Antigravity, and pi not installed (`SANDBOX_HOME=busy`): the agents a sandbox runs, one each, the mark on
 // the ones without a sign-in, the sign-in when the message goes, and the computer's choice coming back.
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -44,13 +44,13 @@ const painted = async (a: App) => String((await a.call('getPaintedText', {})).te
 
 const tabs = async (a: App) => {
   const out: string[] = []
-  for (const id of ['claude-code:default', 'claude-code:beme', 'codex:default', 'codex:work', 'cursor:default', 'opencode:default', 'pi:default', 'antigravity:default', 'grok-build:default'])
+  for (const id of ['claude-code:default', 'claude-code:beme', 'codex:default', 'codex:work', 'cursor:default', 'opencode:default', 'pi:default', 'antigravity:default'])
     if (await a.getByTestId(`model-tab-${id}`).count()) out.push(id)
   return out
 }
 
 export const modelScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
-  /** The computer's picker, as it always was: its accounts, Grok Build, pi not installed. */
+  /** The computer's picker, as it always was: its accounts, Antigravity, pi not installed. */
   'model-computer': (theme) => run(theme, BUSY, async (tools) => {
     const { a, click, shot } = tools
     await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
@@ -89,7 +89,7 @@ export const modelScenes = (run: Run): Record<string, (theme: string) => Promise
     assert.match(await a.getByTestId('model-label').textContent(), /Claude Opus 5\.6/)
     await click('model-picker')
     await a.getByTestId('model-tabs').waitFor()
-    assert.ok((await tabs(a)).includes('grok-build:default'))
+    assert.ok((await tabs(a)).includes('antigravity:default'))
   }),
   /** Claude Code is signed in at instabox and in Kybern: a row for each. The one the settings use is chosen, and another one
    *  goes with this thread only, with its own models. */
@@ -156,8 +156,8 @@ export const modelScenes = (run: Run): Record<string, (theme: string) => Promise
     await shot('model-sandbox-thread-owner')
     assert.deepEqual(await tabs(a), want)
   }),
-  /** Grok Build can't run in a sandbox: the thread gets the agent last used there, and Grok Build is back on the computer. */
-  'model-sandbox-fallback': (theme) => run(theme, { ...BUSY, SANDBOX_AGENT: 'grok-build' }, async (tools) => {
+  /** Antigravity can't run in a sandbox: the thread gets the agent last used there, and Antigravity is back on the computer. */
+  'model-sandbox-fallback': (theme) => run(theme, { ...BUSY, SANDBOX_AGENT: 'antigravity' }, async (tools) => {
     const { a, click, shot } = tools
     await a.getByTestId('model-picker').waitFor({ timeoutMs: 15_000 })
     await a.getByTestId('composer').fill('Port the settings page')
@@ -165,7 +165,7 @@ export const modelScenes = (run: Run): Record<string, (theme: string) => Promise
     assert.match(await a.getByTestId('model-label').textContent(), /Claude Opus 5\.6/)
     await shot('model-sandbox-fallback')
     await toComputer(tools)
-    assert.match(await a.getByTestId('model-label').textContent(), /Grok Build 2/)
+    assert.match(await a.getByTestId('model-label').textContent(), /Gemini 3\.5 Pro/)
     assert.match(await painted(a), /settings page/, 'the message stays')
   }),
 })

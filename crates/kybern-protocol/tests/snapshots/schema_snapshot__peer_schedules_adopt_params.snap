@@ -216,7 +216,6 @@ expression: schema_for!(PeerSchedulesAdoptParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

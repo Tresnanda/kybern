@@ -69,7 +69,7 @@ async fn page(agent: &mut Agent, context: &ProbeContext, cursor: Option<&str>) -
 async fn load(agent: &mut Agent, session: SavedSession) -> Result<SessionHistory> {
     let params = json!({"sessionId":session.id,"cwd":session.cwd,"mcpServers":[]});
     let (_, updates) = agent.rpc.call_until("session/load", params, crate::acp::LOAD_TIMEOUT, Some(crate::acp::LOAD_REPLAY_IDLE)).await?;
-    Ok(super::cursor_acp::parse_replay(session, updates, IMAGE_NOTE))
+    Ok(super::grok::parse_replay(session, updates, IMAGE_NOTE))
 }
 
 fn cannot_reopen(agent: &Agent) -> DriverError {

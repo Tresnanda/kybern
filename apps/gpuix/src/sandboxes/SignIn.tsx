@@ -2,6 +2,7 @@
 // the ChatGPT accounts of this computer (`AccountStep.tsx`), or an API key. The others: an API key. The sheet closes by itself when it worked:
 // the row behind it says so, and where there is none, a toast does.
 import { useEffect, useRef, useState } from 'react'
+import { grokBuildKeyVariable } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { keyVariableName } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { ProviderKind, SandboxSignInFlow } from '../../../../packages/kybern-client/src/types.ts'
 import { Field, Hint } from '../environments/kit.tsx'
@@ -56,14 +57,17 @@ function KeyStep({ agent, name, home, other, onDone }: { agent: ProviderKind; na
   const variables = before?.key_variables ?? []
   const source = before?.status === 'signed_in' && before.source?.kind === 'api_key' ? before.source : undefined
   const [variable, setVariable] = useState(source?.variable ?? variables[0] ?? '')
-  const several = variables.length > 1
+  // A Grok, Cursor or xAI key all sign Grok Build in, and the key itself says which it is.
+  const grok = agent === 'cursor'
+  const several = variables.length > 1 && !grok
+  const variableOf = (key: string) => { const own = grok ? grokBuildKeyVariable(key) : several ? variable : ''; return variables.includes(own) ? own : undefined }
   return <SecretStep
     testId="sandbox-agent-key" title={source ? `Replace the API key for ${name}` : `Add an API key for ${name}`} description={ABOUT_KEY}
     label="API key" action={source ? 'Replace key' : 'Add key'} doing={`save the ${name} key`} other={other}
     before={several ? <Field label="Provider">
       <Select testId="sandbox-agent-key-provider" label="Provider" value={variable} onValueChange={setVariable} options={variables.map((value) => ({ value, label: keyVariableName(value) }))} width={408} />
     </Field> : undefined}
-    save={async (key) => { await setAgentKey(agent, key, several ? variable : undefined, home); onDone() }}
+    save={async (key) => { await setAgentKey(agent, key, variableOf(key), home); onDone() }}
   />
 }
 

@@ -30,12 +30,12 @@ export function withServices(signIn: SandboxSignIn, services: readonly SandboxSe
   return { ...signIn, prefer, services: at, ...lists }
 }
 
-/** The thread whose agent was refused with the sign-in at Boat, while Kybern has one. `SANDBOX_ENDED=cursor`: Cursor had no
+/** The thread whose agent was refused with the sign-in at Boat, while Kybern has one. `SANDBOX_ENDED=cursor`: Grok Build had no
  *  sign-in for sandboxes at all, and the fix is the sign-in itself. */
 export const ENDED = 'ended'
 export const endedTurn = process.env.SANDBOX_ENDED === 'cursor' ? {
   stop_reason: 'error', error: 'CURSOR_API_KEY is not set',
-  problem: { kind: 'signed_out', subject: 'sandbox_agent_signed_out', title: 'Cursor is signed out in sandboxes', hint: 'Add a key for Cursor, then send your message again.', detail: 'CURSOR_API_KEY is not set', action: { id: 'sandbox_sign_in', label: 'Sign in', params: { agent: 'cursor' } } },
+  problem: { kind: 'signed_out', subject: 'sandbox_agent_signed_out', title: 'Grok Build is signed out in sandboxes', hint: 'Add a key for Grok Build, then send your message again.', detail: 'CURSOR_API_KEY is not set', action: { id: 'sandbox_sign_in', label: 'Sign in', params: { agent: 'cursor' } } },
 } : {
   stop_reason: 'error', error: 'API Error: 401 authentication_error',
   problem: {

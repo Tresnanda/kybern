@@ -1,5 +1,6 @@
 // "Hand off to another agent" (`views/Handoff.tsx`): pick an installed agent and
 // start a new thread in the same project, seeded with the conversation so far.
+import { oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { useState } from 'react'
 import { Icon } from '../icons.tsx'
@@ -41,7 +42,7 @@ function HandoffBody({ threadId, target }: { threadId: string; target: string | 
   const [hover, setHover] = useState<string | null>(null)
   const listed = useApp((s) => s.threads.find((x) => x.id === threadId))
   const kind = (thread ?? listed)?.provider.kind
-  const choices = providers.filter((p) => p.available && p.kind !== kind)
+  const choices = oneGrokBuild(providers.filter((p) => p.available), { current: kind }).filter((p) => p.kind !== kind)
   const close = () => setNav({ handoff: null })
   return (
     <Dialog onClose={close} width={448} testId="handoff-dialog">

@@ -115,7 +115,7 @@ export const PROVIDER_LABEL: Record<ProviderKind, string> = {
   opencode: "OpenCode",
   pi: "pi",
   omp: "Oh My Pi",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   antigravity: "Antigravity",
   "grok-build": "Grok Build",
   acp: "ACP agent",

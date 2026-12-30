@@ -69,7 +69,7 @@ import { TextInput } from "../src/ui/Text";
 const AGENT_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   opencode: "OpenCode",
   pi: "Pi",
   omp: "OMP",

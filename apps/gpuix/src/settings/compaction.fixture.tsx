@@ -24,7 +24,7 @@ const minutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
 const old = '2026-11-08T13:40:00Z'
 
 const provider = (kind: string, display_name: string) => ({ kind, display_name, available: true, models: [], supported_permission_modes: ['supervised'] }) as unknown as ProviderStatus
-const providers = [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('opencode', 'OpenCode'), provider('omp', 'Oh My Pi'), provider('cursor', 'Cursor')]
+const providers = [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('opencode', 'OpenCode'), provider('omp', 'Oh My Pi'), provider('cursor', 'Grok Build')]
 const settings = {
   default_provider: 'claude-code', default_permission_mode: 'supervised', worktrees_default: false, generate_titles: true, notifications: true,
   auto_update_harnesses: false, auto_update_daemon: false, background: {}, access: {}, computer_use: {}, orchestration: {}, tell_agents_about_kybern: true,
