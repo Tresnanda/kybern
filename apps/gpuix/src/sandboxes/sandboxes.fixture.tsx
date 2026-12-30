@@ -177,7 +177,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
     const handlers: Record<string, () => unknown> = {
       'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
-      'threads.list': () => (!self.keeps ? { threads: [] } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
+      'threads.list': () => (!self.keeps ? { threads: [] } : p.in_sandbox ? { threads: [...threads, ...agentThreads()].filter((one) => one.sandbox) } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),
       'events.range': () => ({ events: [], has_more: false }),
       'threads.target.get': () => ({ target: { provider: known(p.thread_id)?.provider }, account_override: false, effective_permission_mode: 'full-access' }),

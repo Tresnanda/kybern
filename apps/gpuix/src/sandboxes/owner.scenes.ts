@@ -83,6 +83,14 @@ export const ownerScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('sandbox-row-agent-cart').waitFor({ timeoutMs: 15_000 })
     await shot('agents-page')
   }),
+  /** The same when Studio PC keeps the thread and its agents: they are on the page here, and the sidebar names the service. */
+  'agents-page-away': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AGENTS: 'working', SANDBOX_OWNER: 'studio' }, async ({ a, page, shot }) => {
+    await Bun.sleep(1_500)
+    await shot('agents-sidebar-away')
+    await page('rail-sandboxes')
+    await a.getByTestId('sandbox-row-agent-cart').waitFor({ timeoutMs: 15_000 })
+    await shot('agents-page-away')
+  }),
   /** Disconnecting names every thread that has a sandbox there, whichever machine keeps it. */
   'owner-disconnect': (theme) => run(theme, AWAY, async (tools) => {
     await settings(tools)

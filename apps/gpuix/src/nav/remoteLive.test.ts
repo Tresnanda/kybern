@@ -5,6 +5,7 @@ import { scopedKey } from '../../../../packages/kybern-client/src/machineMerge.t
 import type { Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { EnvironmentProfile } from '../environments/registry.ts'
 import { MachineHub } from '../machines/hub.ts'
+import { liveMachines } from '../machines/away.ts'
 import { recordsFromRegistry } from '../machines/records.ts'
 import { RemoteLive, activityMaps, withRemote } from './remoteLive.ts'
 import { RemoteChildStore } from './remoteChildren.ts'
@@ -250,4 +251,19 @@ test('a machine stream that restarts without a replay reads that machine again; 
   stream.onSubscribed?.(40, { resumed: false, supported: true })
   await settle()
   expect(vps.reads).toBe(before + 1)
+})
+
+test('the agents in sandboxes of a machine that connects later are read once it is in reach', async () => {
+  const { vps, hub, live, children } = await setup()
+  vps.lists.threads = [{ ...thread('agent', 'running', 4), parent_thread_id: 'r1', delegation: {} } as unknown as Thread]
+  vps.setStatus('closed')
+  await settle()
+  const away = liveMachines(hub)
+  await live.loadSandboxAgents()
+  expect(children.get().get('vps-1') ?? []).toEqual([])
+  vps.setStatus('open')
+  await settle()
+  expect(liveMachines(hub)).not.toBe(away)
+  await live.loadSandboxAgents()
+  expect((children.get().get('vps-1') ?? []).map((one) => one.id)).toEqual(['agent'])
 })

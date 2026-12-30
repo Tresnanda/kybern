@@ -11,6 +11,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
 import { loadSandboxAgents } from '../nav/live.ts'
+import { useLiveMachines } from '../machines/away.ts'
 import { Menu, MenuItem } from '../nav/overlay.tsx'
 import { useNav } from '../nav/store.ts'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
@@ -39,7 +40,9 @@ export function SandboxesPage() {
   const listed = useApp((s) => s.threads)
   const children = useNav((s) => s.children)
   const threads = useMemo(() => [...listed, ...Object.values(children as Record<string, StateThread>).filter((thread) => thread.sandbox)], [listed, children])
-  useEffect(() => { void loadSandboxAgents() }, [])
+  // Again when a machine comes in reach: the page may open before the one that keeps the threads has connected.
+  const reachable = useLiveMachines()
+  useEffect(() => { void loadSandboxAgents() }, [reachable])
   const loaded = useSandboxes((s) => s.loaded)
   const failed = useSandboxes((s) => !!s.error)
   const setup = useSetupState()
