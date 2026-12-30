@@ -5,7 +5,6 @@ import { scopedKey } from '../../../../packages/kybern-client/src/machineMerge.t
 import type { Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { EnvironmentProfile } from '../environments/registry.ts'
 import { MachineHub } from '../machines/hub.ts'
-import { liveMachines } from '../machines/away.ts'
 import { recordsFromRegistry } from '../machines/records.ts'
 import { RemoteLive, activityMaps, withRemote } from './remoteLive.ts'
 import { RemoteChildStore } from './remoteChildren.ts'
@@ -23,7 +22,6 @@ class Daemon {
   children: Record<string, Thread[]> = {}
   childReads: string[] = []
   /** Every thread in a sandbox, as `threads.list { in_sandbox }` answers. */
-  boxed: Thread[] = []
   reads = 0
   private statuses = new Set<(status: string) => void>()
   constructor(readonly machineId: string) { this.info = { environment_id: machineId, machine_id: machineId, version: '0.19.0', features: [] } }
@@ -36,7 +34,6 @@ class Daemon {
   async call(method: string, params?: { parent_thread_id?: string; in_sandbox?: boolean }) {
     if (method === 'projects.list') return { projects: [project('p1')] }
     if (method === 'threads.list' && params?.parent_thread_id) { this.childReads.push(params.parent_thread_id); return { threads: this.children[params.parent_thread_id] ?? [] } }
-    if (method === 'threads.list' && params?.in_sandbox) return { threads: this.boxed }
     if (method === 'threads.list') { this.reads++; return { threads: this.lists.threads, activity: this.lists.activity } }
     throw new Error(`no handler for ${method}`)
   }
@@ -254,24 +251,4 @@ test('a machine stream that restarts without a replay reads that machine again; 
   stream.onSubscribed?.(40, { resumed: false, supported: true })
   await settle()
   expect(vps.reads).toBe(before + 1)
-})
-
-test('the agents in sandboxes of a machine that connects later are read once it is in reach', async () => {
-  const { vps, hub, live, children } = await setup()
-  vps.boxed = [thread('agent', 'running', 4, { parent_thread_id: 'r1', delegation: {}, sandbox: { service: 'instabox' } })]
-  const inReach = liveMachines(hub)
-  const connect = vps.connect
-  vps.connect = () => { throw new Error('away') }
-  vps.setStatus('closed')
-  await settle()
-  expect(liveMachines(hub)).toBe('mac-1')
-  await live.loadSandboxAgents()
-  expect(children.get().get('vps-1') ?? []).toEqual([])
-
-  vps.connect = connect
-  await hub.set.ensureAll()
-  await settle()
-  expect(liveMachines(hub)).toBe(inReach)
-  await live.loadSandboxAgents()
-  expect((children.get().get('vps-1') ?? []).map((one) => one.id)).toEqual(['agent'])
 })

@@ -5,13 +5,13 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{OpEnvelope, SandboxBoxCost, SandboxMoney};
+use crate::{OpEnvelope, SandboxBoxCost, SandboxDayCost, SandboxMoney};
 
 /// `peer.sandboxes.sync`: hand over the signed setting registers the other machine doesn't have, and hear its own.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct PeerSandboxesSyncParams {
-    /// IANA name of the time zone the caller counts its month in.
+    /// IANA name of the time zone the caller counts its month and its days in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
     /// The registers the caller has.
@@ -56,6 +56,9 @@ pub struct SandboxMachineReport {
 pub struct SandboxBoxReport {
     /// In the time that was asked about.
     pub cost: SandboxBoxCost,
+    /// The same by day, in the caller's time zone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<SandboxDayCost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     /// The project's repository (`RepoIdentity::key`), which finds the same project on another machine.

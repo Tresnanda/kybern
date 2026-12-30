@@ -453,6 +453,8 @@ export const SANDBOXES_FEATURE = "sandboxes.v1";
 export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
+/** `DaemonInfo.features`: `sandboxes.list`, `sandboxes.prepared.delete` and the notification that the list changed. */
+export const SANDBOXES_LIST_FEATURE = "sandboxes.list.v1";
 /** What the sandbox service last said about the box. */
 export type SandboxBoxState = "starting" | "awake" | "asleep" | "gone";
 /** Where a sandbox thread is in its life. Threads that share a box are asleep, starting or failed together. A reply wakes an `asleep` one and starts a `deleted` one again. */
@@ -836,6 +838,12 @@ export interface SandboxLimitStatus {
   month_start: DateTime;
   month_end: DateTime;
 }
+/** What one day cost. */
+export interface SandboxDayCost {
+  /** `2026-12-30`, in the time zone the month is counted in. */
+  date: string;
+  cost: SandboxSpend;
+}
 /** Rows are sorted by cost, the highest first. */
 export interface SandboxesCostResult {
   /** Always true: show every amount as an estimate. */
@@ -846,9 +854,50 @@ export interface SandboxesCostResult {
   services: SandboxServiceCost[];
   projects: SandboxProjectCost[];
   sandboxes: SandboxBoxCost[];
+  /** `total` by day, only days on which something ran. Absent from an older daemon, and without the part of an older machine. */
+  days?: SandboxDayCost[];
   /** For the current month, whatever `since` is. Absent without a limit. */
   limit?: SandboxLimitStatus;
 }
+/** What a sandbox does, all its threads together. */
+export type SandboxListState = "waiting" | "working" | "on" | "starting" | "asleep" | "failed" | "deleting";
+/** One sandbox of the machine that answers `sandboxes.list`. */
+export interface SandboxListItem {
+  box_id: string;
+  /** Absent for one that never got a name. */
+  name?: string;
+  service: string;
+  project_id: ProjectId;
+  /** Absent when the project was removed. */
+  project_name?: string;
+  /** New sandboxes are copies of it. No thread runs in it; `sandboxes.prepared.delete` deletes it. */
+  prepared?: boolean;
+  state: SandboxListState;
+  /** Absent while the service hasn't said what its sizes have. */
+  cpus?: number;
+  memory_mb?: number;
+  /** Who uses it, by the thread the user started. */
+  used_by: SandboxUse[];
+  /** This month. */
+  cost: SandboxSpend;
+  /** While it is awake. Absent: unknown. */
+  price_micros_per_hour?: number;
+  currency?: string;
+  created_at: DateTime;
+}
+/** A thread of the user's and what works in the sandbox for it. */
+export interface SandboxUse {
+  thread_id: ThreadId;
+  title: string;
+  /** The harness of this thread. Its agents can have others. */
+  provider: ProviderKind;
+  /** The thread itself runs there. Otherwise only its agents do. */
+  inside: boolean;
+  /** Its agents there, and theirs. */
+  agents?: ThreadId[];
+}
+/** No params: `sandboxes.list` of the machine that sent it answers something else now. */
+export const SANDBOXES_CHANGED_NOTIFICATION = "sandboxes.changed";
 /** Card that asks before a sandbox is created at the monthly limit; answered with `{allow_once: true}`, `{limit_micros}` (the new limit) or a denial. */
 export const SANDBOX_LIMIT_TOOL = "kybern_sandbox_limit";
 export interface SandboxLimitCardInput {
@@ -6620,6 +6669,10 @@ export interface Methods {
   "sandboxes.project.update": [SandboxProjectUpdateParams, SandboxProjectInfo];
   "sandboxes.sizes": [{ service: string }, { sizes: SandboxSizeInfo[] }];
   "sandboxes.cost": [SandboxesCostParams, SandboxesCostResult];
+  /** The machine's own sandboxes. `time_zone`: where the month begins. Needs {@link SANDBOXES_LIST_FEATURE}. */
+  "sandboxes.list": [{ time_zone?: string }, { sandboxes: SandboxListItem[] }];
+  /** Answers once it is gone. The next new sandbox of its project makes another one. */
+  "sandboxes.prepared.delete": [{ box_id: string }, Empty];
   "sandboxes.agents.get": [{ thread_id: ThreadId }, SandboxAgentsSummary];
   /** Stop every agent below a thread that works in a sandbox. Their work is kept, and sandboxes nobody else uses go to sleep. */
   "sandboxes.agents.stop": [{ thread_id: ThreadId }, { stopped: ThreadId[] }];

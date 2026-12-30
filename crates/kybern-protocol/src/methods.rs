@@ -6509,6 +6509,21 @@ method!(
     crate::sandbox_cost::SandboxesCostParams,
     crate::sandbox_cost::SandboxesCostResult
 );
+// The sandboxes themselves (sandbox_list.rs).
+method!(
+    SandboxesList,
+    "sandboxes.list",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_list::SandboxesListParams,
+    crate::sandbox_list::SandboxesListResult
+);
+method!(
+    SandboxesPreparedDelete,
+    "sandboxes.prepared.delete",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_list::SandboxesPreparedDeleteParams,
+    Empty
+);
 method!(SandboxRetry, "sandbox.retry", Some(Scope::OrchestrationOperate), crate::sandbox_cost::SandboxRetryParams, Thread);
 method!(
     SandboxRunHere,
@@ -6993,6 +7008,8 @@ registry!(
     SandboxDelete,
     SandboxCheckOut,
     SandboxesCost,
+    SandboxesList,
+    SandboxesPreparedDelete,
     SandboxRetry,
     SandboxRunHere,
     SchedulesList,

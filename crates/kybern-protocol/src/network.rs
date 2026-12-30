@@ -122,6 +122,9 @@ pub mod features {
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
     /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.
     pub const SANDBOX_SETTINGS_V1: &str = "sandbox.settings.v1";
+    /// Lists its sandboxes themselves: `sandboxes.list`, `sandboxes.prepared.delete` and the `sandboxes.changed`
+    /// notification. A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const SANDBOXES_LIST_V1: &str = "sandboxes.list.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

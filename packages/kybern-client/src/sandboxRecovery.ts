@@ -2,8 +2,9 @@
 // `sandbox.run_here`, and work that is only in the sandbox is left there only after the person said so.
 import { problemOf } from "./problem.ts";
 import { describeSandboxProblem, SANDBOX_GITHUB_SUBJECT, SANDBOX_RETRY_ACTION, SANDBOX_RUN_HERE_ACTION, SANDBOX_SIGN_IN_SUBJECT, sandboxFixes, type ProblemView, type ProblemViewAction } from "./problems.ts";
+import { namedUses } from "./sandboxList.ts";
 import { deleteSandboxCopy, namedThreads, sandboxServiceName } from "./sandboxes.ts";
-import { SANDBOX_SUBJECTS, type JsonValue, type Problem, type SandboxDeleteParams, type SandboxGetResult, type SandboxLost, type SandboxUnsavedWork, type Thread, type ThreadId, type ThreadSandbox } from "./types.ts";
+import { SANDBOX_SUBJECTS, type JsonValue, type Problem, type SandboxDeleteParams, type SandboxGetResult, type SandboxListItem, type SandboxLost, type SandboxUnsavedWork, type SandboxUse, type Thread, type ThreadId, type ThreadSandbox } from "./types.ts";
 
 /** What a person fixes in Kybern on a computer. The settings, services and sign-ins are the same on all of their computers. */
 const FIXED_IN_KYBERN: ReadonlySet<string> = new Set([
@@ -121,11 +122,13 @@ export interface DeleteSandboxAsk {
 /**
  * What to ask before a sandbox is deleted. Its work is saved first; when that was asked for already and still waits, the work can't
  * be saved, and the question is whether to delete it without. `known` finds a thread's title, for a daemon that sends none.
+ * `listed` is the sandbox in `sandboxes.list`: with it, agents are counted under the thread that started them and not named.
  */
 export function deleteSandboxAsk(
   thread: Pick<Thread, "id" | "sandbox">,
   found: Pick<SandboxGetResult, "threads" | "titles" | "unsaved" | "unsaved_work" | "deleting">,
   known: (id: ThreadId) => string | undefined,
+  listed?: Pick<SandboxListItem, "state" | "used_by"> | null,
 ): DeleteSandboxAsk {
   // Agents aren't in a client's lists.
   const title = (id: ThreadId) => found.titles?.[id] ?? known(id);
@@ -133,20 +136,44 @@ export function deleteSandboxAsk(
   const params: SandboxDeleteParams = { thread_id: thread.id, threads };
   const name = thread.sandbox?.name;
   const lost = found.unsaved_work ?? [];
+  const used = listed?.used_by.some((use) => use.agents?.length) ? listed.used_by : null;
+  if (used && (!found.deleting || !lost.length)) return { ...deleteUsedCopy(used, listed!.state === "working" || listed!.state === "waiting", found.unsaved.length > 0, name), params };
   if (!found.deleting || !lost.length) return { ...deleteSandboxCopy(threads.map((id) => title(id) ?? ""), found.unsaved.length, name), params };
   const since = ({ saved_at }: SandboxUnsavedWork) => (saved_at ? shownTime(saved_at) : null);
   const only = threads.length === 1 ? lost[0] : undefined;
+  const from = (at: string | null) => (at ? `after ${at}` : "from the start");
   const after = only && since(only);
   return {
     title: `Delete ${name ?? "this sandbox"} without saving?`,
     body: !only
-      ? ["This isn’t saved and will be lost:", ...lost.map((work) => `${namedThreads([title(work.thread_id) ?? ""])} ${since(work) ? `after ${since(work)}` : "from the start"}`)].join("\n")
+      ? ["This isn’t saved and will be lost:", ...(used ? lostByUse(used, lost).map(([who, work]) => `${who} ${from(since(work))}`) : lost.map((work) => `${namedThreads([title(work.thread_id) ?? ""])} ${from(since(work))}`))].join("\n")
       : after
         ? `What the agent did after ${after} isn’t saved and will be lost.`
         : "Nothing is saved yet, so everything the agent did will be lost.",
     confirm: "Delete without saving",
     params: { ...params, without_saving: lost },
   };
+}
+
+/** The question about a sandbox that agents work in: the thread they work for, and what becomes of them. */
+function deleteUsedCopy(used: readonly SandboxUse[], working: boolean, unsaved: boolean, name: string | null | undefined): { title: string; body: string; confirm: string } {
+  const body = [
+    `${namedUses(used)} ${used.length === 1 && !used[0]!.inside && used[0]!.agents!.length === 1 ? "runs" : "run"} in it.`,
+    working ? "Kybern stops them and saves their work first." : unsaved ? "Kybern saves their work first." : "The conversations and the saved work are kept.",
+  ];
+  return { title: name ? `Delete ${name}?` : "Delete this sandbox?", body: body.join(" "), confirm: "Delete sandbox" };
+}
+
+/** What would be lost, one line for each of the person's threads: with the longest gap of its agents. */
+function lostByUse(used: readonly SandboxUse[], lost: readonly SandboxUnsavedWork[]): [who: string, work: SandboxUnsavedWork][] {
+  return used.flatMap((use): [string, SandboxUnsavedWork][] => {
+    const mine = lost.filter((work) => (use.inside && work.thread_id === use.thread_id) || use.agents?.includes(work.thread_id));
+    if (!mine.length) return [];
+    const inside = mine.some((work) => work.thread_id === use.thread_id);
+    const agents = mine.filter((work) => work.thread_id !== use.thread_id).map((work) => work.thread_id);
+    const longest = mine.reduce((a, b) => (!a.saved_at || (b.saved_at && Date.parse(b.saved_at) >= Date.parse(a.saved_at)) ? a : b));
+    return [[namedUses([{ ...use, inside, agents }]), longest]];
+  });
 }
 
 /** The daemon refused `asked`: whether something it didn't name is there now, so that the person has to be asked again. */

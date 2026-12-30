@@ -1,60 +1,9 @@
-// What the Sandboxes page, Settings and the Run on picker show, worked out from plain data: the page's groups, how far the
-// setup is, what "New sandbox" can be and which of a project's sandboxes a thread can join. The words come from
-// `packages/kybern-client/src/sandboxes.ts`, which the phone reads too.
-import {
-  SANDBOX_GROUPS, sandboxLabel, sandboxThreadState,
-  type SandboxGroup, type SandboxThreadState,
-} from '../../../../packages/kybern-client/src/sandboxes.ts'
+// What the setup, Settings and the Run on picker show, worked out from plain data: how far the setup is, what "New sandbox" can
+// be and which of a project's sandboxes a thread can join.
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
 import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import type { MachineId, ProjectId, ProviderKind, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
-
-// ---- the page ----
-
-export interface SandboxRow<T extends Thread = Thread> {
-  thread: T
-  state: SandboxThreadState
-}
-export interface SandboxRowGroup<T extends Thread = Thread> { id: SandboxGroup; title: string; rows: SandboxRow<T>[] }
-
-/** Under a row's title: the project, unless the sandbox is named after it, and the sandbox. */
-export function placeLabel({ thread }: SandboxRow, project: string | undefined): string {
-  const name = sandboxLabel(thread.sandbox!)
-  const slug = project?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  return [slug && /^-\d+$/.test(name.slice(slug.length)) && name.startsWith(slug) ? null : project, name].filter(Boolean).join(' · ')
-}
-
-const since = (row: SandboxRow) => Date.parse(row.thread.sandbox!.since) || 0
-
-/**
- * The page's groups, without the empty ones. Newest first; under Needs you, what waits for the person comes before what is
- * only finished. Threads that share a sandbox stand next to each other, at the place of the first of them.
- */
-export function sandboxGroups<T extends Thread>(threads: readonly T[]): SandboxRowGroup<T>[] {
-  const rows = threads.flatMap((thread): SandboxRow<T>[] => {
-    const state = sandboxThreadState(thread)
-    return state ? [{ thread, state }] : []
-  })
-  return SANDBOX_GROUPS.flatMap(({ id, title }) => {
-    const mine = rows.filter((row) => row.state.group === id).sort((a, b) => Number(b.state.urgent) - Number(a.state.urgent) || since(b) - since(a))
-    return mine.length ? [{ id, title, rows: besideEachOther(mine) }] : []
-  })
-}
-
-function besideEachOther<T extends Thread>(rows: readonly SandboxRow<T>[]): SandboxRow<T>[] {
-  const out: SandboxRow<T>[] = []
-  const placed = new Set<string>()
-  for (const row of rows) {
-    if (placed.has(row.thread.id)) continue
-    const box = row.thread.sandbox!.box_id
-    for (const next of box ? rows.filter((other) => other.thread.sandbox!.box_id === box) : [row]) {
-      placed.add(next.thread.id)
-      out.push(next)
-    }
-  }
-  return out
-}
 
 // ---- setup ----
 

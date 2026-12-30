@@ -11,6 +11,8 @@
 // `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes (with `SANDBOX_OWNER`, this computer's only), `SANDBOX_TASK` puts a task
 // in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked, or the text of a queued message. The starting thread takes
 // `SANDBOX_STEP`, `SANDBOX_PROGRESS=40/190` and `SANDBOX_QUEUED=2` (messages that wait for it).
+// The Sandboxes page: `SANDBOX_NO_LIST` is a daemon without `sandboxes.list`, `SANDBOX_ALONE` leaves only the lead chat's agents in a
+// sandbox (with `SANDBOX_AGENTS=thirteen`), and `SANDBOX_LIST=fails` can't list them.
 // `SANDBOX_OLD` is a daemon without the choice between two sign-ins; `SANDBOX_CHOSEN` is the one every thread was started with.
 //
 // Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
@@ -23,9 +25,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { agentChildren, agentRequests, agentsSummary, agentThreads, answerAgentRequest, LEAD, leadCards, leadTalk, leadThread, stopAgents } from './agents.fixture.ts'
-import { answerLimit, costHandlers, failedProblem, KEY_REFUSED, limitCard, lostWith, monthlyLimit, noticesOf, deleteBox, projectHasBoxes, unsavedWith, leftAt } from './cost.fixture.ts'
+import { answerLimit, costHandlers, costOfBox, failedProblem, KEY_REFUSED, limitCard, lostWith, monthlyLimit, noticesOf, deleteBox, projectHasBoxes, unsavedWith, leftAt } from './cost.fixture.ts'
 import { AT, connectThere, ENDED, endedTurn, withServices } from './signIns.fixture.ts'
 import { workHandlers } from './work.fixture.ts'
+import { sandboxesOfThreads } from '../../../../packages/kybern-client/src/sandboxList.ts'
 import { PROTOCOL_VERSION, type ProviderKind, type ProviderStatus, type SandboxConnectFlow, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_CREDENTIALS_DIR']) if (!process.env[key]) throw Error(`Sandboxes fixture requires ${key}`)
@@ -89,6 +92,18 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   ...(OPEN === ENDED ? [thread(ENDED, 'web', 'Paginate the order history', 2, { status: 'failed', sandbox: box('boat', 'idle', 2, 'b9') })] : []),
   ...(process.env.SANDBOX_AGENTS || OPEN === LEAD ? [leadThread] : []),
 ]
+if (process.env.SANDBOX_ALONE) threads.splice(0, threads.length, ...threads.filter((item) => !item.sandbox))
+let template = used
+/** `sandboxes.list` of the machine that keeps the threads. */
+function listBoxes() {
+  if (process.env.SANDBOX_LIST === 'fails') throw problem(-32010, 'refused', { kind: 'internal', detail: 'database is locked' })
+  const every = [...threads, ...(threads.includes(leadThread) ? agentThreads() : [])]
+  const sized = (service: string, id: string | undefined) => { const one = SIZES[service]?.find((item) => (item as { id: string }).id === id) as { cpus: number; memory_mb: number } | undefined; return one ? { cpus: one.cpus, memory_mb: one.memory_mb } : {} }
+  const items = sandboxesOfThreads(every, known).map((item) => ({ ...item, ...sized(item.service, every.find((one) => one.sandbox?.box_id === item.box_id)?.sandbox?.size ?? undefined), project_name: projects.find((one) => one.id === item.project_id)?.name, cost: costOfBox(item.box_id) }))
+  return { sandboxes: [...items, ...(template ? [{ box_id: 'b0', name: 'acme-web-template', service: process.env.SANDBOX_ALONE ? 'instabox' : 'boat', project_id: 'web', project_name: 'acme-web', prepared: true, state: 'asleep', cpus: 4, memory_mb: 8192, used_by: [], cost: costOfBox('b0'), created_at: ago(12_000) }] : [])] }
+}
+/** The threads in the sandbox of `id` become `patch`. */
+const moveBox = (id: string, patch: Record<string, unknown>) => { const box_id = known(id)?.sandbox?.box_id; for (const item of threads) if (box_id && item.sandbox?.box_id === box_id) item.sandbox = { ...item.sandbox, ...patch } as Thread['sandbox'] }
 /** The threads a list leaves out: agents another chat started. */
 function progress() {
   const [done, total] = (process.env.SANDBOX_PROGRESS ?? '').split('/').map(Number)
@@ -138,7 +153,7 @@ const SIZES: Record<string, object[]> = {
 
 const task = { id: 'task', key: 'WEB-7', scope: 'project', project_id: 'web', title: 'Paginate the order list', body: '', status: 'todo', priority: 'high', rank: 1, note_ids: [], runs: [], revision: 1, created_at: ago(300), updated_at: ago(30), status_changed_at: ago(30) }
 
-const shared = (id: string) => { const own = threads.find((item) => item.id === id)?.sandbox?.box_id; return own ? threads.filter((item) => item.sandbox?.box_id === own).map((item) => item.id) : [] }
+const shared = (id: string) => { const every = [...threads, ...agentThreads()], own = every.find((item) => item.id === id)?.sandbox?.box_id; return own ? every.filter((item) => item.sandbox?.box_id === own).map((item) => item.id) : [] }
 let permission = 'ask'
 /** `SANDBOX_ENV_FILES=1`: the project's env files, answered once (`.env` copied). */
 let envCopied = ['.env']
@@ -175,7 +190,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
     const notify = (method: string, params: unknown) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
     const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
     const handlers: Record<string, () => unknown> = {
-      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1'])], data_dir: '/fixture', scopes: [] }),
+      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1']), ...(process.env.SANDBOX_NO_LIST ? [] : ['sandboxes.list.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
       'threads.list': () => (!self.keeps ? { threads: [] } : p.in_sandbox ? { threads: [...threads, ...agentThreads()].filter((one) => one.sandbox) } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),
@@ -253,7 +268,9 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'sandbox.sign_ins.submit_code': () => { if (p.code === 'wrong') step({ code_rejected: true }); else { step({ phase: 'checking' }); setTimeout(() => step({ phase: 'signed_in' }), 600) } return flow },
       'sandbox.sign_ins.cancel': () => ({ ...flow, phase: 'canceled' }),
       'sandbox.github.get': () => github, 'sandbox.github.set': () => (p.project_id ? { ...github, setting: true, ...(p.enabled == null ? {} : { project_setting: p.enabled, enabled: p.enabled }) } : (github = { ...github, enabled: p.enabled, setting: p.enabled })), 'sandbox.github.set_token': () => (github = { ...github, enabled: true, source: 'token' }), 'sandbox.github.remove_token': () => (github = { ...github, source: 'gh' }),
-      'sandbox.get': () => ({ threads: shared(p.thread_id), unsaved: [], ...lostWith(p.thread_id), ...unsavedWith(p.thread_id) }), 'sandbox.sleep': () => ({}), 'sandbox.delete': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return deleteBox(p) }, 'projects.remove': () => projectHasBoxes(threads.filter((item) => item.project_id === p.project_id)), 'sandbox.check_out': () => ({ path: '/fixture/worktrees/router', branch: 'kybern/try-the-new-router' }),
+      'sandbox.get': () => ({ threads: shared(p.thread_id), unsaved: [], ...lostWith(p.thread_id), ...unsavedWith(p.thread_id) }), 'sandboxes.list': () => (self.keeps ? listBoxes() : { sandboxes: [] }), 'sandboxes.prepared.delete': () => { template = false; notify('sandboxes.changed', {}); return {} },
+      'sandbox.sleep': () => { moveBox(p.thread_id, { stage: 'asleep', state: 'asleep' }); notify('sandboxes.changed', {}); return {} },
+      'sandbox.delete': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); const done = deleteBox(p); moveBox(p.thread_id, { stage: 'deleted', state: 'gone' }); notify('sandboxes.changed', {}); return done }, 'projects.remove': () => projectHasBoxes(threads.filter((item) => item.project_id === p.project_id)), 'sandbox.check_out': () => ({ path: '/fixture/worktrees/router', branch: 'kybern/try-the-new-router' }),
     }
     const handler = handlers[request.method]
     const answer = (body: object) => ws.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...body }))

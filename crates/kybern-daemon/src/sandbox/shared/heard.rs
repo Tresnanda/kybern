@@ -38,7 +38,7 @@ pub fn counts_in(state: &AppState, zone: &str) {
 pub(super) fn own(state: &AppState, zone: Option<&str>) -> Result<SandboxMachineReport> {
     let now = state.sandboxes.now();
     let (month_start, _) = cost::month_in(zone, now)?;
-    let mut boxes = boxes(state, month_start, now)?;
+    let mut boxes = boxes(state, month_start, now, zone)?;
     let mut members = cost::members(&state.store)?;
     let there = state.store.sandbox_boxes()?;
     let prepared = state.store.sandbox_prepared(None)?;
@@ -63,9 +63,18 @@ pub(super) fn own(state: &AppState, zone: Option<&str>) -> Result<SandboxMachine
     Ok(SandboxMachineReport { at: now, month_start, boxes: boxes.into_values().collect(), held, connected: state.sandboxes.connected() })
 }
 
-/// This machine's sandboxes that ran between two moments.
-pub(super) fn boxes(state: &AppState, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<uuid::Uuid, SandboxBoxReport>> {
-    cost::boxes(&state.orchestrator, since, until)?.into_iter().map(|one| Ok((one.box_id, report(state, one)?))).collect()
+/// This machine's sandboxes that ran between two moments, with their days as they are in `zone`.
+pub(super) fn boxes(
+    state: &AppState,
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
+    zone: Option<&str>,
+) -> Result<BTreeMap<uuid::Uuid, SandboxBoxReport>> {
+    let mut days = cost::days(&state.orchestrator, since, until, zone)?;
+    let boxes = cost::boxes(&state.orchestrator, since, until)?.into_iter();
+    boxes
+        .map(|one| Ok((one.box_id, SandboxBoxReport { days: days.remove(&one.box_id).unwrap_or_default(), ..report(state, one)? })))
+        .collect()
 }
 
 fn report(state: &AppState, cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
@@ -73,6 +82,7 @@ fn report(state: &AppState, cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
     let repo = project.as_ref().and_then(|project| project.repo.as_ref()).and_then(RepoIdentity::key);
     Ok(SandboxBoxReport {
         cost,
+        days: Vec::new(),
         project_name: project.map(|project| project.name),
         repo,
         name: None,
@@ -113,10 +123,10 @@ pub fn this_month(store: &Store, month_start: DateTime<Utc>, now: DateTime<Utc>)
 }
 
 /// What the other machines' sandboxes cost between two moments, and whether a machine that had some didn't answer.
-pub async fn between(state: &AppState, since: DateTime<Utc>, until: DateTime<Utc>) -> (Vec<SandboxBoxReport>, bool) {
+pub async fn between(state: &AppState, since: DateTime<Utc>, until: DateTime<Utc>, zone: Option<&str>) -> (Vec<SandboxBoxReport>, bool) {
     let links = state.network.peers.links();
     let ask = links.iter().filter(|link| super::understands(state, link)).map(|link| async move {
-        let params = PeerSandboxesSyncParams { between: Some((since, until)), ..Default::default() };
+        let params = PeerSandboxesSyncParams { between: Some((since, until)), time_zone: zone.map(str::to_string), ..Default::default() };
         let answer = tokio::time::timeout(super::FRESH_WAIT, link.call::<PeerSandboxesSync>(params)).await;
         Some((link.machine_id.clone(), answer.ok()?.ok()?.between?))
     });

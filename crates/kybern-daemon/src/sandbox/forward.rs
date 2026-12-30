@@ -195,6 +195,8 @@ const HOME: &[&str] = &[
     "sandbox.retry",
     "sandbox.run_here",
     "sandboxes.cost",
+    "sandboxes.list",
+    "sandboxes.prepared.delete",
     // Not about a thread's box at all.
     "daemon.info",
     "daemon.shutdown",

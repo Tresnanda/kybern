@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  deleteSandboxCopy, deleteSandboxLabel, namedThreads, sandboxEnvCardInput, sandboxLabel, sandboxPrice, sandboxSentence, sandboxServiceName, sandboxSetupCardInput, sandboxStartingLine, sandboxThreadState, shortSandboxName, threadFolder,
+  deleteSandboxCopy, deleteSandboxLabel, namedThreads, sandboxEnvCardInput, sandboxLabel, sandboxPrice, sandboxSentence, sandboxServiceName, sandboxSetupCardInput, sandboxStartingLine, shortSandboxName, threadFolder,
 } from "../src/sandboxes.ts";
 
 test("one live line says what a sandbox does while it starts", () => {
@@ -25,21 +25,6 @@ test("copying skills counts only while there is something to count", () => {
   assert.equal(skills({ done: 0, total: 190 }), "Copying your skills…", "no count before the first arrives");
   assert.equal(skills({ done: 40, total: 190 }), "Copying your skills… 40 of 190");
   assert.equal(skills({ done: 190, total: 190 }), "Copying your skills…", "never a finished count while the line is still up");
-});
-
-test("a starting sandbox says Starting in lists, not Working", () => {
-  const starting = { status: "idle", provider: { kind: "codex" }, sandbox: { stage: "starting", step: "copying_skills", since: "", state: "awake", service: "boat" } };
-  assert.deepEqual(sandboxThreadState(starting), { group: "working", word: "Starting", urgent: false });
-});
-
-test("a waiting question outranks whatever the sandbox does", () => {
-  const thread = (status, stage) => ({ status, provider: { kind: "codex" }, sandbox: { stage, since: "", state: "awake", service: "boat" } });
-  assert.deepEqual(sandboxThreadState(thread("awaiting-approval", "starting")), { group: "needs", word: "Waiting for your answer", urgent: true });
-  assert.equal(sandboxThreadState(thread("idle", "idle")).urgent, false);
-  assert.equal(sandboxThreadState(thread("failed", "idle")).urgent, true);
-  assert.equal(sandboxThreadState(thread("idle", "deleted")), null);
-  // An agent that is done reports to the thread that started it, so nobody waits for the person.
-  assert.deepEqual(sandboxThreadState({ ...thread("idle", "idle"), delegation: { parent_thread_id: "lead" } }), { group: "working", word: "Awake", urgent: false });
 });
 
 test("deleting names every thread and says what is kept", () => {

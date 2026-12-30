@@ -2,10 +2,13 @@
 
 ## 0.36.0-dev.3
 
-<!-- kybern-release-title: One row per skill, the plugin's -->
-<!-- kybern-release-summary: A skill you have as a plugin and as a copy for other agents shows once in the / menu, under the plugin's name. -->
+<!-- kybern-release-title: Your sandboxes on one page -->
+<!-- kybern-release-summary: See every sandbox, who uses it and what it cost this month. One that nobody uses goes back to sleep by itself. -->
 
+- **The Sandboxes page is about your sandboxes.** Each one has a row with its size, what it does and what it cost this month, also when another of your machines keeps it. Open it to see which threads use it, each with the logo of its agent. This month's cost is at the top, with a line that shows how it added up; point at a day to see its own. Cost by project is in Usage now, and Settings keeps the monthly limit. `kybern sandboxes list` shows the same in a terminal.
+- **No sandbox stays on for nothing.** When one is woken at instabox or Boat, or was left on, Kybern notices within a few minutes, shows it as on, counts its cost and puts it back to sleep. Files somebody changed there are saved first. Sandboxes that Kybern didn't make are left alone.
 - **The plugin's skill wins in the `/` menu.** If you have a skill both as a plugin and as a copy for your other agents, the menu shows only the plugin's, under its own name. A different skill that only shares the name keeps its row.
+- **Tree lines are straight** at every interface size, not only at 100%.
 
 ## 0.36.0-dev.2
 

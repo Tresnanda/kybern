@@ -350,6 +350,8 @@ expression: names
 - sandbox.delete
 - sandbox.check_out
 - sandboxes.cost
+- sandboxes.list
+- sandboxes.prepared.delete
 - sandbox.retry
 - sandbox.run_here
 - schedules.list
