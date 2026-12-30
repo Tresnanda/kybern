@@ -342,10 +342,10 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await a.call('keystrokes', { keys: 'enter' })
     await gone('machine-picker-menu')
   }),
-  /** What is sent: the size, or the sandbox that is joined. */
+  /** What is sent: a new one with its size, or the sandbox that is joined. */
   'picker-send': async (theme) => {
     const sent = path.join(tmpdir(), `sent-${theme}.json`)
-    for (const [row, sandbox] of [['sandbox-new-boat-l', { service: 'boat', size: 'l' }], ['sandbox-join-b4', { service: 'boat', box_id: 'b4' }]] as const) {
+    for (const [row, sandbox] of [['sandbox-new-boat-l', { service: 'boat', size: 'l', new: true }], ['sandbox-join-b4', { service: 'boat', box_id: 'b4' }]] as const) {
       rmSync(sent, { force: true })
       await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_SENT: sent }, async ({ a, click }) => {
         await openPicker(a, click)
@@ -411,9 +411,23 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await openPicker(a, click, 'machine-build')
     await shot('picker-plain-folder')
   }),
-  'picker-group': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_PROJECT: 'group', SANDBOX_MACHINES: 'build' }, async ({ a, click, shot }) => {
+  'picker-group': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_PROJECT: 'group', SANDBOX_MACHINES: 'build' }, async ({ a, click, shot, text }) => {
     await openPicker(a, click, 'machine-build')
     await shot('picker-group')
+    await click('place-boat')
+    await Bun.sleep(400)
+    await click('sandbox-new-boat-m')
+    if (labels) assert.equal((await text('machine-picker')).trim(), 'Boat · 4 CPUs')
+    // Every repository comes along, so there is a branch to choose for each and none to leave out.
+    assert.equal(await a.getByTestId('tray-repos').count(), 0)
+    await click('tray-branch')
+    await shot('picker-group-sandbox')
+  }),
+  /** A daemon that can't hold a group yet: its computers only. */
+  'picker-group-old-daemon': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_PROJECT: 'group', SANDBOX_MACHINES: 'build', SANDBOX_OLD: '1' }, async ({ a, click, shot }) => {
+    await openPicker(a, click, 'machine-build')
+    assert.equal(await a.getByTestId('place-boat').count(), 0)
+    await shot('picker-group-old-daemon')
   }),
   /** One computer and no sandboxes: the tray's Checkout chip, as before. */
   'picker-alone': (theme) => run(theme, { SANDBOX_DEMO: 'none', SANDBOX_OFF: '1' }, async ({ a, click, shot }) => {

@@ -3,14 +3,15 @@
 import { useMemo } from 'react'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import type { MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
-import type { Project, ProjectId, ProviderKind, SandboxRequest, SandboxSignInFrom, ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
+import { SANDBOX_GROUPS_FEATURE, type Project, type ProjectId, type ProviderKind, type SandboxRequest, type SandboxSignInFrom, type ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
+import { infoOf, primaryId } from '../accounts/store.ts'
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
 import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
 import { openSandboxSetup, sandboxHomeOf, showSandboxSheet, useSandboxesOn, useSandboxSource, type SandboxHome } from './store.ts'
 
 export interface SandboxChoice {
-  /** This chat can run in a sandbox: the feature is on, and the project is one repository. */
+  /** This chat can run in a sandbox: the feature is on, and the project has a repository. A group needs a daemon that can take one. */
   offered: boolean
   /** A service or an agent's sign-in is missing: sending opens the setup first. */
   needsSetup: boolean
@@ -29,6 +30,10 @@ export const NO_SANDBOX: SandboxChoice = Object.freeze({ offered: false, needsSe
 
 const NO_MACHINES: readonly MachineChoice[] = []
 
+/** The project can go into a sandbox at a daemon with these `features`. A group's own folder is often no repository; its members are. */
+export const fitsSandbox = (project: Pick<Project, 'is_git' | 'kind'> | undefined, features: readonly string[] | undefined): boolean =>
+  isGroupProject(project) ? !!features?.includes(SANDBOX_GROUPS_FEATURE) : !!project?.is_git
+
 /** `home`: where a new sandbox starts from. `machines`: the ones that have the project, whose sandboxes can be joined. */
 export function useSandboxChoice(projectId: ProjectId | null | undefined, project: Project | undefined, eligible: boolean, home?: SandboxHome, machines: readonly MachineChoice[] = NO_MACHINES): SandboxChoice {
   const here = useSandboxesOn()
@@ -40,7 +45,7 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
   const lastService = useComposer((d) => d.draft.sandboxLast?.service)
   const lastSizes = useComposer((d) => d.draft.sandboxSizes)
   const threads = useApp((s) => s.threads)
-  const offered = on && eligible && !!projectId && !!project?.is_git && !isGroupProject(project)
+  const offered = on && eligible && !!projectId && fitsSandbox(project, infoOf(home ?? primaryId())?.features)
   return useMemo(() => {
     if (!offered) return NO_SANDBOX
     const offers = sandboxOffers(services, sizes)
@@ -69,8 +74,8 @@ export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null
 export const startInSandbox = () => patchDraft({ sandboxNext: true })
 
 /** What `threads.create` is asked for. */
-export const sandboxRequest = ({ service, boxId, size }: SandboxTarget, signIn?: SandboxSignInFrom): SandboxRequest => ({
-  service, ...(boxId ? { box_id: boxId } : size ? { size } : {}), ...(signIn ? { sign_in: signIn } : {}),
+export const sandboxRequest = ({ service, boxId, size, fresh }: SandboxTarget, signIn?: SandboxSignInFrom): SandboxRequest => ({
+  service, ...(boxId ? { box_id: boxId } : { ...(size ? { size } : {}), ...(fresh ? { new: true } : {}) }), ...(signIn ? { sign_in: signIn } : {}),
 })
 /** The new thread's sandbox until the daemon tells of it. */
 export const startingSandbox = (target: SandboxTarget, existing: readonly ExistingSandbox[], signIn?: SandboxSignInFrom): ThreadSandbox => ({
@@ -80,7 +85,7 @@ export const startingSandbox = (target: SandboxTarget, existing: readonly Existi
 
 /** The chat went to `target`. The next one gets a new sandbox again, not a place in the same one. */
 export function keepNewSandbox(projectId: ProjectId, target: SandboxTarget, paneId: string) {
-  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}) }, paneId)
+  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}), ...(target.fresh ? { fresh: true } : {}) }, paneId)
   patchDraft({ sandboxSignIns: undefined }, paneId)
 }
 

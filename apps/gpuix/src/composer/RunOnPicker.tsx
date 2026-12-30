@@ -97,7 +97,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
         // It starts from the computer the person is at when that has the project (`useDraftTarget`).
         const local = choices.find((choice) => choice.isLocal)
         if (local?.selectable && !chosen?.isLocal) chooseMachine(target.key, local.machineId, paneId, chosen?.machineId)
-        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : action.size ? { size: action.size } : {}) }, paneId)
+        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : { fresh: true, ...(action.size ? { size: action.size } : {}) }) }, paneId)
       }
     }
   }
