@@ -22,6 +22,10 @@ the keyboard to the card), Return picks the highlighted row only with the card r
 field inside the card), Esc cancels the turn (forms ignore it; an open kit overlay or the palette keeps it), ⌘E expands a clamped well.
 Keys from a composer of another thread are ignored. A card that arrives while someone is typing never takes focus.
 
+A delegated agent's card stands in the thread it works for (`surfaced.ts`, `ComposerTray.tsx`). After the thread's own request the
+empty composer's keys go to it (`agentCardKey` in `ui.ts`): digits choose, ↑ ↓ hand the keyboard over, and Return counts only once
+a key went to that card and nothing was typed since. Esc stays the thread's. Check: `bun src/sandboxes/sandboxes.shots.ts asks-keys asks-keys-typing`.
+
 Decline opens a note field in the row. Claude's driver and the daemon's own cards (computer use, notes and tasks) carry the note as the
 deny `reason`; every other driver drops it, so the note also goes as the next queued message.
 

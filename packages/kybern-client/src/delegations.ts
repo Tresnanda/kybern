@@ -123,6 +123,12 @@ export function childStarting(thread: Pick<LineageThread, "status" | "sandbox">)
   return thread.status !== "archived" && thread.sandbox?.stage === "starting";
 }
 
+/** A child's state with the request it waits on: a request says so at once, before the thread's own status does. An ended child stays ended. */
+export function withPending<S extends { phase: ChildPhase; word: string }>(state: S, pending?: PendingRequestKind | null): S | { phase: "waiting"; word: string } {
+  if (!pending || (state.phase !== "working" && state.phase !== "waiting")) return state;
+  return { phase: "waiting", word: pending === "question" ? "Needs input" : "Needs approval" };
+}
+
 /** Still moving: the row shows a live clock and the Stop action (when it can). */
 export function isChildWorking(thread: LineageThread): boolean {
   const { phase } = childState(thread);

@@ -8,7 +8,9 @@ import {
   canRemoveWorktree, canStopDelegation, childStarting, childState, childStartedAt, childEndedAt,
   delegationRoleLabel, diffstatLabel, lineageCounts, lineageRows, lineageSummary,
   resultNeedsClamp, stoppableDescendants, workspaceLabel, type LineageRow,
+  withPending,
 } from '../../../../packages/kybern-client/src/delegations.ts'
+import { useThreadWait } from '../requests/surfaced.ts'
 import type { Thread, ThreadEvent } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { FILL_ISLAND, MatrixLoader } from '../MatrixLoader.tsx'
@@ -164,7 +166,8 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
 }) {
   const t = useTheme()
   const { thread, childCount, depth, open } = row
-  const state = childState(thread, useNav((s) => s.pending[thread.id]?.own))
+  const wait = useThreadWait(thread.id)
+  const state = withPending(childState(thread), wait?.kind)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Failure | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -176,7 +179,7 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
   const shape = useMemo(() => agentTree(level, last, rails, open && childCount > 0, childCount > 0), [level, last, rails, open, childCount])
   // A working child ticks on the shared second clock (as the composer tray does); a settled one stops at its end.
   const working = state.phase === 'working' || state.phase === 'waiting'
-  const ended = working ? null : childEndedAt(thread) ?? Date.parse(thread.updated_at)
+  const ended = state.phase === 'waiting' ? wait?.since ?? null : working ? null : childEndedAt(thread) ?? Date.parse(thread.updated_at)
   const role = info ? delegationRoleLabel(info.role) : thread.subagent?.agent_type || 'Helper thread'
   const stop = async () => {
     setBusy(true); setError(null)

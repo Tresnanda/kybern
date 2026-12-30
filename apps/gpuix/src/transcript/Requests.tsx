@@ -4,7 +4,7 @@
 // `QuestionSteps`) and non-blocking async questions (`AsyncQuestionPanel`).
 // Copy, choices and the RPCs (`approvals.respond`, `threads.answer`,
 // `threads.interrupt`) are the desktop's.
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useAfter } from '../dock/loading.tsx'
 import { questionDeadline } from '../../../../packages/kybern-client/src/requestCards.ts'
 import { isUserInput, connectorApproval } from '../../../../packages/kybern-client/src/userInput.ts'
@@ -152,7 +152,7 @@ function RequestStack({ threadId }: { threadId: string }) {
         ) : questions[0] ? (
           <AsyncQuestionPanel threadId={threadId} request={questions[0]} count={questions.length} />
         ) : (
-          <DelegatedRequestCard request={delegated!} count={waiting} />
+          <DelegatedRequestCard request={delegated!} count={waiting} threadId={threadId} />
         )}
       </PanelEnter>}
     </StackedPanel></PanelPresence>
@@ -232,11 +232,12 @@ function QuestionStub({ approval, count }: { approval: ApprovalRequest; count: n
 }
 
 /** A delegated agent's request in the thread it works for: whose it is, then its own card. It leaves the composer to the
- *  person and never takes focus, so someone typing to the main thread keeps typing. */
-function DelegatedRequestCard({ request, count }: { request: SurfacedRequest; count: number }) {
+ *  person: a draft keeps its keys, and only an empty composer hands digits and arrows over, as for the thread's own card. */
+function DelegatedRequestCard({ request, count, threadId }: { request: SurfacedRequest; count: number; threadId: ThreadId }) {
   const owner = request.owner as RequestOwner
   const { approval } = request
-  return <RequestOwnerScope.Provider value={owner}>
+  const scope = useMemo(() => ({ owner, requestId: approval.id, shownIn: threadId }), [owner, approval.id, threadId])
+  return <RequestOwnerScope.Provider value={scope}>
     <OwnerLine owner={owner} machineId={request.machineId} />
     {isVisualAnswerCard(approval) ? <ElsewhereStub approval={approval} owner={owner} machineId={request.machineId} count={count} /> : <ApprovalRequestCard threadId={approval.thread_id} approval={approval} count={count} />}
   </RequestOwnerScope.Provider>

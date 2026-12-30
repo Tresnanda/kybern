@@ -32,7 +32,7 @@ import { useApp, type StateThread } from '../state.ts'
 import { Chevron } from '../motion/Chevron.tsx'
 import { Collapse, Rise, SwapOnChange, revealTransform } from '../motion/kit.tsx'
 import { openThread } from '../nav/history.ts'
-import { summonFromRow, summonedByTap, useWaitingSince } from './surfaced.ts'
+import { summonFromRow, summonedByTap, useThreadWait } from './surfaced.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { Elapsed } from '../subagents/Elapsed.tsx'
 import { SubagentHover } from '../subagents/Hover.tsx'
@@ -426,17 +426,16 @@ const SubagentRow = memo(function SubagentRow({ thread }: { thread: Thread }) {
 
 /** An agent at work in a sandbox. It is stopped on its own page; the header's Stop all is for the whole lot. */
 const SandboxAgentRow = memo(function SandboxAgentRow({ thread, rootId }: { thread: Thread; rootId: string }) {
-  const waiting = useNav(s => s.pending[thread.id]?.own)
-  const asks = thread.status === 'awaiting-approval' || !!waiting
   // Waiting on the person is not working: the clock stops when the agent began to wait.
-  const since = useWaitingSince(thread.id)
+  const wait = useThreadWait(thread.id)
+  const asks = thread.status === 'awaiting-approval' || !!wait
   const tree = useTreeSlot()
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       <Row testId={`sandbox-agent-${thread.id}`} onOpen={() => { if (!summonedByTap()) openThread(thread.id, (thread as StateThread).machineId) }} glyph={asks ? <AttentionDot /> : <ProviderMark kind={thread.provider.kind} size={14} />}
-        trailing={childStarting(thread) && !asks ? undefined : <Clock startedAt={childStartedAt(thread)} endedAt={asks ? since ?? Date.parse(thread.updated_at) : childEndedAt(thread)} />}>
+        trailing={childStarting(thread) && !asks ? undefined : <Clock startedAt={childStartedAt(thread)} endedAt={asks ? wait?.since ?? Date.parse(thread.updated_at) : childEndedAt(thread)} />}>
         <Title>{thread.title || 'Untitled'}</Title>
-        {asks && <NeedsYou question={waiting === 'question'} agent={thread} rootId={rootId} />}
+        {asks && <NeedsYou question={wait?.kind === 'question'} agent={thread} rootId={rootId} />}
       </Row>
       {tree.lines}
     </div>
@@ -480,7 +479,7 @@ const TaskRow = memo(function TaskRow({ task, threadId }: { task: RuntimeTask; t
 const HelperRow = memo(function HelperRow({ thread }: { thread: Thread }) {
   const t = useTheme()
   const approval = thread.status === 'awaiting-approval'
-  const waiting = useNav((s) => s.pending[thread.id]?.own) === 'question' ? 'Needs input' : 'Needs approval'
+  const waiting = useThreadWait(thread.id)?.kind === 'question' ? 'Needs input' : 'Needs approval'
   const amber = t.variant === 'dark' ? '#fcd34d' : '#d97706'
   return (
     <Row testId={`helper-${thread.id}`} onOpen={() => openThread(thread.id, (thread as StateThread).machineId)}

@@ -22,6 +22,8 @@ class Daemon {
   /** Children by parent, as `threads.list { parent_thread_id }` answers. */
   children: Record<string, Thread[]> = {}
   childReads: string[] = []
+  /** Every thread in a sandbox, as `threads.list { in_sandbox }` answers. */
+  boxed: Thread[] = []
   reads = 0
   private statuses = new Set<(status: string) => void>()
   constructor(readonly machineId: string) { this.info = { environment_id: machineId, machine_id: machineId, version: '0.19.0', features: [] } }
@@ -31,13 +33,14 @@ class Daemon {
   onStatus(fn: (status: string) => void) { this.statuses.add(fn); return () => { this.statuses.delete(fn) } }
   onNotification() { return () => {} }
   async checkConnection() {}
-  async call(method: string, params?: { parent_thread_id?: string }) {
+  async call(method: string, params?: { parent_thread_id?: string; in_sandbox?: boolean }) {
     if (method === 'projects.list') return { projects: [project('p1')] }
     if (method === 'threads.list' && params?.parent_thread_id) { this.childReads.push(params.parent_thread_id); return { threads: this.children[params.parent_thread_id] ?? [] } }
+    if (method === 'threads.list' && params?.in_sandbox) return { threads: this.boxed }
     if (method === 'threads.list') { this.reads++; return { threads: this.lists.threads, activity: this.lists.activity } }
     throw new Error(`no handler for ${method}`)
   }
-  callRaw(method: string, params?: { parent_thread_id?: string }) { return this.call(method, params) }
+  callRaw(method: string, params?: { parent_thread_id?: string; in_sandbox?: boolean }) { return this.call(method, params) }
   subscribeEvents(_: unknown, handler: (event: unknown) => void, onSubscribed?: (head: number, replay: { resumed: boolean; supported: boolean }) => void) {
     const stream = { handler, open: true, onSubscribed }
     this.streams.push(stream)
@@ -255,15 +258,20 @@ test('a machine stream that restarts without a replay reads that machine again; 
 
 test('the agents in sandboxes of a machine that connects later are read once it is in reach', async () => {
   const { vps, hub, live, children } = await setup()
-  vps.lists.threads = [{ ...thread('agent', 'running', 4), parent_thread_id: 'r1', delegation: {} } as unknown as Thread]
+  vps.boxed = [thread('agent', 'running', 4, { parent_thread_id: 'r1', delegation: {}, sandbox: { service: 'instabox' } })]
+  const inReach = liveMachines(hub)
+  const connect = vps.connect
+  vps.connect = () => { throw new Error('away') }
   vps.setStatus('closed')
   await settle()
-  const away = liveMachines(hub)
+  expect(liveMachines(hub)).toBe('mac-1')
   await live.loadSandboxAgents()
   expect(children.get().get('vps-1') ?? []).toEqual([])
-  vps.setStatus('open')
+
+  vps.connect = connect
+  await hub.set.ensureAll()
   await settle()
-  expect(liveMachines(hub)).not.toBe(away)
+  expect(liveMachines(hub)).toBe(inReach)
   await live.loadSandboxAgents()
   expect((children.get().get('vps-1') ?? []).map((one) => one.id)).toEqual(['agent'])
 })

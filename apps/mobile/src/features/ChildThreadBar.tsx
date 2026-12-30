@@ -12,6 +12,7 @@ import {
   childState,
   delegationRoleLabel,
   isChildWorking,
+  withPending,
   workspaceLabel,
 } from "../../../../packages/kybern-client/src/delegations";
 import {
@@ -23,6 +24,7 @@ import {
 } from "../../../../packages/kybern-client/src/subagents";
 import type { Thread } from "../state/protocol";
 import { errorText, machineHub, rpc, useMachineView, useThreadLive } from "../state/runtime";
+import { useThreadWaits } from "../state/surfaced";
 import { showToast } from "../ui/Toast";
 import { T, Tap, styles } from "../ui/primitives";
 import { StatusGlyph } from "../ui/TaskGlyphs";
@@ -43,14 +45,17 @@ export function ChildThreadBar({ thread }: { thread?: Thread | null }) {
   const working = !!thread && isChildWorking(thread);
   const now = useTick(working);
   const [stopping, setStopping] = useState(false);
+  const waits = useThreadWaits();
+  const wait = thread ? waits.get(thread.id) : undefined;
   if (!thread || (!thread.subagent && !thread.delegation)) return null;
   const started = childStartedAt(thread);
   const ended = childEndedAt(thread);
-  // The clock runs from when the agent starts, not while its sandbox is made ready.
-  const elapsed = started && !childStarting(thread) ? (ended ?? now) - started : null;
+  // The clock runs from when the agent starts, not while its sandbox is made ready. Waiting on the reader is not working
+  // either: it stands still from the request on.
+  const elapsed = started && !childStarting(thread) ? (ended ?? wait?.since ?? now) - started : null;
   let label: string;
   let detail: string | null;
-  const state = childState(thread);
+  const state = withPending(childState(thread), wait?.kind);
   if (thread.subagent) {
     label = subagentBarState(thread, elapsed).label;
     detail = [subagentTypeLabel(thread.subagent.agent_type), subagentDetail(thread)?.text].filter(Boolean).join(" · ") || null;

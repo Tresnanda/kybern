@@ -1,7 +1,7 @@
 // Whose card it is, when the main thread shows a delegated agent's request: the agent's mark and title above the card, a
 // link to its thread. Approving a command for the wrong agent is dangerous, so it is always there, and it is all there is.
 import { createContext, useContext } from 'react'
-import type { MachineId, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { MachineId, Thread, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { openThread } from '../nav/history.ts'
 import { T } from '../transcript/glyphs.ts'
@@ -9,9 +9,9 @@ import { Label, ProviderMark, useTheme } from '../ui.tsx'
 
 export type RequestOwner = Thread & { machineId?: MachineId }
 
-/** Set around a card shown away from its own thread: it never takes focus and reads its agent from here. */
-export const RequestOwnerScope = createContext<RequestOwner | null>(null)
-export const useRequestOwner = () => useContext(RequestOwnerScope)
+/** Set around a card shown away from its own thread: it reads its agent from here, and the thread whose composer hands it keys. */
+export const RequestOwnerScope = createContext<{ owner: RequestOwner; requestId: string; shownIn: ThreadId } | null>(null)
+export const useRequestOwner = () => useContext(RequestOwnerScope)?.owner ?? null
 
 export function OwnerLine({ owner, machineId }: { owner: RequestOwner; machineId?: MachineId }) {
   const t = useTheme()

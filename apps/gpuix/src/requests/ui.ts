@@ -55,6 +55,38 @@ export const registerCardFocus = (focus: () => void) => {
 }
 export const focusCard = () => focusRoot?.()
 
+/** A delegated agent's card on screen, by the thread whose composer stands under it: what its keys do and how it takes focus. */
+export interface AgentCardKeys {
+  id: string
+  key: (key: string) => boolean
+  focus: () => void
+}
+const agentCards = new Map<string, AgentCardKeys>()
+/** The agent's card the last key from the composer went to. Return goes there only then, so a stray one answers nothing. */
+let answering: string | null = null
+export function registerAgentCard(threadId: string, card: AgentCardKeys): () => void {
+  agentCards.set(threadId, card)
+  return () => {
+    if (agentCards.get(threadId) === card) agentCards.delete(threadId)
+    if (answering === card.id) answering = null
+  }
+}
+/**
+ * A key from the empty composer of `threadId` for the agent's card above it: digits choose and ↑ ↓ take the keyboard over, as on
+ * the thread's own card; Return then goes on with what was chosen. Esc stays the thread's: it is about its own turn.
+ */
+export function agentCardKey(threadId: string, key: string): boolean {
+  const card = agentCards.get(threadId)
+  if (!card || !/^([1-9]|up|down|enter)$/.test(key)) return false
+  if (key === 'enter' && answering !== card.id) return false
+  if (key === 'up' || key === 'down') card.focus()
+  if (!card.key(key)) return false
+  answering = card.id
+  return true
+}
+/** Text went into the composer: Return is the message's again. */
+export const leaveAgentCard = () => { answering = null }
+
 /** Key handlers of cards that are not built from `approvalCard` rows (sign-in, permission): the empty composer routes digits,
  *  ↑ ↓ and Esc to the card on screen through them, as it does through `handleCardKey`. Keyed by approval id. */
 const cardKeys = new Map<string, (key: string) => boolean>()

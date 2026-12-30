@@ -35,7 +35,13 @@ export default function Tasks() {
     return (
       <PageChrome title="Agents & processes">
         <ChromePage>
-          <AgentsList threadId={threadId} model={model} segment={segment} onSegment={setSegment} />
+          <AgentsList
+            threadId={threadId}
+            model={model}
+            segment={segment}
+            onSegment={setSegment}
+            onAnswer={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: threadId } })}
+          />
         </ChromePage>
       </PageChrome>
     );

@@ -1,82 +1,92 @@
 // A delegated agent's requests, answered in the thread the person started, as on the desktop
 // (`packages/kybern-client/src/surfacedRequests.ts`). The app already keeps every machine's waiting requests (`approvals`);
 // this finds the ones of the open thread's agents, at any depth, and which agent the person asked for first.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { surfacedRequests, type SurfaceThread, type SurfacedRequest } from "../../../../packages/kybern-client/src/surfacedRequests";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { surfacedRequests, threadWaits, type SurfacedRequest, type ThreadWait } from "../../../../packages/kybern-client/src/surfacedRequests";
+import { createAgentThreads } from "./agentRequests";
 import type { Thread } from "./protocol";
-import { rpc, useApp } from "./runtime";
+import { knownThread, onEnvironmentReset, rpc, threadMachine, useApp } from "./runtime";
 
 /** The agent whose card goes first, by the thread that shows it. */
 const summoned = new Map<string, string>();
+/** The threads whose summoned card still has to be brought into view. */
+const reveals = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
+const changed = () => {
+  version++;
+  for (const listener of listeners) listener();
+};
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
+const useVersion = () => useSyncExternalStore(subscribe, () => version);
 
-/** "Needs input" on an agent's row: its card comes up first in `rootId`, the thread the row is in. */
+/** The agent's card comes up first in `rootId`, the thread it works for, and into view there. */
 export function summonAgentRequest(rootId: string, agentId: string) {
-  if (summoned.get(rootId) === agentId) return;
   summoned.set(rootId, agentId);
-  version++;
-  for (const listener of listeners) listener();
+  reveals.add(rootId);
+  changed();
 }
 
-/** Threads nobody listed (an agent of an agent), read once for the session. */
-const fetched = new Map<string, Thread | null>();
+/** Whether `rootId` still has to bring its summoned card into view; it changes when one is summoned. */
+export function useSummonedCard(rootId: string): string | null {
+  useVersion();
+  return reveals.has(rootId) ? (summoned.get(rootId) ?? null) : null;
+}
+/** The card is being brought into view; false when that was done already. */
+export function takeReveal(rootId: string): boolean {
+  const waited = reveals.delete(rootId);
+  if (waited) changed();
+  return waited;
+}
+
+const threads = createAgentThreads({
+  known: knownThread,
+  machineOf: threadMachine,
+  fetch: async (id, machine) => (await rpc("threads.get", { thread_id: id, transcript_limit: 1, include_tool_output: false }, machine)).thread,
+  changed,
+});
+onEnvironmentReset(() => {
+  threads.clear();
+  summoned.clear();
+  reveals.clear();
+});
+
+/** Every thread above the waiting requests, as far as it is known; asks for the others. */
+export function useAgentThreads(): (id: string) => Thread | undefined {
+  const { approvals, threads: listed } = useApp();
+  const at = useVersion();
+  useEffect(() => threads.read(approvals), [approvals]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => (id: string) => threads.find(id), [listed, at]);
+}
 
 /** The requests of `rootId`'s delegated agents, the summoned agent's first, then oldest first. */
 export function useSurfacedRequests(rootId: string, children: readonly Thread[]): SurfacedRequest[] {
-  const app = useApp();
-  const at = useSyncExternalStore(subscribe, () => version);
-  const [reads, setReads] = useState(0);
-  const lookup = useMemo(() => {
-    const known = new Map<string, SurfaceThread>();
-    for (const thread of app.threads) known.set(thread.id, thread);
-    for (const thread of children) known.set(thread.id, thread);
-    return (id: string) => known.get(id) ?? fetched.get(id) ?? undefined;
-  }, [app.threads, children, reads]);
-  // Requests of threads this screen doesn't know yet, and the threads above them.
-  const missing = useMemo(() => {
-    const ids = new Set<string>();
-    for (const approval of app.approvals) {
-      let id: string | null | undefined = approval.thread_id;
-      for (let level = 0; id && level < 8; level++) {
-        const thread = lookup(id);
-        if (!thread) {
-          if (!fetched.has(id)) ids.add(id);
-          break;
-        }
-        id = thread.parent_thread_id;
-      }
-    }
-    return [...ids].sort().join(" ");
-  }, [app.approvals, lookup]);
+  const { approvals } = useApp();
+  const find = useAgentThreads();
+  const at = useVersion();
+  // A card answered before it came into view is not waited for: the agent's next one must not move the page.
   useEffect(() => {
-    if (!missing) return;
-    let alive = true;
-    for (const id of missing.split(" ")) {
-      fetched.set(id, null);
-      rpc("threads.get", { thread_id: id, transcript_limit: 1, include_tool_output: false }).then(
-        ({ thread }) => {
-          fetched.set(id, thread);
-          if (alive) setReads((n) => n + 1);
-        },
-        () => {
-          /* gone meanwhile */
-        },
-      );
-    }
-    return () => {
-      alive = false;
-    };
-  }, [missing]);
+    const agent = summoned.get(rootId);
+    if (reveals.has(rootId) && !approvals.some((approval) => approval.thread_id === agent)) reveals.delete(rootId);
+  }, [rootId, approvals]);
   return useMemo(
-    () => surfacedRequests(rootId, app.approvals.map((approval) => ({ approval })), lookup, summoned.get(rootId)),
+    () => {
+      const own = new Map(children.map((thread) => [thread.id, thread]));
+      return surfacedRequests(rootId, approvals.map((approval) => ({ approval })), (id) => own.get(id) ?? find(id), summoned.get(rootId));
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rootId, app.approvals, lookup, at],
+    [rootId, approvals, children, find, at],
   );
+}
+
+/** What each thread waits on the person for, and since when, from every machine's open requests. */
+export function useThreadWaits(): ReadonlyMap<string, ThreadWait> {
+  const { approvals } = useApp();
+  return useMemo(() => threadWaits(approvals), [approvals]);
 }

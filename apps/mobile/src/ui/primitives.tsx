@@ -2,7 +2,7 @@
 import { Busy } from "./Busy";
 import { HugeiconsIcon } from "@hugeicons/react-native";
 import { SymbolView } from "expo-symbols";
-import { useState, type PropsWithChildren, type ReactNode } from "react";
+import { useState, type PropsWithChildren, type ReactNode, type Ref } from "react";
 import {
   Platform,
   Pressable,
@@ -142,6 +142,7 @@ export function Icon({
  * content; rows (`flexDirection: "row"`) keep their own alignment.
  */
 export function Tap({
+  ref,
   children,
   onPress,
   onPressIn,
@@ -159,6 +160,7 @@ export function Tap({
   actions,
   static: isStatic = false,
 }: PropsWithChildren<{
+  ref?: Ref<View>;
   onPress?: (event: GestureResponderEvent) => void;
   /** A finger went down: start work the press will need (a thread's fetch), before it ends. */
   onPressIn?: () => void;
@@ -189,6 +191,7 @@ export function Tap({
   const base = typeof flat.opacity === "number" ? flat.opacity : 1;
   return (
     <Pressable
+      ref={ref}
       // The Pressable is what sits in the parent's row, so it takes the sizing the caller asked of the Tap: a chip
       // with `flexShrink` shrinks (and truncates its text) instead of running past the row and under its neighbour.
       style={{ flex: flat.flex, alignSelf: flat.alignSelf, flexShrink: flat.flexShrink, minWidth: flat.minWidth }}

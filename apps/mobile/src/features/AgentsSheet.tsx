@@ -15,12 +15,13 @@ import Animated, { FadeOut, LinearTransition, useReducedMotion, withTiming } fro
 import { DURATION, EASE_OUT } from "../components/liquid/motion";
 import { agentsModel, type AgentRow, type AgentsModel } from "../state/agents";
 import type { RuntimeTask, Thread } from "../state/protocol";
+import { summonAgentRequest, useThreadWaits } from "../state/surfaced";
 import { count } from "../state/format";
 import { useChildThreads } from "./ChildThreads";
 import { HeldSection, useThreadHeld } from "./HeldMessages";
 import { SectionHeader } from "../ui/List";
 import { Segmented } from "../ui/Segmented";
-import { agentSections, agentsSegments, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
+import { agentGroups, agentsSegments, answersHere, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
 import { SandboxAgentsHead, sandboxRows, useSandboxAgents } from "./SandboxAgents";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
@@ -57,10 +58,11 @@ export function useAgents(
   { active = true, live = false } = {},
 ): AgentsModel & { children: Thread[] } {
   const children = useChildThreads(thread, active);
+  const waits = useThreadWaits();
   const running = tasks.some((task) => ["pending", "running", "waiting", "stopping"].includes(task.status));
   const now = useNow(live && active && (running || children.length > 0));
   // Finished processes are never listed or counted (agentsListModel.ts).
-  return useMemo(() => ({ ...liveProcessesOnly(agentsModel(children, tasks, now)), children }), [children, tasks, now]);
+  return useMemo(() => ({ ...liveProcessesOnly(agentsModel(children, tasks, now, waits)), children }), [children, tasks, now, waits]);
 }
 
 /** Finished agents start folded; the choice lasts while the app runs. */
@@ -165,6 +167,7 @@ export function AgentsList({
   onSegment,
   onOpen,
   beforeOpen,
+  onAnswer,
 }: {
   threadId: string;
   model: AgentsModel & { children?: readonly Thread[] };
@@ -173,13 +176,22 @@ export function AgentsList({
   onOpen?: (row: AgentRow) => void;
   /** Runs before a held message's sender is opened (the sheet closes itself). */
   beforeOpen?: () => void;
+  /** Leaves for the thread, whose end shows the card of the waiting agent that was tapped. Beside the thread there is nothing to leave. */
+  onAnswer?: () => void;
 }) {
-  const open =
+  const waits = useThreadWaits();
+  const openRow =
     onOpen ??
     ((row: AgentRow) => {
       if ("thread" in row.target) router.push({ pathname: "/thread/[id]", params: { id: row.target.thread } });
       else router.push({ pathname: "/tasks", params: { threadId, taskId: row.target.task } });
     });
+  const open = (row: AgentRow) => {
+    const agent = answersHere(row, waits);
+    if (!agent) return openRow(row);
+    summonAgentRequest(threadId, agent);
+    onAnswer?.();
+  };
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const waiting = useThreadHeld(threadId);
@@ -191,14 +203,11 @@ export function AgentsList({
   const segments = agentsSegments(model);
   const segment = shownSegment(model, requested);
   const processes = model.processes.filter((row) => row.active);
-  // Agents at work in a sandbox stand under it; everyone else keeps the usual groups.
+  // Agents at work in a sandbox stand under it; everyone else, and whoever waits on the reader, keeps the usual groups.
   const boxed = useSandboxAgents(threadId, model.children);
   const now = useNow(!!boxed);
-  const boxes = useMemo(() => (boxed ? sandboxRows(boxed.groups, now) : []), [boxed, now]);
-  const placed = new Set(boxes.flatMap((box) => box.rows.map((row) => row.key)));
-  const { live, finished } = agentSections(model.agents.filter((row) => !placed.has(row.key)));
-  const needsYou = live.filter((row) => row.phase === "waiting");
-  const working = live.filter((row) => row.phase !== "waiting");
+  const boxRows = useMemo(() => (boxed ? sandboxRows(boxed.groups, now, waits) : []), [boxed, now, waits]);
+  const { needsYou, working, boxes, finished } = agentGroups(model.agents, boxRows);
   const groups =
     segment === "processes"
       ? [{ key: "running", title: "Running", rows: processes }]

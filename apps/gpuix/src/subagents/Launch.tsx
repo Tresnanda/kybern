@@ -2,7 +2,7 @@ import { MatrixLoader } from '../MatrixLoader.tsx'
 import type { Block } from '../../../../packages/kybern-client/src/transcript.ts'
 import type { ProviderKind, RuntimeTask, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { delegateTitle, parseDelegateInput, parseDelegateResult } from '../../../../packages/kybern-client/src/orchestrationTools.ts'
-import { childStartedAt, childEndedAt, conflictsLabel, delegationMeta, launchState, delegationState, workspaceLabel } from '../../../../packages/kybern-client/src/delegations.ts'
+import { childStartedAt, childEndedAt, conflictsLabel, delegationMeta, launchState, delegationState, withPending, workspaceLabel } from '../../../../packages/kybern-client/src/delegations.ts'
 import { subagentSpan, subagentThreadPhase, subagentPhaseWord, subagentTypeLabel } from '../../../../packages/kybern-client/src/subagents.ts'
 import { defaultOverrideText } from '../../../../packages/kybern-client/src/coordinatorSettings.ts'
 import { toolLine } from '../../../../packages/kybern-client/src/toolActivity.ts'
@@ -21,7 +21,7 @@ import { Tip } from '../nav/overlay.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { fadeTo } from '../shell/motion.ts'
 import { useApp, usePaneAccess } from '../state.ts'
-import { summonFromRow, summonedByTap, useWaitingSince } from '../requests/surfaced.ts'
+import { summonFromRow, summonedByTap, useThreadWait } from '../requests/surfaced.ts'
 import { openTabFromPane } from '../tabs/open.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
@@ -43,8 +43,8 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   const title = thread?.title || task?.title || (call ? delegated ? delegateTitle(call.call.input, result) : toolLine(call.call, call.complete).detail : '') || 'Subagent'
   const known = thread?.subagent ? { phase: subagentThreadPhase(thread), word: subagentPhaseWord(thread) } : result?.status && !thread ? delegationState(result.status) : launchState(thread, { complete: call?.complete ?? true, isError: call?.isError ?? task?.status === 'failed' })
   // A delegated agent waiting on a request says so, a question as "Needs input" (the sidebar's words), even before its thread loads.
-  const pending = useNav(s => delegated && id ? s.pending[id]?.own : undefined)
-  const state = pending && (known.phase === 'working' || known.phase === 'waiting') ? { phase: 'waiting' as const, word: pending === 'question' ? 'Needs input' : 'Needs approval' } : known
+  const wait = useThreadWait(delegated ? id : undefined)
+  const state = withPending(known, wait?.kind)
   const info = thread?.delegation
   // Where the child runs (`threadPlace`), on the avatar: a sandbox's logo, or another machine's badge with its name after the model
   // ("Sonnet 5.5 · on Windows PC": the badge alone is only a letter). A sandbox is never "on" the machine that keeps it, and its logo
@@ -62,8 +62,7 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   const sentence = delegated ? placeSentence(place, (id) => machineHub().set.displayName(id) ?? id) : null
   const meta = delegated ? '' : [subagentTypeLabel(thread?.subagent?.agent_type), model].filter(Boolean).join(' · ')
   // Waiting on the person is not working: the clock stops when the agent began to wait.
-  const waitingSince = useWaitingSince(delegated ? id : undefined)
-  const waitedFrom = state.phase === 'waiting' ? waitingSince ?? (thread ? Date.parse(thread.updated_at) : null) : null
+  const waitedFrom = state.phase === 'waiting' ? wait?.since ?? (thread ? Date.parse(thread.updated_at) : null) : null
   const start = thread?.subagent ? subagentSpan(thread) : thread ? { startedAt: childStartedAt(thread), endedAt: waitedFrom ?? childEndedAt(thread) } : state.phase === 'working' ? { startedAt: Date.parse(block.at), endedAt: null } : null
   // "Needs input" brings the agent's card up in this thread; the rest of the row opens the agent's thread.
   const root = useApp((s) => s.selectedId)
