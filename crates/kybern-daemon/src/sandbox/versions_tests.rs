@@ -19,7 +19,7 @@ impl World {
 
     fn has_here(&self, version: &str) {
         let program = self.cluster.dir.path().join(format!("claude-{version}"));
-        kybern_protocol::process::write_executable(&program, &format!("#!/bin/sh\necho '{version} (Claude Code)'\n")).unwrap();
+        kybern_protocol::process::write_executable(&program, format!("#!/bin/sh\necho '{version} (Claude Code)'\n")).unwrap();
         let mut settings = self.home.state.settings.get();
         settings.providers.entry(ProviderKind::ClaudeCode).or_default().binary = Some(program.to_string_lossy().into_owned());
         self.home.state.settings.set(settings).unwrap();
