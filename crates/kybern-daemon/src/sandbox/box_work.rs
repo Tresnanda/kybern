@@ -232,7 +232,18 @@ pub fn activity(state: &AppState) -> Result<BoxActivityResult, RpcError> {
             jobs: count(jobs.iter().filter(|task| task.status.is_active()).count()),
         })
     });
-    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()?, disk: disk(state) })
+    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()?, disk: disk(state), visitor_idle_seconds: visitor(state) })
+}
+
+fn visitor(state: &AppState) -> Option<u64> {
+    // The machine that runs the tests has people of its own.
+    #[cfg(test)]
+    return *state.sandboxes.visitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    #[cfg(not(test))]
+    {
+        let _ = state;
+        super::visitor::idle().map(|idle| idle.as_secs())
+    }
 }
 
 /// The disk with the box's work folder, where checkouts and builds are.

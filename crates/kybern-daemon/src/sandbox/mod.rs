@@ -56,6 +56,8 @@ pub mod sign_in;
 pub mod sizes;
 pub mod skills;
 mod stages;
+#[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]
+mod visitor;
 #[cfg(test)]
 mod tests;
 pub mod worker;
@@ -254,6 +256,9 @@ pub struct Sandboxes {
     /// In a box: what it says about its disk, as tests want it.
     #[cfg(test)]
     pub box_disk: Mutex<Option<BoxDisk>>,
+    /// In a box: how many seconds ago a person did something there, as tests want it.
+    #[cfg(test)]
+    pub visitor: Mutex<Option<u64>>,
 }
 
 impl Default for Sandboxes {
@@ -290,6 +295,8 @@ impl Default for Sandboxes {
             free: Mutex::default(),
             #[cfg(test)]
             box_disk: Mutex::default(),
+            #[cfg(test)]
+            visitor: Mutex::default(),
         }
     }
 }
