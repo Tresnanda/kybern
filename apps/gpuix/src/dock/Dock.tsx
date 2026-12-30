@@ -35,6 +35,7 @@ import { ArtifactsPane } from './Artifacts.tsx'
 import { NotesPane } from './Notes.tsx'
 import { TasksPane } from './Tasks.tsx'
 import { DockEmpty } from './parts.tsx'
+import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { DURATION, EASE, enterTransform } from '../motion/kit.tsx'
@@ -199,6 +200,9 @@ function ThreadDock({ thread, width }: { thread: Thread; width: number }) {
 /** The Explorer lists the project, or a worktree thread's own folder; a new root is a new tree. */
 function ExplorerPane({ thread, width }: { thread: Thread; width: number }) {
   const { explorer, root } = explorerRoot(thread.id, thread.project_id)
+  // A sandbox's files are read in the sandbox: nothing while it doesn't run or has no folder yet.
+  const closed = thread.sandbox && (sandboxClosed(thread.sandbox) ?? (root ? null : sandboxClosed({ stage: 'starting' })))
+  if (closed) return <DockEmpty icon={thread.sandbox?.stage === 'asleep' ? N.moon : DOCK_ICONS.explorer} title={closed.title} body={closed.detail} />
   return <Explorer key={`${thread.project_id}:${explorer}:${root}`} projectId={thread.project_id} thread={thread} rootKind={explorer} width={width} />
 }
 

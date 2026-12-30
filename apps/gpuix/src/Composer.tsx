@@ -401,6 +401,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
       model={choice?.model}
       effort={choice?.effort}
       inSandbox={inSandbox}
+      startsInSandbox={sandbox.wanted}
       sandboxSignInsMissing={signInsMissing}
       onModelChange={async (model, effort) => {
         if (!provider) return
@@ -699,6 +700,8 @@ export interface ComposerViewProps {
   agentsOn?: string
   /** The chat runs in a sandbox: `providers` are its agents and `accounts` empty. */
   inSandbox?: boolean
+  /** A new thread that will work in a sandbox: nothing of it is in the project's folder here. */
+  startsInSandbox?: boolean
   /** In a sandbox: the agents that wait for a sign-in. */
   sandboxSignInsMissing?: readonly ProviderKind[]
   /** The machine the machine chip names for a new chat, and its own project id: `/`, `$` and `@` read that machine's lists. */
@@ -814,8 +817,9 @@ export function ComposerView(input: ComposerViewProps) {
   }, [text])
 
   const secretWorkspace = useMemo<SecretWorkspace | null>(
-    () => props.currentThreadId ? { thread_id: props.currentThreadId } : props.projectId ? { project_id: props.projectId } : null,
-    [props.currentThreadId, props.projectId],
+    // A sandbox that doesn't exist yet has no file to keep a key in, and the project's own folder is not where its agent looks.
+    () => props.currentThreadId ? { thread_id: props.currentThreadId } : props.projectId && !props.startsInSandbox ? { project_id: props.projectId } : null,
+    [props.currentThreadId, props.projectId, props.startsInSandbox],
   )
   const keepSecret = (send: boolean) => {
     const current = secretCatchRef.current
@@ -840,7 +844,7 @@ export function ComposerView(input: ComposerViewProps) {
       setText(`${source.slice(0, match.start)}${lead}${token}${trail}${source.slice(match.end)}`)
       focusEditor()
     }
-    setFeedback(`Stored ${stored.name} in ${stored.file}${stored.gitignoreUpdated ? ' and added it to .gitignore' : ''}`)
+    setFeedback(`Stored ${stored.name} in ${stored.file}${props.thread?.sandbox ? ' in the sandbox' : ''}${stored.gitignoreUpdated ? ' and added it to .gitignore' : ''}`)
   }
 
   // Automation: the native file picker cannot be driven, so a test run can name
@@ -882,6 +886,7 @@ export function ComposerView(input: ComposerViewProps) {
     ...(props.listsOn ? { machine: props.listsOn } : {}),
     provider: provider ?? undefined,
     currentThreadId: props.currentThreadId,
+    inSandbox: !!props.thread?.sandbox || !!props.startsInSandbox,
     attachments: attachmentRefs,
     attachmentViews,
     commands: props.thread ? threadCommands : [
@@ -1149,8 +1154,8 @@ export function ComposerView(input: ComposerViewProps) {
       <PanelPresence show={!!secretCatch}>
         <PanelEnter>
           {secretCatch && (secretCatch.phase === 'detected' || !secretWorkspace
-            ? <SecretDetected match={secretCatch.match} workspace={secretWorkspace} onKeep={() => keepSecret(false)} onStore={() => setSecretCatch({ ...secretCatch, phase: 'name' })} />
-            : <SecretNameForm key={secretCatch.match.value.length} match={secretCatch.match} workspace={secretWorkspace} onCancel={() => { setSecretCatch({ ...secretCatch, phase: 'detected' }); focusEditor() }} onStored={secretStored} />)}
+            ? <SecretDetected match={secretCatch.match} workspace={secretWorkspace} nowhere={props.startsInSandbox ? 'Start the thread first, then paste the key' : 'Open a project to store it privately'} onKeep={() => keepSecret(false)} onStore={() => setSecretCatch({ ...secretCatch, phase: 'name' })} />
+            : <SecretNameForm key={secretCatch.match.value.length} match={secretCatch.match} workspace={secretWorkspace} sandbox={props.thread?.sandbox ?? undefined} onCancel={() => { setSecretCatch({ ...secretCatch, phase: 'detected' }); focusEditor() }} onStored={secretStored} />)}
         </PanelEnter>
       </PanelPresence>
       <div

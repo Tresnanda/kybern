@@ -1,4 +1,5 @@
 import { DOCK_ICONS } from './icons.ts'
+import { sandboxLabel } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { memo, useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { Diff as ThreadDiff, FileChange, GitStatus, Thread, ThreadsCommitResult, ThreadsCompareResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
@@ -94,7 +95,7 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
     {mode === 'list' && <>
     <div {...ISLAND} style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 2, padding: 6, flexShrink: 0 }}>
       <Label color={t.textSecondary} size={14} lineHeight={21} style={{ paddingLeft: 8, paddingTop: 2, paddingBottom: 2, opacity: 0.4 }}>Environment</Label>
-      <EnvironmentRow icon={group ? (thread.worktree ? N.worktree : N.folders) : N.laptop} label={project?.name ?? 'Local'} trailing={group ? repoBadge(included.length) : 'Local'} />
+      <EnvironmentRow icon={group ? (thread.worktree ? N.worktree : N.folders) : thread.sandbox ? N.sandboxes : N.laptop} label={project?.name ?? 'Local'} trailing={group ? repoBadge(included.length) : thread.sandbox ? sandboxLabel(thread.sandbox) : 'Local'} />
       {group && <>
         <EnvironmentRow icon={N.branch} label={thread.worktree?.branch ?? git?.branch ?? 'detached'} trailing={`in ${repoBadge(included.length)}`} />
         <EnvironmentRow icon={DOCK_ICONS.commit} label={busy === 'commit' ? 'Committing…' : 'Commit and push'} disabled={!!busy || dirty.files === 0} onClick={() => void run('commit')} testId="dock-commit" trailing={dirty.files ? commitDetail(dirty.files, dirty.repos) : undefined} />

@@ -27,13 +27,13 @@ export function InSandboxes({ server, onChange }: { server: Pick<McpServer, 'in_
   const on = serverInSandboxes(server)
   const computer = machine ? machineHub().set.displayName(machine) : 'this computer'
   const meaning = server.transport.type === 'stdio'
-    ? `It runs on ${computer}, so agents in sandboxes get everything it can reach there.`
-    : `It is on the network of ${computer}, so agents in sandboxes get into that network through it.`
+    ? `Through it they can read and change ${server.transport.cwd ? 'files' : 'your project’s folder'} on ${computer}.`
+    : `Through it they can reach the network of ${computer}.`
   return <div style={{ display: 'flex', flexDirection: 'column' }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 28 }}>
       <Label color={t.text} size={13} lineHeight={19.5}>Available to agents in sandboxes</Label>
       <Switch testId="mcp-server-in-sandboxes" aria-label="Available to agents in sandboxes" checked={on} onCheckedChange={(next) => onChange(next === usual ? undefined : next)} />
     </div>
-    <Collapse open={on && !usual}><div testId="mcp-server-in-sandboxes-note" style={{ display: 'flex', paddingTop: 2, paddingRight: 48 }}><Label color={t.textSecondary} size={12} lineHeight={17}>{meaning}</Label></div></Collapse>
+    <Collapse open={on && !usual}><div testId="mcp-server-in-sandboxes-note" style={{ display: 'flex', paddingTop: 2, paddingRight: 48 }}><Label color={t.textSecondary} size={12} lineHeight={17} style={{ flexShrink: 1, minWidth: 0, whiteSpace: 'normal' }}>{meaning}</Label></div></Collapse>
   </div>
 }

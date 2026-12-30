@@ -5,6 +5,7 @@
 // `settings.mcp_gateway.projects` or `.threads` (`withSelection`), and a switch back to what the level above says removes it.
 import { useEffect, useState } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
+import { serversForSandbox } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
 import type { MachineId, McpSelection, McpServersListResult, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
@@ -111,7 +112,7 @@ async function saveThreadChoice(client: KybernClient, threadId: ThreadId, name: 
 const seen = new Map<string, McpServersListResult>()
 
 /** The thread menu's Tools: a check per server name, or a submenu with its choices where it has some. */
-export function ThreadToolsMenu({ threadId, machineId }: { threadId: ThreadId; machineId?: MachineId }) {
+export function ThreadToolsMenu({ threadId, machineId, sandbox = false }: { threadId: ThreadId; machineId?: MachineId; sandbox?: boolean }) {
   const key = `${machineId ?? ''}:${threadId}`
   const live = useThreadLive(threadId, machineId)
   const [list, setList] = useState<McpServersListResult | null>(() => seen.get(key) ?? null)
@@ -123,7 +124,7 @@ export function ThreadToolsMenu({ threadId, machineId }: { threadId: ThreadId; m
     client!.call('mcp.servers.list', { thread_id: threadId }).then((next) => { seen.set(key, next); if (current) setList(next) }, () => { /* the menu goes without Tools */ })
     return () => { current = false }
   }, [key, live, generation])
-  const choices = list?.enabled ? toolChoices(list) : []
+  const choices = list?.enabled ? toolChoices(sandbox ? serversForSandbox(list) : list) : []
   if (!list || !choices.length) return null
   const change = (choice: ToolChoice, patch: Patch) => {
     const client = threadClientOrNull(threadId, machineId)

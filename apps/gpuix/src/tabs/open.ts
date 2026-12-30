@@ -86,8 +86,9 @@ export { moveTabToGroup, splitTab }
 /** The unsaved-edits buffer behind a file tab of `threadId` (`dock/fileBuffers.ts`), or null when its project is unknown. */
 export function fileTabBuffer(threadId: string | null, tab: Tab): string | null {
   if (tab.kind !== 'file' || !threadId) return null
-  if (tab.root === 'thread') return bufferKey({ threadId }, tab.path)
   const thread = getState().threads.find((t) => t.id === threadId) ?? getNav().children[threadId] ?? getThreadOpen(threadId)?.thread
+  // A sandbox thread has no files on this computer: every file of it is one in its sandbox (`tabs/Body.tsx`).
+  if (tab.root === 'thread' || thread?.sandbox) return bufferKey({ threadId }, tab.path)
   return thread?.project_id ? bufferKey({ projectId: thread.project_id }, tab.path) : null
 }
 

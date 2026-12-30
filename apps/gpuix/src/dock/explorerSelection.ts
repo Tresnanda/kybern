@@ -31,7 +31,7 @@ export function explorerRootOf(cwd: string, projectRoot: string, threadRoots: bo
 /** The Explorer never maps a file onto a same-named file of another checkout: a worktree thread's Explorer shows the worktree,
  * and a project Explorer only the project. The request also expires on workspace changes. */
 export function explorerSelection(context: ExplorerContext, absolute: string): ExplorerSelection | null {
-  const relative = within(context.root, absolute)
+  const relative = context.root ? within(context.root, absolute) : null
   if (!relative) return null
   // The folded path only decided what is inside; the names come from the original, so the case people wrote survives.
   const paths = pathsFor(context.root)
@@ -52,7 +52,9 @@ function contextFor(threadId: string, projectId: string): ExplorerContext | null
   const projectRoot = instance?.project.path ?? project.path
   // Read during render (`ExplorerPane`): an away machine must not throw here.
   const threadRoots = !!threadClientOrNull(threadId)?.info?.features?.includes(FILES_THREAD_ROOT_FEATURE)
-  return { environmentId: environment.id, revision: environment.revision, threadId, projectId, cwd: threadFolder(thread), projectRoot, ...explorerRootOf(threadFolder(thread), projectRoot, threadRoots) }
+  // A sandbox thread lists its sandbox's checkout and nothing of this computer, also while it has none yet (`root` '').
+  const where = thread.sandbox ? { explorer: 'thread' as const, root: threadFolder(thread) } : explorerRootOf(threadFolder(thread), projectRoot, threadRoots)
+  return { environmentId: environment.id, revision: environment.revision, threadId, projectId, cwd: threadFolder(thread), projectRoot, ...where }
 }
 /** What the Explorer of this thread lists. */
 export function explorerRoot(threadId: string, projectId: string): { explorer: ExplorerRootKind; root: string } {

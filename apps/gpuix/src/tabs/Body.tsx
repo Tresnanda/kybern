@@ -91,7 +91,7 @@ function TabBody({ leafId, threadId, tab, children }: { leafId: string; threadId
   switch (tab.kind) {
     case 'chat': return children
     // Switching tabs is instant (spec §1.5): no pane entrance on the content.
-    case 'file': return <FileViewer key={tabKey(tab)} {...(tab.root === 'project' ? { projectId: thread?.project_id, threadId } : { threadId })} path={tab.path} line={tab.line} instant />
+    case 'file': return <FileViewer key={tabKey(tab)} {...(tab.root === 'project' && !thread?.sandbox ? { projectId: thread?.project_id, threadId } : { threadId })} path={tab.path} line={tab.line} instant />
     case 'diff': if (tab.range) return <CommitPane key={tabKey(tab)} threadId={threadId} range={tab.range} path={tab.path} />
       return thread ? <DiffPane key={tab.path ?? '*'} thread={thread} mode="all" path={tab.path} /> : <LoadingLines />
     case 'terminal': return <TerminalTab leafId={leafId} threadId={threadId} tab={tab} />

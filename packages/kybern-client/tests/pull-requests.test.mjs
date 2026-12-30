@@ -50,6 +50,7 @@ test("checkout and repair use worktree conversations of the same project", () =>
     { id: "c", project_id: "q", status: "idle", worktree: { branch: "fix/login" } },
     { id: "d", project_id: "p", status: "archived", worktree: { branch: "x" } },
     { id: "e", project_id: "p", status: "running", worktree: { branch: "y" }, delegation: { id: "z" } },
+    { id: "f", project_id: "p", status: "idle", worktree: { branch: "fix/login" }, sandbox: { service: "e2b" } },
   ];
   assert.deepEqual(repairChoices(threads, "p").map((t) => t.id), ["a"]);
   assert.equal(linkedRepairThread(threads, "p", "fix/login", null)?.id, "a");

@@ -7,7 +7,8 @@ import type { FilesReadResult } from '../../../../packages/kybern-client/src/typ
 import { getState, ownProjectId, requireProjectClient, requireThreadClient } from '../state.ts'
 
 /** Where a file is read and saved: a project (`files.*`) or a thread's workspace (`threads.files.*`). */
-/** A project root names the thread that shows it (`threadId`), so its RPCs reach the machine that owns the project. */
+/** A project root names the thread that shows it (`threadId`), so its RPCs reach the machine that owns the project, and that
+ *  machine can refuse a thread whose files are in a sandbox. */
 export type FileRoot = { projectId: string; threadId?: string } | { threadId: string }
 export const bufferOwner = (root: FileRoot) => 'projectId' in root ? `p:${root.projectId}` : `t:${root.threadId}`
 export const bufferKey = (root: FileRoot, path: string) => `${bufferOwner(root)}\0${path}`
@@ -129,7 +130,7 @@ export async function readFile(root: FileRoot, path: string, ifVersion?: string 
   const client = 'projectId' in root ? route(root).client : requireThreadClient(root.threadId)
   const if_version = ifVersion ?? undefined
   return 'projectId' in root
-    ? client.call('files.read', { project_id: route(root).projectId, path, max_bytes: EDITABLE_BYTES, if_version })
+    ? client.call('files.read', { project_id: route(root).projectId, thread_id: root.threadId, path, max_bytes: EDITABLE_BYTES, if_version })
     : client.call('threads.files.read', { thread_id: root.threadId, path, max_bytes: EDITABLE_BYTES, if_version })
 }
 
@@ -144,7 +145,7 @@ export async function saveBuffer(key: string): Promise<boolean> {
   try {
     const client = 'projectId' in buffer.root ? route(buffer.root).client : requireThreadClient(buffer.root.threadId)
     const saved = 'projectId' in buffer.root
-      ? await client.call('files.write', { project_id: route(buffer.root).projectId, ...params })
+      ? await client.call('files.write', { project_id: route(buffer.root).projectId, thread_id: buffer.root.threadId, ...params })
       : await client.call('threads.files.write', { thread_id: buffer.root.threadId, ...params })
     const now = buffers.get(key)
     patch(key, { saving: false, base: text, version: saved.version, dirty: !!now && now.text !== text })

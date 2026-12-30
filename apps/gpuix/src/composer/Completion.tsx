@@ -28,7 +28,7 @@ import {
 } from '../shared/views/composerMentions.ts'
 import { noteScopeLabel, noteTitle } from '@/state/notesModel'
 import { keyMatchesQuery, PRIORITY_LABEL, STATUS_LABEL } from '@/state/tasksModel'
-import { COMPUTER_MENTION_PATH, noteMentionPart, taskMentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
+import { COMPUTER_MENTION_PATH, noteMentionPart, skillsFor, taskMentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
 import { sharesHome } from '../notes/home.ts'
 import { isMacKeys } from '../platform/keys.ts'
 import { MentionChips } from './MentionChips.tsx'
@@ -144,6 +144,7 @@ export function useCompletion({
   machine,
   provider,
   currentThreadId,
+  inSandbox = false,
   attachments,
   attachmentViews,
   commands,
@@ -163,6 +164,8 @@ export function useCompletion({
   machine?: { id: MachineId; projectId?: ProjectId }
   provider?: { kind: ProviderKind; instance: string }
   currentThreadId?: string
+  /** The thread runs in a sandbox, or will: its files are there, and nothing of this computer's screen is offered. */
+  inSandbox?: boolean
   attachments: AttachmentReference[]
   /** How the picker shows an attachment, by its label (`image1`): a display name and a thumbnail source. */
   attachmentViews?: ReadonlyMap<string, AttachmentView>
@@ -244,7 +247,7 @@ export function useCompletion({
       if (!client) return
       if (projectId)
         void client
-          .call('files.search', { project_id: ownProject ?? projectId, query: term, limit: 12 })
+          .call('files.search', { project_id: ownProject ?? projectId, query: term, limit: 12, ...(inSandbox && currentThreadId ? { thread_id: currentThreadId } : {}) })
           .then((r) => live && setFiles({ query: term, files: r.files }))
           .catch(() => live && setFiles({ query: term, files: [] }))
       if (!term) { setFound({ query: '', threads: [] }); setNoteHits({ query: '', hits: NO_HITS }); return }
@@ -262,7 +265,7 @@ export function useCompletion({
       live = false
       clearTimeout(id)
     }
-  }, [term, projectId, listMachine, listProject, listLive])
+  }, [term, projectId, listMachine, listProject, listLive, inSandbox])
 
   const catalogKey = provider ? `${listMachine ?? ''}:${skillsProject}:${provider.kind}:${provider.instance}` : ''
   const needsSkills = !!skill || !!slash || !!mention
@@ -284,7 +287,7 @@ export function useCompletion({
   const threadCommands = useApp((s) => (currentThreadId && s.open.thread?.id === currentThreadId ? s.open.providerCommands : undefined))
   const agentSkills = useMemo(() => agentCommandSkills(threadCommands ?? [], provider?.kind), [threadCommands, provider?.kind])
   const listedSkills = catalog.key === catalogKey ? catalog.skills : null
-  const skills = useMemo(() => [...agentSkills, ...(listedSkills ?? [])], [agentSkills, listedSkills])
+  const skills = useMemo(() => [...agentSkills, ...skillsFor(listedSkills ?? [], inSandbox)], [agentSkills, listedSkills, inSandbox])
 
   // Skills only the user's other online machines have (#368), read once per app session when a `/` or `$` list first opens.
   const elsewhereOpen = (!!skill || !!slash) && !!provider
