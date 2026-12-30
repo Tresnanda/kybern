@@ -121,7 +121,7 @@ fn answer(state: &AppState) -> Result<Answer> {
 
 /// What the box must stay awake for.
 fn work(state: &AppState) -> Result<Option<&'static str>> {
-    if state.box_work.is_running() {
+    if state.box_work.is_running() || state.box_work.is_receiving(state.sandboxes.now()) {
         return Ok(Some("work is being prepared"));
     }
     let mut threads = state.store.threads_list(None, false)?;

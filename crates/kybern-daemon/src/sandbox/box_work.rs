@@ -44,13 +44,29 @@ struct Job {
     task: AbortHandle,
 }
 
+/// A box that received a piece of an upload this recently is still being filled: the home machine sends the next one.
+const RECEIVING: chrono::Duration = chrono::Duration::minutes(2);
+
 /// The newest job of each thread.
 #[derive(Default)]
 pub struct BoxWork {
     jobs: Mutex<HashMap<ThreadId, Job>>,
+    /// When the last piece of an upload arrived.
+    received: Mutex<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
 impl BoxWork {
+    /// A piece of an upload arrives, or is asked about.
+    pub fn received(&self, now: chrono::DateTime<chrono::Utc>) {
+        *self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(now);
+    }
+
+    /// Whether the home machine is sending files: between two jobs nothing else says that the box is being filled. A new
+    /// job ends it, since it takes what was sent.
+    pub fn is_receiving(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some_and(|at| now - at < RECEIVING)
+    }
+
     /// Whether a job is under way, wanted by a connected home machine or not.
     pub fn is_running(&self) -> bool {
         let jobs = self.jobs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -74,6 +90,8 @@ impl BoxWork {
                     if let Some(old) = other {
                         old.task.abort();
                     }
+                    // What was sent for this job has arrived; from here on the job itself keeps the box awake.
+                    *self.received.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                     let (done, outcome) = watch::channel(None);
                     let task = tokio::spawn(async move {
                         let result = run.await.map_err(|error| format!("{error:#}"));

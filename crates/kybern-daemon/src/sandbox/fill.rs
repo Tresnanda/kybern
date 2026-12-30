@@ -141,6 +141,9 @@ pub struct Answer<T> {
 /// Keeps these jobs apart from the ones of a thread's saves.
 const LANE: u128 = 0x5a11_d80c_0f11_70b0;
 
+/// Skills are put in their folders one placement at a time.
+static PLACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `box.prepare`.
 pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJobResult, RpcError> {
     if state.box_home.is_none() {
@@ -174,6 +177,11 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
             let upload = move |hash: &str| uploads(&owned).join(skill_upload(hash));
             let placed = tokio::task::spawn_blocking(move || {
+                // A job the home machine gave up on still finishes its part here: one at a time, or two would put the
+                // same folder in place and each save the list of what is there without the other's.
+                let _turn = PLACING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // The one before took this bundle already; what it left out is still missing below.
+                let bundle = bundle.filter(|bundle| bundle.exists());
                 let unpacked = bundle.as_deref().map(|bundle| skills::unpack_bundle(bundle, &kybern)).transpose();
                 let placed = unpacked
                     .and_then(|unpacked| skills::put(&kybern, &roots, &skills, unpacked.as_ref().map(skills::Unpacked::path), upload));
@@ -357,6 +365,7 @@ pub fn routes() -> Router<AppState> {
 
 async fn uploaded(State(state): State<AppState>, UrlPath(name): UrlPath<String>) -> Response {
     let Ok(path) = upload_path(&state, &name) else { return StatusCode::NOT_FOUND.into_response() };
+    state.box_work.received(state.sandboxes.now());
     tokio::fs::metadata(path).await.map_or(0, |meta| meta.len()).to_string().into_response()
 }
 
@@ -388,6 +397,7 @@ async fn take_piece(
         let mut taken = 0u64;
         while let Some(chunk) = body.next().await {
             let chunk = chunk?;
+            state.box_work.received(state.sandboxes.now());
             taken += chunk.len() as u64;
             ensure!(taken <= MAX_PIECE, "the piece is too large");
             file.write_all(&chunk).await?;

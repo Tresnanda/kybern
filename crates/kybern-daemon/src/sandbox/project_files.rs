@@ -447,13 +447,9 @@ impl SkillsBehind {
             .buffer_unordered(LARGE_AT_ONCE);
         futures::pin_mut!(packed);
         while let Some(sent) = packed.next().await {
-            let Some((name, file)) = sent? else { continue };
-            let placed = {
-                let _turn = turn.lock().await;
-                target.ask_as::<Vec<String>>(state, wanted(&self.ours, Some(name)), lane).await
-            };
-            let _ = tokio::fs::remove_file(file).await;
-            placed?;
+            let Some(sent) = sent? else { continue };
+            let _turn = turn.lock().await;
+            put_in_place(state, target, &self.ours, sent, lane).await?;
         }
         Ok(())
     }
@@ -487,37 +483,74 @@ async fn send_bundle(
     hashes: Vec<String>,
     lane: Option<ThreadId>,
 ) -> Result<(), LinkError> {
-    let Some((name, file)) = upload_bundle(state, target, ours, hashes).await? else { return Ok(()) };
-    let placed = target.ask_as::<Vec<String>>(state, wanted(ours, Some(name)), lane).await;
-    let _ = tokio::fs::remove_file(file).await;
-    placed.map(drop)
+    let Some(sent) = upload_bundle(state, target, ours, hashes).await? else { return Ok(()) };
+    put_in_place(state, target, ours, sent, lane).await
 }
 
-/// Pack these versions into one bundle and send it. Returns its upload's name and the file to remove afterwards; `None`
+/// A bundle that went up.
+struct Sent {
+    name: String,
+    file: PathBuf,
+    hashes: Vec<String>,
+}
+
+/// Have the box put what is in a bundle in place. One that a lost connection's job took and left incomplete goes up
+/// once more.
+async fn put_in_place(
+    state: &AppState,
+    target: &Target,
+    ours: &skills::Skills,
+    sent: Sent,
+    lane: Option<ThreadId>,
+) -> Result<(), LinkError> {
+    for again in [false, true] {
+        if again {
+            target.upload(state, &sent.file, &sent.name).await?;
+        }
+        let missing: Vec<String> = target.ask_as(state, wanted(ours, Some(sent.name.clone())), lane).await?;
+        if !sent.hashes.iter().any(|hash| missing.contains(hash)) {
+            let _ = tokio::fs::remove_file(&sent.file).await;
+            return Ok(());
+        }
+    }
+    Err(failed("skills didn't arrive in the box"))
+}
+
+/// Pack these versions into one bundle and send it; `None`
 /// when a skill changed while it was read: it is in step again at the next thread.
+///
+/// The name comes from the versions in it, and the packed file stays until the box has placed them: after a lost
+/// connection the same bundle goes on where it stopped, at home and in the box.
 async fn upload_bundle(
     state: &AppState,
     target: &Target,
     ours: &Arc<skills::Skills>,
-    hashes: Vec<String>,
-) -> Result<Option<(String, PathBuf)>, LinkError> {
+    mut hashes: Vec<String>,
+) -> Result<Option<Sent>, LinkError> {
+    use sha2::Digest as _;
+    hashes.sort();
+    let digest = sha2::Sha256::digest(hashes.join("\n").as_bytes());
+    let name: String = std::iter::once("skills-".to_string()).chain(digest.iter().take(16).map(|byte| format!("{byte:02x}"))).collect();
     let dir = copies(state);
     tokio::fs::create_dir_all(&dir).await.map_err(failed)?;
-    let id = Uuid::now_v7();
-    let file = dir.join(format!("{}-{id}.skills", target.box_id));
-    let (ours, out) = (ours.clone(), file.clone());
-    let packed = tokio::task::spawn_blocking(move || ours.pack_bundle(&hashes, &out)).await.map_err(failed)?;
-    if let Err(error) = packed {
-        tracing::warn!(target: "kybern::sandbox", %error, "skills were not sent to a box");
-        let _ = tokio::fs::remove_file(&file).await;
-        return Ok(None);
+    let file = dir.join(format!("{}-{name}", target.box_id));
+    if !tokio::fs::try_exists(&file).await.unwrap_or(false) {
+        // The packing of a try that was given up goes on by itself, and can end while this one packs the same.
+        let packing = dir.join(format!("{}-{name}-{}.packing", target.box_id, Uuid::now_v7()));
+        let (ours, out, packed) = (ours.clone(), packing.clone(), hashes.clone());
+        let packed = tokio::task::spawn_blocking(move || ours.pack_bundle(&packed, &out)).await.map_err(failed)?;
+        let placed = packed.and_then(|()| match std::fs::rename(&packing, &file) {
+            Err(_) if file.exists() => Ok(()),
+            renamed => Ok(renamed?),
+        });
+        if let Err(error) = placed {
+            tracing::warn!(target: "kybern::sandbox", %error, "skills were not sent to a box");
+            let _ = tokio::fs::remove_file(&packing).await;
+            return Ok(None);
+        }
     }
-    let name = format!("skills-{id}");
-    if let Err(error) = target.upload(state, &file, &name).await {
-        let _ = tokio::fs::remove_file(&file).await;
-        return Err(error);
-    }
-    Ok(Some((name, file)))
+    target.upload(state, &file, &name).await?;
+    Ok(Some(Sent { name, file, hashes }))
 }
 
 /// The plugins of this machine that a box can install for itself.

@@ -183,3 +183,52 @@ async fn a_disk_the_service_wont_grow_is_said_once_and_a_busy_service_is_asked_a
     assert_eq!(world.service.calls(Op::GrowDisk), 2);
     assert!(notices(&world, other)[0].hint.as_deref().unwrap().contains("can't make it larger"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_box_whose_connection_ends_goes_on_where_it_stopped() {
+    let world = World::fresh().await;
+    let large = skills(&world, SMALL, 2);
+    let held = hold::large_skills(&world.home.state.paths.root);
+    world.approve(&[]).await;
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    // The thread's box gets its large skills first; the prepared box waits for that.
+    held.add_permits(2);
+    let in_box = world.service.work_dir(world.box_of(id).await).await.join(".claude/skills");
+    world.eventually("the thread's box has its skills", async || in_box.join("large-1/data.bin").exists()).await;
+    let prepared = async || world.home.state.store.sandbox_prepared(None).unwrap().into_iter().find(|row| row.service_box_id.is_some());
+    world
+        .eventually("the prepared box has its small skills", async || match prepared().await {
+            Some(row) => world.service.work_dir(row.id).await.join(".claude/skills/small-59/SKILL.md").exists(),
+            None => false,
+        })
+        .await;
+    let row = prepared().await.unwrap();
+    trips::take(row.id);
+
+    // The connection ends in the middle: a new one goes on, in the same box, without what is there already.
+    world.service.wire(row.id).cut();
+    held.add_permits(64);
+    let (_, dir) = world.prepared_after(None).await;
+    assert_eq!(world.home.state.store.sandbox_prepared(None).unwrap()[0].id, row.id, "the same box");
+    assert_eq!(world.service.calls(Op::Create), 2);
+    assert!(read(dir.join(".claude/skills/large-1/data.bin")) == large[1]);
+    let after = trips::take(row.id);
+    eprintln!("after the cut: {after:?}");
+    assert!(after.bytes < 2 * 220 * 1024, "only the large skills went, once: {after:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_box_that_failed_for_a_moment_is_made_again_soon() {
+    let world = World::fresh().await;
+    skills(&world, 1, 1);
+    let held = hold::large_skills(&world.home.state.paths.root);
+    world.approve(&[]).await;
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    // The service can't be reached when the prepared box is asked for.
+    world.service.fail(Op::Create, ServiceErrorKind::Unreachable);
+    held.add_permits(64);
+    world.prepared_after(None).await;
+    assert_eq!(world.service.calls(Op::Create), 3, "the thread's box, the try that failed, and the one again");
+}
