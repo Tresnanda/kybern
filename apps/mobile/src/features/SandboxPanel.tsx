@@ -13,7 +13,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { AccessibilityInfo, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { SANDBOX_AGENTS_ANSWERS, sandboxAgentsAllows, sandboxAgentsCardInput, sandboxAgentsTitle } from "../../../../packages/kybern-client/src/sandboxAgents";
 import { allowSandboxOnce, higherSandboxLimit, raiseSandboxLimit, sandboxLimitAnswers, sandboxLimitCardInput } from "../../../../packages/kybern-client/src/sandboxCost";
 import { defaultEnvFiles, sandboxEnvCardInput, sandboxSetupCardInput } from "../../../../packages/kybern-client/src/sandboxes";
@@ -95,7 +95,8 @@ function Ask({ service, title, body, children, answers }: { service: string; tit
       <View ref={stand?.head} accessible style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
         <ServiceTile service={service} size={44} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T variant="headline" accessibilityRole="header">
+          {/* Android grows a line less than its letters at large text sizes: this is where a "g" ends. */}
+          <T variant="headline" accessibilityRole="header" style={{ paddingBottom: 4, marginBottom: -4 }}>
             {title}
           </T>
           <T variant="subhead" tone="secondary">
@@ -142,7 +143,9 @@ function Well({ children, list = false }: { children: ReactNode; /** Rows with a
 /** On the surface: as tall as it needs to be up to the header, with the grabber that folds it. */
 function PanelBody({ title, owner, attend, onFold, children }: { title: string; owner?: Thread; /** The person asked for it: a screen reader goes there. */ attend: boolean; onFold: () => void; children: ReactNode }) {
   const { colors } = useTheme();
-  const { height, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
+  // The page itself: a window's height can include a navigation bar the page ends above.
+  const { height } = useSafeAreaFrame();
   const insets = useSafeAreaInsets();
   const { drag } = useGrowth();
   const free = height - insets.top - HEADER_ROW - insets.bottom - CLEAR * 2;

@@ -49,6 +49,23 @@ export function Check({ checked, size = 24 }: { checked: boolean; size?: number 
   );
 }
 
+/** A path on one line. Its folder gives way first, so the file's own name stays whole. */
+function Path({ children }: { children: string }) {
+  const name = children.lastIndexOf("/");
+  return (
+    <View style={{ flexDirection: "row" }}>
+      {name > 0 && (
+        <T variant="callout" numberOfLines={1} style={{ flexShrink: 1000 }}>
+          {children.slice(0, name)}
+        </T>
+      )}
+      <T variant="callout" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {children.slice(Math.max(name, 0))}
+      </T>
+    </View>
+  );
+}
+
 export function CheckRow({
   title,
   titleDetail,
@@ -69,7 +86,7 @@ export function CheckRow({
   onToggle: () => void;
   disabled?: boolean;
   trailing?: ReactNode;
-  /** The title is a path in a well: regular weight, cut in the middle, so its own name stays, with the check at the end. */
+  /** The title is a path in a well: regular weight, the folder cut first, with the check at the end. */
   file?: boolean;
 }) {
   const [pressed, setPressed] = useState(false);
@@ -102,14 +119,18 @@ export function CheckRow({
       >
         {!file && <Check checked={checked} />}
         <View style={{ flex: 1, gap: 3 }}>
-          <T variant={file ? "callout" : "label"} numberOfLines={1} ellipsizeMode={file ? "middle" : "tail"}>
-            {title}
-            {titleDetail ? (
-              <T variant="footnote" tone="muted">
-                {` · ${titleDetail}`}
-              </T>
-            ) : null}
-          </T>
+          {file ? (
+            <Path>{title}</Path>
+          ) : (
+            <T variant="label" numberOfLines={1}>
+              {title}
+              {titleDetail ? (
+                <T variant="footnote" tone="muted">
+                  {` · ${titleDetail}`}
+                </T>
+              ) : null}
+            </T>
+          )}
           {!!detail && (
             <T variant="footnote" tone={detailTone}>
               {detail}

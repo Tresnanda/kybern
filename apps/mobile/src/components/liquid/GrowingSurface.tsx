@@ -21,6 +21,8 @@ import { DURATION, EASE_OUT, ENERGY_PT_S, FADE, project, rubberBand } from "./mo
 const GROW = { duration: 380, dampingRatio: 1, reduceMotion: ReduceMotion.System };
 /** Liquid Glass draws nothing near zero. */
 const GLASS_LOW = 0.4;
+/** What arrives this soon belongs to the page that is opening: it is there, and does not grow while the page still slides in. */
+const OPENING_MS = 900;
 /** The part of its height a panel has to be pulled down, or thrown, to fold. */
 const FOLD_AT = 0.3;
 
@@ -45,6 +47,7 @@ const REST = "";
 
 function Layer({
   shown,
+  settled,
   surface,
   height,
   from,
@@ -54,6 +57,8 @@ function Layer({
   onHeight,
 }: {
   shown: boolean;
+  /** Nothing moves: it is there, or gone, at once. */
+  settled: boolean;
   /** The surface's height now. */
   surface: SharedValue<number>;
   /** This layer's own height. */
@@ -66,16 +71,28 @@ function Layer({
   onHeight: (height: number) => void;
 }) {
   const opacity = useSharedValue(from);
+  const box = useRef<View>(null);
+  // Its size is known as it is mounted: `onLayout` waits for a free moment, and a page that opens has few.
+  useLayoutEffect(() => {
+    const height = box.current?.getBoundingClientRect().height;
+    if (height) onHeight(height);
+    // Once; `onLayout` tells what changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useLayoutEffect(() => {
     // The old words are gone before the new ones are strong, so they are never read over each other.
-    opacity.set(withTiming(shown ? 1 : 0, { duration: shown ? DURATION.enter + 40 : DURATION.exit - 30, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }));
+    if (settled) opacity.set(shown ? 1 : 0);
+    else opacity.set(withTiming(shown ? 1 : 0, { duration: shown ? DURATION.enter + 40 : DURATION.exit - 30, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }));
+    // Only what is shown starts a fade; coming to rest does not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, opacity]);
   const motion = useAnimatedStyle(() => ({
     opacity: opacity.get(),
-    transform: [{ translateY: height.get() - surface.get() }],
+    transform: [{ translateY: height.get() ? height.get() - surface.get() : 0 }],
   }));
   return (
     <View
+      ref={box}
       pointerEvents={shown ? "box-none" : "none"}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
@@ -129,12 +146,16 @@ export function GrowingSurface({
   const [still, setStill] = useState<string | null>(key);
   const [before, setBefore] = useState(key);
   const [leaving, setLeaving] = useState<readonly Panel[]>([]);
+  const [opened] = useState(Date.now);
   const latest = useRef<Panel | null>(null);
   if (before !== key) {
     const gone = latest.current;
     setBefore(key);
-    setLeaving([...leaving.filter((other) => other.key !== key && other.key !== before), ...(gone && gone.key === before ? [gone] : [])]);
-    setStill(null);
+    if (still === before && Date.now() - opened < OPENING_MS) setStill(key);
+    else {
+      setLeaving([...leaving.filter((other) => other.key !== key && other.key !== before), ...(gone && gone.key === before ? [gone] : [])]);
+      setStill(null);
+    }
   }
   const settled = still === key;
 
@@ -180,13 +201,18 @@ export function GrowingSurface({
   useLayoutEffect(() => {
     if (shown.current === key) return;
     shown.current = key;
-    quiet.current = false;
+    quiet.current = settled;
+    if (settled) {
+      const height = heights.get(key);
+      if (height !== undefined) surface.set(height);
+      return;
+    }
     if (reduced) {
       light.set(GLASS_LOW);
       light.set(withTiming(1, FADE));
     }
     go();
-  }, [key, go, light, reduced]);
+  }, [key, go, light, reduced, settled, heights, surface]);
   // A panel that left is measured again if it returns.
   useLayoutEffect(() => {
     if (settled) for (const at of heights.keys()) if (at !== key && at !== REST) heights.delete(at);
@@ -242,6 +268,7 @@ export function GrowingSurface({
       </Animated.View>
       <Layer
         shown={!panel}
+        settled={settled}
         surface={surface}
         height={card}
         from={panel ? 0 : 1}
@@ -255,7 +282,7 @@ export function GrowingSurface({
         {children}
       </Layer>
       {panels.map((each) => (
-        <PanelLayer key={each.key} shown={each === panel} surface={surface} from={settled ? 1 : 0} radius={panelRadius} onHeight={(height) => measured(each.key, height)}>
+        <PanelLayer key={each.key} shown={each === panel} settled={settled} surface={surface} from={settled ? 1 : 0} radius={panelRadius} onHeight={(height) => measured(each.key, height)}>
           {/* A panel that leaves has nothing left to grow. */}
           <GrowthContext value={growth}>{each.node}</GrowthContext>
         </PanelLayer>

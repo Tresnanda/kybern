@@ -23,7 +23,7 @@ function reset() {
   const threads = new Map();
   const talks = new Map();
   // Always ahead of what a phone saw before a restart, or it would take the events for old ones.
-  let seq = Math.floor(Date.now() / 1000);
+  let seq = Math.floor(Date.now() / 100);
   /** `said` is a list of [who, words]; a last "you" is a message nobody answered yet. */
   const add = (id, title, minutes, said, sandbox, over = {}) => {
     const thread = { ...sample(id, title, sandbox ?? {}, { created_at: minutesAgo(minutes + 30), updated_at: minutesAgo(minutes), last_seq: ++seq, latest_reply_preview: said.findLast(([who]) => who === "agent")?.[1] ?? null, ...over }) };
