@@ -153,6 +153,14 @@ pub async fn wanted(state: &AppState, service: &dyn SandboxService, project: Pro
     automatic.into_iter().filter(|agent| asks_anyway || has(state, service, *agent) != Some(false)).collect()
 }
 
+/// Whether new boxes of `project` at `service` are made as copies of its prepared box. One that gets sign-ins of the
+/// service is made empty, since a copy never has them ([`super::give::ask_service`]); when that the service has them is
+/// not known yet, it may well be a copy.
+pub async fn copied(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> bool {
+    let wanted = wanted(state, service, project).await;
+    !wanted.iter().any(|agent| has(state, service, *agent) == Some(true))
+}
+
 // ---- one box ----
 
 /// The agents whose sign-in at the service this box has. `None`: nobody looked yet.

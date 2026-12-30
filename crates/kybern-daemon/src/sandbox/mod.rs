@@ -474,6 +474,8 @@ impl Sandboxes {
     /// A sign-in for sandboxes or the GitHub login changed here, or a thread stopped using its box: tell the boxes that
     /// are connected, and try the threads again that wait for a sign-in. The others learn it when they connect.
     pub fn sign_ins_changed(&self) {
+        // Whether new sandboxes are copies of a prepared box can have changed with them.
+        self.preparing.sign_ins_changed();
         for handle in lock(&self.boxes).values() {
             let mut waits = false;
             for place in handle.places() {

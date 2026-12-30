@@ -1,6 +1,7 @@
 //! Getting boxes ready, as a client of the home machine sees it: the project and the user's work, env files, setup steps
 //! and prepared boxes. The steps really run, in the folders of the fake service's boxes.
 
+use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt as _;
 
 use chrono::Duration as Time;
@@ -58,8 +59,10 @@ impl World {
         }
     }
 
+    /// The prepared boxes at the service, known by their label.
     pub(super) async fn prepared_boxes(&self) -> Vec<service::BoxInfo> {
-        self.service.list().await.unwrap().into_iter().filter(|one| one.name.starts_with("kybern-prepared-")).collect()
+        let ours: HashSet<Uuid> = self.home.state.store.sandbox_prepared(None).unwrap().into_iter().map(|row| row.id).collect();
+        self.service.list().await.unwrap().into_iter().filter(|one| one.kybern_id.is_some_and(|id| ours.contains(&id))).collect()
     }
 
     async fn checkout(&self, id: ThreadId) -> PathBuf {
@@ -425,8 +428,6 @@ async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
     world.approve(&[("Install", INSTALL)]).await;
     let first = world.thread("say one").await;
     world.says(first, "one").await;
-    let (_, folder) = world.prepared_after(None).await;
-    assert_eq!(holding(&folder, "a placeholder"), Vec::<PathBuf>::new(), "a prepared box is signed in to nothing");
     let start = || sign_in::at_service::start(&world.home.state, world.service.as_ref());
     let second = world.thread("say two").await;
     world.says(second, "two").await;
@@ -434,12 +435,41 @@ async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
     assert_eq!(read(world.checkout(second).await.join("node_modules/made")), "installed\n");
     assert!(world.sandbox(second).await.slow_start);
     assert_eq!(start(), Some(SandboxStart::Slow));
+    // Nothing would be copied from one, so none is made.
+    world.eventually("nothing is being prepared", async || !world.home.state.sandboxes.preparing.building()).await;
+    assert!(world.prepared_boxes().await.is_empty());
+    assert_eq!(world.service.calls(Op::Create), 2);
 
-    // With Kybern's own it is a copy again.
+    // With Kybern's own it is a copy again, and the prepared box comes. Its name says what it is for, with a number when
+    // another box at the service has it.
+    world.service.fail(Op::Create, ServiceErrorKind::NameTaken);
     world.call("sandbox.sign_ins.prefer", json!({ "agent": "claude-code", "prefer": "kybern" })).await;
     assert_eq!(start(), Some(SandboxStart::Fast));
+    let (_, folder) = world.prepared_after(None).await;
+    assert_eq!(holding(&folder, "a placeholder"), Vec::<PathBuf>::new(), "a prepared box is signed in to nothing");
+    assert_eq!(world.prepared_boxes().await.into_iter().map(|one| one.name).collect::<Vec<_>>(), ["app-template-2"]);
     let third = world.thread("say three").await;
     world.says(third, "three").await;
     assert_eq!(world.service.calls(Op::Copy), 1);
     assert!(!world.sandbox(third).await.slow_start);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_box_is_called_for_its_project_and_goes_once_new_sandboxes_are_no_copies() {
+    let world = World::fresh().await;
+    world.approve(&[("Install", INSTALL)]).await;
+    let first = world.thread("say one").await;
+    world.says(first, "one").await;
+    world.prepared_after(None).await;
+    assert_eq!(world.prepared_boxes().await.into_iter().map(|one| one.name).collect::<Vec<_>>(), ["app-template"]);
+    // A copy that the service still calls like its source keeps the thread's own name.
+    let second = world.thread("say two").await;
+    world.says(second, "two").await;
+    names::note(&world.home.state, world.box_of(second).await, "app-template").unwrap();
+    assert_eq!(world.sandbox(second).await.name.as_deref(), Some("app-2"));
+
+    // Now the service has the person's sign-in, and new sandboxes start with it instead.
+    world.service.signs_in([ProviderKind::ClaudeCode], true);
+    world.home.state.sandboxes.sign_ins_changed();
+    world.eventually("the prepared box is gone", async || world.prepared_boxes().await.is_empty()).await;
 }

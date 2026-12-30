@@ -78,6 +78,10 @@ pub struct Preparing {
     turns: Mutex<HashMap<(Uuid, Part), Turn>>,
     /// The boxes whose large skills are being sent, behind their agents.
     behind: Mutex<HashSet<Uuid>>,
+    /// Says when a box is done with them.
+    behind_done: tokio::sync::watch::Sender<()>,
+    /// Who signs in where changed: whether new sandboxes are copies can be another answer now.
+    sign_ins: tokio::sync::Notify,
     /// The projects a prepared box is made for, by service.
     building: Mutex<HashSet<(ProjectId, String)>>,
     /// Held shared while a prepared box is copied, so none is deleted then.
@@ -94,6 +98,8 @@ impl Default for Preparing {
             source: Default::default(),
             turns: Mutex::default(),
             behind: Mutex::default(),
+            behind_done: tokio::sync::watch::Sender::new(()),
+            sign_ins: tokio::sync::Notify::new(),
             building: Mutex::default(),
             copying: Default::default(),
             changes,
@@ -106,6 +112,17 @@ impl Preparing {
     /// The project's setup steps are other ones now.
     pub fn changed(&self, project: ProjectId) {
         let _ = self.changes.send(project);
+    }
+
+    /// Whether a prepared box is being looked after now.
+    #[cfg(test)]
+    pub fn building(&self) -> bool {
+        !lock(&self.building).is_empty()
+    }
+
+    /// Sign-ins at a service, or the preference for them, changed.
+    pub fn sign_ins_changed(&self) {
+        self.sign_ins.notify_one();
     }
 
     async fn source(&self) -> Result<Option<DaemonSource>> {
@@ -389,7 +406,9 @@ fn bring_behind(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, thread:
         struct Done(AppState, Uuid);
         impl Drop for Done {
             fn drop(&mut self) {
-                lock(&self.0.sandboxes.preparing.behind).remove(&self.1);
+                let preparing = &self.0.sandboxes.preparing;
+                lock(&preparing.behind).remove(&self.1);
+                preparing.behind_done.send_replace(());
             }
         }
         let _done = Done(state.clone(), box_id);
@@ -645,14 +664,8 @@ pub async fn run(state: AppState) {
                     left::sweep(&state).await;
                 });
             }
-            Some(project) = changes.recv() => {
-                // Only where the project is used: a service without a sandbox of it gets no prepared one.
-                let boxes = state.store.sandbox_boxes().unwrap_or_default();
-                let prepared = state.store.sandbox_prepared(None).unwrap_or_default();
-                let services: HashSet<String> = boxes.into_iter().filter(|row| row.project_id == project).map(|row| row.service)
-                    .chain(prepared.into_iter().filter(|row| row.project_id == project).map(|row| row.service)).collect();
-                services.iter().for_each(|service| refresh(&state, project, service));
-            }
+            Some(project) = changes.recv() => used_at(&state, Some(project)).iter().for_each(|(project, service)| refresh(&state, *project, service)),
+            _ = state.sandboxes.preparing.sign_ins.notified() => used_at(&state, None).iter().for_each(|(project, service)| refresh(&state, *project, service)),
             event = events.recv() => match event {
                 Ok(event) if matches!(event.payload, EventPayload::TurnCompleted { .. }) => {
                     let state = state.clone();
@@ -667,6 +680,14 @@ pub async fn run(state: AppState) {
             }
         }
     }
+}
+
+/// The services each project is used at, of one project or of all. A service without a sandbox of a project gets no
+/// prepared box of it.
+fn used_at(state: &AppState, project: Option<ProjectId>) -> HashSet<(ProjectId, String)> {
+    let boxes = state.store.sandbox_boxes().unwrap_or_default().into_iter().map(|row| (row.project_id, row.service));
+    let prepared = state.store.sandbox_prepared(None).unwrap_or_default().into_iter().map(|row| (row.project_id, row.service));
+    boxes.chain(prepared).filter(|(of, _)| project.is_none_or(|project| project == *of)).collect()
 }
 
 /// Make the project's prepared box at this service, or make it again, when that is needed. Nobody waits for it.
@@ -712,6 +733,10 @@ async fn keep_fresh(state: &AppState, project_id: ProjectId, service_id: &str) -
     // The steps can change while one is made.
     loop {
         let Some(project) = state.store.project_get(project_id)? else { return forget(state, service.as_ref(), project_id).await };
+        if !at_service::copied(state, service.as_ref(), project_id).await {
+            // New sandboxes get the service's own sign-ins, which a copy never has: one would only cost money.
+            return forget(state, service.as_ref(), project_id).await;
+        }
         let decided = setup::of(&state.store, project_id)?;
         let rows = state.store.sandbox_prepared(Some((project_id, service_id)))?;
         let Some(steps) = setup::steps(&decided) else {
@@ -750,13 +775,30 @@ async fn keep_fresh(state: &AppState, project_id: ProjectId, service_id: &str) -
                 PreparedState::Building | PreparedState::Failed => remove(state, service.as_ref(), &old).await?,
             }
         }
+        after_skills(state, project_id, service_id).await;
         if !make(state, service.as_ref(), &project, steps, hash).await? {
             return Ok(());
         }
     }
 }
 
-/// The project was removed from Kybern. Nothing of the user's is in a prepared box.
+/// Until no box of the project at the service still gets its large skills from this machine. The prepared box needs the
+/// same ones: sent at the same time, they would take turns with what that box's agent waits for.
+async fn after_skills(state: &AppState, project: ProjectId, service: &str) {
+    let busy = || {
+        let behind = lock(&state.sandboxes.preparing.behind).clone();
+        !behind.is_empty()
+            && state
+                .store
+                .sandbox_boxes()
+                .unwrap_or_default()
+                .iter()
+                .any(|row| row.project_id == project && row.service == service && behind.contains(&row.id))
+    };
+    let _ = state.sandboxes.preparing.behind_done.subscribe().wait_for(|_| !busy()).await;
+}
+
+/// The project was removed from Kybern, or new sandboxes of it are no copies. Nothing of the user's is in a prepared box.
 async fn forget(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> Result<()> {
     for old in state.store.sandbox_prepared(Some((project, service.id())))? {
         remove(state, service, &old).await?;
@@ -781,12 +823,15 @@ pub fn seen(state: &AppState) {
 /// only trouble with the store is an error.
 async fn make(state: &AppState, service: &dyn SandboxService, project: &Project, steps: &[SandboxSetupStep], hash: String) -> Result<bool> {
     let id = Uuid::now_v7();
+    let price = cost::price(state, service, None).await;
+    // What people see in the service's own list: what it is for, and for which project.
+    let naming = state.sandboxes.naming();
     let row = PreparedBoxRow {
         id,
         service: service.id().into(),
         project_id: project.id,
         service_box_id: None,
-        name: format!("kybern-prepared-{}", id.simple()),
+        name: names::for_template(&state.store, &project.name)?,
         state: PreparedState::Building,
         setup_hash: Some(hash),
         daemon_version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -796,8 +841,9 @@ async fn make(state: &AppState, service: &dyn SandboxService, project: &Project,
         deleted_at: None,
         data: serde_json::json!({}),
     };
-    let price = cost::price(state, service, None).await;
-    let Some(row) = cost::admit_prepared(&state.orchestrator, row, price.as_ref())? else { return Ok(false) };
+    let admitted = cost::admit_prepared(&state.orchestrator, row, price.as_ref());
+    drop(naming);
+    let Some(row) = admitted? else { return Ok(false) };
     let made = build(state, service, project, steps, &row).await;
     if let Err(error) = made {
         let detail = format!("{error:#}");
@@ -825,7 +871,7 @@ async fn build(
     steps: &[SandboxSetupStep],
     row: &PreparedBoxRow,
 ) -> Result<()> {
-    let spec = BoxSpec {
+    let mut spec = BoxSpec {
         id: row.id,
         name: row.name.clone(),
         labels: Default::default(),
@@ -835,7 +881,23 @@ async fn build(
         needed_sign_ins: Default::default(),
     };
     let began = state.sandboxes.now();
-    let info = logged(row.id, "create", service.create(&spec)).await?;
+    let mut tried = 0;
+    let info = loop {
+        match logged(row.id, "create", service.create(&spec)).await {
+            // Another box at the service, of another machine or not Kybern's, has the name.
+            Err(error) if error.kind == ServiceErrorKind::NameTaken && tried < NUMBERS => {
+                let name = {
+                    let _naming = state.sandboxes.naming();
+                    let name = names::next_template(&state.store, &spec.name)?;
+                    state.store.sandbox_prepared_update(row.id, |row| row.name = name.clone())?;
+                    name
+                };
+                spec.name = name;
+                tried += 1;
+            }
+            made => break made?,
+        }
+    };
     let account = left::account(state, &row.service);
     state.store.sandbox_prepared_update(row.id, |row| {
         row.service_box_id = Some(info.id.clone());
