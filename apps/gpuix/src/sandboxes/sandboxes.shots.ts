@@ -44,7 +44,7 @@ async function run(theme: string, env: Record<string, string>, steps: (tools: To
     if ((env.SANDBOX_OWNER ?? process.env.SANDBOX_OWNER) && env.SANDBOX_THREAD) { await tools.click(`thread-${env.SANDBOX_THREAD}`); await a.mouse.move({ x: 640, y: 20 }) }
     await steps(tools)
   } catch (error) {
-    await a.screenshot({ path: path.join(out, `failed-${theme}${tag}.png`) }).catch(() => {})
+    await a.screenshot({ path: path.join(out, `failed-${current}${tag}-${theme}.png`) }).catch(() => {})
     console.error(f.diagnostics())
     throw error
   } finally { await f.close(); rmSync(scratch, { recursive: true, force: true }) }
@@ -481,9 +481,12 @@ Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run))
 const wanted = process.argv.slice(2)
 /** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
 const failed: string[] = []
+/** The scene that runs, for the name of the picture of its failure. */
+let current = ''
 const release = acquirePreviewUiLock()
 try {
   for (const theme of themes) for (const [name, scene] of Object.entries(SCENES)) if (!wanted.length || wanted.includes(name)) {
+    current = name
     try { await scene(theme) } catch (error) { if (!process.env.SANDBOX_KEEP_GOING) throw error; failed.push(`${name}-${theme}: ${(error as Error).message.split('\n')[0]}`) }
   }
   if (failed.length) { console.error(`FAIL sandboxes:\n${failed.join('\n')}`); process.exitCode = 1 } else console.log(`PASS sandboxes: captures in ${out}`)
