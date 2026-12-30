@@ -313,7 +313,12 @@ impl Orchestrator {
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
                     Some(TurnOutcome::Completed { stop_reason: *stop_reason, terminal_message_id: *terminal_message_id })
                 }
-                EventPayload::TurnFailed { error, .. } => Some(TurnOutcome::Failed(error.clone())),
+                EventPayload::TurnFailed { error, problem, .. } => {
+                    if let Some(problem) = problem {
+                        self.sandbox_agent_signed_out(event.thread_id, problem);
+                    }
+                    Some(TurnOutcome::Failed(error.clone()))
+                }
                 _ => None,
             };
             if let Some(outcome) = ended {
@@ -414,13 +419,99 @@ impl Orchestrator {
             )
             .into());
         }
-        self.update_sandbox(thread.id, |thread| {
+        let chosen = self.admitted_selection(thread)?;
+        let after = self.update_sandbox(thread.id, |thread| {
             thread.model = target.model.filter(|model| !model.is_empty());
             thread.effort = target.effort.filter(|effort| !effort.is_empty());
             true
         })?;
+        self.keep_sandbox_choice(chosen, thread, after)?;
         self.inner.sandboxes.choice_changed(thread.id);
         Ok(())
+    }
+
+    /// Another effort was chosen while the row shows a model the box reported: the model's choice stays.
+    fn keep_sandbox_choice(&self, chosen: Option<SessionTarget>, before: &Thread, after: Option<Thread>) -> Result<()> {
+        let (Some(chosen), Some(after)) = (chosen, after) else { return Ok(()) };
+        // One the picker lists by its exact name was picked as such.
+        let listed = self.models_here(after.project_id, after.provider.kind).iter().any(|model| Some(&model.id) == after.model.as_ref());
+        if before.model != after.model || listed {
+            return Ok(());
+        }
+        self.record_admitted(&after, &SessionTarget { effort: after.effort.clone(), ..chosen })
+    }
+
+    /// The copy of a message for an agent in a sandbox: what it names on this machine is written out, under the rules of
+    /// [`Self::provider_message`]. The box does the rest itself.
+    pub(crate) fn message_for_sandbox(&self, message: &UserMessage) -> Option<UserMessage> {
+        let items = self.expand_items(message, true);
+        let about = |part: &ContentPart| match part {
+            ContentPart::ThreadReference { title, .. } => {
+                Some(format!("[the Kybern thread \"{title}\", which can't be read from this sandbox]"))
+            }
+            ContentPart::Mention { path, .. } if path == crate::computer::MENTION_PATH => Some(
+                "[@Computer] The user asked you to use apps on their computer, which an agent in a sandbox can't do. \
+Tell them so; a thread on their own machine can."
+                    .to_string(),
+            ),
+            _ => None,
+        };
+        let copy = items.as_ref().unwrap_or(message);
+        if !copy.parts.iter().any(|part| about(part).is_some()) {
+            return items;
+        }
+        let parts = copy.parts.iter().map(|part| about(part).map_or_else(|| part.clone(), |text| ContentPart::Text { text })).collect();
+        Some(UserMessage { parts })
+    }
+
+    /// This machine's last catalog of an agent for the project. Nothing is probed here.
+    fn models_here(&self, project_id: ProjectId, kind: ProviderKind) -> Vec<ProviderModel> {
+        let statuses = self.inner.provider_catalogs.last_known(&project_id.to_string()).map(|(statuses, _)| statuses).unwrap_or_default();
+        statuses.into_iter().find(|status| status.kind == kind).map(|status| status.models).unwrap_or_default()
+    }
+
+    /// The model a box is asked for: exactly the one that the choice stands for on this machine, where the person made
+    /// it. The agent in the box can be of another version, with other models behind the same names and as its default.
+    pub(crate) fn sandbox_model(&self, thread: &Thread) -> Result<Option<String>> {
+        let chosen = self.admitted_selection(thread)?.map_or_else(|| thread.model.clone(), |selected| selected.model);
+        // The others name exact models only, and choose their default by the sign-in they have.
+        if !matches!(thread.provider.kind, ProviderKind::ClaudeCode | ProviderKind::Codex) {
+            return Ok(chosen);
+        }
+        let models = self.models_here(thread.project_id, thread.provider.kind);
+        let meant = match &chosen {
+            Some(chosen) => models.into_iter().find(|model| &model.id == chosen),
+            None => models.into_iter().find(|model| model.is_default),
+        };
+        Ok(match meant {
+            // `default` is a name only Claude Code itself knows.
+            Some(ProviderModel { resolved_id: Some(exact), .. }) => Some(exact),
+            Some(model) if thread.provider.kind == ProviderKind::Codex => Some(model.id),
+            _ => chosen,
+        })
+    }
+
+    /// A session in the box says which model it runs. The thread shows that one when it isn't what was chosen, and the
+    /// choice is kept: it is what the next session is asked for.
+    pub(crate) fn sandbox_runs_model(&self, thread: &Thread, runs: String) -> Result<()> {
+        let base = |model: &str| model.split('[').next().unwrap_or_default().to_string();
+        let chosen = self.admitted_selection(thread)?.map_or_else(|| thread.model.clone(), |selected| selected.model);
+        let as_meant = self.sandbox_model(thread)?.is_some_and(|meant| base(&meant) == base(&runs));
+        let shown = if as_meant { chosen.clone() } else { Some(runs) };
+        if shown == thread.model {
+            return Ok(());
+        }
+        let after = self.update_sandbox(thread.id, |thread| {
+            thread.model = shown;
+            true
+        })?;
+        match after {
+            Some(after) if !as_meant => {
+                let chosen = SessionTarget { provider: after.provider.clone(), model: chosen, effort: after.effort.clone() };
+                self.record_admitted(&after, &chosen)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The part of `threads.update` that a box follows. The rest is the home machine's own.
@@ -429,7 +520,9 @@ impl Orchestrator {
         if model.is_none() && effort.is_none() && mode.is_none() {
             return Ok(());
         }
-        self.update_sandbox(params.thread_id, |thread| {
+        let before = self.inner.store.thread_get(params.thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
+        let chosen = self.admitted_selection(&before)?;
+        let after = self.update_sandbox(params.thread_id, |thread| {
             if let Some(model) = model {
                 thread.model = (!model.is_empty()).then_some(model);
             }
@@ -439,6 +532,7 @@ impl Orchestrator {
             thread.permission_mode = mode.unwrap_or(thread.permission_mode);
             true
         })?;
+        self.keep_sandbox_choice(chosen, &before, after)?;
         self.inner.sandboxes.choice_changed(params.thread_id);
         Ok(())
     }

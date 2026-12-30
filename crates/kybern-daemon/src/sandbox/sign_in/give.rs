@@ -58,7 +58,8 @@ impl Told {
             }
         }
 
-        let (git, missing) = github::for_box(state, thread.project_id).await;
+        let (mut git, missing) = github::for_box(state, thread.project_id).await;
+        git.sessions = Some(sessions_mark(state, box_id).map_err(local)?);
         if facts.git.as_ref() != Some(&git) {
             link.call_typed::<BoxGit>(&git).await?;
             facts.git = Some(git);
@@ -102,17 +103,35 @@ pub fn nobody_signed_in(state: &AppState, row: &SandboxBoxRow, needed: &BTreeSet
 }
 
 /// Whether `agent` will have a sign-in in this box, or in one that is made for it as `row` says.
-pub async fn could_sign_in(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> Result<(), Box<Problem>> {
+pub async fn could_sign_in(state: &AppState, agents: &[ProviderKind], row: &SandboxBoxRow) -> Vec<Result<(), Box<Problem>>> {
+    // One that is being made was asked for with all that its service has.
+    let mut there = None;
+    let mut answers = Vec::with_capacity(agents.len());
+    for &agent in agents {
+        answers.push(could_one_sign_in(state, agent, row, &mut there).await);
+    }
+    answers
+}
+
+async fn could_one_sign_in(
+    state: &AppState,
+    agent: ProviderKind,
+    row: &SandboxBoxRow,
+    there: &mut Option<BTreeSet<ProviderKind>>,
+) -> Result<(), Box<Problem>> {
     super::ensure_agent(agent)
         .map_err(|error| Box::new(error.problem().unwrap_or_else(|| super::signed_out(agent, error.message, None))))?;
     if at_service::in_box(row).is_some() {
         return for_box(state, agent, row).await.map(drop);
     }
     let Err(missing) = own(state, agent, false).await else { return Ok(()) };
-    // One that is being made was asked for with all that its service has.
-    if let Ok(service) = state.sandboxes.service(&row.service)
-        && at_service::wanted(state, service.as_ref(), row.project_id).await.contains(&agent)
-    {
+    if there.is_none() {
+        *there = Some(match state.sandboxes.service(&row.service) {
+            Ok(service) => at_service::wanted(state, service.as_ref(), row.project_id).await,
+            Err(_) => BTreeSet::new(),
+        });
+    }
+    if there.as_ref().is_some_and(|there| there.contains(&agent)) {
         return Ok(());
     }
     Err(Box::new(missing.problem(agent, other_way(state, agent, row).as_ref())))
@@ -158,6 +177,18 @@ fn say_whose(state: &AppState, thread: &Thread, row: &SandboxBoxRow, sign_in: &B
         state.orchestrator.sandbox_notice(thread.id, text, None);
     }
     Ok(())
+}
+
+/// Changes when the sessions of a box would start with other settings of this machine than before.
+fn sessions_mark(state: &AppState, box_id: Uuid) -> anyhow::Result<String> {
+    let mut marks = BTreeSet::new();
+    for place in state.store.sandbox_box_threads(box_id)? {
+        if let Some(thread) = state.store.thread_get(place.thread_id)?.filter(|thread| thread.status != ThreadStatus::Archived) {
+            // An account that is gone has nothing to start with.
+            marks.extend(state.orchestrator.sandbox_settings_mark(&thread).ok());
+        }
+    }
+    Ok(marks.into_iter().collect::<Vec<_>>().join(","))
 }
 
 /// The agents of the threads that work in a box, by this machine's own records. An archived thread doesn't.

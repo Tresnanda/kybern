@@ -2630,6 +2630,10 @@ expression: schema_for!(EventsSubscribeResult)
               "type": "null"
             }
           ]
+        },
+        "in_sandbox": {
+          "description": "A program in the thread's sandbox asked, so `callback` is a port in there: a client on any computer, the thread's\nown machine included, catches it with `browser.handoff`.",
+          "type": "boolean"
         }
       },
       "required": [

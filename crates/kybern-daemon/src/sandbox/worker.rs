@@ -421,6 +421,7 @@ fn fail(orchestrator: &Orchestrator, handle: &BoxHandle, problem: &Problem) {
         place.ready.send_replace(Ready::Failed(problem.clone().into()));
         // One that works in the box goes on there; only what waits here is lost to its parent.
         if place::has_waiting(orchestrator.store(), place.thread_id) {
+            orchestrator.sandbox_agent_signed_out(place.thread_id, &problem);
             orchestrator.sandbox_child_stopped(place.thread_id, words(&problem), true);
         }
     }

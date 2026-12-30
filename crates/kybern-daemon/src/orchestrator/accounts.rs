@@ -99,7 +99,9 @@ impl Orchestrator {
         }
         let stored = self.stored_target(&thread)?;
         let override_id = self.inner.store.meta_get(&format!("account_override:{}", thread.id))?.filter(|s| !s.is_empty());
-        let mut target = stored.unwrap_or(SessionTarget {
+        // An alias stays the choice, whichever model it stood for last.
+        let chosen = self.admitted_selection(&thread)?.filter(|selected| selected.model.is_some());
+        let mut target = stored.or(chosen).unwrap_or(SessionTarget {
             provider: thread.provider.clone(),
             model: thread.model.clone(),
             effort: thread.effort.clone(),
@@ -471,6 +473,17 @@ impl Orchestrator {
     pub(super) fn record_admitted(&self, thread: &Thread, selected: &SessionTarget) -> Result<()> {
         let admitted = AdmittedTarget { selected: selected.clone(), model: thread.model.clone(), effort: thread.effort.clone() };
         self.inner.store.meta_set(&format!("admitted_target:{}", thread.id), &serde_json::to_string(&admitted)?)
+    }
+
+    pub(super) fn forget_admitted(&self, thread_id: ThreadId) -> Result<()> {
+        self.inner.store.meta_set(&format!("admitted_target:{thread_id}"), "")
+    }
+
+    /// The model a new process of `thread` is started with: the one that was chosen, as it was chosen. The row holds
+    /// the exact model an alias (`opus`) stood for when the session last ran, and a resumed conversation would stay on
+    /// that one after the agent was updated.
+    pub(super) fn model_to_launch(&self, thread: &Thread) -> Result<Option<String>> {
+        Ok(self.admitted_selection(thread)?.and_then(|selected| selected.model).or_else(|| thread.model.clone()))
     }
 
     /// Whether `target` needs another provider, model or effort than `thread`

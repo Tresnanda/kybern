@@ -157,6 +157,12 @@ fn config_overrides(compaction: &crate::CompactionLaunch) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The OpenAI API key a session signs in with, in its environment. Codex itself reads no such variable: the driver takes it
+/// out and signs the app-server in, which keeps it in memory. Neither `auth.json` nor a command Codex runs gets it.
+pub const KEY_LOGIN_ENV: &str = "KYBERN_CODEX_KEY_LOGIN";
+/// Keeps a login out of `auth.json` and the system's keychain, and leaves the one that is there alone.
+const LOGIN_IN_MEMORY: [&str; 2] = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
+
 /// Features a title or summary must not start: they would act on its prompt.
 const ONE_SHOT_FEATURES_OFF: [&str; 5] =
     ["features.apps=false", "features.connectors=false", "features.plugins=false", "features.hooks=false", "features.codex_hooks=false"];
@@ -616,8 +622,13 @@ impl AgentDriver for CodexDriver {
         }
         let bin = resolve(ProviderKind::Codex, config.binary.as_ref())?;
         let mut cmd = crate::binary::command(&bin).no_window();
-        cmd.current_dir(&config.cwd).args(config_overrides(&config.compaction)).arg("app-server");
-        for (k, v) in config.env.iter().filter(|(k, _)| k.as_str() != crate::login_lend::BORROW_ENV) {
+        let own_key = config.env.get(KEY_LOGIN_ENV).filter(|key| !key.is_empty());
+        cmd.current_dir(&config.cwd).args(config_overrides(&config.compaction));
+        if own_key.is_some() {
+            cmd.args(LOGIN_IN_MEMORY);
+        }
+        cmd.arg("app-server");
+        for (k, v) in config.env.iter().filter(|(k, _)| ![crate::login_lend::BORROW_ENV, KEY_LOGIN_ENV].contains(&k.as_str())) {
             cmd.env(k, v);
         }
         // The MCP gateway's session token, read by Codex (`bearer_token_env_var`) and by `kybern mcp-bridge`
@@ -652,6 +663,13 @@ impl AgentDriver for CodexDriver {
             )
             .await?;
         session.child.write(&json!({ "method": "initialized" })).await?;
+        if let Some(key) = own_key {
+            let login = json!({ "type": "apiKey", "apiKey": key });
+            if let Err(error) = session.call("account/login/start", login).await {
+                session.child.close().await;
+                return Err(DriverError::Protocol(format!("Codex did not accept the API key: {error}")));
+            }
+        }
         // A login another machine lent (design §9.4): the app-server holds the token in memory and
         // asks us for a new one when it gets a 401. Nothing is written to `auth.json`.
         if let Some(source) = crate::login_lend::source_of(&config.env) {

@@ -553,10 +553,20 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
 - **Agents** (`agent_apps.rs`): the driver says whether the thread's agent can run in the box. If not, the agent's own
   installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex,
   OpenCode, Antigravity (`agy`, into `~/.local/bin`; it updates itself from then on) and Oh My Pi (its prebuilt program,
-  or with Bun, which it installs, where the box has no openssl to check the program's signature), npm for Pi and Cursor's
-  SDK, which need Node.js in the box. A failure stops the thread with
+  or from source with Bun, which it installs, where the box has no openssl to check the program's signature), npm for Pi
+  and Cursor's SDK. Those two need Node 22: a box without it gets a pinned one, checked against its SHA-256, in
+  `~/.local/share/kybern/node`. A failure stops the thread with
   `sandbox_agent_not_installed` and the installer's output; the next message tries again. An agent that had to be
   installed is noted for the project, and its prepared box is made again with it, so copies have it.
+- **Versions.** The box gets the version of the agent that this machine has, else the one Kybern was tested with. An older
+  one in the box is updated before the agent starts, for the box's user only and beside the program that may still run;
+  a newer one stays. An alias such as `opus` is resolved at home to the model it means here, so an older agent in the box
+  can't make another one of it, and the thread shows the model that really runs. What the person chose decides, not what
+  an earlier session ran on.
+- **Settings of the agent** (`orchestrator/sandbox_settings.rs`) come with `box.open` and again when they change:
+  compaction, the project's brief, and the variables that `travels` lists by name. Nothing else leaves: no credentials, no path
+  or program of this machine, no gateway in its network, and a custom address only with an API key the user gave Kybern
+  for sandboxes.
 - **Files that setup steps create** are in the thread's checkout like any other. When git doesn't ignore them, they show
   up as the thread's changes: git, which agents use themselves, can't tell them apart. The instruction to the agent that
   writes the steps asks for steps that leave none.
@@ -591,6 +601,9 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
   `max_active_children` counts only agents on this machine. `sandbox_may_spend` holds the monthly limit ("Cost, limit
   and recovery"). An agent's message to a thread whose sandbox sleeps wakes it, so it
   takes the project's permission too, unless the thread is its own child and `agents` isn't `off`.
+- **Sign-ins.** `kybern_agent_capabilities` lists the agents that can run in a sandbox with the services where each could
+  sign in (`providers[].signed_in_at`). When one starts or works without a sign-in, the person hears it too: a notice with
+  the button in the thread at the top of the agents (`say_sign_in_missing`), once until that sign-in changes.
 - **Results.** The branch `kybern/<thread id>` is in the caller's repository from the start and moves with every save, so
   it is there when the box sleeps or is gone. Base commit and diffstat are as for a worktree.
 - **What clients draw.** `sandboxes.agents.get` and the notification `sandboxes.agents.changed` have the sandboxes, the
@@ -614,6 +627,16 @@ the thread, under that thread's permission mode (`orchestrator/sandbox_tools.rs`
 - **Arguments** are read as if an attacker wrote them. No path is opened at home: the box puts a page's pictures into
   the page, writes a secret into its own file, and finds the page to preview. Only loopback addresses and paths of the
   box can be previewed. Notes and tasks are those of the thread's project, and the thread's own note.
+- **Chips** (`chips.rs`). A message goes to the box with the notes and tasks it names written out as at home. A skill is
+  named by where it is (`kybern://skill/home/…`, `…/project/…`), so the box finds its own copy. What a box can't have, such as
+  another thread or the computer, is said in words. The conversation keeps what the person wrote.
+- **Pages** (`orchestrator/browser_open.rs`). A program that opens a page asks home, which shows the address as a card.
+  Only `http` and `https` addresses on the internet, without a login in them; nothing opens before the person's tap. A
+  sign-in page that sends the browser back to `localhost` reaches the program in that thread's box over the box's own
+  connection (`box.redirect`): only the port and path the card's address named, with its `state`, and once per page. There is
+  no password card, because a box's user runs `sudo` without one.
+- **HTML previews** (`visuals/preview.rs`) use the Chromium or Chrome the box has. Without one that works, the preview
+  waits up to 40 seconds for the download, which goes on in the background.
 - **Agents in a box** can start agents in the same box only. The home machine makes the thread, with at most the
   caller's permissions and under the same limits. A child starts from a commit of the caller's files.
   A harness brings its sign-in into the box, so an agent may only start those that somebody outside started a thread with
@@ -671,8 +694,8 @@ uses the service's.
 | What | Comes from | A box gets |
 | --- | --- | --- |
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
-| Codex | The ChatGPT account of the home machine | An access token that ends by itself. What renews it stays at home. |
-| Cursor, OpenCode, Pi, Oh My Pi | An API key | The key |
+| Codex | The ChatGPT account of the home machine, or an OpenAI API key | An access token that ends by itself. What renews it stays at home. A key goes to the app-server over its own connection and is kept in memory (`cli_auth_credentials_store="ephemeral"`), so no command Codex runs has it in its environment. |
+| Cursor, OpenCode, Pi, Oh My Pi | An API key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
 | Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 

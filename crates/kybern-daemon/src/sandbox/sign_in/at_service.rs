@@ -227,7 +227,7 @@ fn look_command(agents: &BTreeSet<ProviderKind>) -> BoxCommand {
     BoxCommand::new(["sh", "-c", &script])
 }
 
-/// What signs OpenCode in to its own service. Kybern stores no such key.
+/// What signs OpenCode in to its own service.
 pub const OPENCODE_KEY: &str = "OPENCODE_API_KEY";
 
 /// The agent's sign-in at the service was refused in this box, or works.

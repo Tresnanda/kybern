@@ -1,5 +1,5 @@
 // Signing in to an agent for sandboxes. Claude Code: a page in the browser, or a token or key somebody already has. Codex: one of
-// the ChatGPT accounts of this computer (`AccountStep.tsx`). The others: an API key. The sheet closes by itself when it worked:
+// the ChatGPT accounts of this computer (`AccountStep.tsx`), or an API key. The others: an API key. The sheet closes by itself when it worked:
 // the row behind it says so, and where there is none, a toast does.
 import { useEffect, useRef, useState } from 'react'
 import { keyVariableName } from '../../../../packages/kybern-client/src/sandboxes.ts'
@@ -15,7 +15,7 @@ import { toast } from '../shell/toasts.tsx'
 import { useTheme } from '../ui.tsx'
 import { AccountStep } from './AccountStep.tsx'
 import { PasteButton, SecretStep } from './SecretStep.tsx'
-import { close, IN_BROWSER, SheetProblem, SheetStep, USE_BROWSER, WaitingLine } from './sheetParts.tsx'
+import { close, IN_BROWSER, SheetProblem, SheetStep, USE_BROWSER, WaitingLine, type SheetAction } from './sheetParts.tsx'
 import { leaveAgentSignIn, sandboxSourceOf, setAgentKey, startAgentSignIn, submitSignInCode, useSandboxes, useSandboxSource, type SandboxHome, type SandboxSheet } from './store.ts'
 
 const ABOUT_SIGN_IN = 'Agents in your sandboxes can read this sign-in.'
@@ -31,10 +31,13 @@ export function SignIn({ sheet }: { sheet: Extract<SandboxSheet, { kind: 'sign_i
     close()
     if (!sheet.row) toast.success(`${name} is signed in for sandboxes`)
   }
-  if (methods.includes('account')) return <AccountStep agent={agent} home={home} onDone={done} />
+  const key = methods.includes('api_key')
+  if (methods.includes('account')) {
+    if (key && paste) return <KeyStep agent={agent} name={name} home={home} onDone={done} other={{ label: 'Use an account instead', testId: 'sandbox-agent-key-account', onClick: () => setPaste(false) }} />
+    return <AccountStep agent={agent} home={home} onDone={done} other={key ? { label: 'Paste API key', testId: 'sandbox-account-key', onClick: () => setPaste(true) } : undefined} />
+  }
   if (!methods.includes('browser')) return <KeyStep agent={agent} name={name} home={home} onDone={done} />
   const token = methods.includes('setup_token')
-  const key = methods.includes('api_key')
   const title = `Sign in to ${name} for sandboxes`
   if (!paste) return <BrowserStep agent={agent} name={name} home={home} title={title} onDone={done} other={token ? key ? 'Paste token or key' : 'Paste token' : key ? 'Paste API key' : undefined} onOther={() => setPaste(true)} />
   // Which of the two it is, the daemon sees from its form.
@@ -47,7 +50,7 @@ export function SignIn({ sheet }: { sheet: Extract<SandboxSheet, { kind: 'sign_i
   />
 }
 
-function KeyStep({ agent, name, home, onDone }: { agent: ProviderKind; name: string; home: SandboxHome; onDone: () => void }) {
+function KeyStep({ agent, name, home, other, onDone }: { agent: ProviderKind; name: string; home: SandboxHome; other?: SheetAction; onDone: () => void }) {
   // As it was when the sheet opened.
   const [before] = useState(() => sandboxSourceOf(home).signIns.find((item) => item.agent === agent))
   const variables = before?.key_variables ?? []
@@ -56,7 +59,7 @@ function KeyStep({ agent, name, home, onDone }: { agent: ProviderKind; name: str
   const several = variables.length > 1
   return <SecretStep
     testId="sandbox-agent-key" title={source ? `Replace the API key for ${name}` : `Add an API key for ${name}`} description={ABOUT_KEY}
-    label="API key" action={source ? 'Replace key' : 'Add key'} doing={`save the ${name} key`}
+    label="API key" action={source ? 'Replace key' : 'Add key'} doing={`save the ${name} key`} other={other}
     before={several ? <Field label="Provider">
       <Select testId="sandbox-agent-key-provider" label="Provider" value={variable} onValueChange={setVariable} options={variables.map((value) => ({ value, label: keyVariableName(value) }))} width={408} />
     </Field> : undefined}

@@ -48,11 +48,11 @@ const services: SandboxServiceInfo[] = [
 connectThere(services)
 if (process.env.SANDBOX_CONNECTED === 'no') for (const service of services) service.connected = false
 if (process.env.SANDBOX_LEFT) Object.assign(services[0]!, { connected: process.env.SANDBOX_LEFT === 'other', problem: leftAt })
-const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY']
+const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'OPENCODE_API_KEY']
 const signedIn = DEMO === 'ready' || used
 const signIns: SandboxSignIn[] = [
   { agent: 'claude-code', status: signedIn ? 'signed_in' : 'signed_out', methods: ['browser', 'setup_token', 'api_key'], key_variables: ['ANTHROPIC_API_KEY'], ...(signedIn ? { source: { kind: 'browser' }, expires_at: new Date(now + 340 * 86_400_000).toISOString() } : {}) },
-  { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
+  { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account', 'api_key'], key_variables: ['OPENAI_API_KEY'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
   { agent: 'cursor', status: 'signed_out', methods: ['api_key'], key_variables: ['CURSOR_API_KEY'] },
   { agent: 'opencode', status: used ? 'signed_in' : 'signed_out', methods: ['api_key'], key_variables: KEYS, ...(used ? { source: { kind: 'api_key', variable: 'OPENROUTER_API_KEY' } } : {}) },
   { agent: 'pi', status: 'signed_out', methods: ['api_key'], key_variables: KEYS },

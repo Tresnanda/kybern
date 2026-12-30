@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use kybern_protocol::{ContentPart, PickKind, UserMessage};
+use kybern_protocol::{AssetId, ContentPart, PickKind, UserMessage};
 use serde_json::Value;
 
 use crate::pick::picked_result;
@@ -135,14 +135,21 @@ fn reply_text(label: &str, encoded: &str) -> String {
     text
 }
 
+fn anchor(encoded: &str) -> Option<Value> {
+    if encoded.len() > MAX_ANCHOR_PATH_BYTES {
+        return None;
+    }
+    URL_SAFE_NO_PAD.decode(encoded).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+/// The uploaded picture of the element that an anchor chip points at.
+pub(crate) fn anchor_picture(path: &str) -> Option<AssetId> {
+    anchor(path.strip_prefix(ANCHOR_PREFIX)?)?.get("screenshot_asset")?.as_str()?.parse().ok()
+}
+
 fn anchor_text(encoded: &str, asset_path: &impl Fn(&str) -> Option<PathBuf>) -> String {
     let unavailable = || "[An element the user pointed at is unavailable]".to_owned();
-    if encoded.len() > MAX_ANCHOR_PATH_BYTES {
-        return unavailable();
-    }
-    let Some(payload) = URL_SAFE_NO_PAD.decode(encoded).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
-        return unavailable();
-    };
+    let Some(payload) = anchor(encoded) else { return unavailable() };
     let kind = if payload.get("id").is_some() || payload.get("visual").and_then(Value::as_bool) == Some(true) {
         PickKind::VisualElement
     } else {

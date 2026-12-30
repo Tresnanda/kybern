@@ -2879,6 +2879,10 @@ pub struct BrowserOpenRequest {
     /// `browser.handoff` before it opens the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback: Option<crate::methods::LoginHandoff>,
+    /// A program in the thread's sandbox asked, so `callback` is a port in there: a client on any computer, the thread's
+    /// own machine included, catches it with `browser.handoff`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_sandbox: bool,
 }
 
 /// How a page row ended.

@@ -49,6 +49,9 @@ mod probed;
 mod recovered;
 #[path = "tools_tests.rs"]
 mod tools;
+#[cfg(unix)]
+#[path = "versions_tests.rs"]
+mod versions;
 
 struct World {
     service: Arc<FakeService>,
@@ -1121,4 +1124,27 @@ async fn an_attachment_goes_along_to_the_box() {
     let there = world.service.daemon(world.box_of(id).await).await.unwrap();
     assert_eq!(media(&there, id), media(&world.home.state, id));
     world.same_as_box(id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_in_a_box_reads_what_a_chip_names() {
+    let world = World::new().await;
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    let note = world.call("notes.create", json!({ "scope": "global", "title": "Plan", "body": "Ship on Friday." })).await;
+    let chip = |path: String| json!({ "type": "mention", "name": "x", "path": path });
+    let mut parts = vec![json!({ "type": "text", "text": "say two\n" }), chip("kybern://computer".into())];
+    parts.push(chip(format!("kybern://note/{}", note["id"].as_str().unwrap())));
+    parts.push(json!({ "type": "thread_reference", "thread_id": Uuid::now_v7(), "title": "Other work" }));
+    let message = json!({ "parts": parts });
+    world.call("queue.add", json!({ "id": Uuid::now_v7(), "thread_id": id, "message": message })).await;
+    let got = world.says(id, "two").await;
+    let heard = world.service.script.asked().pop().unwrap();
+    assert!(heard.contains("Ship on Friday."), "{heard}");
+    assert!(heard.contains("sandbox can't do") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
+    let kept = got.transcript.iter().rev().find_map(|entry| match entry {
+        TranscriptEntry::User { message, .. } => Some(serde_json::to_value(message).unwrap()),
+        _ => None,
+    });
+    assert_eq!(kept.unwrap(), message);
 }

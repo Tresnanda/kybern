@@ -84,6 +84,25 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     assert.match(await text('sandbox-agent-claude-code'), /Claude subscription$/)
     await shot('token-saved')
   }),
+  /** Codex: an account of this computer, or the other way an API key, and back. */
+  'codex-key': (theme) => run(theme, { SANDBOX_DEMO: 'service' }, async (tools) => {
+    const { a, click, shot, text, type, gone } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -500)
+    await Bun.sleep(300)
+    await click('sandbox-agent-codex-sign-in')
+    await a.getByTestId('sandbox-account-save').waitFor()
+    await shot('codex-account')
+    await click('sandbox-account-key')
+    await a.getByTestId('sandbox-agent-key-field').waitFor()
+    await shot('codex-key')
+    await click('sandbox-agent-key-account')
+    await click('sandbox-account-key')
+    await type('sandbox-agent-key-field', 'sk-made-up-for-this-picture')
+    await click('sandbox-agent-key-save')
+    await gone('sandbox-agent-key')
+    assert.match(await text('sandbox-agent-codex'), /API key$/)
+  }),
   /** The second step is done by itself. */
   'setup-boat': (theme) => run(theme, { SANDBOX_DEMO: 'none', SANDBOX_AT: 'boat', SANDBOX_CONNECTED: 'no' }, async ({ a, page, click, shot, text, type }) => {
     await page('rail-sandboxes')

@@ -1,4 +1,5 @@
-//! Kybern-owned, checksum-pinned Chrome for Testing. Never discovers user browsers.
+//! Kybern-owned, checksum-pinned Chrome for Testing. Never discovers user browsers. A box has no user's browser: what its
+//! image came with is used there, and saves the download.
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures::{SinkExt, StreamExt};
 use kybern_protocol::process::NoWindow;
@@ -41,6 +42,55 @@ fn installations() -> &'static Mutex<HashMap<PathBuf, Option<String>>> {
 fn executable_name() -> &'static str {
     if cfg!(windows) { "chrome-headless-shell.exe" } else { "chrome-headless-shell" }
 }
+/// How long a preview waits for the browser to be installed. Agents give a tool about a minute.
+const INSTALL_WAIT: Duration = Duration::from_secs(40);
+
+fn installed() -> &'static tokio::sync::Notify {
+    static INSTALLED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &INSTALLED
+}
+
+/// [`executable`], which waits a while for an installation, so that the first preview can work too.
+async fn executable_soon(root: &Path) -> Result<PathBuf> {
+    let deadline = tokio::time::Instant::now() + INSTALL_WAIT;
+    loop {
+        let ended = installed().notified();
+        tokio::pin!(ended);
+        ended.as_mut().enable();
+        let error = match executable(root).await {
+            Ok(found) => return Ok(found),
+            Err(error) => error,
+        };
+        let runs = installations().lock().is_ok_and(|installs| installs.get(&root.join("cache/html-preview")) == Some(&None));
+        if !runs || tokio::time::timeout_at(deadline, ended).await.is_err() {
+            return Err(error);
+        }
+    }
+}
+
+/// The browser of a box's image, once it has drawn a page here: a name on `PATH` can be a stub that installs one.
+async fn of_the_box() -> Option<PathBuf> {
+    static FOUND: tokio::sync::OnceCell<Option<PathBuf>> = tokio::sync::OnceCell::const_new();
+    let find = || async {
+        let path = std::env::var_os("PATH")?;
+        let names = ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "chrome"];
+        for browser in std::env::split_paths(&path).flat_map(|dir| names.map(|name| dir.join(name))).filter(|browser| browser.is_file()) {
+            let profile = std::env::temp_dir().join(format!("kybern-browser-{}", uuid::Uuid::new_v4()));
+            let mut command = Command::new(&browser).no_window();
+            command.args(["--headless=new", "--disable-gpu", "--no-first-run", "--dump-dom"]);
+            command.arg(format!("--user-data-dir={}", profile.display())).arg("about:blank");
+            command.stdin(std::process::Stdio::null()).kill_on_drop(true);
+            let drawn = tokio::time::timeout(Duration::from_secs(15), command.output()).await;
+            let _ = tokio::fs::remove_dir_all(&profile).await;
+            if drawn.is_ok_and(|output| output.is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"<html"))) {
+                return Some(browser);
+            }
+        }
+        None
+    };
+    FOUND.get_or_init(find).await.clone()
+}
+
 async fn executable(root: &Path) -> Result<PathBuf> {
     let (platform, bytes, hash) = release()?;
     let cache = root.join("cache/html-preview");
@@ -75,6 +125,7 @@ async fn executable(root: &Path) -> Result<PathBuf> {
                 }
             }
         }
+        installed().notify_waiters();
     });
     bail!("Kybern is installing its preview browser (about 120 MB). Retry preview in a minute. Publication works without it.")
 }
@@ -155,8 +206,12 @@ fn browser_permits() -> &'static tokio::sync::Semaphore {
     static PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     &PERMITS
 }
-pub(super) async fn capture(root: &Path, html: String, width: u32, appearance: &str) -> Result<HtmlPreviewResult> {
-    let executable = executable(root).await?;
+pub(super) async fn capture(root: &Path, in_box: bool, html: String, width: u32, appearance: &str) -> Result<HtmlPreviewResult> {
+    let there = if in_box { of_the_box().await } else { None };
+    let executable = match there {
+        Some(browser) => browser,
+        None => executable_soon(root).await?,
+    };
     let _permit =
         browser_permits().try_acquire().map_err(|_| anyhow!("Two HTML previews are already rendering. Wait a moment and retry."))?;
     tokio::time::timeout(Duration::from_secs(45), render(root, executable, html, width, appearance))
@@ -476,5 +531,22 @@ impl Cdp {
                 return Ok(message["result"].clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a machine whose image has a browser, as instabox's `agent-browser` template does.
+    #[tokio::test]
+    #[ignore = "needs an installed Chromium"]
+    async fn a_box_draws_with_the_browser_it_came_with() {
+        let root = std::env::temp_dir().join(format!("kybern-preview-{}", uuid::Uuid::new_v4()));
+        let html = "<!doctype html><p>Hello</p><script>console.log('drawn')</script>".to_string();
+        let drawn = capture(&root, true, html, 400, "light").await.unwrap();
+        assert!(!drawn.screenshot.is_empty() && !drawn.console_messages.is_empty());
+        assert!(!root.join("cache/html-preview").join(VERSION).exists(), "nothing was downloaded");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

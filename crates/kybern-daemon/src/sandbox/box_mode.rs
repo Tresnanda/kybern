@@ -314,6 +314,7 @@ pub fn allows(method: &str) -> bool {
                 | BoxSave::NAME
                 | BoxRestore::NAME
                 | BoxLeave::NAME
+                | BoxRedirect::NAME
                 | BoxActivity::NAME
                 | QueueAdd::NAME
                 | QueueUpdate::NAME

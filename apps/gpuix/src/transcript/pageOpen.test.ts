@@ -39,6 +39,15 @@ describe('Open on a page row', () => {
     expect(opened).toEqual([callback.url, callback.url])
   })
 
+  test("a page of this computer's own sandbox is caught first too: its port is in the sandbox", async () => {
+    const own = daemon([BROWSER_HANDOFF_FEATURE])
+    const opened: string[] = []
+    const page = { ...callback, in_sandbox: true }
+    expect(await openPage('t1', page, { own: own.client, theirs: own.client, machineId: undefined, here: 'Mac', open: async (url) => { opened.push(url) } })).toBeNull()
+    expect(opened).toEqual(['https://caught.test/page'])
+    expect(own.calls).toEqual(['browser.handoff', 'threads.browser.resolve'])
+  })
+
   test("this computer's own thread opens the page directly: its redirect comes back by itself", async () => {
     const own = daemon([BROWSER_HANDOFF_FEATURE])
     const opened: string[] = []

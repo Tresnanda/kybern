@@ -1005,15 +1005,15 @@ impl Script {
 
     /// The agent's own installer put it into the box's home folder, unless every box comes with one.
     fn there(&self, agent: ProviderKind, context: &kybern_drivers::ProbeContext) -> ProviderStatus {
-        let home = context.env.get("HOME").map(PathBuf::from);
-        let available = self.missing.lock().unwrap().is_none()
-            || home.is_some_and(|home| home.join(".local/bin").join(agent.default_binary()).is_file());
+        let program = context.env.get("HOME").map(|home| Path::new(home).join(".local/bin").join(agent.default_binary()));
+        let available = self.missing.lock().unwrap().is_none() || program.as_ref().is_some_and(|program| program.is_file());
+        let version = program.and_then(|program| std::fs::read_to_string(program).ok()).map(|text| text.trim().to_string());
         ProviderStatus {
             kind: agent,
             display_name: "Scripted".into(),
             available,
             binary_path: None,
-            version: None,
+            version: version.filter(|version| !version.is_empty()),
             unavailable_reason: None,
             supported_permission_modes: PermissionMode::ALL.to_vec(),
             supports_fork: false,
@@ -1075,6 +1075,10 @@ impl Script {
     }
 }
 
+fn context(config: &SessionConfig) -> kybern_drivers::ProbeContext {
+    kybern_drivers::ProbeContext { env: config.env.clone().into_iter().collect(), ..Default::default() }
+}
+
 #[async_trait::async_trait]
 impl AgentDriver for Script {
     fn kind(&self) -> ProviderKind {
@@ -1112,7 +1116,15 @@ impl AgentDriver for Script {
         if config.resume_session_id.is_some() && !self.forgetful.load(Ordering::SeqCst) && !conversation.exists() {
             return Err(kybern_drivers::DriverError::Protocol("No conversation found".into()));
         }
-        let _ = out.send(DriverEvent::SessionBound { session_id, model: config.model.clone() }).await;
+        // Agents of different versions know different models by the same name.
+        let version = self.there(ProviderKind::ClaudeCode, &context(&config)).version;
+        let runs = match version.as_deref() {
+            Some(version) if config.model.as_deref() == Some("opus") => {
+                Some(if kybern_drivers::latest::is_newer("2.1.354", version) { "claude-opus-5-5" } else { "claude-opus-5-6" }.into())
+            }
+            _ => config.model.clone(),
+        };
+        let _ = out.send(DriverEvent::SessionBound { session_id, model: runs }).await;
         let cwd = config.cwd.clone();
         let login = kybern_drivers::login_lend::source_of(&config.env);
         self.logins.lock().unwrap().push(login.clone());

@@ -319,6 +319,12 @@ pub async fn before_open(state: &AppState, place: &Place, link: &Arc<Link>) -> R
     };
     let (row, here) = rows().map_err(failed)?;
     if here.data["placed"] == true {
+        let thread = state.store.thread_get(place.thread_id).map_err(failed)?.ok_or_else(|| failed("the thread is gone"))?;
+        let project_dir = box_project_dir(&row).ok_or_else(|| failed("the box has no project folder"))?;
+        let target = Target { link: link.clone(), box_id: row.id, thread: Some(place.thread_id), project_dir };
+        let turn = state.sandboxes.preparing.filling(row.id);
+        let _turn = turn.lock().await;
+        agent_apps::keep_up(state, &target, &row.data[agent_apps::VERSIONS], thread.provider.kind).await?;
         return Ok(true);
     }
     if !may_start(state, &row, &here, services::name(&row.service)).await.map_err(failed)? {

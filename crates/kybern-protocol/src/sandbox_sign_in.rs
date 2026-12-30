@@ -374,6 +374,10 @@ pub struct BoxGitParams {
     /// The box has no login for the project's origin, so its pushes there are made by the home machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_through_home: bool,
+    /// Changes when the home machine's settings for new sessions did. As with a changed login, idle sessions end, and
+    /// the next message starts them anew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<String>,
 }
 
 /// The user's GitHub login, for one host.

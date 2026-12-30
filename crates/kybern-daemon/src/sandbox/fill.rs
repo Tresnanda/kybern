@@ -43,7 +43,13 @@ pub enum BoxTask {
     /// Make the skill folders hold these. Answered with the versions that are missing.
     Skills { skills: Vec<SkillEntry> },
     /// Whether the agent can run here, after installing it if asked to. Answered with a [`super::agent_apps::There`].
-    Agent { agent: ProviderKind, install: bool },
+    Agent {
+        agent: ProviderKind,
+        install: bool,
+        /// The home machine's version: an older one here counts as missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
     /// Install plugins with their own installers. Answered with what didn't work.
     Plugins { plugins: Vec<MachinePlugin> },
     /// Write the env files the user allowed into a checkout. Git there ignores them first, with the user's own ignore
@@ -163,7 +169,9 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             let missing = tokio::task::spawn_blocking(move || skills::put(&kybern, &roots, &skills, upload)).await??;
             serde_json::to_value(missing)?
         }
-        BoxTask::Agent { agent, install } => serde_json::to_value(super::agent_apps::provide(state, agent, install).await?)?,
+        BoxTask::Agent { agent, install, version } => {
+            serde_json::to_value(super::agent_apps::provide(state, agent, install, version).await?)?
+        }
         BoxTask::Plugins { plugins } => serde_json::to_value(install_plugins(state, plugins).await)?,
         BoxTask::EnvFiles { checkout, files, ignore } => {
             let folder = folder(state, &checkout)?;

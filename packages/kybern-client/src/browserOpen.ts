@@ -2,9 +2,14 @@
 // mobile word the row the same way; neither opens it until the person presses Open.
 import type { BrowserOpenRequest, BrowserOpenResolution } from "./types.ts"
 
+/** Who asks: the sandbox, the other machine, or a command on this one. */
+export function pageAsker(request: Pick<BrowserOpenRequest, "in_sandbox">, remote: string | null | undefined): string {
+  return request.in_sandbox ? "The sandbox" : remote || "A command"
+}
+
 /** "fedora wants to open `dash.cloudflare.com`" on another machine's thread, "A command wants to open …" on this one's. */
-export function pageRowTitle(request: Pick<BrowserOpenRequest, "host">, remote: string | null | undefined): string {
-  return `${remote || "A command"} wants to open \`${request.host}\``
+export function pageRowTitle(request: Pick<BrowserOpenRequest, "host" | "in_sandbox">, remote: string | null | undefined): string {
+  return `${pageAsker(request, remote)} wants to open \`${request.host}\``
 }
 
 /** The line a settled row keeps. */

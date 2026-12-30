@@ -466,13 +466,14 @@ pub(crate) async fn serve(Path(ticket): Path<String>) -> Response<Body> {
         None => Response::builder().status(StatusCode::NOT_FOUND).body(Body::from("This visual expired. Reopen it from Kybern.")).unwrap(),
     }
 }
-pub(crate) async fn preview(paths: &crate::config::Paths, params: HtmlPreviewParams) -> Result<HtmlPreviewResult> {
+/// `in_box`: this daemon runs in a sandbox, whose image can have a browser of its own.
+pub(crate) async fn preview(paths: &crate::config::Paths, in_box: bool, params: HtmlPreviewParams) -> Result<HtmlPreviewResult> {
     let width = params.width.unwrap_or(728);
     ensure!((240..=1600).contains(&width), "Use a preview width of 240–1600 CSS pixels.");
     let appearance = params.appearance.as_deref().unwrap_or("dark");
     ensure!(matches!(appearance, "dark" | "light"), "Preview in dark or light appearance.");
     let (html, missing_images) = prepare::prepare(&params.html, true).await?;
-    let mut result = preview::capture(&paths.root, html, width, appearance).await?;
+    let mut result = preview::capture(&paths.root, in_box, html, width, appearance).await?;
     result.missing_images = missing_images;
     Ok(result)
 }

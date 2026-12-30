@@ -2506,8 +2506,22 @@ pub async fn run() -> Result<()> {
                     message_id: Some(uuid::Uuid::now_v7()),
                 })
                 .await?;
-            eprintln!("turn {}", r.turn_id);
+            if r.queued {
+                eprintln!("message {} waits in the queue", r.message_id);
+            } else {
+                eprintln!("turn {}", r.turn_id);
+            }
             if let Some(sub) = sub {
+                // A sandbox that failed already sends nothing new for this message.
+                let params = ThreadsGetParams { thread_id, transcript_limit: Some(1), ..Default::default() };
+                let thread = match r.queued {
+                    true => client.call::<ThreadsGet>(params).await.ok().map(|got| got.thread),
+                    false => None,
+                };
+                if let Some(words) = thread.as_ref().and_then(render::sandbox_failure) {
+                    eprintln!("\n  ✗ {words}");
+                    return Ok(());
+                }
                 render::follow_turn(&client, sub.subscription_id, thread_id, json).await?;
             }
         }

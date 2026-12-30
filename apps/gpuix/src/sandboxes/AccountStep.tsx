@@ -7,7 +7,7 @@ import { failure, type Failure } from '../problems/Line.tsx'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { isCliInstance } from '../shared/lib/accounts.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
-import { close, SheetProblem, SheetStep } from './sheetParts.tsx'
+import { close, SheetProblem, SheetStep, type SheetAction } from './sheetParts.tsx'
 import { useMachineLists } from '../composer/machineTarget.ts'
 import { machineName } from '../machines/ThreadMachine.tsx'
 import { chooseAgentAccount, useSandboxSource, type SandboxHome } from './store.ts'
@@ -15,7 +15,7 @@ import { chooseAgentAccount, useSandboxSource, type SandboxHome } from './store.
 export const accountTitle = (account: Pick<AccountSummary, 'name' | 'identity' | 'provider'>) => (isCliInstance(account.provider.instance) ? account.identity?.email ?? account.name : account.name)
 
 /** `home`: the machine whose sandboxes use the account, and whose accounts they borrow; unset for this computer. */
-export function AccountStep({ agent, home, onDone }: { agent: ProviderKind; home?: SandboxHome; onDone: () => void }) {
+export function AccountStep({ agent, home, other, onDone }: { agent: ProviderKind; home?: SandboxHome; other?: SheetAction; onDone: () => void }) {
   useAccountsFeed()
   const name = PROVIDER_LABEL[agent] ?? agent
   const here = useAccounts(agent)
@@ -32,14 +32,14 @@ export function AccountStep({ agent, home, onDone }: { agent: ProviderKind; home
     try { await chooseAgentAccount(agent, chosen.provider.instance, home); onDone() } catch (error) { setProblem(failure(`use ${name} in sandboxes`, error)); setBusy(false) }
   }
   if (!accounts.length) return <SheetStep
-    testId="sandbox-account" title={`Sign in to ${name} on ${home ? machineName(home) : 'this computer'}`} description="Sandboxes then use the same ChatGPT account."
+    testId="sandbox-account" title={`Sign in to ${name} on ${home ? machineName(home) : 'this computer'}`} description="Sandboxes then use the same ChatGPT account." other={other}
     primary={{ label: 'Sign in…', testId: 'sandbox-account-sign-in', focus: true, onClick: () => {
       close()
       showDialog(home ? { kind: 'account', provider: agent, items: [{ id: `${home}:${agent}:new`, machineId: home, machine: machineName(home), kind: agent, method: 'sign_in' }] } : { kind: 'account', provider: agent })
     } }}
   />
   return <SheetStep
-    testId="sandbox-account" title={`Choose an account for ${name}`} description="What sandboxes use counts toward its limits."
+    testId="sandbox-account" title={`Choose an account for ${name}`} description="What sandboxes use counts toward its limits." other={other}
     primary={{ label: 'Use account', testId: 'sandbox-account-save', focus: true, busy, onClick: () => void save() }}
   >
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

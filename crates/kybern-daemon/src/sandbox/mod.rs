@@ -17,6 +17,7 @@ pub mod box_mode;
 mod box_push;
 pub mod box_work;
 pub mod calls;
+pub mod chips;
 pub mod cost;
 #[cfg(test)]
 // Some of its helpers are for tests that need Unix.
@@ -191,8 +192,9 @@ impl Drop for Waiter<'_> {
     }
 }
 
-/// Whether an agent has a sign-in for a box.
-type HasSignIn = Box<dyn Fn(ProviderKind, SandboxBoxRow) -> futures::future::BoxFuture<'static, Result<(), Box<Problem>>> + Send + Sync>;
+/// Whether each of these agents has a sign-in for a box, in their order.
+type HasSignIns =
+    Box<dyn Fn(Vec<ProviderKind>, SandboxBoxRow) -> futures::future::BoxFuture<'static, Vec<Result<(), Box<Problem>>>> + Send + Sync>;
 
 type OpenService = Box<dyn Fn(&str) -> Result<Arc<dyn SandboxService>, ServiceError> + Send + Sync>;
 
@@ -209,7 +211,7 @@ pub struct Sandboxes {
     timing: RwLock<SandboxTiming>,
     /// Opens the account connected at a service, with the key this machine has now.
     open: OnceLock<OpenService>,
-    has_sign_in: OnceLock<HasSignIn>,
+    has_sign_ins: OnceLock<HasSignIns>,
     /// Held while an agent's sandbox is chosen and its thread gets its place there, so that limits hold and several
     /// agents that start at once get the same one.
     pub choosing: tokio::sync::Mutex<()>,
@@ -257,7 +259,7 @@ impl Default for Sandboxes {
             calls: Default::default(),
             timing: RwLock::default(),
             open: OnceLock::new(),
-            has_sign_in: OnceLock::new(),
+            has_sign_ins: OnceLock::new(),
             choosing: Default::default(),
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
@@ -380,9 +382,14 @@ impl Sandboxes {
 
     /// Whether `agent` could sign in in this box, or in one that would be made for it. The problem says what is missing.
     pub async fn has_sign_in(&self, agent: ProviderKind, row: SandboxBoxRow) -> Result<(), Box<Problem>> {
-        match self.has_sign_in.get() {
-            Some(ask) => ask(agent, row).await,
-            None => Err(unreachable("sandboxes aren't running yet").into()),
+        self.have_sign_ins(vec![agent], row).await.pop().unwrap_or_else(|| Err(unreachable("sandboxes aren't running yet").into()))
+    }
+
+    /// The same for several agents, with one question to the service. Empty before sandboxes run.
+    pub async fn have_sign_ins(&self, agents: Vec<ProviderKind>, row: SandboxBoxRow) -> Vec<Result<(), Box<Problem>>> {
+        match self.has_sign_ins.get() {
+            Some(ask) => ask(agents, row).await,
+            None => Vec::new(),
         }
     }
 
@@ -591,11 +598,11 @@ impl Sandboxes {
 pub async fn run(state: AppState) {
     let Some(mut unborn) = lock(&state.sandboxes.unborn).take() else { return };
     let weak = Arc::downgrade(&state.inner);
-    let _ = state.sandboxes.has_sign_in.set(Box::new(move |agent, row| {
+    let _ = state.sandboxes.has_sign_ins.set(Box::new(move |agents, row| {
         let weak = weak.clone();
         Box::pin(async move {
-            let Some(inner) = weak.upgrade() else { return Err(unreachable("the daemon stops").into()) };
-            sign_in::give::could_sign_in(&AppState { inner }, agent, &row).await
+            let Some(inner) = weak.upgrade() else { return Vec::new() };
+            sign_in::give::could_sign_in(&AppState { inner }, &agents, &row).await
         })
     }));
     services::connect::check_at_start(&state);

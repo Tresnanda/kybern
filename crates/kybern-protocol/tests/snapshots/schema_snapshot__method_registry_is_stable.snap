@@ -342,6 +342,7 @@ expression: names
 - box.save
 - box.restore
 - box.leave
+- box.redirect
 - box.activity
 - sandbox.get
 - sandbox.sleep

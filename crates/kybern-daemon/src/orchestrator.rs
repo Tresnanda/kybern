@@ -27,7 +27,7 @@ mod accounts;
 mod agent_items;
 mod antigravity_rules;
 mod askpass;
-mod browser_open;
+pub(crate) mod browser_open;
 mod change_report;
 mod child_questions;
 mod claude_sessions;
@@ -72,6 +72,7 @@ pub(crate) mod sandbox;
 mod sandbox_agents;
 pub(crate) mod sandbox_cards;
 mod sandbox_moves;
+pub(crate) mod sandbox_settings;
 pub(crate) mod sandbox_tools;
 mod schedule_tools;
 mod schedules;
@@ -410,7 +411,7 @@ impl Orchestrator {
                     anyhow::ensure!(!object.contains_key("thread_id"), "HTML tools are bound to the current thread.");
                     object.insert("thread_id".into(), serde_json::json!(thread_id));
                     let params = crate::app_tools::parse(serde_json::Value::Object(object))?;
-                    let result = crate::visuals::preview(&self.inner.paths, params).await?;
+                    let result = crate::visuals::preview(&self.inner.paths, self.inner.home_line.is_some(), params).await?;
                     let metadata = serde_json::json!({"width": result.width, "contentHeight":result.content_height,"capturedHeight":result.captured_height,"consoleMessages":result.console_messages,"missingImages":result.missing_images});
                     return Ok(
                         serde_json::json!({"_kybern_content":[{"type":"text","text":metadata.to_string()},{"type":"image","mimeType":"image/png","data":result.screenshot}]}),
@@ -874,12 +875,16 @@ impl Orchestrator {
         } else {
             self.provider_message(message, live)
         };
+        let homes = crate::network::skill_sync::SkillHomes::default().resolve();
+        let copy = match crate::sandbox::chips::skills_here(&copy, std::path::Path::new(&thread.cwd), &homes) {
+            Some(here) => std::borrow::Cow::Owned(here),
+            None => copy,
+        };
         // A skill from another agent's folder travels as its text (#219); the agent's own skills keep their native form.
-        let copy =
-            match crate::skill_frame::expand(&copy, thread.provider.kind, &crate::network::skill_sync::SkillHomes::default().resolve()) {
-                Some(framed) => std::borrow::Cow::Owned(framed),
-                None => copy,
-            };
+        let copy = match crate::skill_frame::expand(&copy, thread.provider.kind, &homes) {
+            Some(framed) => std::borrow::Cow::Owned(framed),
+            None => copy,
+        };
         // The notes the thread's MCP Apps set (`ui/update-model-context`) that this session has not received, ahead of
         // the message (T3 Code); they count as delivered once the turn completes.
         let notes = self.inner.store.mcp_app_context_for_thread(thread.id).unwrap_or_else(|error| {
@@ -2452,7 +2457,12 @@ impl Orchestrator {
         if let Some(m) = params.permission_mode {
             t.permission_mode = m;
         }
-        if let Some(m) = params.model {
+        // The same choice again, which the row can hold as the exact model it stands for, changes nothing.
+        let admitted = self.admitted_selection(&t)?;
+        if let Some(m) = params.model
+            && admitted.is_none_or(|selected| selected.model.as_deref() != Some(&m))
+        {
+            self.forget_admitted(t.id)?;
             t.model = Some(m);
         }
         if let Some(effort) = params.effort {
@@ -5144,7 +5154,7 @@ impl Orchestrator {
         let instructions = self.session_instructions(thread)?;
         let brief_revision = instructions.as_ref().map(|instructions| instructions.brief_revision);
         let lead_settings = instructions.as_ref().and_then(|instructions| instructions.lead_settings.clone());
-        let coordinator_instructions = instructions.map(|instructions| instructions.text);
+        let mut coordinator_instructions = instructions.map(|instructions| instructions.text);
         let computer_tools = self.computer_tools_offered(thread, &restrictions);
         // Antigravity reaches the gateway through the one global `kybern` MCP entry (`kybern
         // mcp-bridge`), which reads this session's endpoint and credential from the environment
@@ -5157,6 +5167,11 @@ impl Orchestrator {
             Some(home) => Some(crate::mcp_gateway::boxed::session(home, thread.id).await),
             None => None,
         };
+        if let Some(from_home) = &from_home {
+            self.take_sandbox_compaction(&thread.provider, &from_home.settings)?;
+            provider_settings.env.extend(from_home.settings.env.clone());
+            coordinator_instructions = coordinator_instructions.or_else(|| from_home.settings.instructions.clone());
+        }
         let antigravity_tools = if thread.provider.kind == ProviderKind::Antigravity && self.inner.native_tools.is_some() {
             self.antigravity_tools_ready(thread).await
         } else {
@@ -5247,15 +5262,17 @@ impl Orchestrator {
         // Every process the session starts carries its thread, so Kybern can find what a thread left running even
         // after it daemonized (`settle`).
         provider_settings.env.insert(crate::settle::THREAD_MARKER.into(), thread.id.to_string());
-        // In a box nobody could answer: the home machine asks only for the tools in its list.
-        let askpass_allowed =
-            from_home.is_none() && (thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess);
-        if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
+        let helpers_allowed = thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess;
+        // A box needs no password: its user runs `sudo` without one.
+        if helpers_allowed
+            && from_home.is_none()
+            && let Some(env) = self.askpass_env(thread.id, session_instance_id)
+        {
             provider_settings.env.extend(env);
         }
         // A page a command opens waits in the thread for the user (`browser_open.rs`), under the same
         // limit: outside Full access Codex's sandbox can't reach the daemon, and the page stays in its output.
-        if askpass_allowed
+        if helpers_allowed
             && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str))
         {
             provider_settings.env.extend(env);
@@ -5297,7 +5314,7 @@ impl Orchestrator {
         };
         let config = SessionConfig {
             cwd: PathBuf::from(&thread.cwd),
-            model: thread.model.clone(),
+            model: self.model_to_launch(thread)?,
             effort: thread.effort.clone(),
             permission_mode: thread.permission_mode,
             resume_session_id: thread.provider_session_id.clone(),

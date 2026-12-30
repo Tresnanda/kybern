@@ -23,8 +23,8 @@ use crate::plugin_sync::*;
 use crate::provision::*;
 use crate::sandbox::{
     BoxActivityResult, BoxAnswerParams, BoxCommitsParams, BoxCommitsResult, BoxJobResult, BoxLeaveParams, BoxOpenParams, BoxOpenResult,
-    BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams, SandboxGetParams, SandboxGetResult,
-    SandboxRequest, SandboxSleepParams,
+    BoxRedirectParams, BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams,
+    SandboxGetParams, SandboxGetResult, SandboxRequest, SandboxSleepParams,
 };
 use crate::schedule::*;
 use crate::shared_state::*;
@@ -6484,6 +6484,7 @@ method!(BoxCommits, "box.commits", Some(Scope::OrchestrationOperate), BoxCommits
 method!(BoxSave, "box.save", Some(Scope::OrchestrationOperate), BoxSaveParams, BoxJobResult);
 method!(BoxRestore, "box.restore", Some(Scope::OrchestrationOperate), BoxRestoreParams, BoxJobResult);
 method!(BoxLeave, "box.leave", Some(Scope::OrchestrationOperate), BoxLeaveParams, Empty);
+method!(BoxRedirect, "box.redirect", Some(Scope::OrchestrationOperate), BoxRedirectParams, PeerLoginCallbackResult);
 method!(BoxActivity, "box.activity", Some(Scope::OrchestrationOperate), Empty, BoxActivityResult);
 method!(SandboxGet, "sandbox.get", Some(Scope::OrchestrationRead), SandboxGetParams, SandboxGetResult);
 method!(SandboxSleep, "sandbox.sleep", Some(Scope::OrchestrationOperate), SandboxSleepParams, Empty);
@@ -6973,6 +6974,7 @@ registry!(
     BoxSave,
     BoxRestore,
     BoxLeave,
+    BoxRedirect,
     BoxActivity,
     SandboxGet,
     SandboxSleep,
