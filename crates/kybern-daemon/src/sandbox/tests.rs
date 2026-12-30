@@ -365,6 +365,32 @@ async fn a_client_of_the_home_machine_works_with_a_thread_in_a_box() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_that_runs_in_a_box_shows_how_many_lines_it_changed() {
+    let world = World::new().await;
+    let task = world.call("tasks.items.create", json!({ "scope": "project", "project_id": world.project.id, "title": "Take notes" })).await;
+    let id = world.thread("say ready").await;
+    let thread = world.says(id, "ready").await.thread;
+    // As when its agent claims the task.
+    let task_id = task["id"].as_str().unwrap().parse().unwrap();
+    world.home.state.store.task_run_start(task_id, id, &thread.provider, None, &[]).unwrap();
+    world.home.state.orchestrator.track_task_thread(id);
+    world.send(id, "write notes.txt from the box").await;
+    let measured = async {
+        loop {
+            let got = world.call("tasks.items.get", json!({ "id": task["id"] })).await;
+            let diff = got.pointer("/task/runs/0/diff").or_else(|| got.pointer("/runs/0/diff")).cloned().unwrap_or_default();
+            // The checkpoint of the turn before, which changed nothing, may still come in.
+            if diff["files"].as_u64() > Some(0) {
+                return diff;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let measured = tokio::time::timeout(WAIT, measured).await.expect("the run is measured");
+    assert_eq!(measured, json!({ "added": 1, "removed": 0, "files": 1 }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_running_turn_can_be_steered_and_interrupted() {
     let world = World::new().await;
     let id = world.thread("say started\nwait forever").await;

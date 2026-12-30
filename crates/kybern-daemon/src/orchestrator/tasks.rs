@@ -19,7 +19,7 @@ use kybern_protocol::methods::{
     Note, NoteId, TaskBatchMode, TaskBatchSkipped, TaskBatchStarted, TaskItem, TaskItemId, TaskItemSource, TaskItemsChangedNotification,
     TaskItemsCreateParams, TaskItemsFollowupParams, TaskItemsFollowupResult, TaskItemsGetParams, TaskItemsSendBatchParams,
     TaskItemsSendBatchResult, TaskItemsSendParams, TaskItemsSendResult, TaskItemsUpdateParams, TaskRunDiff, TaskRunNote, TaskRunState,
-    TaskStatus,
+    TaskStatus, ThreadsDiff, ThreadsDiffParams,
 };
 use kybern_protocol::*;
 use kybern_store::{NewTask, NoteTarget, TaskError, TaskPatch, TaskRunPatch, TaskStatusChange};
@@ -921,7 +921,14 @@ impl Orchestrator {
                 files: diff.repos.iter().map(|r| r.files).sum(),
             }));
         }
-        let diff = kybern_git::Repo::new(&thread.cwd).diff_with_options(&first.before, after, false, None).await?;
+        let diff = if thread.sandbox.is_some() {
+            // Its commits are in the box, which is awake: it just sent this checkpoint.
+            let params = ThreadsDiffParams { thread_id, turn_id: None, include_patch: false, path: None };
+            let link = self.inner.sandboxes.link(&self.inner.store, thread_id, false).await.map_err(|problem| anyhow!("{problem:?}"))?;
+            link.call_typed::<ThreadsDiff>(&params).await.map_err(|error| anyhow!("{error:?}"))?
+        } else {
+            kybern_git::Repo::new(&thread.cwd).diff_with_options(&first.before, after, false, None).await?
+        };
         Ok(Some(TaskRunDiff {
             added: diff.files.iter().map(|file| file.additions).sum(),
             removed: diff.files.iter().map(|file| file.deletions).sum(),
