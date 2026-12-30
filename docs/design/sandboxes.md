@@ -627,13 +627,21 @@ A group (`ProjectKind::Group`) is one project: a box holds that group and nothin
 `Group`. Nothing new is sent for a single project, so a box from before works with it.
 
 - **There** the folder has the layout of the one at home. Each repository travels as a single project does, with its history and
-  its uncommitted work. The files beside them are the ones a group's worktree gets at home (`group_git::own_files`), under the
-  rules of `leave_out.rs`. A thread has a folder with its own checkout of every repository, each on `kybern/<thread id>`.
-- **Env files** are asked about once for the project, and the card names the path from the group's folder.
-- **Setup steps** are one list for the project. A step for one repository begins with `cd <its path> &&`; it is left out while that
+  its uncommitted work. A thread has a folder with its own checkout of every repository, each on `kybern/<thread id>`.
+- **Beside the repositories** (`group_git::sandbox_files`, `work_snapshot::loose_files`) go the files directly in the group's folder and
+  its ordinary folders. No other git repository, linked worktree (`.git` as a file) or bare repository goes, at any depth, and none is
+  looked into. The measure is the one for files outside git in a save: 50 MB and 5,000 files in all, the files directly in the folder
+  first and then the smallest; folders such as `node_modules` and ones marked with `CACHEDIR.TAG` are passed over. Names of logins, keys
+  and env files stay here (`leave_out.rs`). The thread names what stayed, but not the other repositories. When the group's folder is
+  a member itself, its repository brings its own files, and only what the user chose for worktrees goes besides (`group_git::own_files`).
+- **Env files** are asked about once for the project, and the card names the path from the group's folder. Beside the repositories no git
+  says what is ignored, so there the name alone makes one (`provision::env_files_beside`).
+- **Setup steps** are one list for the project. They run one after another, and only one thread's at a time in a box, so the work of
+  two repositories never shares a small box's memory; the first agent is told to keep it so. A step for one repository begins with `cd <its path> &&`; it is left out while that
   repository is missing (`setup::without`).
 - **Back home** every repository has its own branch, bundle and count. A save is one save: `Manifest.members` lists them all, and
-  nothing is deleted before each part is in its repository. The files beside them come back into the thread's checkout only.
+  nothing is deleted before each part is in its repository. The files beside them come back into the thread's checkout only; for
+  one that can start programs the project's own version is put there.
 - **Pushes and pull requests** are decided per repository by its own origin, so one can be pushed by the agent and the next through
   the home machine. `github.pr.create_group` works as it does at home (`pull_request.rs`).
 - **A repository that is missing at home** doesn't stop the others. The thread says which one isn't there. If it goes while the box has
