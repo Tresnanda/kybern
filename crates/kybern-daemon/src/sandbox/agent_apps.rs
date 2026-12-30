@@ -180,7 +180,7 @@ fetch() {
 /// Each agent's own way to install a version of it, as `get VERSION`, without questions and for this user only. A
 /// program that is running is never written to: it goes on, and the next session runs the new one. Cursor's SDK has code
 /// of its own.
-fn installer(agent: ProviderKind) -> Option<&'static str> {
+pub(super) fn installer(agent: ProviderKind) -> Option<&'static str> {
     Some(match agent {
         ProviderKind::ClaudeCode => r#"get() { fetch https://claude.ai/install.sh && bash "$dir/install" "$1"; }"#,
         ProviderKind::Codex => {

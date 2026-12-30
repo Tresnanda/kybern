@@ -68,10 +68,7 @@ pub enum BoxTask {
     Proposal {},
     /// The models the agent's driver lists here, signed in as for `thread`. Answered with a
     /// [`super::models::BoxModels`].
-    Models {
-        thread: ThreadId,
-        agent: ProviderKind,
-    },
+    Models { thread: ThreadId, agent: ProviderKind },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
