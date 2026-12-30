@@ -47,6 +47,9 @@ mod probed;
 mod recovered;
 #[path = "tools_tests.rs"]
 mod tools;
+#[cfg(unix)]
+#[path = "versions_tests.rs"]
+mod versions;
 
 struct World {
     service: Arc<FakeService>,

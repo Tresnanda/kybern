@@ -57,6 +57,9 @@ pub enum BoxTask {
     Agent {
         agent: ProviderKind,
         install: bool,
+        /// The home machine's version: an older one here counts as missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// Install plugins with their own installers. Answered with what didn't work.
     Plugins {
@@ -172,7 +175,9 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             let missing = tokio::task::spawn_blocking(move || skills::put(&kybern, &roots, &skills, upload)).await??;
             serde_json::to_value(missing)?
         }
-        BoxTask::Agent { agent, install } => serde_json::to_value(super::agent_apps::provide(state, agent, install).await?)?,
+        BoxTask::Agent { agent, install, version } => {
+            serde_json::to_value(super::agent_apps::provide(state, agent, install, version).await?)?
+        }
         BoxTask::Plugins { plugins } => serde_json::to_value(install_plugins(state, plugins).await)?,
         BoxTask::EnvFiles { checkout, files } => {
             let folder = folder(state, &checkout)?;

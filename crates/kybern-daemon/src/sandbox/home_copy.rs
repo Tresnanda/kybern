@@ -34,6 +34,8 @@ pub enum Verdict {
     Keep(Box<EventPayload>),
     /// The thread's status changed; the rest of the box's thread row is ignored.
     Status(ThreadStatus),
+    /// The model its session runs.
+    Model(String),
     /// Expected, and of no use here.
     Skip,
     Refuse(&'static str),
@@ -139,6 +141,7 @@ pub fn judge(thread: &Thread, payload: EventPayload) -> Verdict {
         }
 
         // The agent's own conversation id means nothing here, and a session could be started from it.
+        E::ProviderSessionBound { model: Some(model), .. } if is_model_name(&model) => Verdict::Model(model),
         E::ProviderSessionBound { .. } => Verdict::Skip,
         // Another person's or thread's business, or something only the home machine decides.
         E::ThreadArchived
@@ -168,6 +171,10 @@ pub fn judge(thread: &Thread, payload: EventPayload) -> Verdict {
         | E::HandoffEdited { .. }
         | E::HistoryImported { .. } => Verdict::Refuse("a box has no business sending it"),
     }
+}
+
+fn is_model_name(model: &str) -> bool {
+    !model.is_empty() && model.len() <= 200 && model.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Whether a checkpoint holds object ids alone. A thread in a box works in one repository, so there are none by path.
@@ -294,6 +301,7 @@ impl HomeCopy {
                         stored.payload = Some(*payload);
                     }
                     Verdict::Status(status) => stored.status = Some(status),
+                    Verdict::Model(model) => state.orchestrator.sandbox_runs_model(&thread, model).map_err(failed)?,
                     Verdict::Skip => {}
                     Verdict::Refuse(reason) => refuse(reason, kind),
                 }

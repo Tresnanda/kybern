@@ -2449,7 +2449,12 @@ impl Orchestrator {
         if let Some(m) = params.permission_mode {
             t.permission_mode = m;
         }
-        if let Some(m) = params.model {
+        // The same choice again, which the row can hold as the exact model it stands for, changes nothing.
+        let admitted = self.admitted_selection(&t)?;
+        if let Some(m) = params.model
+            && admitted.is_none_or(|selected| selected.model.as_deref() != Some(&m))
+        {
+            self.forget_admitted(t.id)?;
             t.model = Some(m);
         }
         if let Some(effort) = params.effort {
@@ -5261,7 +5266,7 @@ impl Orchestrator {
         };
         let config = SessionConfig {
             cwd: PathBuf::from(&thread.cwd),
-            model: thread.model.clone(),
+            model: self.model_to_launch(thread)?,
             effort: thread.effort.clone(),
             permission_mode: thread.permission_mode,
             resume_session_id: thread.provider_session_id.clone(),

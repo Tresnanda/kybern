@@ -19,8 +19,8 @@ use crate::state::AppState;
 /// What the box was last told about how the thread's agent runs.
 type Choice = (Option<String>, Option<String>, PermissionMode);
 
-fn choice(thread: &Thread) -> Choice {
-    (thread.model.clone(), thread.effort.clone(), thread.permission_mode)
+fn choice(state: &AppState, thread: &Thread) -> anyhow::Result<Choice> {
+    Ok((state.orchestrator.sandbox_model(thread)?, thread.effort.clone(), thread.permission_mode))
 }
 
 /// Who has a queued message.
@@ -194,8 +194,9 @@ async fn give_messages(
     if !place.signed_in(state, missing.filter(|_| waiting)) {
         return Ok(());
     }
-    if told.as_ref() != Some(&choice(&thread)) {
-        let (model, effort, permission_mode) = choice(&thread);
+    let choice = choice(state, &thread).map_err(local)?;
+    if told.as_ref() != Some(&choice) {
+        let (model, effort, permission_mode) = choice.clone();
         let update = ThreadsUpdateParams {
             thread_id: place.thread_id,
             title: None,
@@ -211,7 +212,7 @@ async fn give_messages(
             Err(LinkError::Refused(error)) => notice(state, place, "The sandbox didn't take the new model or permissions", error),
             other => drop(other?),
         }
-        *told = Some(choice(&thread));
+        *told = Some(choice);
     }
     for message in state.store.queue_list(Some(place.thread_id)).map_err(local)? {
         let id = message.id;
@@ -270,7 +271,7 @@ async fn open_params(state: &AppState, place: &Place, thread: &Thread) -> anyhow
         thread_id: thread.id,
         title: thread.title.clone(),
         provider: thread.provider.kind,
-        model: thread.model.clone(),
+        model: state.orchestrator.sandbox_model(thread)?,
         effort: thread.effort.clone(),
         permission_mode: thread.permission_mode,
         push_through_home,
