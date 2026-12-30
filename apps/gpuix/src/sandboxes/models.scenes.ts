@@ -87,6 +87,15 @@ export const modelScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('model-tabs').waitFor()
     assert.ok((await tabs(a)).includes('grok-build:default'))
   }),
+  /** A thread already in a sandbox keeps its agent: the sandbox's others are there, dimmed, for a new thread. */
+  'model-sandbox-thread': (theme) => run(theme, { ...BUSY, SANDBOX_THREAD: 'asleep' }, async (tools) => {
+    const { a, click, shot } = tools
+    await a.getByTestId('composer-sandbox').waitFor({ timeoutMs: 15_000 })
+    await click('model-picker')
+    await a.getByTestId('model-tabs').waitFor()
+    await shot('model-sandbox-thread')
+    assert.deepEqual(await tabs(a), ['claude-code:default', 'codex:default', 'cursor:default', 'opencode:default', 'pi:default'])
+  }),
   /** Grok Build can't run in a sandbox: the thread gets the agent last used there, and Grok Build is back on the computer. */
   'model-sandbox-fallback': (theme) => run(theme, { ...BUSY, SANDBOX_AGENT: 'grok-build' }, async (tools) => {
     const { a, click, shot } = tools
