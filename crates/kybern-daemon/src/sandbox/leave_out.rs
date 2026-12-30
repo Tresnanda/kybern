@@ -45,7 +45,17 @@ pub fn is_secret(path: &str) -> bool {
     let name = parts.last().map(|name| name.to_ascii_lowercase()).unwrap_or_default();
     if matches!(
         name.as_str(),
-        "auth.json" | ".credentials.json" | ".claude.json" | ".dev.vars" | ".dockercfg" | ".vault-token" | "kubeconfig" | ".gitconfig"
+        "auth.json"
+            | ".credentials.json"
+            | ".claude.json"
+            | ".dev.vars"
+            | ".dockercfg"
+            | ".vault-token"
+            | "kubeconfig"
+            | ".gitconfig"
+            // Antigravity's Google login where no keyring is
+            | "antigravity-oauth-token"
+            | "oauth_creds.json"
     ) || name.starts_with(".git-credentials")
         || parts.windows(2).any(|pair| matches!(pair, [".config", "gh" | "git"] | ["gh", "hosts.yml" | "config.yml"]))
         || (name == "config.json" && parts.contains(&".docker"))
@@ -115,6 +125,73 @@ fn address_login(text: &[u8], at: usize) -> Option<(usize, usize)> {
     (!shown.is_empty() && shown != HIDDEN).then_some((start + from, start + login))
 }
 
+/// The spans [`hide_logins`] would hide in `text`.
+fn login_spans(text: &[u8]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        match token(text, at).or_else(|| address_login(text, at)) {
+            Some((start, end)) => {
+                spans.push((start, end));
+                at = end;
+            }
+            None => at += 1,
+        }
+    }
+    spans
+}
+
+/// How far back a login can start and still reach into the next piece of a file.
+const LOGIN_REACH: usize = 4096;
+
+/// Like [`hide_logins_in`] for a file that isn't text, as a database: each byte of a login becomes `*`, so nothing
+/// moves and the file still opens. `None`, and no file, when it holds none.
+pub fn mask_logins_in(from: &Path, size: u64, to: &Path) -> std::io::Result<Option<u64>> {
+    let mut reader = std::fs::File::open(from)?.take(size);
+    let mut out: Option<std::io::BufWriter<std::fs::File>> = None;
+    // What was read and not yet written: a login can run past the end of a piece.
+    let mut held: Vec<u8> = Vec::new();
+    let mut written = 0u64;
+    let mut piece = vec![0; 1024 * 1024];
+    loop {
+        let read = reader.read(&mut piece)?;
+        let last = read == 0;
+        held.extend_from_slice(&piece[..read]);
+        let mut cut = held.len();
+        for (start, end) in login_spans(&held) {
+            if !last && end + LOGIN_REACH > held.len() {
+                cut = cut.min(start);
+                break;
+            }
+            held[start..end].fill(b'*');
+            if out.is_none() {
+                out = Some(std::io::BufWriter::new(std::fs::File::create(to)?));
+                // What came before had none.
+                let mut before = std::fs::File::open(from)?.take(written);
+                std::io::copy(&mut before, out.as_mut().expect("just made"))?;
+            }
+        }
+        if !last {
+            cut = cut.min(held.len().saturating_sub(LOGIN_REACH));
+        }
+        if let Some(out) = out.as_mut() {
+            out.write_all(&held[..cut])?;
+        }
+        written += cut as u64;
+        held.drain(..cut);
+        if last {
+            break;
+        }
+    }
+    match out {
+        Some(mut out) => {
+            out.flush()?;
+            Ok(Some(written))
+        }
+        None => Ok(None),
+    }
+}
+
 /// Write the first `size` bytes of `from` to `to` with [`hide_logins`]. `None`, and no file, when it holds none.
 pub fn hide_logins_in(from: &Path, size: u64, to: &Path) -> std::io::Result<Option<u64>> {
     let lines = || std::fs::File::open(from).map(|file| BufReader::new(file.take(size)));
@@ -168,6 +245,30 @@ mod tests {
     }
 
     #[test]
+    fn logins_in_a_database_are_masked_where_they_are() {
+        let dir = crate::network::testutil::TempDir::new("mask-logins");
+        let token = format!("ghp_{}", "b2".repeat(18));
+        // What follows a token ends it: the bytes around are made up and could carry it on.
+        let planted = format!("{token} ");
+        // One login at the start, one across the edge of a piece, and the rest of the bytes as they were.
+        let mut bytes: Vec<u8> = (0..3 * 1024 * 1024).map(|n| (n % 251) as u8).collect();
+        for at in [10, 1024 * 1024 - 7] {
+            bytes[at..at + planted.len()].copy_from_slice(planted.as_bytes());
+        }
+        let (from, to) = (dir.path().join("a.db"), dir.path().join("b.db"));
+        std::fs::write(&from, &bytes).unwrap();
+        assert_eq!(mask_logins_in(&from, bytes.len() as u64, &to).unwrap(), Some(bytes.len() as u64));
+        let masked = std::fs::read(&to).unwrap();
+        assert_eq!(masked.len(), bytes.len());
+        assert!(!masked.windows(4).any(|window| window == b"ghp_"));
+        let changed = masked.iter().zip(&bytes).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 2 * token.len());
+        std::fs::write(&from, b"no login here").unwrap();
+        assert_eq!(mask_logins_in(&from, 13, &dir.path().join("c.db")).unwrap(), None);
+        assert!(!dir.path().join("c.db").exists());
+    }
+
+    #[test]
     fn logins_and_env_files_are_secret_and_code_about_them_is_not() {
         for secret in [
             ".env",
@@ -184,6 +285,8 @@ mod tests {
             "credentials.json",
             "service/.credentials.json",
             ".codex/auth.json",
+            ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".gemini/antigravity-cli/oauth_creds.json",
             ".docker/config.json",
             "secrets.yaml",
             "secrets/token",

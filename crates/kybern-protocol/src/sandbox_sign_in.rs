@@ -14,8 +14,14 @@ use crate::rpc::Problem;
 use crate::{BorrowedLogin, ProjectId, ProviderKind, Scope};
 
 /// The agents a sandbox can run, in the order they are offered.
-pub const SANDBOX_AGENTS: [ProviderKind; 5] =
-    [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi];
+pub const SANDBOX_AGENTS: [ProviderKind; 6] = [
+    ProviderKind::ClaudeCode,
+    ProviderKind::Codex,
+    ProviderKind::Cursor,
+    ProviderKind::Opencode,
+    ProviderKind::Pi,
+    ProviderKind::Antigravity,
+];
 
 /// `ProblemAction.id`: open the sandbox sign-in of the agent in `params.agent`.
 pub const SANDBOX_SIGN_IN_ACTION: &str = "sandbox_sign_in";
