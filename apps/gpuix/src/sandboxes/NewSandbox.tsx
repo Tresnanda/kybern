@@ -78,7 +78,7 @@ export function NewSandbox() {
   }
   return <SheetStep testId="sandbox-new" title="New sandbox" primary={{ label: 'Create', testId: 'sandbox-new-create', busy, disabled: !project || !offer, onClick: () => void create() }}>
     <Select
-      testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
+      testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" alignItemWithTrigger={false} value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
       options={projects.map((item) => ({ value: item.id, label: item.name, icon: item.group ? N.folders : N.folder }))}
     />
     <Sizes
@@ -89,6 +89,9 @@ export function NewSandbox() {
     {trouble}
   </SheetStep>
 }
+
+/** Rows that show before a list scrolls; the edge cuts through the next one. */
+const MOST_ROWS = 6.6
 
 /** The Run on picker's two columns, standing in the sheet. Its height is that of the longest list, so choosing moves nothing. */
 function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: {
@@ -104,8 +107,8 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
   const c = useControls()
   const railed = offers.length > 1
   const sizes = offers.find((offer) => offer.service === service)?.sizes ?? []
-  const rows = Math.max(1, ...offers.map((offer) => offer.sizes.length))
-  const height = Math.max(rows * ROW_HEIGHT + 2 * LIST_PAD, railed ? offers.length * RAIL_ROW_HEIGHT + (offers.length - 1) * RAIL_GAP + 2 * RAIL_PAD : 0) + 2
+  const most = Math.max(1, ...offers.map((offer) => offer.sizes.length))
+  const height = Math.max(most > MOST_ROWS ? Math.round(MOST_ROWS * ROW_HEIGHT) + LIST_PAD : most * ROW_HEIGHT + 2 * LIST_PAD, railed ? offers.length * RAIL_ROW_HEIGHT + (offers.length - 1) * RAIL_GAP + 2 * RAIL_PAD : 0) + 2
   const cells = sizes.map((item) => ({ id: item.id, size: sizeCells(item, sizes) }))
   const cpus = digits(cells.map((item) => item.size.cpus)), memory = digits(cells.map((item) => item.size.memoryGb))
   const focus = { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } }
@@ -121,7 +124,7 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
     {railed && <div role="tablist" aria-orientation="vertical" aria-label="Service" tabIndex={0} onKeyDown={keys(offers.map((offer) => offer.service), service, onService)} style={{ ...railStyle(c.ink, true), borderTopLeftRadius: RADIUS.lg, borderBottomLeftRadius: RADIUS.lg, ...focus }}>
       {offers.map((offer) => <ServiceRow key={offer.service} offer={offer} selected={offer.service === service} onClick={() => { if (!disabled) onService(offer.service) }} />)}
     </div>}
-    <div role="radiogroup" aria-label="Size" tabIndex={0} autoFocus onKeyDown={keys(sizes.map((item) => item.id), size, onSize)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, padding: LIST_PAD, borderRadius: RADIUS.lg, ...focus }}>
+    <div role="radiogroup" aria-label="Size" tabIndex={0} autoFocus onKeyDown={keys(sizes.map((item) => item.id), size, onSize)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, height: '100%', padding: LIST_PAD, borderRadius: RADIUS.lg, overflowY: 'scroll', ...focus }}>
       {cells.map((item) => {
         const on = item.id === size
         return <div

@@ -426,17 +426,17 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   'new-sandbox-away': async (theme) => {
     const sent = path.join(tmpdir(), `sent-new-${theme}-${process.pid}.json`)
     rmSync(sent, { force: true })
-    await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_MACHINES: 'studio', SANDBOX_ONLY_THERE: 'api', SANDBOX_SENT: sent }, async ({ a, page, click, gone }) => {
+    await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_OWNER: 'studio', SANDBOX_ONLY_THERE: 'api', SANDBOX_SENT: sent }, async ({ a, page, click, gone }) => {
       await page('rail-sandboxes')
       await click('sandboxes-new')
       await click('sandbox-new-project-trigger')
-      await click('sandbox-new-project-option-api-there')
+      await click('sandbox-new-project-option-api')
       await click('sandbox-new-service-boat')
       await click('sandbox-new-size-m')
       await click('sandbox-new-create')
       await gone('sandbox-new-create')
     })
-    assert.deepEqual(JSON.parse(readFileSync(sent, 'utf8')), { project_id: 'api-there', service: 'boat', size: 'm', daemon: 'studio' })
+    assert.deepEqual(JSON.parse(readFileSync(sent, 'utf8')), { project_id: 'api', service: 'boat', size: 'm', daemon: 'studio' })
     rmSync(sent, { force: true })
   },
   /** A daemon that can't hold a group yet: its computers only. */
