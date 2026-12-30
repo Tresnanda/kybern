@@ -67,6 +67,11 @@ client ──ws──> home daemon ───────────────
   same project and service, waking it; without it a new box is made. A box of another project, or one that is being
   deleted, is refused with `sandbox_box_unavailable`. `size` is an id from `sandboxes.sizes` for a new box; without it
   the service's usual one is made. An unknown size, or one together with `box_id`, is refused.
+  `new` asks for a new one even when one was made ahead of time.
+- `sandboxes.create`, `sandboxes.ahead`, `sandboxes.retry`, `sandboxes.delete` and `sandboxes.rename` (`sandbox_ahead.rs`,
+  feature `sandboxes.ahead.v1`): see "Made ahead of time" and "Names". `sandboxes.ahead.changed` carries the `SandboxAhead`
+  that changed.
+- `features::SANDBOX_GROUPS_V1` (`sandboxes.groups.v1`): a group of repositories can run in a sandbox. Clients offer it only then.
 - `SandboxSettings` (`Settings.sandboxes`): `enabled`, and `agents` for what agents may do by themselves. Later tasks add
   fields with serde defaults.
 - `features::SANDBOXES_V1` (`sandboxes.v1`) in `daemon.info.features`, listed whether or not the setting is on.
@@ -352,7 +357,8 @@ the sandboxes, because threads are in the sidebar.
 A person has one set of sandbox settings, whatever machine they look from (`sandbox/shared.rs`, `sandbox_share.rs` in the
 protocol, feature `sandbox.settings.v1`). Shared are the switch for sandboxes, the monthly limit, the agents' limits, the
 GitHub switch, which services are connected, and for each project its setup steps, env files, GitHub switch and whether
-agents may use sandboxes. Projects are matched by `RepoIdentity::key`, so one without a repository keeps its own. The keys and
+agents may use sandboxes. Projects are matched by `RepoIdentity::key`, so one without a repository keeps its own. A group has a key of its own
+(see "Groups of repositories"). The keys and
 the agents' sign-ins were shared before (`sign_in/share.rs`), `prefer` included. **A GitHub login or token never leaves its
 machine**; only the switch does.
 
@@ -423,6 +429,8 @@ same name.
 - The name is recorded before the box is asked for. When the service says it is taken (`ServiceErrorKind::NameTaken`)
   the next number is recorded and tried, and at last the end of the box's id. The name is never how a box is found: that
   is its label with the box's id, so a box of somebody else with the same name is left alone.
+- `sandboxes.rename` gives it a name in Kybern. That one stays, in a new box for the same thread too, whatever the service calls
+  it. The service's own list keeps the old name, since not every service can change it.
 - A person may rename the box at the service. Kybern takes the name over when it next reads the box's state, for every
   thread in it. It never asks for that alone and never wakes a box for it.
 - What a service sends is text from outside: `names::clean` makes it one short line without control or direction
@@ -668,12 +676,60 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
 - `KYBERN_BOX_DAEMON_URL` names another folder (`https://` or `file://`) with `kybern-<target>.tar.xz` and its
   `.sha256`, for a build that isn't released.
 
+## Groups of repositories
+
+A group (`ProjectKind::Group`) is one project: a box holds that group and nothing else. In the code every repository goes by its
+**member path**, `""` for a single project and `"."` for the group folder's own repository, and `save::Repos` is either `One` or
+`Group`. Nothing new is sent for a single project, so a box from before works with it.
+
+- **There** the folder has the layout of the one at home. Each repository travels as a single project does, with its history and
+  its uncommitted work. A thread has a folder with its own checkout of every repository, each on `kybern/<thread id>`.
+- **Beside the repositories** (`group_git::sandbox_files`, `work_snapshot::loose_files`) go the files directly in the group's folder and
+  its ordinary folders. No other git repository, linked worktree (`.git` as a file) or bare repository goes, at any depth, and none is
+  looked into. The measure is the one for files outside git in a save: 50 MB and 5,000 files in all, the files directly in the folder
+  first and then the smallest; folders such as `node_modules` and ones marked with `CACHEDIR.TAG` are passed over. Names of logins, keys
+  and env files stay here (`leave_out.rs`). The thread names what stayed, but not the other repositories. When the group's folder is
+  a member itself, its repository brings its own files, and only what the user chose for worktrees goes besides (`group_git::own_files`).
+- **Env files** are asked about once for the project, and the card names the path from the group's folder. Beside the repositories no git
+  says what is ignored, so there the name alone makes one (`provision::env_files_beside`).
+- **Setup steps** are one list for the project. They run one after another, and only one thread's at a time in a box, so the work of
+  two repositories never shares a small box's memory; the first agent is told to keep it so. A step for one repository begins with `cd <its path> &&`; it is left out while that
+  repository is missing (`setup::without`).
+- **Back home** every repository has its own branch, bundle and count. A save is one save: `Manifest.members` lists them all, and
+  nothing is deleted before each part is in its repository. The files beside them come back into the thread's checkout only; for
+  one that can start programs the project's own version is put there.
+- **Pushes and pull requests** are decided per repository by its own origin, so one can be pushed by the agent and the next through
+  the home machine. `github.pr.create_group` works as it does at home (`pull_request.rs`).
+- **A repository that is missing at home** doesn't stop the others. The thread says which one isn't there. If it goes while the box has
+  work for it, the box is kept until it is back.
+- **Between machines** a group is matched by `shared::key_of`: `group:` and a digest of every member's path and repository. The same
+  repositories at the same paths are the same group. One of them alone never is, and a group with a repository that has no identity
+  keeps its settings to itself.
+
+## Made ahead of time
+
+`sandboxes.create` makes a box without a thread (`ahead.rs`): from the prepared one when that fits, else from nothing. It gets
+the project, the approved setup steps and the agent that new threads use, then sleeps. It is an ordinary `sandbox_boxes` row without places, with its mark in
+`data.ahead`.
+
+- **Refused at once**, with a problem to act on: sandboxes are off, the service isn't connected or can't put a box to sleep, the
+  size or name can't be had, the monthly limit is reached, or nobody decided yet about the project's env files at that service
+  (`sandbox_env_files`; `sandboxes.project.get` has the files, `sandboxes.project.update` takes the answer).
+- **Stages** (`SandboxAhead.stage`): `making` with `step` and `progress`, `ready`, `failed` with `problem`, `deleted`. A failed one sleeps as
+  far as it came; `sandboxes.retry` goes on there. `sandboxes.delete` is for one without threads; with threads it is
+  `sandbox.delete`, as for any other.
+- **Who joins it.** A new thread of the project that names no sandbox (`box_id`), asks for no `new` one and chose no sign-in, and an agent
+  whose caller named none. Of several it is the one used last. One that is on its way out, whose disk is nearly full, of another size
+  than asked for, or where the agent can't sign in is passed over. A thread that comes while it is made waits for it.
+- **Setup steps** nobody worked out yet are left to the first thread, as in any new box.
+- **How long.** With its first thread it lives by the rules of any box. One that nobody used for 14 days is deleted.
+
 ## Agents that use sandboxes
 
 `kybern_agent_delegate` has a third workspace, `sandbox` (`DelegationWorkspace::Sandbox`). The rules are in
 `orchestrator/sandbox_agents.rs`; the daemon applies them, and the tool's text only describes them.
 
-- **Which sandbox.** Without a name, all agents of one caller share one. `sandbox: "heavy"` is a name of the caller's
+- **Which sandbox.** Without a name, all agents of one caller share one; the first joins one that was made ahead of time, if there is one. `sandbox: "heavy"` is a name of the caller's
   own: the first use makes the sandbox (`service`, `size`) and later calls with that name join it. An existing one is
   given by its id. The choice and the place are made under one lock (`Sandboxes.choosing`), so calls at the same time
   get the same new sandbox and can't pass a limit together.
@@ -886,6 +942,7 @@ separate commits.
 - **2c, prepared boxes, setup, env files, skills:** `prepare.rs`, `fill.rs`, `install.rs`, `setup.rs`, `skills.rs`,
   `project.rs`, `project_files.rs`, `sizes.rs`. Owns `sandbox_prepared` and `sandbox_projects`, and the steps
   `copying_project` and `setting_up`.
+- **Groups and boxes made ahead:** `ahead.rs`, `pull_request.rs`, `group_tests.rs`, `ahead_tests.rs`.
 - **2d, agent sign-in:** `sign_in.rs`, `crates/kybern-drivers/src/claude_setup_token.rs`. Owns the `sandbox.sign_in.*`
   secrets and the step `signing_in`. Secrets go in through a command's `stdin` or a new `box.*` method, never
   through `box.open`.

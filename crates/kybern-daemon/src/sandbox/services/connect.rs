@@ -84,7 +84,8 @@ fn threads_at(state: &AppState, service: &str) -> Result<Vec<ThreadId>, RpcError
 
 fn prepared_at(state: &AppState, service: &str) -> Result<u32, RpcError> {
     let prepared = state.store.sandbox_prepared(None).map_err(RpcError::internal)?;
-    Ok(prepared.iter().filter(|row| row.service == service).count() as u32)
+    let ahead = super::super::ahead::unused_at(&state.store, service).map_err(RpcError::internal)?;
+    Ok(prepared.iter().filter(|row| row.service == service).count() as u32 + ahead)
 }
 
 fn describe(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<SandboxServiceInfo, RpcError> {

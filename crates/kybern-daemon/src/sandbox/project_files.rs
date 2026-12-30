@@ -4,6 +4,7 @@
 //! Everything goes over the box's [`Link`]. Large files travel in pieces ([`super::fill`]): after a broken connection
 //! the next try goes on where the last one stopped.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use base64::Engine as _;
 use futures::StreamExt as _;
 use kybern_git::Repo;
 use kybern_git::full_copy::{self, FullCopy};
-use kybern_git::work_snapshot::{self, LeftOutReason};
+use kybern_git::work_snapshot::{self, LeftOut, LeftOutReason};
 use kybern_protocol::methods::BoxPrepare;
 use kybern_protocol::*;
 use kybern_store::BoxThreadRow;
@@ -25,7 +26,9 @@ use uuid::Uuid;
 use super::fill::{self, Answer, BoxTask, EnvFile, Known, PlaceTask, Start};
 use super::life::Event;
 use super::link::{Link, LinkError};
+use super::save::Repos;
 use super::{leave_out, refusal, skills};
+use crate::orchestrator::group_git;
 use crate::state::AppState;
 
 /// What one request carries.
@@ -80,9 +83,11 @@ impl Target {
         }
     }
 
-    /// The box is needed: it must not be put to sleep in the middle of this.
+    /// The box is needed: it must not be put to sleep in the middle of this. One that is to be deleted stays so: it was
+    /// only woken to save what is in it.
     fn in_use(&self, state: &AppState) {
-        if let Some(thread) = self.thread {
+        let closing = state.store.sandbox_box(self.box_id).ok().flatten().is_some_and(|row| row.closing_at.is_some());
+        if let Some(thread) = self.thread.filter(|_| !closing) {
             state.sandboxes.tell(self.box_id, Event::Needed(thread));
         }
     }
@@ -197,13 +202,95 @@ fn copies(state: &AppState) -> PathBuf {
     state.paths.root.join("sandboxes").join("copies")
 }
 
+/// Where a repository of the project lies below `dir`, a checkout of the whole project in the box.
+pub fn inside(dir: &str, member: &str) -> String {
+    if matches!(member, "" | ".") { dir.to_string() } else { format!("{dir}/{member}") }
+}
+
+/// What goes wrong with one repository of a group says which one it is.
+fn for_member(member: &str, repo: &Repo, error: LinkError) -> LinkError {
+    match error {
+        LinkError::Refused(error) if !member.is_empty() => {
+            let name = if member == "." { "The group's folder" } else { member };
+            let problem = super::not_ready(error.problem().and_then(|problem| problem.detail).unwrap_or(error.message)).with_copy(
+                format!("{name} couldn't be copied into the sandbox"),
+                format!("Check that git works in {}, then try again.", repo.workdir.display()),
+            );
+            LinkError::Refused(refusal(&problem))
+        }
+        other => other,
+    }
+}
+
+/// [`give_project`] for every repository. Returns the commits this machine and the box share, by member path.
+pub async fn give_projects(state: &AppState, target: &Target, repos: &Repos) -> Result<BTreeMap<String, Vec<String>>, LinkError> {
+    let mut common = BTreeMap::new();
+    for (member, repo) in repos.each() {
+        let own = Target { project_dir: inside(&target.project_dir, member), ..target.clone() };
+        let shared = give_project(state, &own, repo, member).await.map_err(|error| for_member(member, repo, error))?;
+        common.insert(member.to_string(), shared);
+    }
+    Ok(common)
+}
+
+/// `name`, or for a repository of a group a name of its own.
+fn file_for(name: &str, member: &str, extension: &str) -> String {
+    if member.is_empty() {
+        return format!("{name}.{extension}");
+    }
+    use sha2::Digest as _;
+    let hash = sha2::Sha256::digest(member.as_bytes());
+    format!("{name}-{}.{extension}", hash.iter().take(8).map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
+/// Copy the files beside the repositories of a group ([`group_git::sandbox_files`]), by the measure a save has for files
+/// outside git. Returns what stays here and nobody would expect to: neither other repositories nor the env files, which are
+/// asked about.
+pub async fn give_loose_files(
+    state: &AppState,
+    target: &Target,
+    project: &Project,
+    checkout: &str,
+    thread: Option<ThreadId>,
+) -> Result<Vec<LeftOut>, LinkError> {
+    if project.kind != ProjectKind::Group {
+        return Ok(Vec::new());
+    }
+    let set = copies(state).join(format!("{}.loose", thread.unwrap_or(target.box_id)));
+    tokio::fs::create_dir_all(copies(state)).await.map_err(failed)?;
+    let (folder, entries, out) = (PathBuf::from(&project.path), group_git::sandbox_files(project), set.clone());
+    let members: Vec<String> = project.members.iter().map(|member| member.path.clone()).collect();
+    let packed = tokio::task::spawn_blocking(move || {
+        let (files, left) =
+            work_snapshot::loose_files(&folder, &members, entries.as_deref(), &leave_out::rules(&[]), super::save::MAX_IGNORED_BYTES);
+        let packed = kybern_git::file_set::pack(&files, &out)?;
+        anyhow::Ok((!packed.is_empty(), left))
+    });
+    let (any, mut left) = packed.await.map_err(failed)?.map_err(failed)?;
+    if !left.is_empty() {
+        let asked = crate::orchestrator::provision::project_env_files(project).await;
+        left.retain(|entry| entry.reason != LeftOutReason::NestedRepository && asked.iter().all(|file| file.path != entry.path));
+    }
+    let sent = async {
+        if any {
+            let upload = format!("loose-{}", Uuid::now_v7());
+            target.upload(state, &set, &upload).await?;
+            target.ask::<()>(state, BoxTask::Loose { checkout: checkout.into(), upload, thread }).await?;
+        }
+        Ok(left)
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&set).await;
+    sent
+}
+
 /// Make sure the box has the project. The first time that is a whole copy of the repository; a public one comes from
 /// where it is published, and only what is missing there from here. Returns the commits this machine and the box share.
-pub async fn give_project(state: &AppState, target: &Target, repo: &Repo) -> Result<Vec<String>, LinkError> {
+async fn give_project(state: &AppState, target: &Target, repo: &Repo, member: &str) -> Result<Vec<String>, LinkError> {
     let project = target.project_dir.clone();
     let there: Known = target.ask(state, BoxTask::Look { project: project.clone() }).await?;
     if !there.exists {
-        let bundle = copies(state).join(format!("{}.bundle", target.box_id));
+        let bundle = copies(state).join(file_for(&target.box_id.to_string(), member, "bundle"));
         let note = bundle.with_extension("json");
         let ready = tokio::fs::read(&note).await.ok().and_then(|bytes| serde_json::from_slice::<Outgoing>(&bytes).ok());
         let outgoing = match ready.filter(|one| one.upload.is_none() || bundle.is_file()) {
@@ -288,19 +375,45 @@ pub async fn needs_other_packages(repo: &Repo, installed: &str, start: &Start) -
     }
 }
 
-/// Give a thread its folder in the box. `common` are commits both sides have.
+/// Give a thread its folder in the box: a checkout of every repository, with the `starts` by member path. `common` are
+/// commits both sides have.
 pub async fn place(
     state: &AppState,
     target: &Target,
+    repos: &Repos,
+    here: &BoxThreadRow,
+    starts: &BTreeMap<String, Start>,
+    mut common: BTreeMap<String, Vec<String>>,
+    turn: &tokio::sync::Mutex<()>,
+) -> Result<(), LinkError> {
+    let mut tasks = Vec::new();
+    for (member, repo) in repos.each() {
+        let start = starts.get(member).ok_or_else(|| failed(format!("there is no work to begin with{}", super::save::named(member))))?;
+        let task = place_task(state, target, repo, member, here, start, common.remove(member).unwrap_or_default()).await;
+        tasks.push(task.map_err(|error| for_member(member, repo, error))?);
+    }
+    // The work comes into the project's repositories, which are shared.
+    let _turn = turn.lock().await;
+    let task = match repos {
+        Repos::One(_) => BoxTask::Place(tasks.remove(0)),
+        Repos::Group { .. } => BoxTask::PlaceGroup { thread: here.thread_id, checkout: here.checkout_path.clone(), members: tasks },
+    };
+    target.ask::<()>(state, task).await
+}
+
+/// Send what one repository begins with.
+async fn place_task(
+    state: &AppState,
+    target: &Target,
     repo: &Repo,
+    member: &str,
     here: &BoxThreadRow,
     start: &Start,
     common: Vec<String>,
-    turn: &tokio::sync::Mutex<()>,
-) -> Result<(), LinkError> {
+) -> Result<PlaceTask, LinkError> {
     let branch = here.branch.clone().ok_or_else(|| failed("the thread has no branch"))?;
     let id = Uuid::now_v7();
-    let bundle = copies(state).join(format!("{}.work", here.thread_id));
+    let bundle = copies(state).join(file_for(&here.thread_id.to_string(), member, "work"));
     tokio::fs::create_dir_all(copies(state)).await.map_err(failed)?;
     // A commit that an agent of this box made there. The box finds it in the project's repository.
     let in_box = here.data["start_in_box"] == true;
@@ -318,32 +431,38 @@ pub async fn place(
         if let Some(name) = &upload {
             target.upload(state, &bundle, name).await?;
         }
-        let task = PlaceTask {
+        Ok(PlaceTask {
             thread: here.thread_id,
-            project: target.project_dir.clone(),
-            checkout: here.checkout_path.clone(),
+            project: inside(&target.project_dir, member),
+            checkout: inside(&here.checkout_path, member),
             branch,
             start: start.clone(),
             id,
             upload,
             known: common,
-        };
-        // The work comes into the project's repository, which is shared.
-        let _turn = turn.lock().await;
-        target.ask::<()>(state, BoxTask::Place(task)).await
+        })
     }
     .await;
     let _ = tokio::fs::remove_file(&bundle).await;
     sent
 }
 
-/// What the user should know stayed here. Env files aren't among it: git ignores them, and they were asked about.
-pub fn left_out_notice(start: &Start) -> Option<String> {
-    let Start::Work(work) = start else { return None };
-    let named: Vec<&str> =
-        work.left_out.iter().filter(|entry| entry.reason != LeftOutReason::Stash).map(|entry| entry.path.as_str()).collect();
-    let more = named.len().saturating_sub(5) + work.left_out_more;
-    let list = named.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+/// What the user should know stayed here, of the repositories by member path and of the files beside them (`loose`). Env
+/// files aren't among it: git ignores them, and they were asked about.
+pub fn left_out_notice(starts: &BTreeMap<String, Start>, loose: &[LeftOut]) -> Option<String> {
+    let mut named: Vec<String> = loose.iter().map(|entry| entry.path.clone()).collect();
+    let mut more = 0;
+    for (member, start) in starts {
+        let Start::Work(work) = start else { continue };
+        more += work.left_out_more;
+        let there = work.left_out.iter().filter(|entry| entry.reason != LeftOutReason::Stash);
+        named.extend(there.map(|entry| match member.as_str() {
+            "" | "." => entry.path.clone(),
+            member => format!("{member}/{}", entry.path),
+        }));
+    }
+    more += named.len().saturating_sub(5);
+    let list = named.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
     match (named.is_empty(), more) {
         (true, _) => None,
         (false, 0) => Some(format!("These files weren't copied into the sandbox: {list}.")),
@@ -365,10 +484,15 @@ pub fn may_hold_a_login(path: &str) -> bool {
 pub async fn give_env_files(
     state: &AppState,
     target: &Target,
-    project: &Path,
+    project: &Project,
+    repos: &Repos,
     checkout: &str,
     allowed: &[String],
 ) -> Result<(), LinkError> {
+    if let Repos::Group { members, .. } = repos {
+        return give_group_env_files(state, target, project, members, checkout, allowed).await;
+    }
+    let project = Path::new(&project.path);
     let mut files = Vec::new();
     if !allowed.is_empty() {
         // Only what is an env file of the project now: a name in the store alone opens nothing.
@@ -387,6 +511,43 @@ pub async fn give_env_files(
         return Ok(());
     }
     target.ask(state, BoxTask::EnvFiles { checkout: checkout.into(), files, ignore }).await
+}
+
+/// Each file goes with the repository it is in, or beside them.
+async fn give_group_env_files(
+    state: &AppState,
+    target: &Target,
+    project: &Project,
+    members: &[(String, Repo)],
+    checkout: &str,
+    allowed: &[String],
+) -> Result<(), LinkError> {
+    let folder = Path::new(&project.path);
+    let mut files: BTreeMap<&str, Vec<EnvFile>> = BTreeMap::new();
+    if !allowed.is_empty() {
+        let there = crate::orchestrator::provision::project_env_files(project).await;
+        for file in there.iter().filter(|file| allowed.contains(&file.path)) {
+            let owner =
+                members.iter().filter_map(|(member, _)| Some((member, file.path.strip_prefix(member.as_str())?.strip_prefix('/')?)));
+            let (member, path) =
+                owner.max_by_key(|(member, _)| member.len()).map_or((".", file.path.as_str()), |(member, path)| (member.as_str(), path));
+            let bytes = read_inside(folder, &file.path).await.map_err(failed)?;
+            let contents = base64::engine::general_purpose::STANDARD.encode(bytes);
+            files.entry(member).or_default().push(EnvFile { path: path.to_string(), contents });
+        }
+    }
+    for (member, repo) in members {
+        let files = files.remove(member.as_str()).unwrap_or_default();
+        let ignore = home_ignore_rules(&repo.workdir).await;
+        if !files.is_empty() || !ignore.is_empty() {
+            let task = BoxTask::EnvFiles { checkout: inside(checkout, member), files, ignore };
+            target.ask::<()>(state, task).await.map_err(|error| for_member(member, repo, error))?;
+        }
+    }
+    match files.remove(".") {
+        Some(files) => target.ask(state, BoxTask::EnvFiles { checkout: checkout.into(), files, ignore: Vec::new() }).await,
+        None => Ok(()),
+    }
 }
 
 /// The project's folder in its repository, as `apps/web/`: a checkout in a box is the whole repository.

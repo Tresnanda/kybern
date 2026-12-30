@@ -102,14 +102,6 @@
       "apps/mobile/app/file.tsx"
     ]
   },
-  "github.pr.create_group": {
-    "why": "A project of several repositories has no sandboxes.",
-    "callers": [
-      "apps/gpuix/src/dock/GroupDiff.tsx",
-      "apps/mobile/src/features/Changes.tsx",
-      "apps/mobile/src/features/WorkspaceMenu.tsx"
-    ]
-  },
   "github.pr.action": {
     "why": "Only a checkout names a thread, and sandbox threads aren't among those to choose from.",
     "callers": [

@@ -174,6 +174,11 @@ impl WorkSnapshot {
         }
     }
 
+    /// Forget that the repositories at `paths` were left out: they travel on their own.
+    pub fn travels_apart(&mut self, paths: &[String]) {
+        self.left_out.retain(|entry| entry.reason != LeftOutReason::NestedRepository || !paths.contains(&entry.path));
+    }
+
     fn leave_out(&mut self, path: &str, reason: LeftOutReason) {
         let path: String = path.chars().filter(|c| !c.is_control()).take(MAX_PATH_BYTES).collect();
         let entry = LeftOut { path, reason };
@@ -458,10 +463,64 @@ pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Resul
     let repo = Repo { workdir: top, env: repo.env.clone(), leave_out: repo.leave_out };
     // `--directory` names a wholly ignored folder once instead of everything in it.
     let listed = repo.git(&["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]).await?;
-    let generated = |name: &str| ALWAYS_GENERATED.contains(&name) || rules.generated.iter().any(|entry| entry == name);
+    let stack = listed.split('\0').filter(|path| !path.is_empty()).rev().map(str::to_string).collect();
+    let (found, left, _) = small_files(&repo.workdir, stack, None, rules, budget);
+    Ok((found, left))
+}
+
+/// Whether `dir` is a git repository, a linked worktree or a bare repository. Only its own entries are looked at.
+pub fn is_repository(dir: &Path) -> bool {
+    let has = |name: &str| std::fs::symlink_metadata(dir.join(name));
+    has(".git").is_ok()
+        || (has("HEAD").is_ok_and(|head| head.is_file()) && ["objects", "refs"].iter().all(|name| has(name).is_ok_and(|dir| dir.is_dir())))
+}
+
+/// Whether a folder of this name holds only packages or caches in every project.
+pub fn is_always_generated(name: &str) -> bool {
+    ALWAYS_GENERATED.contains(&name)
+}
+
+/// The files in a folder that is no repository itself and holds the repositories `members`, by the same measure:
+/// those of `entries`, or all of them. They are named relative to `folder`. The ones directly in it come first, so a large
+/// folder doesn't take their place. No repository is entered, whether it is a member or not.
+pub fn loose_files(
+    folder: &Path,
+    members: &[String],
+    entries: Option<&[String]>,
+    rules: &Rules<'_>,
+    budget: u64,
+) -> (Vec<SourceFile>, Vec<LeftOut>) {
+    let mut stack: Vec<String> = match entries {
+        Some(entries) => entries.to_vec(),
+        None => std::fs::read_dir(folder)
+            .map(|found| found.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default(),
+    };
+    // The last one is looked at first: the files, then the folders, each by name.
+    stack.sort_by_cached_key(|entry| (!folder.join(entry).is_dir(), std::cmp::Reverse(entry.clone())));
+    // Without git nobody says that a folder called `build` is only output.
+    let (found, left, nested) = small_files(folder, stack, Some(members), &Rules { secret: rules.secret, generated: &[] }, budget);
+    let mut work = WorkSnapshot { left_out: left, ..Default::default() };
+    for path in &nested {
+        work.leave_out(path, LeftOutReason::NestedRepository);
+    }
+    (found, work.left_out)
+}
+
+/// The files of `stack`, folders and files under `root`, that are small enough to save, and the repositories met there,
+/// which are not entered. `beside` are the repositories the files lie beside: they are passed over, and what is directly
+/// in `root` comes before what is in folders.
+fn small_files(
+    root: &Path,
+    mut stack: Vec<String>,
+    beside: Option<&[String]>,
+    rules: &Rules<'_>,
+    budget: u64,
+) -> (Vec<SourceFile>, Vec<LeftOut>, Vec<String>) {
+    let generated = |name: &str| is_always_generated(name) || rules.generated.iter().any(|entry| entry == name);
     let mut work = WorkSnapshot::default();
     let mut found: Vec<SourceFile> = Vec::new();
-    let mut stack: Vec<String> = listed.split('\0').filter(|path| !path.is_empty()).rev().map(str::to_string).collect();
+    let mut nested = Vec::new();
     let mut visits = 0;
     while let Some(entry) = stack.pop() {
         visits += 1;
@@ -473,11 +532,18 @@ pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Resul
         if path.split('/').any(|part| generated(part) || is_git_dir(part)) {
             continue;
         }
-        let full = repo.workdir.join(path);
+        if beside.is_some_and(|members| members.iter().any(|member| member == path)) {
+            continue;
+        }
+        let full = root.join(path);
         let Ok(meta) = std::fs::symlink_metadata(&full) else { continue };
         if meta.is_dir() {
-            // A folder that says it is a cache, or is a repository of its own.
-            if full.join("CACHEDIR.TAG").exists() || full.join(".git").exists() {
+            // A folder that says it is a cache.
+            if full.join("CACHEDIR.TAG").exists() {
+                continue;
+            }
+            if is_repository(&full) {
+                nested.push(path.to_string());
                 continue;
             }
             let Ok(entries) = std::fs::read_dir(&full) else {
@@ -495,13 +561,14 @@ pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Resul
         if extension.is_some_and(|extension| COMPILED.contains(&extension.as_str())) {
             continue;
         }
-        match judge_file(&repo.workdir, path, rules) {
+        match judge_file(root, path, rules) {
             Ok(size) => found.push(SourceFile { path: full, rel: path.to_string(), size }),
             Err(Some(reason)) => work.leave_out(path, reason),
             Err(None) => {}
         }
     }
-    found.sort_by(|a, b| a.size.cmp(&b.size).then_with(|| a.rel.cmp(&b.rel)));
+    let in_folder = |file: &SourceFile| beside.is_some() && file.rel.contains('/');
+    found.sort_by(|a, b| (in_folder(a), a.size, &a.rel).cmp(&(in_folder(b), b.size, &b.rel)));
     let mut total = 0;
     let mut names = HashSet::new();
     found.retain(|file| {
@@ -519,7 +586,7 @@ pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Resul
         }
         first
     });
-    Ok((found, work.left_out))
+    (found, work.left_out, nested)
 }
 
 // ---- moving it ----

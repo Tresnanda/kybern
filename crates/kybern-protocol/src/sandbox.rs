@@ -62,6 +62,8 @@ pub mod sandbox_subjects {
     pub const UNSUPPORTED: &str = "sandbox_unsupported";
     /// The disk of a sandbox is almost full and can't grow.
     pub const DISK_FULL: &str = "sandbox_disk_full";
+    /// Nobody decided yet which env files of the project may be copied to the service.
+    pub const ENV_FILES: &str = "sandbox_env_files";
 }
 
 /// `ProblemAction.id`: open Settings → Sandboxes; `params.service` names the service it is about, when there is one.
@@ -220,7 +222,8 @@ impl ThreadSandbox {
 pub struct SandboxRequest {
     /// The sandbox service's id.
     pub service: String,
-    /// Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: a new box.
+    /// Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: one that was
+    /// made ahead of time (`sandboxes.create`) when the project has one there, else a new box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub box_id: Option<Uuid>,
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
@@ -231,6 +234,9 @@ pub struct SandboxRequest {
     /// `sandbox.sign_in_choice.v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SandboxSignInFrom>,
+    /// A new box, also when one was made ahead of time: the user chose so. Needs `sandboxes.ahead.v1`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 /// Sandboxes on this machine (Settings → Sandboxes).
@@ -291,6 +297,24 @@ pub struct BoxOpenParams {
     /// The box has no login for the project's origin, so its pushes there are made by the home machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_through_home: bool,
+    /// The project is a group: its repositories, each at its path in the project's folder and in the checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<BoxMember>,
+}
+
+/// One repository of a group in a box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxMember {
+    /// As in [`ProjectMember::path`].
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_through_home: bool,
+    /// It was not there on the home machine, so it isn't in the box either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -460,6 +484,9 @@ pub struct BoxCommitsParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BoxCommitsResult {
     pub commits: Vec<String>,
+    /// For a group, the commits of each repository instead, by member path.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub members: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `box.save`: write a save of a thread, for the home machine to fetch. Answered with a [`BoxJobResult`].

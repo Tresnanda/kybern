@@ -12,6 +12,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use kybern_git::work_snapshot::{is_object_id, is_plain_branch_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use tokio::time::Instant;
 
 use super::*;
@@ -33,6 +34,9 @@ pub(crate) struct ToolCall {
     /// A commit in the box that the call is about: what a new agent starts from, or what a pull request has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// For a group, that of each repository instead, by member path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commits: BTreeMap<String, String>,
 }
 
 pub(super) type Desks = std::sync::Mutex<HashMap<ThreadId, (TurnId, Arc<LiveSession>)>>;
@@ -52,6 +56,9 @@ struct PreviewArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PullRequestArgs {
+    /// The repository of a group.
+    #[serde(default)]
+    repo: Option<String>,
     title: String,
     #[serde(default)]
     body: String,
@@ -71,7 +78,7 @@ impl Orchestrator {
         call_id: Uuid,
         call: ToolCall,
     ) -> Result<Value> {
-        let ToolCall { turn_id, name, mut arguments, commit } = call;
+        let ToolCall { turn_id, name, mut arguments, commit, commits } = call;
         let (thread, live) = self.sandbox_desk(thread_id, turn_id).await?;
         ensure!(self.native_tool_restrictions(&thread)?.permits(&name), "{name} isn't available to this agent.");
         let object = arguments.as_object_mut().ok_or_else(|| anyhow!("Tool arguments must be a JSON object."))?;
@@ -82,15 +89,15 @@ impl Orchestrator {
             crate::app_tools::prepare_native_operation(thread_id, session, turn_id, &call_id.to_string(), &name, &mut arguments)?;
         let mut result = match name.as_str() {
             "kybern_agent_delegate" => {
-                let base = commit.filter(|commit| is_object_id(commit)).ok_or_else(|| anyhow!("no commit to start from"))?;
-                self.delegate_in_sandbox(&thread, turn_id, &live, arguments, base).await?
+                let bases = commits_of(&thread, commit, commits).ok_or_else(|| anyhow!("no commit to start from"))?;
+                self.delegate_in_sandbox(&thread, turn_id, &live, arguments, bases).await?
             }
             "kybern_html_publish" => self.publish_for_sandbox(&thread, turn_id, &live, arguments).await?,
             crate::previews::agent::TOOL => self.preview_for_sandbox(&thread, arguments)?,
             SECRET_REQUEST_TOOL => self.secret_for_sandbox(&thread, turn_id, &live, arguments).await?,
             PULL_REQUEST_TOOL => {
-                let commit = commit.filter(|commit| is_object_id(commit)).ok_or_else(|| anyhow!("Commit your work first."))?;
-                self.pull_request_for_sandbox(state, box_id, &thread, turn_id, &live, arguments, commit).await?
+                let commits = commits_of(&thread, commit, commits).ok_or_else(|| anyhow!("Commit your work first."))?;
+                self.pull_request_for_sandbox(state, box_id, &thread, turn_id, &live, arguments, commits).await?
             }
             request_tools::ASK_TOOL => {
                 let mut answer = self.dispatch_native_tool(&thread, turn_id, &live, session, &name, arguments).await?;
@@ -324,7 +331,7 @@ impl Orchestrator {
         turn_id: TurnId,
         live: &Arc<LiveSession>,
         arguments: Value,
-        commit: String,
+        mut commits: BTreeMap<String, String>,
     ) -> Result<Value> {
         let args: PullRequestArgs = crate::app_tools::parse(arguments.clone())?;
         let title = args.title.trim();
@@ -333,7 +340,20 @@ impl Orchestrator {
         let place = self.inner.store.sandbox_box_thread(box_id, thread.id)?.ok_or_else(|| anyhow!("this thread left its sandbox"))?;
         let branch = place.branch.clone().ok_or_else(|| anyhow!("this thread has no branch"))?;
         let project = self.inner.store.project_get(thread.project_id)?.ok_or_else(|| anyhow!("project not found"))?;
-        let folder = std::path::Path::new(&project.path);
+        let member = match (&args.repo, thread.members.is_empty()) {
+            (_, true) => None,
+            (Some(repo), false) => Some(repo.trim_end_matches('/').to_string()),
+            (None, false) => bail!("Say in repo which repository the pull request is for: {}.", repo_names(thread)),
+        };
+        let commit = match &member {
+            None => commits.remove(""),
+            Some(member) => commits.remove(member),
+        };
+        let commit = commit.ok_or_else(|| anyhow!("repo must be one of the project's repositories: {}.", repo_names(thread)))?;
+        let folder = &match &member {
+            None => std::path::PathBuf::from(&project.path),
+            Some(member) => super::group_git::member_dir(std::path::Path::new(&project.path), member),
+        };
         let origin = kybern_git::Repo::new(folder).config_get("remote.origin.url").await;
         let Some(origin) = origin.filter(|origin| push::is_on_github(origin)) else {
             bail!("This project has no repository on GitHub to open a pull request in.")
@@ -350,8 +370,12 @@ impl Orchestrator {
         if !matches!(thread.permission_mode, PermissionMode::FullAccess | PermissionMode::Auto) {
             // The same request finds the card that is open.
             let same = serde_json::to_string(&arguments)?;
-            let input = json!({ "title": title, "body": args.body, "branch": branch, "base": base, "draft": args.draft });
-            let summary = format!("Push {branch} and open the pull request “{title}” into {base}");
+            let mut input = json!({ "title": title, "body": args.body, "branch": branch, "base": base, "draft": args.draft });
+            if let Some(member) = &member {
+                input["repo"] = member.clone().into();
+            }
+            let place = member.as_ref().map(|member| format!(" in {member}")).unwrap_or_default();
+            let summary = format!("Push {branch} and open the pull request “{title}” into {base}{place}");
             let key = format!("pull_request:{same}");
             let (_, answer) = self.ask_daemon_approval(thread.id, turn_id, live, key, PULL_REQUEST_TOOL, input, summary, None).await?;
             match answer {
@@ -365,7 +389,7 @@ impl Orchestrator {
                 }
             }
         }
-        let request = PushRequest { remote: origin, target: format!("refs/heads/{branch}"), commit: Some(commit) };
+        let request = PushRequest { member, remote: origin, target: format!("refs/heads/{branch}"), commit: Some(commit) };
         match push::take(state, box_id, thread.id, &request).await {
             Ok(PushOutcome::Pushed(_)) => {}
             Ok(PushOutcome::Refused(why)) => bail!("The branch could not be pushed: {why}."),
@@ -386,6 +410,23 @@ impl Orchestrator {
         self.link_created_pull_request(thread.id, &pr);
         Ok(json!({ "number": pr.number, "url": pr.url, "branch": branch, "base": pr.base, "draft": pr.is_draft, "existed": existed }))
     }
+}
+
+/// The commits a call is about, by member path, with an empty one for a project of one repository. `None`: they are not
+/// what this thread has.
+fn commits_of(thread: &Thread, commit: Option<String>, commits: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    let commits = match thread.members.is_empty() {
+        true => BTreeMap::from([(String::new(), commit?)]),
+        false => commits,
+    };
+    let known =
+        |path: &String| path.is_empty() || thread.members.iter().any(|member| member.path == *path && member.included && !member.missing);
+    (!commits.is_empty() && commits.iter().all(|(path, commit)| known(path) && is_object_id(commit))).then_some(commits)
+}
+
+fn repo_names(thread: &Thread) -> String {
+    let there = thread.members.iter().filter(|member| member.included && !member.missing);
+    there.map(|member| member.path.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 /// What of an error of `gh` an agent in a box may read: GitHub's own answer, not this machine's.

@@ -294,7 +294,7 @@ pub(super) fn boxes(orchestrator: &Orchestrator, since: DateTime<Utc>, until: Da
         one.1.awake |= part.awake;
     }
     let mut members = members(orchestrator.store())?;
-    Ok(boxes
+    let mut boxes: Vec<_> = boxes
         .into_iter()
         .map(|(box_id, (stretches, part))| {
             let cost =
@@ -302,7 +302,15 @@ pub(super) fn boxes(orchestrator: &Orchestrator, since: DateTime<Utc>, until: Da
             let threads = members.remove(&box_id).unwrap_or_default();
             SandboxBoxCost { awake: part.awake, cost, ..unused(box_id, part.service, part.project, threads) }
         })
-        .collect())
+        .collect();
+    boxes.iter_mut().try_for_each(|one| not_ahead(orchestrator.store(), one))?;
+    Ok(boxes)
+}
+
+/// A sandbox that waits for its first thread is no prepared box.
+pub(super) fn not_ahead(store: &Store, one: &mut SandboxBoxCost) -> Result<()> {
+    one.prepared = one.prepared && store.sandbox_box(one.box_id)?.is_none();
+    Ok(())
 }
 
 /// What the days of one box cost, by its id.
@@ -360,7 +368,7 @@ pub(super) fn members(store: &Store) -> Result<HashMap<Uuid, Vec<ThreadId>>> {
     Ok(members)
 }
 
-/// A box that cost nothing. Only a prepared one never had a thread.
+/// A box that cost nothing. One that never had a thread is a prepared one, or was made ahead ([`not_ahead`]).
 pub(super) fn unused(box_id: Uuid, service: String, project_id: ProjectId, threads: Vec<ThreadId>) -> SandboxBoxCost {
     SandboxBoxCost { box_id, service, project_id, prepared: threads.is_empty(), threads, awake: false, cost: SandboxSpend::default() }
 }
@@ -386,6 +394,7 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
     };
     let result = || -> Result<SandboxesCostResult> {
         let here = state.store.projects_list()?;
+        let keys = here.iter().map(|project| Ok((shared::key_of(&state.store, project)?, project.id))).collect::<Result<Vec<_>>>()?;
         let mut sandboxes = boxes(orchestrator, since, until)?;
         let mut names = HashMap::<ProjectId, Option<String>>::new();
         let mut by_day = BTreeMap::<String, Sum>::new();
@@ -398,10 +407,8 @@ pub async fn cost(state: &AppState, params: SandboxesCostParams) -> Result<Sandb
         for one in others {
             add_days(one.days);
             // The same project is one row, whichever machines have it.
-            let same = |project: &&Project| {
-                project.kind != ProjectKind::Group && one.repo.is_some() && project.repo.as_ref().and_then(RepoIdentity::key) == one.repo
-            };
-            let project_id = here.iter().find(same).map_or(one.cost.project_id, |project| project.id);
+            let same = keys.iter().find(|(key, _)| key.is_some() && *key == one.repo);
+            let project_id = same.map_or(one.cost.project_id, |(_, id)| *id);
             names.insert(project_id, one.project_name);
             sandboxes.push(SandboxBoxCost { project_id, ..one.cost });
         }
@@ -566,6 +573,18 @@ pub fn admit_prepared(orchestrator: &Orchestrator, mut row: PreparedBoxRow, pric
     row.data["held"] = hold(orchestrator.sandboxes().now(), price);
     orchestrator.store().sandbox_prepared_insert(&row)?;
     Ok(Some(row))
+}
+
+/// The same for a box that is made before a thread needs it, whose row is written with the yes. Nobody is asked: the
+/// user is there and reads the refusal.
+pub fn admit_ahead(orchestrator: &Orchestrator, mut row: SandboxBoxRow, price: Option<&Price>) -> Result<Admission> {
+    let _one = lock(&orchestrator.sandboxes().costs.deciding);
+    if let Some(status) = status_now(orchestrator)?.filter(|status| status.reached) {
+        return Ok(Admission::AtLimit(status.into()));
+    }
+    row.data["held"] = hold(orchestrator.sandboxes().now(), price);
+    orchestrator.store().sandbox_box_insert_alone(&row)?;
+    Ok(Admission::Yes)
 }
 
 /// Nothing is tried any more for a box that was never made, so it takes no room.

@@ -365,3 +365,28 @@ fn what_a_person_may_have_changed_is_saved_before_the_box_sleeps_and_not_sooner(
     life.step(Event::Touched(A), at(1));
     assert_eq!(life.step(Event::DeleteNow, at(2)), Some(Action::Save(A)));
 }
+
+#[test]
+fn a_box_without_a_thread_yet_is_filled_in_peace_then_sleeps_and_goes_when_nobody_uses_it() {
+    let alone = |since: i64, making: bool| Some(Alone { since: at(since), making });
+    let mut life = BoxLife::new(at(0));
+    life.members(&[], at(0));
+    life.alone(alone(0, true));
+    assert_eq!(life.step(Event::Awake, at(0)), None);
+    assert!(life.is_busy() && !life.is_going());
+    assert_eq!(life.step(Event::Tick, at(30 * DAY)), None, "however long it takes");
+    life.alone(alone(30 * DAY, false));
+    assert!(!life.is_busy());
+    assert_eq!(life.step(Event::SleepNow, at(30 * DAY)), Some(Action::Sleep));
+    assert_eq!(life.step(Event::Done, at(30 * DAY)), None);
+    assert_eq!(life.step(Event::Tick, at(44 * DAY - 1)), None);
+
+    // With a thread it is like any other box.
+    let mut used = life.clone();
+    used.members(&[A], at(40 * DAY));
+    used.alone(None);
+    assert_eq!(used.step(Event::Tick, at(44 * DAY)), None);
+    assert_eq!(used.step(Event::Archived(A), at(44 * DAY)), Some(Action::Delete));
+
+    assert_eq!(life.step(Event::Tick, at(44 * DAY)), Some(Action::Delete));
+}

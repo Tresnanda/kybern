@@ -452,6 +452,10 @@ export interface Thread {
 export const SANDBOXES_FEATURE = "sandboxes.v1";
 /** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
 export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
+/** `DaemonInfo.features`: a group of repositories can run in a sandbox like any other project. */
+export const SANDBOX_GROUPS_FEATURE = "sandboxes.groups.v1";
+/** `DaemonInfo.features`: `sandboxes.create`, `.ahead`, `.retry`, `.delete`, `.rename` and `SandboxRequest.new`. */
+export const SANDBOX_AHEAD_FEATURE = "sandboxes.ahead.v1";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
 /** `DaemonInfo.features`: `sandboxes.list`, `sandboxes.prepared.delete` and the notification that the list changed. */
@@ -506,13 +510,74 @@ export interface ThreadSandbox {
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
   service: string;
-  /** Join this box of the same project and service, waking it. Absent: a new box. */
+  /** Join this box of the same project and service, waking it. Absent: one made ahead of time (`sandboxes.create`) when the
+   *  project has one there, else a new box. */
   box_id?: string;
   /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
   size?: string;
   /** Which of the agent's two sign-ins the new box uses, whatever the settings say. Not together with `box_id`. Only for a
    *  daemon with `SANDBOX_SIGN_IN_CHOICE_FEATURE`. */
   sign_in?: SandboxSignInFrom;
+  /** A new box, also when one was made ahead of time: the person chose so. Older daemons always make one. */
+  new?: boolean;
+}
+
+/** Sent with a `SandboxAhead` whenever one changes. */
+export const SANDBOX_AHEAD_CHANGED_NOTIFICATION = "sandboxes.ahead.changed";
+/** How far a sandbox made ahead of time is. `deleted` comes only in the notification. */
+export type SandboxAheadStage = "making" | "ready" | "failed" | "deleted";
+/** A sandbox made with `sandboxes.create`, for as long as it exists. New threads of its project join it by default. */
+export interface SandboxAhead {
+  box_id: string;
+  project_id: ProjectId;
+  /** The sandbox service's id. */
+  service: string;
+  name: string;
+  size?: string;
+  /** What the service last said about the box. */
+  state: SandboxBoxState;
+  stage: SandboxAheadStage;
+  /** While it is made. */
+  step?: SandboxStep;
+  progress?: SandboxProgress;
+  /** Why it failed. `sandboxes.retry` goes on where it stopped; `sandboxes.delete` gives it up. */
+  problem?: Problem;
+  /** When it came to this stage. */
+  since: string;
+  /** How many threads are in it now. With some it is deleted like any other sandbox (`sandbox.delete`). */
+  threads: number;
+  /** It is on its way out: no thread joins it any more. */
+  deleting?: boolean;
+}
+/** `sandboxes.create`. Refused at the monthly limit, and with `SANDBOX_SUBJECTS.envFiles` while nobody decided about the
+ *  project's env files at the service (`sandboxes.project.get`, `sandboxes.project.update`). */
+export interface SandboxesCreateParams {
+  project_id: ProjectId;
+  service: string;
+  /** An id from `sandboxes.sizes`. Absent: the usual size. */
+  size?: string;
+  /** Absent: the project's name and a number. */
+  name?: string;
+}
+export interface SandboxesAheadParams {
+  /** Only this project's. */
+  project_id?: ProjectId;
+}
+export interface SandboxesAheadResult {
+  /** The one a new thread joins first. */
+  sandboxes: SandboxAhead[];
+}
+export interface SandboxBoxParams {
+  box_id: string;
+}
+/** Any sandbox. The name stays, whatever the service calls it. */
+export interface SandboxesRenameParams {
+  box_id: string;
+  /** One line, at most 80 characters. */
+  name: string;
+}
+export interface SandboxesRenameResult {
+  name: string;
 }
 /** Whose API key a sandbox service has. */
 export interface SandboxAccount {
@@ -954,6 +1019,7 @@ export const SANDBOX_SUBJECTS = {
   asleep: "sandbox_asleep",
   unreachable: "sandbox_unreachable",
   unsupported: "sandbox_unsupported",
+  envFiles: "sandbox_env_files",
 } as const;
 /** Sandboxes, the same on all of the user's machines. On by default; older daemons leave it out. */
 export interface SandboxSettings {
@@ -6676,6 +6742,11 @@ export interface Methods {
   "sandboxes.list": [{ time_zone?: string }, { sandboxes: SandboxListItem[] }];
   /** Answers once it is gone. The next new sandbox of its project makes another one. */
   "sandboxes.prepared.delete": [{ box_id: string }, Empty];
+  "sandboxes.create": [SandboxesCreateParams, SandboxAhead];
+  "sandboxes.ahead": [SandboxesAheadParams, SandboxesAheadResult];
+  "sandboxes.retry": [SandboxBoxParams, SandboxAhead];
+  "sandboxes.delete": [SandboxBoxParams, Empty];
+  "sandboxes.rename": [SandboxesRenameParams, SandboxesRenameResult];
   "sandboxes.agents.get": [{ thread_id: ThreadId }, SandboxAgentsSummary];
   /** Stop every agent below a thread that works in a sandbox. Their work is kept, and sandboxes nobody else uses go to sleep. */
   "sandboxes.agents.stop": [{ thread_id: ThreadId }, { stopped: ThreadId[] }];

@@ -29,6 +29,7 @@ impl Orchestrator {
         let now = Utc::now();
         let naming = sandboxes.naming();
         let mut row = SandboxBoxRow::new(&old.service, old.project_id, names::for_replacement(store, &old)?, now);
+        names::go_on(&old, &mut row);
         row.size = old.size.clone();
         row.data["project_dir"] = old.data["project_dir"].clone();
         if let Some(from) = sign_in {
@@ -86,7 +87,7 @@ impl Orchestrator {
                     .with_copy("This sandbox is starting again", "Nothing was moved; wait until it runs.");
                 return Err(sandbox::SandboxRefusal(problem).into());
             }
-            (thread.cwd, thread.worktree) = (home.cwd, home.worktree);
+            (thread.cwd, thread.worktree, thread.members) = (home.cwd, home.worktree, home.members);
             (thread.status, thread.provider_session_id) = (ThreadStatus::Idle, None);
             // Full access was given for a sandbox. The user's own computer has its own default.
             let usual = settings.default_permission_mode;

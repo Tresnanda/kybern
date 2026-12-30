@@ -96,6 +96,7 @@ describe('Run on', () => {
     expect(settledTarget({ service: 'boat', boxId: 'one' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'one' })
     expect(settledTarget({ service: 'boat', boxId: 'gone' }, offers, boxes, { sizes: { boat: 'l' } })).toEqual({ service: 'boat', size: 'l' })
     expect(settledTarget({ service: 'gone', size: 's' }, offers, boxes, none)).toEqual({ service: 'boat', size: 'm' })
+    expect(settledTarget({ service: 'boat', size: 'l', fresh: true }, offers, boxes, none)).toEqual({ service: 'boat', size: 'l', fresh: true })
   })
 
   test('a sandbox another machine keeps is joined there', () => {

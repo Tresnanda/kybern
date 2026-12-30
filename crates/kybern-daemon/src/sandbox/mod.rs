@@ -12,6 +12,7 @@
 #![allow(clippy::result_large_err, clippy::large_enum_variant)]
 
 pub mod agent_apps;
+pub mod ahead;
 pub mod allow;
 pub mod box_mode;
 mod box_push;
@@ -238,6 +239,8 @@ pub struct Sandboxes {
     agents: tokio::sync::broadcast::Sender<SandboxAgentsSummary>,
     /// The list of the sandboxes themselves.
     list: list::Listed,
+    /// The sandboxes made ahead of time that changed.
+    ahead: tokio::sync::broadcast::Sender<SandboxAhead>,
     /// Accounts used in place of those, in tests.
     services: RwLock<BTreeMap<String, Arc<dyn SandboxService>>>,
     boxes: Mutex<HashMap<Uuid, Arc<BoxHandle>>>,
@@ -291,6 +294,7 @@ impl Default for Sandboxes {
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
             list: Default::default(),
+            ahead: tokio::sync::broadcast::channel(64).0,
             services: RwLock::default(),
             boxes: Mutex::default(),
             terminals: Mutex::default(),
@@ -442,6 +446,10 @@ impl Sandboxes {
         let _ = self.agents.send(summary);
     }
 
+    pub fn subscribe_ahead(&self) -> tokio::sync::broadcast::Receiver<SandboxAhead> {
+        self.ahead.subscribe()
+    }
+
     /// The sizes the account at `service` can have now, with their prices.
     pub async fn sizes(&self, service: &str) -> Result<Vec<SandboxSizeInfo>, Problem> {
         let told = |error: ServiceError| error.problem(services::name(service));
@@ -468,7 +476,23 @@ impl Sandboxes {
             left: CancellationToken::new(),
         });
         let mut boxes = lock(&self.boxes);
-        let handle = boxes.entry(box_id).or_insert_with(|| {
+        let handle = self.handle(&mut boxes, box_id);
+        let mut places = lock(&handle.places);
+        if places.iter().all(|place| place.thread_id != thread_id) {
+            places.push(place);
+        }
+        drop(places);
+        if wanted { handle.want() } else { handle.nudge.notify_one() }
+    }
+
+    /// Follow a box that no thread is in yet.
+    fn add_alone(&self, box_id: Uuid, wanted: bool) {
+        let handle = self.handle(&mut lock(&self.boxes), box_id);
+        if wanted { handle.want() } else { handle.nudge.notify_one() }
+    }
+
+    fn handle(&self, boxes: &mut HashMap<Uuid, Arc<BoxHandle>>, box_id: Uuid) -> Arc<BoxHandle> {
+        let new = || {
             let handle = Arc::new(BoxHandle {
                 id: box_id,
                 places: Mutex::default(),
@@ -482,13 +506,8 @@ impl Sandboxes {
             });
             let _ = self.born.send(handle.clone());
             handle
-        });
-        let mut places = lock(&handle.places);
-        if places.iter().all(|place| place.thread_id != thread_id) {
-            places.push(place);
-        }
-        drop(places);
-        if wanted { handle.want() } else { handle.nudge.notify_one() }
+        };
+        boxes.entry(box_id).or_insert_with(new).clone()
     }
 
     /// The box is gone: nothing follows it any more.
@@ -650,6 +669,9 @@ pub async fn run(state: AppState) {
         Ok(boxes) => {
             for row in boxes {
                 names::fill_in(&state, &row);
+                if ahead::is_ahead(&row) {
+                    state.sandboxes.add_alone(row.id, ahead::is_making(&state.store, row.id));
+                }
                 for place in state.store.sandbox_box_threads(row.id).unwrap_or_default() {
                     // The daemon stopped while the thread was made.
                     if !matches!(state.store.thread_get(place.thread_id), Ok(Some(_))) {

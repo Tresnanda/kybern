@@ -93,7 +93,7 @@ impl World {
         }
     }
 
-    async fn env_card(&self) -> ApprovalRequest {
+    pub(super) async fn env_card(&self) -> ApprovalRequest {
         self.env_card_besides(Uuid::nil()).await
     }
 

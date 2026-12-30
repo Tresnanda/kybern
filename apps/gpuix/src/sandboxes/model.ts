@@ -52,7 +52,7 @@ export { agentBlocker }
 
 /** Where the next chat runs when it isn't a computer: a new sandbox, or one that is there (`boxId`). Without a `size` the
  *  service's sizes aren't known yet, and it gives its usual one. */
-export interface SandboxTarget { service: string; size?: string; boxId?: string; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
+export interface SandboxTarget { service: string; size?: string; boxId?: string; /** The person chose a new one: the daemon doesn't take one that was made ahead of time (`sandboxes.create`) instead. */ fresh?: true; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
 
 /** A connected service and what it offers; no sizes while they aren't known yet. */
 export interface SandboxOffer { service: string; name: string; sizes: readonly SandboxSizeInfo[] }
@@ -132,7 +132,7 @@ export function settledTarget(target: SandboxTarget, offers: readonly SandboxOff
   const joined = target.boxId ? existing.find((box) => box.boxId === target.boxId) : undefined
   if (joined) return { service: target.service, boxId: joined.boxId, ...(joined.home ? { home: joined.home } : {}) }
   const offer = offers.find((item) => item.service === target.service)
-  return offer ? newSandbox(offer, target.size ?? last.sizes[offer.service]) : defaultSandbox(offers, last)
+  return offer ? { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.fresh ? { fresh: true } : {}) } : defaultSandbox(offers, last)
 }
 
 // ---- agents ----

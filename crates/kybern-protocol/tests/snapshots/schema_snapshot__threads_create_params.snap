@@ -749,7 +749,7 @@ expression: schema_for!(ThreadsCreateParams)
           "type": "string"
         },
         "box_id": {
-          "description": "Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: a new box.",
+          "description": "Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: one that was\nmade ahead of time (`sandboxes.create`) when the project has one there, else a new box.",
           "type": [
             "string",
             "null"
@@ -773,6 +773,10 @@ expression: schema_for!(ThreadsCreateParams)
               "type": "null"
             }
           ]
+        },
+        "new": {
+          "description": "A new box, also when one was made ahead of time: the user chose so. Needs `sandboxes.ahead.v1`.",
+          "type": "boolean"
         }
       },
       "required": [

@@ -110,7 +110,8 @@ pub(crate) fn definitions(blocks: bool) -> Vec<NativeToolDefinition> {
                 "title": {"type":"string","minLength":1,"maxLength":256},
                 "body": {"type":["string","null"],"description":"Markdown."},
                 "base": {"type":["string","null"],"description":"The branch to merge into. Defaults to the repository's default branch."},
-                "draft": {"type":["boolean","null"]}
+                "draft": {"type":["boolean","null"]},
+                "repo": {"type":["string","null"],"description":"Only in a project with several repositories: the path of the one this pull request is for."}
             },
             "required": ["title"]
         }),
@@ -141,7 +142,8 @@ impl Orchestrator {
         let size = serde_json::to_vec(&arguments)?.len();
         ensure!(size <= crate::app_tools::argument_limit(name), "The tool's arguments are too large.");
         let cwd = Path::new(&thread.cwd);
-        let mut commit = None;
+        let (mut commit, mut commits) = (None, std::collections::BTreeMap::new());
+        let repos = if super::group_git::is_group(&thread) { super::group_git::targets(&thread) } else { Vec::new() };
         match name {
             "kybern_html_publish" => {
                 let page = arguments.get("html").and_then(Value::as_str).ok_or_else(|| anyhow!("html is required"))?;
@@ -149,6 +151,19 @@ impl Orchestrator {
             }
             crate::previews::agent::TOOL => arguments["target"] = self.preview_target(&thread, &arguments)?.into(),
             SECRET_REQUEST_TOOL => return self.secret_from_home(home, &thread, turn_id, arguments).await,
+            "kybern_agent_delegate" if !repos.is_empty() => {
+                for target in &repos {
+                    let base = crate::sandbox::project_files::base_commit(&target.git()).await;
+                    commits.insert(target.repo_path().to_string(), base.map_err(|error| anyhow!("{}: {error}", target.name))?);
+                }
+            }
+            PULL_REQUEST_TOOL if !repos.is_empty() => {
+                for target in &repos {
+                    if let Ok(head) = target.git().rev_parse("HEAD").await {
+                        commits.insert(target.repo_path().to_string(), head);
+                    }
+                }
+            }
             "kybern_agent_delegate" => {
                 commit = Some(crate::sandbox::project_files::base_commit(&Repo::new(cwd)).await?);
             }
@@ -158,7 +173,7 @@ impl Orchestrator {
             }
             _ => {}
         }
-        let call = ToolCall { turn_id, name: name.to_owned(), arguments, commit };
+        let call = ToolCall { turn_id, name: name.to_owned(), arguments, commit, commits };
         ask_home(home, thread_id, BoxRequestKind::Tool, call).await.map_err(|why| anyhow!(why))
     }
 
@@ -183,7 +198,7 @@ impl Orchestrator {
     async fn secret_from_home(&self, home: &HomeLine, thread: &Thread, turn_id: TurnId, arguments: Value) -> Result<Value> {
         let request = crate::secrets::SecretRequest::parse(arguments.clone())?;
         let target = crate::secrets::resolve_target(Path::new(&thread.cwd), &request.file, &request.env_key).await?;
-        let call = ToolCall { turn_id, name: SECRET_REQUEST_TOOL.into(), arguments, commit: None };
+        let call = ToolCall { turn_id, name: SECRET_REQUEST_TOOL.into(), arguments, commit: None, commits: Default::default() };
         let mut answer = ask_home(home, thread.id, BoxRequestKind::Tool, call).await.map_err(|why| anyhow!(why))?;
         let Some(Value::String(secret)) = answer.as_object_mut().and_then(|answer| answer.remove("secret")) else { return Ok(answer) };
         let (path, key) = (target.path.clone(), request.env_key.clone());

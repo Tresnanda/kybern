@@ -64,11 +64,12 @@ export function useGroupStatus(projectId: string, still: boolean, machineId?: st
   return machineId ? remote : local
 }
 
-export function GroupBranchChip({ project, useWorktree, still = false, machineId, choiceProjectId = project.id }: { project: Project; useWorktree: boolean; still?: boolean; machineId?: string; choiceProjectId?: string }) {
+/** In a sandbox a chat gets every repository, each on a branch of its own as in a worktree. */
+export function GroupBranchChip({ project, useWorktree, sandbox = false, still = false, machineId, choiceProjectId = project.id }: { project: Project; useWorktree: boolean; sandbox?: boolean; still?: boolean; machineId?: string; choiceProjectId?: string }) {
   const t = useTheme()
   const status = useGroupStatus(project.id, still, machineId)
   const { choice, save, ready, error } = useGroupChoice(choiceProjectId, machineId)
-  const included = includedMembers(project, choice, useWorktree)
+  const included = includedMembers(project, choice, useWorktree && !sandbox)
   const primary = included[0]
   const missing = (project.members ?? []).filter((m) => m.status !== 'ok')
   const { label, extra } = branchChipLabel(primary ? branchOf(choice, primary.path, status?.members) : null, included.length - 1)
@@ -95,7 +96,7 @@ export function GroupBranchChip({ project, useWorktree, still = false, machineId
         )
       )}
     >
-      <MenuLabel>{useWorktree ? GROUP_COPY.branchMenuWorktreeTitle : GROUP_COPY.branchMenuTitle}</MenuLabel>
+      <MenuLabel>{sandbox ? 'Start from' : useWorktree ? GROUP_COPY.branchMenuWorktreeTitle : GROUP_COPY.branchMenuTitle}</MenuLabel>
       {included.map((member, i) => {
         const branch = branchOf(choice, member.path, status?.members)
         return (
@@ -119,7 +120,7 @@ export function GroupBranchChip({ project, useWorktree, still = false, machineId
       ))}
       <MenuSeparator />
       <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 8, paddingRight: 8, paddingTop: 2, paddingBottom: 4 }}>
-        <Label color={muted(t, 0.6)} size={12} lineHeight={16} style={{ maxWidth: 276 }}>{useWorktree ? worktreeBranchCaption('a new kybern/ branch') : GROUP_COPY.branchMenuLocalCaption}</Label>
+        <Label color={muted(t, 0.6)} size={12} lineHeight={16} style={{ maxWidth: 276 }}>{useWorktree || sandbox ? worktreeBranchCaption('a new kybern/ branch') : GROUP_COPY.branchMenuLocalCaption}</Label>
       </div>
     </Menu>
   )

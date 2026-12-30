@@ -84,13 +84,24 @@ pub fn read_proposal(text: &str) -> Result<Vec<SandboxSetupStep>, String> {
     Ok(steps)
 }
 
-/// What the first agent of a project is told ahead of the user's message. `container` is the project's dev container
-/// file, if it has one.
-pub fn instruction(work_dir: &str, container: Option<&str>) -> String {
-    let start = match container {
-        Some(file) => format!("Start from `{file}`: it says what the project needs. "),
-        None => String::new(),
+/// What the first agent of a project is told ahead of the user's message. `containers` are the project's dev
+/// container files. `members` are the repositories of a group, by member path.
+pub fn instruction(work_dir: &str, containers: &[String], members: &[String]) -> String {
+    let mut start = match containers {
+        [] => String::new(),
+        [file] => format!("Start from `{file}`: it says what the project needs. "),
+        files => format!("Start from `{}`: they say what the project needs. ", files.join("`, `")),
     };
+    let inside: Vec<String> = members.iter().filter(|member| *member != ".").map(|member| format!("`{member}`")).collect();
+    if !inside.is_empty() {
+        start.push_str(&format!(
+            "The project's folder holds several repositories: {}. Work out the steps of each one, and of the folder itself if it needs its \
+             own. A step for a repository begins with `cd <its path> && `. \
+             Steps run one after another. Keep it so, with one repository's work in each: a sandbox may have too little memory for the \
+             work of two at once. ",
+            inside.join(", ")
+        ));
+    }
     format!(
         "This is a message from Kybern, not from the user. You are the first agent to work on this project in a cloud sandbox, a fresh \
          Linux computer with the project's files and no installed packages. While you do what the user asks below, find out what it takes \
@@ -106,9 +117,23 @@ pub fn instruction(work_dir: &str, container: Option<&str>) -> String {
     )
 }
 
-/// The project's dev container file, relative to its folder.
-pub fn container_file(project: &Path) -> Option<&'static str> {
-    [".devcontainer/devcontainer.json", ".devcontainer.json"].into_iter().find(|file| project.join(file).is_file())
+/// The steps without those of repositories that are not there, by the `cd` they begin with.
+pub fn without(steps: &[SandboxSetupStep], missing: &[String]) -> Vec<SandboxSetupStep> {
+    let is_for = |step: &SandboxSetupStep, member: &String| {
+        let folder = step.run.trim_start().strip_prefix("cd ").and_then(|rest| rest.split(['&', ';', '\n']).next());
+        folder.is_some_and(|folder| folder.trim().trim_matches(['"', '\'']).trim_start_matches("./").trim_end_matches('/') == member)
+    };
+    steps.iter().filter(|step| !missing.iter().any(|member| is_for(step, member))).cloned().collect()
+}
+
+/// The dev container files of the project's folder and of each of its `members`, relative to its folder.
+pub fn container_files(project: &Path, members: &[String]) -> Vec<String> {
+    let inside = members.iter().filter(|member| *member != ".").map(|member| format!("{member}/"));
+    let first = |folder: String| {
+        let files = [".devcontainer/devcontainer.json", ".devcontainer.json"].map(|file| format!("{folder}{file}"));
+        files.into_iter().find(|file| project.join(file).is_file())
+    };
+    std::iter::once(String::new()).chain(inside).filter_map(first).collect()
 }
 
 /// What the user reads about a step that failed. The box says which one and what it printed: only a step it was given
@@ -250,6 +275,44 @@ mod tests {
             assert!(read_proposal(bad).is_err(), "{bad}");
         }
         assert_ne!(hash(&steps), hash(&[]));
+    }
+
+    #[test]
+    fn the_dev_container_of_every_repository_is_named() {
+        let folder = crate::network::testutil::TempDir::new("sandbox-containers");
+        let members = [".", "api", "web"].map(String::from);
+        std::fs::create_dir_all(folder.path().join("api/.devcontainer")).unwrap();
+        std::fs::write(folder.path().join("api/.devcontainer/devcontainer.json"), "{}").unwrap();
+        std::fs::write(folder.path().join(".devcontainer.json"), "{}").unwrap();
+        let files = container_files(folder.path(), &members);
+        assert_eq!(files, [".devcontainer.json", "api/.devcontainer/devcontainer.json"]);
+        assert!(
+            instruction("/work", &files, &members)
+                .contains("Start from `.devcontainer.json`, `api/.devcontainer/devcontainer.json`: they say")
+        );
+        assert!(instruction("/work", &files[..1], &[]).contains("Start from `.devcontainer.json`: it says"));
+    }
+
+    /// Each repository's work can need most of a small box's memory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_steps_of_several_repositories_never_run_at_once() {
+        let folder = crate::network::testutil::TempDir::new("sandbox-setup-members");
+        let members = ["api", "ui", "web"];
+        let steps: Vec<_> = members
+            .iter()
+            .map(|member| {
+                std::fs::create_dir_all(folder.path().join(member)).unwrap();
+                step(
+                    member,
+                    &format!("cd {member} && echo {member} begins >> ../order && ls / > /dev/null && echo {member} ends >> ../order"),
+                )
+            })
+            .collect();
+        assert_eq!(run(&steps, folder.path(), &folder.path().join("logs")).await.unwrap(), None);
+        let order: String = members.iter().map(|member| format!("{member} begins\n{member} ends\n")).collect();
+        assert_eq!(std::fs::read_to_string(folder.path().join("order")).unwrap(), order);
+        assert!(instruction("/work", &[], &members.map(String::from)).contains("Steps run one after another. Keep it so"));
     }
 
     #[cfg(unix)]

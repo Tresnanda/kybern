@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use futures::StreamExt as _;
 use kybern_drivers::ProbeContext;
-use kybern_git::{Repo, work_snapshot};
+use kybern_git::work_snapshot;
 use kybern_protocol::methods::{Empty, PeerLoginCallbackResult, TerminalInfo};
 use kybern_protocol::*;
 use serde_json::Value;
@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-use super::save::{self, Continues, PartKind};
+use super::save::{self, Continues, PartName, Repos};
 use crate::state::AppState;
 
 /// How long one call waits for a job before it says that it still runs.
@@ -129,8 +129,15 @@ fn context(state: &AppState, thread: &Thread) -> Result<ProbeContext> {
 /// `box.commits`.
 pub async fn commits(state: &AppState, params: BoxCommitsParams) -> Result<BoxCommitsResult, RpcError> {
     let thread = thread(state, params.thread_id)?;
-    let commits = work_snapshot::recent_commits(&Repo::new(&thread.cwd)).await.map_err(RpcError::internal)?;
-    Ok(BoxCommitsResult { commits })
+    let mut known = BoxCommitsResult { commits: Vec::new(), members: Default::default() };
+    for (path, repo) in Repos::of(&thread, Path::new(&thread.cwd)).each() {
+        let commits = work_snapshot::recent_commits(repo).await.map_err(RpcError::internal)?;
+        match path {
+            "" => known.commits = commits,
+            path => drop(known.members.insert(path.to_string(), commits)),
+        }
+    }
+    Ok(known)
 }
 
 /// `box.save`.
@@ -145,7 +152,7 @@ pub async fn save(state: &AppState, params: BoxSaveParams) -> Result<BoxJobResul
             session_id,
             context: &context,
         });
-        let manifest = save::prepare(&dir, &Repo::new(&thread.cwd), agent, &generated, &known).await?;
+        let manifest = save::prepare(&dir, Repos::of(&thread, Path::new(&thread.cwd)), agent, &generated, &known).await?;
         super::power_loss::write_out(&dir).await;
         Ok(serde_json::to_value(manifest)?)
     };
@@ -171,7 +178,8 @@ pub async fn restore(state: &AppState, params: BoxRestoreParams) -> Result<BoxJo
     let run = async move {
         let continues = match &manifest {
             Some(manifest) => {
-                save::restore(&dirs.join(job.to_string()), manifest, &Repo::new(&thread.cwd), &context, &params.known).await?
+                let repos = Repos::of(&thread, Path::new(&thread.cwd));
+                save::restore(&dirs.join(job.to_string()), manifest, repos, &context, &params.known).await?
             }
             None => Continues::Note,
         };
@@ -199,8 +207,17 @@ pub async fn leave(state: &AppState, params: BoxLeaveParams) -> Result<Empty, Rp
     let _ = tokio::fs::remove_dir_all(dir(state, thread.id, "")).await;
     let project = state.store.project_get(thread.project_id).map_err(RpcError::internal)?;
     // The project's folder holds the repository of every other checkout, so it stays.
-    if let Some(project) = project.filter(|project| project.path != thread.cwd && std::path::Path::new(&thread.cwd).exists()) {
-        Repo::new(&project.path).worktree_remove(std::path::Path::new(&thread.cwd), true).await.map_err(RpcError::internal)?;
+    if let Some(project) = project.filter(|project| project.path != thread.cwd && Path::new(&thread.cwd).exists()) {
+        let (checkouts, kept) = (Repos::of(&thread, Path::new(&thread.cwd)), Repos::of(&thread, Path::new(&project.path)));
+        // The checkout of a group's folder holds those of the other repositories, so it goes last.
+        for ((_, checkout), (_, repo)) in checkouts.each().into_iter().zip(kept.each()).rev() {
+            if checkout.workdir.exists() {
+                repo.worktree_remove(&checkout.workdir, true).await.map_err(RpcError::internal)?;
+            }
+        }
+        if !thread.members.is_empty() {
+            let _ = tokio::fs::remove_dir_all(&thread.cwd).await;
+        }
     }
     Ok(Empty {})
 }
@@ -259,13 +276,13 @@ fn disk(state: &AppState) -> Option<BoxDisk> {
 // ---- the files of a save ----
 
 /// Where a part of a save is fetched from ([`routes`]).
-pub fn part_path(thread: ThreadId, kind: PartKind) -> String {
-    format!("/box/parts/{thread}/{}", kind.name())
+pub fn part_path(thread: ThreadId, part: PartName) -> String {
+    format!("/box/parts/{thread}/{part}")
 }
 
 /// Where a part goes that restore `job` needs.
-pub fn restore_path(thread: ThreadId, job: Uuid, kind: PartKind) -> String {
-    format!("/box/restores/{thread}/{job}/{}", kind.name())
+pub fn restore_path(thread: ThreadId, job: Uuid, part: PartName) -> String {
+    format!("/box/restores/{thread}/{job}/{part}")
 }
 
 pub fn routes() -> Router<AppState> {
@@ -273,8 +290,8 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn send_part(State(state): State<AppState>, UrlPath((thread, part)): UrlPath<(Uuid, String)>) -> Response {
-    let Some(kind) = PartKind::named(&part) else { return StatusCode::NOT_FOUND.into_response() };
-    match tokio::fs::File::open(kind.path(&dir(&state, thread, "save"))).await {
+    let Some(part) = PartName::named(&part) else { return StatusCode::NOT_FOUND.into_response() };
+    match tokio::fs::File::open(part.path(&dir(&state, thread, "save"))).await {
         Ok(file) => Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 256 * 1024)).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
@@ -285,8 +302,8 @@ async fn take_part(
     UrlPath((thread, job, part)): UrlPath<(Uuid, Uuid, String)>,
     request: Request,
 ) -> Response {
-    let Some(kind) = PartKind::named(&part) else { return StatusCode::NOT_FOUND.into_response() };
-    let path = kind.path(&dir(&state, thread, "restore").join(job.to_string()));
+    let Some(part) = PartName::named(&part) else { return StatusCode::NOT_FOUND.into_response() };
+    let path = part.path(&dir(&state, thread, "restore").join(job.to_string()));
     let written = async {
         tokio::fs::create_dir_all(path.parent().context("a part has a folder")?).await?;
         let mut file = tokio::fs::File::create(&path).await?;

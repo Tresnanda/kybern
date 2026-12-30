@@ -706,6 +706,16 @@ expression: scopes
   - "orchestration:operate"
 - - sandbox.run_here
   - "orchestration:operate"
+- - sandboxes.create
+  - "orchestration:operate"
+- - sandboxes.ahead
+  - "orchestration:read"
+- - sandboxes.retry
+  - "orchestration:operate"
+- - sandboxes.delete
+  - "orchestration:operate"
+- - sandboxes.rename
+  - "orchestration:operate"
 - - schedules.list
   - "orchestration:read"
 - - schedules.get

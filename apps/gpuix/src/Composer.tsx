@@ -594,7 +594,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
             use_worktree: worktree,
             ...(draft.baseBranch ? { base_branch: draft.baseBranch } : {}),
             ...(box ? { sandbox: sandboxRequest(box, signInFrom) } : {}),
-            ...(project && isGroupProject(project) ? groupCreateParams(project, mappedGroupChoice(draft.group, projectId!, draft.groupPaths?.[groupPathsKey(machine.key, projectId!, target.machineId)]), useWorktree) : {}),
+            ...(project && isGroupProject(project) ? groupCreateParams(project, mappedGroupChoice(draft.group, projectId!, draft.groupPaths?.[groupPathsKey(machine.key, projectId!, target.machineId)]), worktree) : {}),
             message: first,
             thread_id: threadId,
             message_id: messageId,
@@ -611,6 +611,8 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
             effort: choice?.effort,
             use_worktree: false,
             base_branch: draft.baseBranch ?? undefined,
+            // A sandbox gets every repository of a group.
+            ...(project && isGroupProject(project) ? groupCreateParams(project, choiceFor(draft.group, project.id), false) : {}),
             sandbox: sandboxRequest(box, signInFrom),
             message: first,
             ...ids(messageId),

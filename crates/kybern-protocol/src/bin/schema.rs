@@ -454,6 +454,11 @@ fn main() {
     method::<SandboxesPreparedDelete>(&mut methods);
     method::<SandboxRetry>(&mut methods);
     method::<SandboxRunHere>(&mut methods);
+    method::<SandboxesCreate>(&mut methods);
+    method::<SandboxesAhead>(&mut methods);
+    method::<SandboxesRetry>(&mut methods);
+    method::<SandboxesDelete>(&mut methods);
+    method::<SandboxesRename>(&mut methods);
     method::<SchedulesList>(&mut methods);
     method::<SchedulesGet>(&mut methods);
     method::<SchedulesCreate>(&mut methods);

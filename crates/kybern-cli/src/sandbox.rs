@@ -61,8 +61,42 @@ pub async fn find(client: &Client, project: ProjectId, service: &str, wanted: &s
     if let Ok(id) = wanted.parse() {
         return Ok(id);
     }
+    let ahead = made_ahead(client, Some(project)).await;
+    if let Some(one) = ahead.iter().find(|one| one.service == service && one.name.to_lowercase() == wanted.to_lowercase()) {
+        return Ok(one.box_id);
+    }
     let threads = client.call::<ThreadsList>(ThreadsListParams { project_id: Some(project), ..Default::default() }).await?.threads;
     named(&threads, service, wanted)
+}
+
+/// The sandboxes made before a thread needed them. An older daemon has none.
+pub async fn made_ahead(client: &Client, project_id: Option<ProjectId>) -> Vec<SandboxAhead> {
+    client.call::<SandboxesAhead>(SandboxesAheadParams { project_id }).await.map(|result| result.sandboxes).unwrap_or_default()
+}
+
+/// The sandbox a person means by its id or its name, of any project: one that was made ahead or that a thread is in.
+pub async fn any(client: &Client, wanted: &str) -> Result<Uuid> {
+    if let Ok(id) = wanted.parse() {
+        return Ok(id);
+    }
+    let mut called: BTreeSet<Uuid> = made_ahead(client, None)
+        .await
+        .into_iter()
+        .filter(|one| one.name.to_lowercase() == wanted.to_lowercase())
+        .map(|one| one.box_id)
+        .collect();
+    let threads = client.call::<ThreadsList>(ThreadsListParams::default()).await?.threads;
+    called.extend(threads.iter().filter_map(|thread| thread.sandbox.as_deref()).filter_map(|sandbox| {
+        sandbox.box_id.filter(|_| sandbox.name.as_ref().is_some_and(|name| name.to_lowercase() == wanted.to_lowercase()))
+    }));
+    match called.len() {
+        1 => Ok(called.into_iter().next().unwrap_or_default()),
+        0 => bail!("No sandbox is called {wanted}. `kybern sandboxes ahead` and `kybern threads` show the ones there are."),
+        _ => {
+            let ids = called.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+            bail!("Several sandboxes are called {wanted}. Use an id instead: {ids}.")
+        }
+    }
 }
 
 fn named(threads: &[Thread], service: &str, wanted: &str) -> Result<Uuid> {

@@ -6532,6 +6532,36 @@ method!(
     crate::sandbox_cost::SandboxRunHereParams,
     crate::sandbox_cost::SandboxRunHereResult
 );
+// Sandboxes made before a thread needs them, and their names (sandbox_ahead.rs).
+method!(
+    SandboxesCreate,
+    "sandboxes.create",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_ahead::SandboxesCreateParams,
+    crate::sandbox_ahead::SandboxAhead
+);
+method!(
+    SandboxesAhead,
+    "sandboxes.ahead",
+    Some(Scope::OrchestrationRead),
+    crate::sandbox_ahead::SandboxesAheadParams,
+    crate::sandbox_ahead::SandboxesAheadResult
+);
+method!(
+    SandboxesRetry,
+    "sandboxes.retry",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_ahead::SandboxBoxParams,
+    crate::sandbox_ahead::SandboxAhead
+);
+method!(SandboxesDelete, "sandboxes.delete", Some(Scope::OrchestrationOperate), crate::sandbox_ahead::SandboxBoxParams, Empty);
+method!(
+    SandboxesRename,
+    "sandboxes.rename",
+    Some(Scope::OrchestrationOperate),
+    crate::sandbox_ahead::SandboxesRenameParams,
+    crate::sandbox_ahead::SandboxesRenameResult
+);
 // Shared state (M5; payloads in shared_state.rs). `peer.settings.*` need `machine:settings` on the target.
 method!(SettingsNetworkViewMethod, "settings.network_view", Some(Scope::OrchestrationRead), Empty, SettingsNetworkView);
 method!(SettingsShare, "settings.share", Some(Scope::OrchestrationOperate), SettingsShareParams, SettingsShareResult);
@@ -7012,6 +7042,11 @@ registry!(
     SandboxesPreparedDelete,
     SandboxRetry,
     SandboxRunHere,
+    SandboxesCreate,
+    SandboxesAhead,
+    SandboxesRetry,
+    SandboxesDelete,
+    SandboxesRename,
     SchedulesList,
     SchedulesGet,
     SchedulesCreate,

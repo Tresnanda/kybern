@@ -579,15 +579,7 @@ impl Orchestrator {
                 member.worktree = Some(WorktreeInfo { path: target.to_string_lossy().into_owned(), branch: branch.clone() });
                 done += 1;
             }
-            let copy: Vec<&str> = project
-                .worktree_copy
-                .iter()
-                .map(String::as_str)
-                .filter(|entry| {
-                    is_copy_entry(entry) && !members.iter().any(|m| m.path == *entry || m.path.starts_with(&format!("{entry}/")))
-                })
-                .collect();
-            copy_entries_blocking(&source, &container, &copy, COPY_CAP).await;
+            copy_entries_blocking(&source, &container, &chosen_copies(project), COPY_CAP).await;
             self.send_workspace_progress(thread_id, done, total, None);
             Ok::<_, anyhow::Error>(())
         }
@@ -607,6 +599,32 @@ impl Orchestrator {
         }
         Ok((WorktreeInfo { path: container.to_string_lossy().into_owned(), branch }, members))
     }
+}
+
+/// What the user chose to copy into each worktree chat, without entries that hold a member.
+fn chosen_copies(project: &Project) -> Vec<&str> {
+    let holds_member = |entry: &str| project.members.iter().any(|m| m.path == entry || m.path.starts_with(&format!("{entry}/")));
+    project.worktree_copy.iter().map(String::as_str).filter(|entry| is_copy_entry(entry) && !holds_member(entry)).collect()
+}
+
+/// The entries of the group folder that a chat gets beside its own copies of the repositories. The folder's own
+/// repository brings the shared files itself.
+pub(crate) fn own_files(project: &Project) -> Vec<String> {
+    let shared = if project.members.iter().any(|m| m.path == ".") { &[][..] } else { &SHARED_FILES[..] };
+    shared.iter().copied().chain(chosen_copies(project)).map(str::to_string).collect()
+}
+
+/// What a sandbox gets of the group folder beside the repositories: `None` is everything there but repositories. A
+/// thread there has only its own copy, while one at home can look into the folder.
+pub(crate) fn sandbox_files(project: &Project) -> Option<Vec<String>> {
+    // The folder's own repository brings what it tracks and what is new in it.
+    project.members.iter().any(|m| m.path == ".").then(|| own_files(project))
+}
+
+/// Copy [`own_files`] into `container`, keeping what is there.
+pub(crate) async fn copy_own_files(project: &Project, container: &Path) {
+    let entries = own_files(project);
+    copy_entries_blocking(Path::new(&project.path), container, &entries.iter().map(String::as_str).collect::<Vec<_>>(), COPY_CAP).await;
 }
 
 /// The project's members for a new worktree chat: `include` (paths) or all.

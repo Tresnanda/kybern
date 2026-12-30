@@ -430,6 +430,19 @@ impl Store {
         })
     }
 
+    /// Write a new box that no thread is in yet.
+    pub fn sandbox_box_insert_alone(&self, row: &SandboxBoxRow) -> Result<()> {
+        self.with(|c| write_box(c, row))
+    }
+
+    /// Whether a thread is or ever was in the box.
+    pub fn sandbox_box_was_used(&self, id: Uuid) -> Result<bool> {
+        self.with(|c| {
+            let used = "SELECT EXISTS (SELECT 1 FROM sandbox_box_threads WHERE box_id = ?1)";
+            Ok(c.query_row(used, [id.to_string()], |r| r.get(0))?)
+        })
+    }
+
     /// Change a box. Deleting it takes every thread out of it in the same transaction.
     pub fn sandbox_box_update(&self, id: Uuid, change: impl FnOnce(&mut SandboxBoxRow)) -> Result<SandboxBoxRow> {
         self.with(|c| {
