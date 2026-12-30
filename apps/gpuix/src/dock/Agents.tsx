@@ -15,6 +15,7 @@ import { FILL_ISLAND, MatrixLoader } from '../MatrixLoader.tsx'
 import { failure, type Failure } from '../problems/Line.tsx'
 import { WorktreeProblem } from '../dialogs/WorktreeCleanup.tsx'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
+import { sandboxServiceName } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { N } from '../nav/glyphs.ts'
 import { openThread } from '../nav/history.ts'
 import { Dialog, DialogHeader, muted } from '../nav/overlay.tsx'
@@ -203,7 +204,7 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
               <Label color={state.phase === 'failed' ? t.red : muted(t, 0.85)} size={11} truncate>{`${state.word} · ${role}${thread.model ? ` · ${modelLabel(thread.model)}` : ''}`}</Label>
             </SwapOnChange>
           </div>
-          {info && <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>{thread.sandbox && <ServiceTile service={thread.sandbox.service} size={12} />}<Label color={muted(t, 0.7)} size={10} truncate>{`${workspaceLabel(info, thread.sandbox)}${info.diffstat ? ` · ${diffstatLabel(info.diffstat)}` : ''}`}</Label></div>}
+          {info && <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>{thread.sandbox && <ServiceTile service={thread.sandbox.service} size={12} />}<Label color={muted(t, 0.7)} size={10} truncate>{`${thread.sandbox ? sandboxServiceName(thread.sandbox.service) : workspaceLabel(info)}${info.diffstat ? ` · ${diffstatLabel(info.diffstat)}` : ''}`}</Label></div>}
         </div>
         <Elapsed startedAt={childStartedAt(thread)} endedAt={ended} color={muted(t, 0.6)} />
         <Chevron open={detailOpen} color={muted(t, 0.6)} size={12} />

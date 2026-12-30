@@ -82,7 +82,7 @@ import { clipboardSources, sendTargets } from '../../../packages/kybern-client/s
 import { glyphOfMachine, useMachines } from './machines/index.ts'
 import { readClipboardFrom, sendClipboardTo } from './machines/clipboard.ts'
 import { MachineBadge } from './sidebar/MachineBadge.tsx'
-import { ThreadMachine } from './machines/ThreadMachine.tsx'
+import { PlaceLine } from './machines/ThreadMachine.tsx'
 import { useCompletion, type AttachmentView } from './composer/Completion.tsx'
 import { findSecret, scanInsert, type SecretMatch } from './composer/secretCatcher.ts'
 import { isSummonedCard } from './shell/waitingLine.ts'
@@ -143,7 +143,6 @@ import { isGroupProject } from '../../../packages/kybern-client/src/groups.ts'
 import { canSteer } from '../../../packages/kybern-client/src/steering.ts'
 import { choiceFor, groupCreateParams, mappedGroupChoice } from './groups/tray.ts'
 import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxes.ts'
-import { ThreadSandbox } from './sandboxes/ThreadSandbox.tsx'
 import { keepNewSandbox, readyToSend, useSandboxChoice } from './sandboxes/choice.ts'
 import { agentBlocker } from './sandboxes/model.ts'
 import { useSandboxes } from './sandboxes/store.ts'
@@ -271,7 +270,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       catalogLoading={catalogLoading === catalogKey}
       onReloadModels={(force) => loadCatalog(threadId, provider, ownProjectId(thread), force, thread.machineId).then(() => {})}
       placeholderEnter={placeholderEnter}
-      machinePicker={thread.sandbox ? <ThreadSandbox thread={thread} testId="composer-sandbox" /> : thread.machineId ? <ThreadMachine machineId={thread.machineId} testId="composer-machine" /> : undefined}
+      machinePicker={<PlaceLine thread={thread} />}
     />
   )
 }
