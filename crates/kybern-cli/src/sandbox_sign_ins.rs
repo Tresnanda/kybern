@@ -7,10 +7,36 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use kybern_client::Client;
 use kybern_protocol::methods::Empty;
 use kybern_protocol::*;
+
+/// `kybern new --sign-in`.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum SignInFrom {
+    /// Yours at the sandbox service.
+    Service,
+    /// The one Kybern keeps for sandboxes.
+    Kybern,
+}
+
+impl From<SignInFrom> for SandboxSignInFrom {
+    fn from(from: SignInFrom) -> Self {
+        match from {
+            SignInFrom::Service => Self::Service,
+            SignInFrom::Kybern => Self::Kybern,
+        }
+    }
+}
+
+/// An older daemon would leave the choice out and use the other sign-in.
+pub async fn ensure_choice(client: &Client) -> Result<()> {
+    let info = client.call::<DaemonInfoMethod>(Empty {}).await?;
+    let knows = info.features.iter().any(|feature| feature == features::SANDBOX_SIGN_IN_CHOICE_V1);
+    anyhow::ensure!(knows, "This Kybern can't choose a sign-in for one sandbox yet. Update it, or leave out --sign-in.");
+    Ok(())
+}
 
 #[derive(Subcommand)]
 pub enum SignedInCmd {

@@ -84,6 +84,16 @@ pub enum SandboxSignInPreference {
     Kybern,
 }
 
+/// One of the two sign-ins an agent can have in a sandbox. It names the source and never carries anything secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxSignInFrom {
+    /// The one the user has at the sandbox service.
+    Service,
+    /// The one Kybern keeps for sandboxes.
+    Kybern,
+}
+
 /// Whose sign-in an agent uses in a new sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -134,6 +144,21 @@ pub struct SandboxSignIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<ProviderModel>>,
     /// The id in `models` that the agent uses when none is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// The same by sign-in, for a client that offers both ([`crate::SandboxRequest::sign_in`]). Only while Kybern and a
+    /// service each have one: two accounts can have different models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models_by: Vec<SandboxSignInModels>,
+}
+
+/// What an agent offered in a sandbox with one of its sign-ins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxSignInModels {
+    /// With the sign-in at this service. Absent: with Kybern's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub models: Vec<ProviderModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
 }

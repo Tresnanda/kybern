@@ -541,6 +541,9 @@ enum Cmd {
         /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
         size: Option<String>,
+        /// With --sandbox: which sign-in its agent uses, when both exist. Without it: as in the settings.
+        #[arg(long, value_enum, value_name = "WHOSE", requires = "sandbox", conflicts_with = "joined")]
+        sign_in: Option<sandbox_sign_ins::SignInFrom>,
         /// Do not stream; return the thread id immediately.
         #[arg(long)]
         detach: bool,
@@ -2430,15 +2433,18 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, detach, prompt } => {
+        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, sign_in, detach, prompt } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
+            if sign_in.is_some() {
+                sandbox_sign_ins::ensure_choice(&client).await?;
+            }
             let sandbox = match (sandbox, joined) {
                 (Some(service), Some(joined)) => {
                     let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
-                    Some(SandboxRequest { service, box_id, size })
+                    Some(SandboxRequest { service, box_id, size, sign_in: None })
                 }
-                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size }),
+                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size, sign_in: sign_in.map(Into::into) }),
             };
             let sub = if detach {
                 None

@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::rpc::{Problem, RpcError};
 use crate::sandbox_agents::SandboxAgentSettings;
 use crate::sandbox_cost::{SandboxLost, SandboxMonthlyLimit};
+use crate::sandbox_sign_in::SandboxSignInFrom;
 use crate::{PermissionMode, ProjectId, ProviderKind, ThreadId, ThreadStatus};
 
 /// `Problem.subject` of sandbox failures, so clients can word them (`packages/kybern-client/src/problems.ts`).
@@ -165,6 +166,10 @@ pub struct ThreadSandbox {
     /// longer: the project's setup steps run in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slow_start: bool,
+    /// The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the
+    /// thread in every sandbox it gets. Absent: nobody chose, so it is the one the settings say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SandboxSignInFrom>,
 }
 
 impl ThreadSandbox {
@@ -182,6 +187,7 @@ impl ThreadSandbox {
             problem: None,
             since: now,
             slow_start: false,
+            sign_in: None,
         }
     }
 }
@@ -197,6 +203,11 @@ pub struct SandboxRequest {
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// Which of the agent's two sign-ins the new box uses, whatever the settings say; the other one never takes over by
+    /// itself. Absent: the one the settings say. Not together with `box_id`: a box keeps what it has. Needs
+    /// `sandbox.sign_in_choice.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SandboxSignInFrom>,
 }
 
 /// Sandboxes on this machine (Settings → Sandboxes).

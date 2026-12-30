@@ -4,6 +4,9 @@
 //! Kybern's for an agent. Within one box that never changes by itself: only something the user does after a refusal makes
 //! its agent go on with Kybern's ([`for_box`]).
 //!
+//! Somebody who has both can choose one for a new sandbox (`SandboxRequest.sign_in`). It is kept with the box and with its
+//! threads, comes before the setting, and the other one never takes over by itself.
+//!
 //! They are separate from the user's accounts. Making, using or removing one never touches a normal login, and no
 //! harness folder is written.
 //!
@@ -233,6 +236,19 @@ fn prefers(state: &AppState, agent: ProviderKind) -> SandboxSignInPreference {
     record_of(state, agent).map(|record| record.prefer).unwrap_or_default()
 }
 
+/// The same in one box, where the user can have chosen something else when it was made.
+fn prefer_in(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> SandboxSignInPreference {
+    chosen_or(prefers(state, agent), agent, row)
+}
+
+fn chosen_or(setting: SandboxSignInPreference, agent: ProviderKind, row: &SandboxBoxRow) -> SandboxSignInPreference {
+    match at_service::chosen(row, agent) {
+        Some(SandboxSignInFrom::Service) => SandboxSignInPreference::Automatic,
+        Some(SandboxSignInFrom::Kybern) => SandboxSignInPreference::Kybern,
+        None => setting,
+    }
+}
+
 fn record_of(state: &AppState, agent: ProviderKind) -> Result<Record> {
     read(&crate::secret_store::store_of(state)?, agent)
 }
@@ -246,11 +262,28 @@ pub async fn for_box(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow)
 /// Whether the service's own sign-in is what `agent` uses in this box, unless Kybern's is missing now. After it was
 /// refused there, anything the user did to Kybern's since then is their choice to go on with that one.
 fn uses_service(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
-    has_service(record, agent, row) && at_service::ended_at(row, agent).is_none_or(|ended| record.version <= ended)
+    has_service(record, agent, row) && !answered(record, agent, row)
+}
+
+/// The service's own was refused or missing there, and the user did something to Kybern's since.
+fn answered(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
+    at_service::ended_at(row, agent).is_some_and(|ended| record.version > ended)
+}
+
+/// The user chose the service's sign-in for this box, which came without it.
+fn wants_missing(row: &SandboxBoxRow, agent: ProviderKind) -> bool {
+    at_service::chosen(row, agent) == Some(SandboxSignInFrom::Service)
+        && at_service::in_box(row).is_none_or(|there| !there.contains(&agent))
+}
+
+/// Whether the user goes on with Kybern's after the service's own, which they had chosen, was missing.
+async fn kyberns_took_over(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
+    answered(&record_of(state, agent).unwrap_or_default(), agent, row) && own(state, agent, false).await.is_ok()
 }
 
 fn has_service(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> bool {
-    record.prefer == SandboxSignInPreference::Automatic && at_service::in_box(row).is_some_and(|there| there.contains(&agent))
+    chosen_or(record.prefer, agent, row) == SandboxSignInPreference::Automatic
+        && at_service::in_box(row).is_some_and(|there| there.contains(&agent))
 }
 
 /// A box asks for the sign-in of `asked` again, because it was refused, is about to end, or the box daemon started
@@ -279,9 +312,14 @@ async fn resolve(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow, ren
     if uses_service(&record, agent, row) {
         return Ok(BoxAgentSignIn::Service);
     }
+    let missing = || not_there(state, agent, row, "the sandbox has no sign-in of the service for this agent".into());
+    if wants_missing(row, agent) && !answered(&record, agent, row) {
+        return Err(Box::new(missing().await));
+    }
     match own(state, agent, renewing).await {
         Ok(login) => Ok(BoxAgentSignIn::Login { login }),
         Err(_) if has_service(&record, agent, row) => Ok(BoxAgentSignIn::Service),
+        Err(_) if wants_missing(row, agent) => Err(Box::new(missing().await)),
         Err(missing) => Err(Box::new(missing.problem(agent, other_way(state, agent, row).as_ref()))),
     }
 }
@@ -318,7 +356,8 @@ pub enum GithubSwitch {
 
 fn other_way(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> Option<OtherWay> {
     let service = state.sandboxes.service(&row.service).ok()?;
-    let can = service.capabilities().service_sign_ins.contains(&agent) && prefers(state, agent) == SandboxSignInPreference::Automatic;
+    let can =
+        service.capabilities().service_sign_ins.contains(&agent) && prefer_in(state, agent, row) == SandboxSignInPreference::Automatic;
     if !can {
         return None;
     }
@@ -472,6 +511,25 @@ fn ended_at_service(agent: ProviderKind, service: &str, ours: bool, detail: impl
         .with_action(ProblemAction::new(SANDBOX_SIGN_IN_ACTION, label).with_params(params))
 }
 
+/// The service's sign-in was chosen for this box and isn't there. Kybern's doesn't take its place unasked.
+async fn not_there(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow, detail: String) -> Problem {
+    let service = state.sandboxes.service(&row.service).map_or_else(|_| row.service.clone(), |service| service.name().into());
+    let ours = own(state, agent, false).await.is_ok();
+    let problem = ended_at_service(agent, &service, ours, detail.as_str());
+    let here = if ours { "Go on with Kybern's sign-in" } else { "Sign in here" };
+    match other_way(state, agent, row) {
+        Some(other) if other.held_back.is_some() => {
+            problem.with_copy(format!("{} can't use its sign-in at {service}", agent.display_name()), or_there(agent, here, &other))
+        }
+        // A sandbox gets them when it is made or never.
+        _ if row.service_box_id.is_some() => {
+            let title = problem.title.clone().unwrap_or_default();
+            problem.with_copy(title, format!("{here}, or sign in again at {service} and start a new sandbox."))
+        }
+        _ => problem,
+    }
+}
+
 /// A turn of `agent` in this box ended: with `failed`, or well. When its sign-in was refused and that was the service's
 /// own, the problem becomes one that says so. When it worked, an earlier refusal is over.
 pub async fn turn_ended(state: &AppState, row: &SandboxBoxRow, agent: ProviderKind, failed: Option<&mut Problem>) -> Result<()> {
@@ -523,6 +581,7 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
         services: Vec::new(),
         models: None,
         default_model: None,
+        models_by: Vec::new(),
     };
     match &record.credential {
         Some(Credential::SetupToken { expires_at, .. }) => {
@@ -552,6 +611,12 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
     sign_in.services = at_service::at_services(state, agent, sign_in.status == SandboxSignInStatus::SignedIn);
     if let Some(known) = super::models::known(state, agent, record.version) {
         (sign_in.models, sign_in.default_model) = (Some(known.models), known.default_model);
+    }
+    if sign_in.status == SandboxSignInStatus::SignedIn {
+        let there: Vec<_> = sign_in.services.iter().filter(|at| at.service_has == Some(true)).map(|at| at.service.as_str()).collect();
+        if !there.is_empty() {
+            sign_in.models_by = super::models::by_sign_in(state, agent, record.version, &there);
+        }
     }
     sign_in
 }

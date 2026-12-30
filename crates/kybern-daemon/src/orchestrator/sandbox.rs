@@ -8,6 +8,7 @@ use super::delegation::TurnOutcome;
 use super::*;
 use crate::sandbox::life::Event;
 use crate::sandbox::names;
+use crate::sandbox::sign_in::at_service;
 
 /// A checked event of a box, on its way into the home thread.
 pub struct BoxEvent {
@@ -98,6 +99,13 @@ impl Orchestrator {
             );
         }
         if let Some(id) = request.box_id {
+            if request.sign_in.is_some() {
+                return unsupported(
+                    "a sign-in is chosen for a new sandbox, not for one that exists",
+                    "This sandbox already has its sign-in",
+                    "Join it without choosing one, or start a new sandbox.",
+                );
+            }
             let row = self.inner.store.sandbox_box(id)?;
             let Some(row) = row.filter(|row| row.closing_at.is_none() && row.deleted_at.is_none()) else {
                 return refuse(box_unavailable(JoinRefusal::Going));
@@ -164,24 +172,29 @@ impl Orchestrator {
             note(&mut place);
             place
         };
-        let (box_id, state, size, name) = match request.box_id {
+        let agent = thread.provider.kind;
+        let (box_id, state, size, name, sign_in) = match request.box_id {
             Some(id) => {
                 let row = store.sandbox_box(id)?.ok_or_else(|| SandboxRefusal(box_unavailable(JoinRefusal::Going)))?;
                 let project_dir = crate::sandbox::box_project_dir(&row).unwrap_or_else(|| crate::sandbox::project_dir(project));
                 let place = place(id, crate::sandbox::joined_checkout(thread.id, &project_dir));
                 store.sandbox_box_join(&place)?.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
-                (id, row.state, row.size, row.name)
+                let sign_in = at_service::chosen(&row, agent);
+                (id, row.state, row.size, row.name, sign_in)
             }
             None => {
                 let _naming = self.inner.sandboxes.naming();
                 let mut row = SandboxBoxRow::new(&request.service, project.id, names::for_new(store, &project.name)?, now);
                 row.size = request.size.clone();
+                if let Some(from) = request.sign_in {
+                    at_service::choose(&mut row, agent, from);
+                }
                 let project_dir = crate::sandbox::project_dir(project);
                 row.data["project_dir"] = project_dir.clone().into();
                 new_box(&mut row);
                 // The thread a box is made for works in the project's folder itself, where everything is set up.
                 store.sandbox_box_insert(&row, &place(row.id, project_dir))?;
-                (row.id, row.state, row.size, row.name)
+                (row.id, row.state, row.size, row.name, request.sign_in)
             }
         };
         let step = match state {
@@ -195,6 +208,7 @@ impl Orchestrator {
             size,
             state,
             step: Some(step),
+            sign_in,
             ..ThreadSandbox::starting(&request.service, now)
         };
         thread.sandbox = Some(Box::new(sandbox));
