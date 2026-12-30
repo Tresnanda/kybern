@@ -594,3 +594,24 @@ fn branch_names_are_checked_without_git() {
         assert!(!is_plain_branch_name(bad), "{bad:?}");
     }
 }
+
+#[test]
+fn the_files_beside_repositories_are_found_without_what_is_in_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for rel in ["AGENTS.md", "docs/plan.md", ".env", "node_modules/a.js", "api/.git/HEAD", "api/a.txt", "other/.git/HEAD", "other/b.txt"] {
+        write(folder, rel, "x\n");
+    }
+    let rules = Rules { secret: &secret, generated: &[] };
+    let names = |found: &[SourceFile]| found.iter().map(|file| file.rel.clone()).collect::<Vec<_>>();
+    let members = ["api".to_string()];
+    let (found, left) = loose_files(folder, &members, None, &rules, 1 << 20);
+    assert_eq!(names(&found), ["AGENTS.md", "docs/plan.md"]);
+    let mut left: Vec<_> = left.into_iter().map(|left| (left.path, left.reason)).collect();
+    left.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(left, [(".env".into(), LeftOutReason::Secret), ("other".into(), LeftOutReason::NestedRepository)]);
+
+    let named = ["AGENTS.md".to_string(), "missing.md".to_string(), "api".to_string()];
+    let (found, left) = loose_files(folder, &members, Some(&named), &rules, 1 << 20);
+    assert_eq!((names(&found), left), (vec!["AGENTS.md".to_string()], vec![]));
+}
