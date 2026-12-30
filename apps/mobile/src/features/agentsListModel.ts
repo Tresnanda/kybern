@@ -10,8 +10,12 @@
 //
 // Agents: running and needs-you agents first, always open; finished ones fold
 // under a "Finished N ›" disclosure that starts closed.
-import type { AgentRow, AgentsModel } from "../state/agents";
-import type { Thread } from "../state/protocol";
+import { childStartedAt } from "../../../../packages/kybern-client/src/delegations.ts";
+import { groupSandboxAgents } from "../../../../packages/kybern-client/src/sandboxAgents.ts";
+import { sandboxPrice } from "../../../../packages/kybern-client/src/sandboxes.ts";
+import type { ThreadWait } from "../../../../packages/kybern-client/src/surfacedRequests.ts";
+import { threadRow, type AgentRow, type AgentsModel } from "../state/agents.ts";
+import type { SandboxAgentsSummary, Thread } from "../state/protocol";
 
 export type AgentsSegment = "agents" | "processes";
 
@@ -42,27 +46,50 @@ export function agentSections(rows: readonly AgentRow[]): { live: AgentRow[]; fi
   return { live: rows.filter((row) => row.active), finished: rows.filter((row) => !row.active) };
 }
 
-/** Agents under the sandbox they work in. */
-export type AgentBox = { key: string; service?: string; title: string; rows: AgentRow[] };
+/** One of a sandbox's agents: `state` is all its card says about it. */
+export type BoxAgent = AgentRow & { state: string };
+/** A sandbox and the agents in it. */
+export type AgentBox = { key: string; service?: string; title: string; price: string | null; rows: BoxAgent[] };
 
-/**
- * Where each agent stands: those that wait on the reader first, wherever they work; then the working ones, those in a sandbox
- * under it (`boxes`). A sandbox that is on stays without a working agent, because it costs money too; the heading for the ones
- * still being made goes with its last agent.
- */
+/** "Working · 9m", "Needs approval", "Finished": what it does, and only of work how long. */
+function boxAgentState(row: Pick<AgentRow, "phase" | "subtitle">, startedAt: number, now: number): string {
+  const word = row.phase === "done" ? "Finished" : row.subtitle.split(" · ")[0]!;
+  const minutes = Math.floor((now - startedAt) / 60_000);
+  if (row.phase !== "working" || word === "Starting" || minutes < 1) return word;
+  return `${word} · ${minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`}`;
+}
+
+const BOX_ORDER: Partial<Record<AgentRow["phase"], number>> = { waiting: 0, working: 1 };
+/** Who waits on the reader first, then who works, then who is done; each in the order they came. */
+const boxAgents = (rows: readonly BoxAgent[]): BoxAgent[] => [...rows].sort((a, b) => (BOX_ORDER[a.phase] ?? 2) - (BOX_ORDER[b.phase] ?? 2));
+
+/** The cards of the Agents sheet: each sandbox with everyone who is in it, the finished ones included. */
+export function agentBoxes(summary: SandboxAgentsSummary, threads: ReadonlyMap<string, Thread>, waits: ReadonlyMap<string, ThreadWait>, now: number): AgentBox[] {
+  const placed = new Set<string>();
+  const groups = groupSandboxAgents(summary, threads);
+  // Prices beside each other have the same digits.
+  const boxes = groups.flatMap(({ box }) => (box ? [box] : []));
+  return groups.map(({ box, key, service, title, agents }) => {
+    const done = (box?.agents ?? []).flatMap((id) => {
+      const thread = threads.get(id);
+      return thread && !agents.includes(thread) ? [thread] : [];
+    });
+    const rows = [...agents, ...done].flatMap((thread) => {
+      if (placed.has(thread.id)) return [];
+      placed.add(thread.id);
+      const row = threadRow(thread, now, waits.get(thread.id));
+      return [{ ...row, state: boxAgentState(row, childStartedAt(thread), now) }];
+    });
+    return { key, service, title, price: box ? sandboxPrice(box, boxes) : null, rows: boxAgents(rows) };
+  });
+}
+
+/** Where the agents without a sandbox stand: those that wait on the reader, the working ones, the finished ones. An agent in a box is only there. */
 export function agentGroups(rows: readonly AgentRow[], boxes: readonly AgentBox[]) {
-  const boxed = new Map(boxes.flatMap((box) => box.rows.map((row) => [row.key, row] as const)));
+  const boxed = new Set(boxes.flatMap((box) => box.rows.map((row) => row.key)));
   const { live, finished } = agentSections(rows.filter((row) => !boxed.has(row.key)));
   const waits = (row: AgentRow) => row.phase === "waiting";
-  return {
-    needsYou: [...live.filter(waits), ...[...boxed.values()].filter(waits)],
-    working: live.filter((row) => !waits(row)),
-    boxes: boxes.flatMap((box) => {
-      const left = box.rows.filter((row) => !waits(row));
-      return left.length || box.service || !box.rows.length ? [{ ...box, rows: left }] : [];
-    }),
-    finished,
-  };
+  return { needsYou: live.filter(waits), working: live.filter((row) => !waits(row)), finished };
 }
 
 /** The agent to answer in the thread when its row is tapped; null for a row that opens. `asks`: the threads with an open request. */

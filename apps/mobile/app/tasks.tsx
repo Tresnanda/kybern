@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { runtimeTaskStatusWord } from "../../../packages/kybern-client/src/statusWords";
 import { formatElapsed, formatTokenCount } from "../../../packages/kybern-client/src/subagents";
 import { AgentsList, useAgents, type AgentsSegment } from "../src/features/AgentsSheet";
+import { useSandboxAgents } from "../src/features/SandboxAgents";
 import { TaskControls, TaskRow, taskTitle } from "../src/features/Tasks";
 import { TranscriptBlock } from "../src/features/Transcript";
 import { useApp, useThread, taskActive } from "../src/state/runtime";
@@ -22,6 +23,7 @@ export default function Tasks() {
   const thread = app.threads.find((t) => t.id === threadId) ?? snapshot.thread;
   // Delegated agents, subagents and processes in one list, the same one the Agents sheet shows.
   const model = useAgents(thread, snapshot.tasks, { live: !taskId, active: !taskId });
+  const boxed = useSandboxAgents(threadId, model.children, !taskId);
   const [segment, setSegment] = useState<AgentsSegment>("agents");
   const task = snapshot.tasks.find((t) => t.id === taskId);
   const children = snapshot.tasks.filter((t) => t.parent_id === taskId);
@@ -39,6 +41,7 @@ export default function Tasks() {
             threadId={threadId}
             model={model}
             segment={segment}
+            boxed={boxed}
             onSegment={setSegment}
             onAnswer={() => router.dismissTo({ pathname: "/thread/[id]", params: { id: threadId } })}
           />

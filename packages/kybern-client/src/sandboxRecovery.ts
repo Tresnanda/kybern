@@ -75,7 +75,7 @@ export function leaveUnsavedAsk(error: unknown): { title: string; body: string; 
 }
 
 /** "28 December at 14:03", as the daemon writes it. */
-function shownTime(at: string): string | null {
+export function sandboxTime(at: string): string | null {
   const time = new Date(at);
   if (Number.isNaN(time.getTime())) return null;
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(time);
@@ -85,7 +85,7 @@ function shownTime(at: string): string | null {
 /** What a vanished sandbox took along, for a thread where nothing waits; `null` when nothing was lost. */
 export function sandboxLostCopy(sandbox: Pick<ThreadSandbox, "service">, lost: SandboxGetResult["lost"]): { title: string; body: string } | null {
   if (!lost?.work_lost) return null;
-  const since = lost.since ? shownTime(lost.since) : null;
+  const since = lost.since ? sandboxTime(lost.since) : null;
   return {
     title: `This sandbox no longer exists at ${sandboxServiceName(sandbox.service)}`,
     body: since ? `What the agent did after ${since} is lost. Everything before that is saved.` : "Nothing was saved yet, so what the agent did there is lost.",
@@ -139,7 +139,7 @@ export function deleteSandboxAsk(
   const used = listed?.used_by.some((use) => use.agents?.length) ? listed.used_by : null;
   if (used && (!found.deleting || !lost.length)) return { ...deleteUsedCopy(used, listed!.state === "working" || listed!.state === "waiting", found.unsaved.length > 0, name), params };
   if (!found.deleting || !lost.length) return { ...deleteSandboxCopy(threads.map((id) => title(id) ?? ""), found.unsaved.length, name), params };
-  const since = ({ saved_at }: SandboxUnsavedWork) => (saved_at ? shownTime(saved_at) : null);
+  const since = ({ saved_at }: SandboxUnsavedWork) => (saved_at ? sandboxTime(saved_at) : null);
   const only = threads.length === 1 ? lost[0] : undefined;
   const from = (at: string | null) => (at ? `after ${at}` : "from the start");
   const after = only && since(only);
