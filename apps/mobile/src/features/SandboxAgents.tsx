@@ -1,7 +1,7 @@
 // Agents a thread has at work in sandboxes: the one line at the end of its conversation, and in the Agents sheet a card for
 // each sandbox with who is in it, and "Stop all". The words and the grouping are the desktop's (`packages/kybern-client/src/sandboxAgents.ts`).
 import { useEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import {
   sandboxAgentsLine,
   sandboxAgentsPrice,
@@ -145,12 +145,14 @@ export function useStopAll(threadId: string): { busy: boolean; stop: () => void 
 
 /** One agent in its sandbox's card. A row opens the agent; one that waits is answered with Review. */
 function BoxRow({ row, onOpen, onReview }: { row: BoxAgent; onOpen: () => void; onReview: () => void }) {
+  // Large text and "Review" leave too little of a title on one line to tell the agents apart.
+  const lines = useWindowDimensions().fontScale > 1.3 ? 2 : 1;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
       <Tap label={`${row.title}, ${row.state}`} onPress={onOpen} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingVertical: 7 }}>
         <View style={{ width: 20, alignItems: "center" }}>{row.provider ? <ProviderMark kind={row.provider} size={18} /> : null}</View>
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-          <T variant="rowTitle" numberOfLines={1}>
+          <T variant="rowTitle" numberOfLines={lines}>
             {row.title}
           </T>
           <T variant="footnote" tone={row.phase === "failed" ? "negative" : "secondary"} numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
