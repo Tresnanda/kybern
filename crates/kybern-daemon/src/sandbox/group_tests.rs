@@ -12,7 +12,7 @@ fn read(path: impl AsRef<Path>) -> String {
 
 impl World {
     /// The project is a folder with three repositories and files beside them, in boxes that are empty at first.
-    async fn group() -> Self {
+    pub(super) async fn group() -> Self {
         let mut world = Self::fresh().await;
         let folder = world.cluster.dir.path().join("suite");
         for member in MEMBERS {
@@ -214,4 +214,40 @@ async fn a_group_starts_from_its_prepared_copy() {
     let folder = world.folder_of(second).await;
     assert_eq!(read(folder.join("api/node_modules/made")), "made\n", "not installed again");
     assert_eq!(read(folder.join("web/new.txt")), "untracked\n");
+}
+
+/// Nothing of a group is in what was written before there were any, and nothing of it is sent for a single project: the box
+/// may have a daemon that knows none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_from_before_groups_opens_and_its_work_comes_home() {
+    let mut world = World::kept().await;
+    let id = world.thread("say one").await;
+    world.works(id, "write a.txt first\nsay two", "two").await;
+    world.sleeps(id).await;
+    let box_id = world.box_of(id).await;
+    let store = world.home.state.store.clone();
+    let since = ["heads", "member_starts", "member_pushed", "ahead", "renamed", "service_name"];
+    let known = |data: &mut Value| {
+        for name in since {
+            assert!(data.as_object_mut().unwrap().remove(name).is_none_or(|value| value.is_null()), "{name}: {data}");
+        }
+    };
+    store.sandbox_box_update(box_id, |row| known(&mut row.data)).unwrap();
+    store.sandbox_box_thread_update(box_id, id, |here| known(&mut here.data)).unwrap();
+
+    world.restart_home().await;
+    world.keep();
+    world.works(id, "write b.txt second\nsay three", "three").await;
+    assert_eq!(world.box_of(id).await, box_id);
+    world.delete(id).await;
+    world.reaches(id, SandboxStage::Deleted).await;
+    let out: SandboxCheckOutResult = serde_json::from_value(world.call("sandbox.check_out", json!({ "thread_id": id })).await).unwrap();
+    assert_eq!((read(Path::new(&out.path).join("a.txt")), read(Path::new(&out.path).join("b.txt"))), ("first\n".into(), "second\n".into()));
+
+    let open = json!({
+        "project_id": world.project.id, "project_name": "app", "project_path": "/w/app", "checkout_path": "/w/app", "branch": "kybern/x",
+        "thread_id": id, "title": "One", "provider": "claude-code", "permission_mode": "full-access",
+    });
+    let read: BoxOpenParams = serde_json::from_value(open.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), open);
 }

@@ -28,6 +28,9 @@ const WAIT: Duration = Duration::from_secs(30);
 #[path = "agents_tests.rs"]
 mod agents;
 #[cfg(unix)]
+#[path = "ahead_tests.rs"]
+mod ahead_of_time;
+#[cfg(unix)]
 #[path = "cost_tests.rs"]
 mod costs;
 #[path = "crash_tests.rs"]

@@ -68,7 +68,8 @@ pub(super) fn boxes(state: &AppState, since: DateTime<Utc>, until: DateTime<Utc>
     cost::boxes(&state.orchestrator, since, until)?.into_iter().map(|one| Ok((one.box_id, report(state, one)?))).collect()
 }
 
-fn report(state: &AppState, cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
+fn report(state: &AppState, mut cost: SandboxBoxCost) -> Result<SandboxBoxReport> {
+    cost::not_ahead(&state.store, &mut cost)?;
     let project = state.store.project_get(cost.project_id)?;
     let repo = project.as_ref().map(|project| super::key_of(&state.store, project)).transpose()?.flatten();
     Ok(SandboxBoxReport {

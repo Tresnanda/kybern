@@ -538,6 +538,9 @@ enum Cmd {
         /// With --sandbox: join this one of the same project, by its name or id, instead of making a new one.
         #[arg(long = "box", value_name = "NAME", requires = "sandbox")]
         joined: Option<String>,
+        /// With --sandbox: make a new one, also when one was made for the project ahead of time (`kybern sandboxes create`).
+        #[arg(long, requires = "sandbox", conflicts_with = "joined")]
+        new_sandbox: bool,
         /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
         size: Option<String>,
@@ -2433,7 +2436,23 @@ pub async fn run() -> Result<()> {
                 .await?;
             if json { println!("{}", serde_json::to_string_pretty(&r)?) } else { render::threads(&r.threads) }
         }
-        Cmd::New { project, provider, account, model, effort, mode, worktree, branch, sandbox, joined, size, sign_in, detach, prompt } => {
+        Cmd::New {
+            project,
+            provider,
+            account,
+            model,
+            effort,
+            mode,
+            worktree,
+            branch,
+            sandbox,
+            joined,
+            new_sandbox,
+            size,
+            sign_in,
+            detach,
+            prompt,
+        } => {
             let project_id = resolve_project(&client, &project, true).await?;
             let prompt = join_prompt(prompt)?;
             if sign_in.is_some() {
@@ -2442,9 +2461,15 @@ pub async fn run() -> Result<()> {
             let sandbox = match (sandbox, joined) {
                 (Some(service), Some(joined)) => {
                     let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
-                    Some(SandboxRequest { service, box_id, size, sign_in: None })
+                    Some(SandboxRequest { service, box_id, new: false, size, sign_in: None })
                 }
-                (sandbox, _) => sandbox.map(|service| SandboxRequest { service, box_id: None, size, sign_in: sign_in.map(Into::into) }),
+                (sandbox, _) => sandbox.map(|service| SandboxRequest {
+                    service,
+                    box_id: None,
+                    new: new_sandbox,
+                    size,
+                    sign_in: sign_in.map(Into::into),
+                }),
             };
             let sub = if detach {
                 None

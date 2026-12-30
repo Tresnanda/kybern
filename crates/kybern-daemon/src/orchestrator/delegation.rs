@@ -894,13 +894,24 @@ impl Orchestrator {
         validate_owns(&owns)?;
         Self::ensure_turn_active(live, turn_id).await?;
         let in_sandbox = workspace == DelegationWorkspace::Sandbox;
+        // Harness, model, effort and permissions (all default to the parent's, or for a
+        // Coordinator to the default set for the child's role).
+        let role = args.role.unwrap_or_default();
+        let role_default = lead
+            .as_ref()
+            .and_then(|lead| lead.role_defaults.get(&role))
+            .filter(|default| default.provider.is_some() || default.model.is_some() || default.effort.is_some());
+        let kind = args
+            .provider
+            .or_else(|| role_default.and_then(|default| default.provider.as_ref()).map(|provider| provider.kind))
+            .unwrap_or(parent.provider.kind);
         if in_sandbox {
             ensure!(
                 args.account.as_deref().is_none_or(|account| account.trim().is_empty()),
                 "Agents in sandboxes use the user's sign-in for sandboxes. Leave account out."
             );
             // The user is only asked about something that can happen.
-            let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
+            let choice = self.choose_sandbox(parent, &project, kind, &sandbox).await?;
             self.sandbox_permission(parent, &project, turn_id, live, &choice).await?;
         } else {
             ensure!(
@@ -933,17 +944,6 @@ impl Orchestrator {
             "You already have {active} delegated agents running (max {max_children}). End your turn to be woken with their results, or cancel one with kybern_agent_cancel."
         );
 
-        // Harness, model, effort and permissions (all default to the parent's, or for a
-        // Coordinator to the default set for the child's role).
-        let role = args.role.unwrap_or_default();
-        let role_default = lead
-            .as_ref()
-            .and_then(|lead| lead.role_defaults.get(&role))
-            .filter(|default| default.provider.is_some() || default.model.is_some() || default.effort.is_some());
-        let kind = args
-            .provider
-            .or_else(|| role_default.and_then(|default| default.provider.as_ref()).map(|provider| provider.kind))
-            .unwrap_or(parent.provider.kind);
         if parent.sandbox.is_some() {
             self.ensure_boxed_may_start(parent, kind)?;
         }
@@ -1045,7 +1045,7 @@ impl Orchestrator {
                 None => bases_here(parent).await?,
             };
             _choosing = Some(self.inner.sandboxes.choosing.lock().await);
-            let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
+            let choice = self.choose_sandbox(parent, &project, kind, &sandbox).await?;
             self.ensure_sandbox_sign_in(parent, kind, &choice, &project).await?;
             agent_place = Some(AgentPlace { choice, caller: parent.id, bases: base, base_in_box: base_in_box.is_some() });
         }

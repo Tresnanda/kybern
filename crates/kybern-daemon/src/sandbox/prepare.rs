@@ -44,7 +44,9 @@ use super::service::{BoxInfo, BoxSpec, SandboxService, ServiceError, ServiceErro
 use super::setup::{self, FailedStep};
 use super::sign_in::{at_service, give};
 use super::stages::logged;
-use super::{Place, agent_apps, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage, shared};
+use super::{
+    Place, agent_apps, ahead, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage, shared,
+};
 use crate::orchestrator::group_git::member_dir;
 use crate::state::AppState;
 
@@ -61,7 +63,7 @@ const FILLING: Duration = Duration::from_secs(2 * 60 * 60);
 /// While a prepared box is filled, it is asked for again this often: a service gives less than [`FILLING`] at a time.
 const RENEW_EVERY: Duration = Duration::from_secs(20 * 60);
 /// New connections a prepared box gets while it is filled, after the first one ended.
-const RECONNECTS: u32 = 5;
+pub(super) const RECONNECTS: u32 = 5;
 
 /// Where boxes get their daemon from.
 #[derive(Debug, Clone, Default)]
@@ -145,14 +147,14 @@ impl Preparing {
         Ok(known.clone())
     }
 
-    fn turn(&self, box_id: Uuid, part: Part) -> Turn {
+    pub(super) fn turn(&self, box_id: Uuid, part: Part) -> Turn {
         lock(&self.turns).entry((box_id, part)).or_default().clone()
     }
 }
 
 /// Something in a box that its threads share, and that one changes at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Part {
+pub(super) enum Part {
     /// The repository, which every checkout is a worktree of.
     Project,
     Skills,
@@ -160,6 +162,8 @@ enum Part {
     Plugins,
     /// The setup steps.
     Setup,
+    /// All of it, in a box that is filled before a thread needs it.
+    Ahead,
 }
 
 fn internal(error: anyhow::Error) -> Box<Problem> {
@@ -260,8 +264,9 @@ pub async fn get_box(state: &AppState, service: &dyn SandboxService, row: &Sandb
     loop {
         match box_named(state, service, &row).await {
             Err(NoBox::Service(error)) if error.kind == ServiceErrorKind::NameTaken && tried <= NUMBERS + 1 => {
-                row.name = names::take_next(state, &row, tried > NUMBERS)
-                    .map_err(|error| ServiceError::new(ServiceErrorKind::Other, format!("{error:#}")))?;
+                let other = |error: anyhow::Error| ServiceError::new(ServiceErrorKind::Other, format!("{error:#}"));
+                names::take_next(state, &row, tried > NUMBERS).map_err(other)?;
+                row = state.store.sandbox_box(row.id).map_err(other)?.unwrap_or(row);
                 tried += 1;
             }
             made => return made,
@@ -275,7 +280,7 @@ async fn box_named(state: &AppState, service: &dyn SandboxService, row: &Sandbox
     let preparing = &state.sandboxes.preparing;
     let mut spec = BoxSpec {
         id: row.id,
-        name: row.name.clone(),
+        name: names::at_service(row),
         labels: Default::default(),
         size: row.size.clone(),
         service_sign_ins: Default::default(),
@@ -309,7 +314,14 @@ async fn box_named(state: &AppState, service: &dyn SandboxService, row: &Sandbox
         // A repeated call must ask for the same thing: the service knows the box by its id.
         let prepared = state.store.sandbox_prepared(Some((row.project_id, &row.service))).map_err(other)?;
         let known = row.prepared_id.and_then(|id| prepared.iter().find(|one| one.id == id));
-        let usable = |state| prepared.iter().find(|one| one.state == state && one.service_box_id.is_some());
+        // One that is made ahead runs no setup steps in a copy, so it only comes from one that has all it needs.
+        let mut unfit = HashSet::new();
+        for one in prepared.iter().filter(|_| known.is_none() && ahead::is_ahead(row)) {
+            if !ahead::fits(state, row, one).await.map_err(other)? {
+                unfit.insert(one.id);
+            }
+        }
+        let usable = |state| prepared.iter().find(|one| one.state == state && one.service_box_id.is_some() && !unfit.contains(&one.id));
         if let Some(one) = known.or_else(|| usable(PreparedState::Ready)).or_else(|| usable(PreparedState::Stale))
             && let Some(source) = &one.service_box_id
         {
@@ -405,7 +417,7 @@ pub(super) fn show(state: &AppState, thread: ThreadId, step: SandboxStep) {
 }
 
 /// How far `step` is, in every thread of the box that shows it: the ones that wait for their turn too.
-fn show_progress(state: &AppState, box_id: Uuid, step: SandboxStep, done: u32, total: u32) {
+pub(super) fn show_progress(state: &AppState, box_id: Uuid, step: SandboxStep, done: u32, total: u32) {
     for place in state.store.sandbox_box_threads(box_id).unwrap_or_default() {
         let shown = state.orchestrator.update_sandbox(place.thread_id, |thread| {
             let Some(sandbox) =
@@ -503,6 +515,9 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
 
     let preparing = &state.sandboxes.preparing;
     let thread = here.thread_id;
+    // What a box made ahead still gets is for this thread too.
+    let ahead = preparing.turn(row.id, Part::Ahead);
+    drop(ahead.lock().await);
 
     show(state, thread, SandboxStep::CopyingProject);
     let common = {
@@ -561,7 +576,7 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
     Ok(())
 }
 
-fn digest(plugins: &[MachinePlugin]) -> String {
+pub(super) fn digest(plugins: &[MachinePlugin]) -> String {
     let marks: Vec<&str> = plugins.iter().map(|plugin| plugin.fingerprint.as_str()).collect();
     if marks.is_empty() { String::new() } else { marks.join(" ") }
 }
@@ -613,12 +628,17 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
 }
 
 /// The members of a group that are not among `repos`.
-fn missing(project: &Project, repos: &Repos) -> Vec<String> {
+pub(super) fn missing(project: &Project, repos: &Repos) -> Vec<String> {
     let there: HashSet<&str> = repos.each().into_iter().map(|(member, _)| member).collect();
     project.members.iter().filter(|member| !there.contains(member.path.as_str())).map(|member| member.path.clone()).collect()
 }
 
-async fn run_setup(state: &AppState, target: &Target, checkout: &str, steps: &[SandboxSetupStep]) -> Result<Option<FailedStep>, LinkError> {
+pub(super) async fn run_setup(
+    state: &AppState,
+    target: &Target,
+    checkout: &str,
+    steps: &[SandboxSetupStep],
+) -> Result<Option<FailedStep>, LinkError> {
     let task = BoxTask::Setup { checkout: checkout.into(), steps: steps.to_vec() };
     let failed: Option<FailedStep> = logged(target.box_id, "run the setup steps", target.ask(state, task)).await?;
     if let Some(step) = &failed {
@@ -628,30 +648,35 @@ async fn run_setup(state: &AppState, target: &Target, checkout: &str, steps: &[S
     Ok(failed)
 }
 
-/// Whether the checkout already has what the steps install: it is the project's own folder of a box copied from one these
-/// steps ran in, and needs the same packages.
+/// Whether the checkout already has what the steps install: it is the project's own folder of a box these steps ran in
+/// before, or of a copy of one, and needs the same packages.
 async fn is_set_up(state: &AppState, row: &SandboxBoxRow, here: &BoxThreadRow, steps: &str) -> Result<bool> {
-    let Some(prepared_id) = row.prepared_id else { return Ok(false) };
     if box_project_dir(row).as_deref() != Some(here.checkout_path.as_str()) || here.saved.is_some() {
         return Ok(false);
     }
     // It can have been replaced since, so the box itself says what it was copied with.
     let from = &row.data["prepared"];
-    if from["id"] != prepared_id.to_string() || from["setup_hash"] != steps {
+    let known = [Some(row.id), row.prepared_id].into_iter().flatten().any(|id| from["id"] == id.to_string());
+    if !known || from["setup_hash"] != steps {
         return Ok(false);
     }
     let Some(project) = state.store.project_get(row.project_id)? else { return Ok(false) };
-    for (member, start) in starts_of(here)? {
+    Ok(same_packages(&project, from, &starts_of(here)?).await)
+}
+
+/// Whether nothing in `starts` needs other packages than those installed for the commits in `from`.
+pub(super) async fn same_packages(project: &Project, from: &serde_json::Value, starts: &BTreeMap<String, Start>) -> bool {
+    for (member, start) in starts {
         let (repo, head) = match member.as_str() {
             "" => (Repo::new(&project.path), &from["head"]),
             path => (Repo::new(member_dir(Path::new(&project.path), path)), &from["heads"][path]),
         };
-        let Some(head) = head.as_str() else { return Ok(false) };
-        if project_files::needs_other_packages(&repo, head, &start).await {
-            return Ok(false);
+        let Some(head) = head.as_str() else { return false };
+        if project_files::needs_other_packages(&repo, head, start).await {
+            return false;
         }
     }
-    Ok(true)
+    true
 }
 
 /// What the row of a copied box keeps about the prepared one.
@@ -687,10 +712,10 @@ async fn ask_for_setup(state: &AppState, target: &Target, row: &SandboxBoxRow, t
     }
     setup::ask(&state.store, project, thread).map_err(failed)?;
     let there = state.store.project_get(project).map_err(failed)?;
-    let container = there.as_ref().and_then(|project| setup::container_file(Path::new(&project.path)));
     let members: Vec<String> = there.iter().flat_map(|project| &project.members).map(|member| member.path.clone()).collect();
+    let containers = there.as_ref().map_or_else(Vec::new, |project| setup::container_files(Path::new(&project.path), &members));
     let work_dir = super::work_dir(row).ok_or_else(|| failed("the box has no work folder"))?;
-    target.ask(state, BoxTask::Tell { thread, text: setup::instruction(&work_dir, container, &members) }).await
+    target.ask(state, BoxTask::Tell { thread, text: setup::instruction(&work_dir, &containers, &members) }).await
 }
 
 /// A turn of the thread that works the steps out is over: show what it found, or let the next one try.

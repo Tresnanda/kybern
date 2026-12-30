@@ -65,18 +65,52 @@ impl Orchestrator {
         &self.inner.settings
     }
 
+    /// Whether `service` can have sandboxes now.
+    fn sandbox_admit_service(&self, service: &str) -> Result<()> {
+        if !self.inner.settings.get().sandboxes.enabled {
+            return Err(SandboxRefusal(crate::sandbox::off()).into());
+        }
+        match self.inner.sandboxes.service(service) {
+            Ok(_) => Ok(()),
+            Err(error) => Err(SandboxRefusal(error.problem(crate::sandbox::services::name(service))).into()),
+        }
+    }
+
+    /// Whether `project` has something to work on in a sandbox.
+    fn sandbox_admit_project(&self, project: &Project) -> Result<()> {
+        let refuse =
+            |detail: &str, title: &str, hint: &str| Err(SandboxRefusal(crate::sandbox::unsupported(detail).with_copy(title, hint)).into());
+        if project.kind == ProjectKind::Group {
+            if group_git::snapshot_members(project).iter().all(|member| member.missing) {
+                return refuse(
+                    "no repository of the group is there",
+                    "None of this project's repositories are on this computer",
+                    "Put them back or add others in the project's settings, then try again.",
+                );
+            }
+        } else if !project.is_git && !project_path_is_git(&project.path) {
+            return refuse(
+                "the project is not a git repository",
+                "A sandbox needs a git repository",
+                "Run git init in the project's folder, or use a thread on a computer.",
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether a sandbox may be made for a project before a thread needs it.
+    pub(crate) fn sandbox_admit_ahead(&self, service: &str, project: &Project) -> Result<()> {
+        self.sandbox_admit_service(service)?;
+        self.sandbox_admit_project(project)
+    }
+
     /// Whether a thread may be created in a sandbox, before anything is made.
     pub(super) fn sandbox_admit(&self, params: &methods::ThreadsCreateParams, project: &Project) -> Result<()> {
         let Some(request) = &params.sandbox else { return Ok(()) };
         let refuse = |problem: Problem| Err(SandboxRefusal(problem).into());
         let unsupported =
             |detail: &str, title: &str, hint: &str| Err(SandboxRefusal(crate::sandbox::unsupported(detail).with_copy(title, hint)).into());
-        if !self.inner.settings.get().sandboxes.enabled {
-            return refuse(crate::sandbox::off());
-        }
-        if let Err(error) = self.inner.sandboxes.service(&request.service) {
-            return refuse(error.problem(crate::sandbox::services::name(&request.service)));
-        }
+        self.sandbox_admit_service(&request.service)?;
         if params.project_id.is_none() {
             return unsupported(
                 "a sandbox works on a project",
@@ -84,21 +118,7 @@ impl Orchestrator {
                 "Choose a project for this thread, or start it on a computer.",
             );
         }
-        if project.kind == ProjectKind::Group {
-            if group_git::snapshot_members(project).iter().all(|member| member.missing) {
-                return unsupported(
-                    "no repository of the group is there",
-                    "None of this project's repositories are on this computer",
-                    "Put them back or add others in the project's settings, then start the thread again.",
-                );
-            }
-        } else if !project.is_git && !project_path_is_git(&project.path) {
-            return unsupported(
-                "the project is not a git repository",
-                "A sandbox needs a git repository",
-                "Run git init in the project's folder, or start this thread on a computer.",
-            );
-        }
+        self.sandbox_admit_project(project)?;
         if params.use_worktree == Some(true) {
             return unsupported(
                 "a sandbox has a checkout of its own, so it takes no worktree",
@@ -126,7 +146,7 @@ impl Orchestrator {
     }
 
     /// The size a new box is asked for with, when the service has it. Without one it is the service's usual one.
-    pub(super) async fn sandbox_size(&self, request: Option<&SandboxRequest>) -> Result<Option<SandboxSizeInfo>> {
+    pub(crate) async fn sandbox_size(&self, request: Option<&SandboxRequest>) -> Result<Option<SandboxSizeInfo>> {
         let Some((request, id)) = request.and_then(|request| Some((request, request.size.as_deref()?))) else { return Ok(None) };
         let refuse = |detail: String, title: &str, hint: String| {
             let problem = crate::sandbox::unsupported(detail).with_copy(title, hint);
@@ -185,8 +205,20 @@ impl Orchestrator {
             Some(id) => {
                 let row = store.sandbox_box(id)?.ok_or_else(|| SandboxRefusal(box_unavailable(JoinRefusal::Going)))?;
                 let project_dir = crate::sandbox::box_project_dir(&row).unwrap_or_else(|| crate::sandbox::project_dir(project));
-                let place = place(id, crate::sandbox::joined_checkout(thread.id, &project_dir));
-                store.sandbox_box_join(&place)?.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
+                // Like the thread a box is made for, the first one of a box made ahead works where everything is set up.
+                let first = crate::sandbox::ahead::is_ahead(&row) && !store.sandbox_box_was_used(id)?;
+                let joined = match first {
+                    true => store.sandbox_box_join(&place(id, project_dir.clone()))?,
+                    false => Err(JoinRefusal::FolderTaken),
+                };
+                let joined = match joined {
+                    // Another one was faster.
+                    Err(JoinRefusal::FolderTaken) => {
+                        store.sandbox_box_join(&place(id, crate::sandbox::joined_checkout(thread.id, &project_dir)))?
+                    }
+                    joined => joined,
+                };
+                joined.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
                 let sign_in = at_service::chosen(&row, agent);
                 (id, row.state, row.size, row.name, sign_in)
             }
@@ -227,6 +259,7 @@ impl Orchestrator {
     pub(super) fn sandbox_start(&self, thread: &Thread) {
         if let Some(box_id) = thread.sandbox.as_ref().and_then(|sandbox| sandbox.box_id) {
             self.inner.sandboxes.add(box_id, thread.id, true);
+            crate::sandbox::ahead::changed(self, box_id);
         }
     }
 
@@ -578,6 +611,8 @@ Tell them so; a thread on their own machine can."
         // One thread of each, to delete it from.
         let mut threads = Vec::new();
         let mut boxes = 0;
+        // One that was made ahead of time, and no thread is in it.
+        let mut ahead = None;
         for row in self.inner.store.sandbox_boxes()?.iter().filter(|row| row.project_id == project_id) {
             let places = self.inner.store.sandbox_box_threads(row.id)?;
             let before = titles.len();
@@ -589,7 +624,11 @@ Tell them so; a thread on their own machine can."
             }
             threads.extend(places.first().map(|place| place.thread_id));
             // One that no thread has and that was never asked for costs nothing (`crate::sandbox::left`).
-            boxes += usize::from(titles.len() > before || row.service_box_id.is_some());
+            let there = titles.len() > before || row.service_box_id.is_some();
+            boxes += usize::from(there);
+            if there && places.is_empty() && row.closing_at.is_none() && crate::sandbox::ahead::is_ahead(row) {
+                ahead = names::shown(&row.name);
+            }
         }
         if boxes == 0 {
             return Ok(());
@@ -604,6 +643,12 @@ Tell them so; a thread on their own machine can."
         let title =
             if boxes == 1 { "This project still has a sandbox".to_string() } else { format!("This project still has {boxes} sandboxes") };
         let hint = match titles.first() {
+            None if boxes == 1
+                && let Some(name) = ahead =>
+            {
+                format!("Delete the sandbox {name} first.")
+            }
+            None if ahead.is_some() => "Delete them first.".to_string(),
             // Without a thread, only its deletion is still on the way.
             None => "Kybern is deleting it. Try again in a few minutes.".to_string(),
             Some(thread) if boxes == 1 => format!("Delete the sandbox of {thread} first."),

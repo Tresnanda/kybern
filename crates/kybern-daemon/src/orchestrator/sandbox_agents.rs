@@ -19,7 +19,7 @@ use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
 use crate::sandbox::shared::heard;
-use crate::sandbox::{cost, names, place, project, save, services};
+use crate::sandbox::{ahead, cost, names, place, project, save, services};
 
 /// The sandbox an agent gets for its children when it names none.
 const USUAL: &str = "main";
@@ -277,7 +277,7 @@ impl Orchestrator {
     // ---- which one ----
 
     /// The sandbox a child goes to, inside the limits. Nothing is made: ask again under the lock that makes it.
-    pub(super) async fn choose_sandbox(&self, caller: &Thread, project: &Project, ask: &SandboxAsk) -> Result<Choice> {
+    pub(super) async fn choose_sandbox(&self, caller: &Thread, project: &Project, agent: ProviderKind, ask: &SandboxAsk) -> Result<Choice> {
         let given = |value: &Option<String>| value.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
         let (wanted, service, size) = (given(&ask.sandbox), given(&ask.service), given(&ask.size));
         self.ensure_room_in_sandboxes(caller)?;
@@ -346,6 +346,13 @@ impl Orchestrator {
             }
             return Ok(Choice::Join(row.into()));
         }
+        // One that was made for the project ahead of time, when nothing speaks for another one.
+        if !by_name && let Some(row) = ahead::to_join(self, project.id, agent, service.as_deref(), size.as_deref()).await? {
+            if row.state == SandboxBoxState::Asleep {
+                self.sandbox_may_spend("wake a sandbox")?;
+            }
+            return Ok(Choice::Join(row.into()));
+        }
         let limits = self.inner.settings.get().sandboxes.agents;
         let connected = self.inner.sandboxes.connected();
         let service = match service {
@@ -389,9 +396,11 @@ impl Orchestrator {
     /// Put a new thread into the sandbox that was chosen for it.
     pub(super) fn attach_agent(&self, thread: &mut Thread, project: &Project, place: &AgentPlace) -> Result<()> {
         let request = match &place.choice {
-            Choice::Join(row) => SandboxRequest { service: row.service.clone(), box_id: Some(row.id), size: None, sign_in: None },
+            Choice::Join(row) => {
+                SandboxRequest { service: row.service.clone(), box_id: Some(row.id), new: false, size: None, sign_in: None }
+            }
             Choice::New { service, size, .. } => {
-                SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()), sign_in: None }
+                SandboxRequest { service: service.clone(), box_id: None, new: true, size: Some(size.id.clone()), sign_in: None }
             }
         };
         let starts: BTreeMap<&String, Start> = place.bases.iter().map(|(path, base)| (path, Start::Commit(base.clone()))).collect();

@@ -33,7 +33,7 @@ use super::life::{Action, Activity, BoxLife, Event};
 use super::link::{Link, LinkError};
 use super::save::{AcceptError, Continues, Home, Known, Manifest, Repos};
 use super::service::ServiceError;
-use super::{Place, Sandboxes, cost, leave_out, left, prepare, refusal, set_stage, worker, working_or_idle};
+use super::{Place, Sandboxes, ahead, cost, leave_out, left, prepare, refusal, set_stage, worker, working_or_idle};
 use crate::orchestrator::sandbox::SandboxRefusal;
 use crate::state::AppState;
 
@@ -134,6 +134,7 @@ impl Keeper {
         let now = self.state.sandboxes.now();
         let life = self.lives.entry(box_id).or_insert_with(|| read(&row).unwrap_or_else(|| BoxLife::new(now)));
         life.members(&threads, now);
+        life.alone(ahead::alone(&self.state.store, &row)?);
         Ok(Some(life))
     }
 
@@ -154,10 +155,15 @@ impl Keeper {
             Event::Archived(_) | Event::DeleteNow => life.threads().filter(|id| life.is_leaving(*id) && life.in_turn(*id)).collect(),
             _ => Vec::new(),
         };
+        let mut turned = false;
         self.state.store.sandbox_box_update(box_id, |row| {
             row.data["life"] = stored;
+            turned = row.closing_at.is_some() != going;
             row.closing_at = going.then(|| row.closing_at.unwrap_or(now));
         })?;
+        if turned {
+            ahead::changed(&self.state.orchestrator, box_id);
+        }
         if (idle || action.is_some())
             && let Some(before) = self.doing.remove(&box_id)
         {
@@ -215,6 +221,7 @@ impl Keeper {
                     && let Some(life) = self.lives.get(&box_id).filter(|life| life.failures_of_box() == SAY_AFTER)
                 {
                     let problem = error.downcast_ref::<SandboxRefusal>().map(|refused| refused.0.clone());
+                    ahead::not_deleted(&self.state.orchestrator, box_id, problem.as_ref());
                     for thread in life.threads() {
                         let text = "This sandbox can't be deleted right now, and it can still cost money. Kybern keeps trying.";
                         self.state.orchestrator.sandbox_notice(thread, text.into(), problem.clone());
@@ -242,6 +249,7 @@ impl Keeper {
             self.state.sandboxes.sign_ins_changed();
         }
         prepare::seen(&self.state);
+        ahead::seen(&self.state);
         let state = self.state.clone();
         // The prices of boxes that run, when a service gave none at first.
         self.running.spawn(async move {

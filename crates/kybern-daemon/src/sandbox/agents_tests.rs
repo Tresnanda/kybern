@@ -427,3 +427,22 @@ async fn an_agent_can_work_with_the_services_own_sign_in_and_is_refused_without_
     let refused = pi.err().expect("no sign-in for it");
     assert!(refused.contains("Sign in to pi"), "{refused}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_goes_into_the_sandbox_that_was_made_ahead_unless_it_names_another() {
+    let caller = Caller::new("allowed").await;
+    let world = &caller.world;
+    let made = world.ahead(json!({})).await;
+    let child = caller.start("say one", json!({})).await.unwrap();
+    assert_eq!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say two", json!({})).await.unwrap();
+    assert_eq!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say three", json!({ "sandbox": "own" })).await.unwrap();
+    assert_ne!(world.box_of(child.id).await, made.box_id);
+    caller.finished(&child).await;
+    let child = caller.start("say four", json!({ "size": "large" })).await.unwrap();
+    assert_ne!(world.box_of(child.id).await, made.box_id, "that one has another size");
+    caller.finished(&child).await;
+}

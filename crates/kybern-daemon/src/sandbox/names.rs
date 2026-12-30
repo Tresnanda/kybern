@@ -1,10 +1,12 @@
 //! What sandboxes are called. A new one gets its project's name and the lowest number no other box of this machine has,
 //! such as `acme-web-2`, and the service shows the same name. A person can rename it there: the service's name wins, and
-//! Kybern takes it over whenever it reads the box's state ([`note`]).
+//! Kybern takes it over whenever it reads the box's state ([`note`]). A name that a person gave it in Kybern stays
+//! ([`rename`]), whatever the service calls the box.
 
 use std::collections::HashSet;
 
 use anyhow::{Context as _, Result};
+use kybern_protocol::*;
 use kybern_store::{SandboxBoxRow, Store};
 use uuid::Uuid;
 
@@ -19,6 +21,10 @@ const PREPARED: &str = "kybern-prepared-";
 /// What follows the project's name in the name of its prepared box, which new sandboxes are copies of.
 const TEMPLATE: &str = "-template";
 const UNNAMED: &str = "kybern-";
+/// In `SandboxBoxRow::data`: a person named it, so its service doesn't.
+const GIVEN: &str = "renamed";
+/// In `SandboxBoxRow::data`: what the service calls a box that a person named, when that is another name.
+const THERE: &str = "service_name";
 
 /// Letters that names of projects often have, and the plain ones they are read as.
 const PLAIN: [(&str, char); 11] = [
@@ -117,22 +123,88 @@ pub fn for_replacement(store: &Store, old: &SandboxBoxRow) -> Result<String> {
 pub fn take_next(state: &AppState, row: &SandboxBoxRow, last: bool) -> Result<String> {
     let _naming = state.sandboxes.naming();
     let row = state.store.sandbox_box(row.id)?.context("the box is gone")?;
-    let (base, number) = split_number(&row.name);
+    let there = at_service(&row);
+    let (base, number) = split_number(&there);
     let base = slug(base, LONGEST_BASE);
     let name = match last {
         true => format!("{base}-{}", tail(&row.id.simple().to_string())),
         false => numbered(&base, number, &used(&state.store)?),
     };
-    store(state, row.id, &name)?;
+    match row.data[GIVEN] == true {
+        true => drop(state.store.sandbox_box_update(row.id, |row| row.data[THERE] = name.clone().into())?),
+        false => store(state, row.id, &name)?,
+    }
     Ok(name)
+}
+
+/// What a box is asked for as at its service, which takes no other letters than these in a name.
+pub fn at_service(row: &SandboxBoxRow) -> String {
+    match row.data[THERE].as_str() {
+        Some(name) => name.to_string(),
+        None if row.data[GIVEN] == true => slug(&row.name, LONGEST_BASE),
+        None => row.name.clone(),
+    }
+}
+
+/// The name a person typed for a box, or what is wrong with it. `of`: the box that has it already, if there is one. Hold
+/// [`super::Sandboxes::naming`] until it is stored.
+pub fn given(store: &Store, name: &str, of: Option<Uuid>) -> Result<Result<String, Box<Problem>>> {
+    let refuse = |detail: &str, title: &str, hint: &str| {
+        let problem = Problem::new(ProblemKind::InvalidInput, detail).with_subject(sandbox_subjects::UNSUPPORTED);
+        Ok(Err(Box::new(problem.with_copy(title, hint))))
+    };
+    let Some(name) = clean(name) else {
+        return refuse("the name is empty", "A sandbox needs a name", "Type a name, then try again.");
+    };
+    if store.sandbox_boxes()?.iter().any(|row| Some(row.id) != of && row.name.to_lowercase() == name.to_lowercase()) {
+        return refuse("another sandbox has this name", "Another sandbox has this name", "Choose another name.");
+    }
+    Ok(Ok(name))
+}
+
+/// Keep `name` as the one a person gave.
+pub fn give(row: &mut SandboxBoxRow, name: String) {
+    if row.data[GIVEN] != true && row.data[THERE].is_null() && row.service_box_id.is_none() && row.data["asked"] == true {
+        // The service may be making it under its first name just now.
+        row.data[THERE] = row.name.clone().into();
+    }
+    row.data[GIVEN] = true.into();
+    row.name = name;
+}
+
+/// The box that takes the place of `old` keeps the name a person gave that one.
+pub fn go_on(old: &SandboxBoxRow, new: &mut SandboxBoxRow) {
+    if new.name == old.name {
+        new.data[GIVEN] = old.data[GIVEN].clone();
+    }
+}
+
+/// `sandboxes.rename`.
+pub fn rename(state: &AppState, params: SandboxesRenameParams) -> Result<SandboxesRenameResult, RpcError> {
+    let _naming = state.sandboxes.naming();
+    let there = state.store.sandbox_box(params.box_id).map_err(RpcError::internal)?.filter(|row| row.deleted_at.is_none());
+    if there.is_none() {
+        return Err(super::refusal(&super::ahead::no_such_box()));
+    }
+    let name = given(&state.store, &params.name, Some(params.box_id)).map_err(RpcError::internal)?;
+    let name = name.map_err(|problem| super::refusal(&problem))?;
+    state.store.sandbox_box_update(params.box_id, |row| give(row, name.clone())).map_err(RpcError::internal)?;
+    show(state, params.box_id, &name).map_err(RpcError::internal)?;
+    super::ahead::changed(&state.orchestrator, params.box_id);
+    Ok(SandboxesRenameResult { name })
 }
 
 fn tail(id: &str) -> &str {
     &id[id.len().saturating_sub(8)..]
 }
 
-/// The box is called this at its service. Nothing changes for a name that says nothing.
+/// The box is called this at its service. Nothing changes for a name that says nothing, or when a person named the box
+/// here.
 pub fn note(state: &AppState, box_id: Uuid, name: &str) -> Result<()> {
+    let _naming = state.sandboxes.naming();
+    if state.store.sandbox_box(box_id)?.is_some_and(|row| row.data[GIVEN] == true) {
+        return Ok(());
+    }
     match clean(name) {
         // A copy the service has not renamed yet is still called like the prepared box it comes from.
         Some(name) if !is_template(&state.store, &name) => store(state, box_id, &name),

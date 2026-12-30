@@ -21,7 +21,7 @@ use super::service::{BoxInfo, SandboxService, ServiceError, ServiceErrorKind};
 use super::sign_in::at_service;
 use super::sign_in::give::Told;
 use super::stages::logged;
-use super::{BoxHandle, Ready, box_mode, cost, left, lock, names, place, prepare, probe, recover, set_stage, unreachable};
+use super::{BoxHandle, Ready, ahead, box_mode, cost, left, lock, names, place, prepare, probe, recover, set_stage, unreachable};
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
 
@@ -67,7 +67,7 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
             (owed, tries) = (true, 0);
         }
         // Its last thread moved away. The keeper deletes it.
-        owed &= !handle.places().is_empty();
+        owed &= !handle.places().is_empty() || ahead::is_making(&state.store, handle.id);
         if !owed && !handle.look.load(Ordering::SeqCst) {
             tokio::select! {
                 _ = state.shutdown.cancelled() => return,
@@ -106,6 +106,7 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
                 continue;
             }
             Err(Down::Waits) => {
+                ahead::at_limit(&state.orchestrator, handle.id);
                 handle.look.store(false, Ordering::SeqCst);
                 (owed, tries) = (false, 0);
                 continue;
@@ -124,6 +125,7 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
                 handle.look.store(false, Ordering::SeqCst);
                 if std::mem::take(&mut owed) {
                     fail(&state.orchestrator, &handle, &problem);
+                    rest_alone(&state, &handle).await;
                     cost::release(&state.orchestrator, handle.id);
                 }
                 continue;
@@ -136,6 +138,7 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
             let timing = state.sandboxes.timing();
             if tries >= timing.tries && owed {
                 fail(&state.orchestrator, &handle, &problem);
+                rest_alone(&state, &handle).await;
                 // A box that exists comes back by itself. One that was never made would cost money when nobody looks.
                 if !matches!(state.store.sandbox_box(handle.id), Ok(Some(row)) if row.service_box_id.is_some()) {
                     cost::release(&state.orchestrator, handle.id);
@@ -155,7 +158,18 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
 
 /// Whether a message or a request waits for the box now.
 fn is_needed(state: &AppState, handle: &BoxHandle) -> bool {
-    handle.waiting.load(Ordering::SeqCst) > 0 || handle.places().iter().any(|place| place::has_waiting(&state.store, place.thread_id))
+    handle.waiting.load(Ordering::SeqCst) > 0
+        || ahead::is_making(&state.store, handle.id)
+        || handle.places().iter().any(|place| place::has_waiting(&state.store, place.thread_id))
+}
+
+/// Nobody will ask again for a box that failed before a thread was in it, so it doesn't stay awake for it.
+async fn rest_alone(state: &AppState, handle: &BoxHandle) {
+    if handle.places().is_empty()
+        && let Err(problem) = put_to_sleep(state, handle).await
+    {
+        tracing::info!(target: "kybern::sandbox", box_id = %handle.id, problem = ?problem.detail, "could not put an unused box to sleep");
+    }
 }
 
 pub fn backoff(state: &AppState, tries: u32) -> Duration {
@@ -298,6 +312,7 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
     let mut threads = JoinSet::new();
     let mut answers = JoinSet::new();
     let mut started = HashSet::new();
+    let mut filled_ahead = false;
     let told = Arc::new(Told::default());
     let permits = Arc::new(Semaphore::new(ANSWERS));
     let calls = Arc::new(Semaphore::new(CALLS));
@@ -318,7 +333,14 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
             break after;
         }
         // Anyone who asked before this has the connection now.
-        handle.wanted.store(false, Ordering::SeqCst);
+        let asked = handle.wanted.swap(false, Ordering::SeqCst);
+        // Before its threads: they wait for what is filled in ahead of them.
+        if (asked || !filled_ahead)
+            && let Some(fills) = ahead::begin(state, handle.id, &link)
+        {
+            threads.spawn(fills);
+        }
+        filled_ahead = true;
         for place in handle.places() {
             if started.insert(place.thread_id) {
                 threads.spawn(place::run(state.clone(), place, link.clone(), told.clone()));
@@ -389,11 +411,13 @@ fn awake(state: &AppState, row: &SandboxBoxRow, info: &BoxInfo, began: Option<Da
             *sandbox != before
         })?;
     }
+    ahead::changed(&state.orchestrator, row.id);
     Ok(())
 }
 
 /// Every thread of the box shows which part of starting it waits for.
 fn show_step(orchestrator: &Orchestrator, handle: &BoxHandle, step: SandboxStep) {
+    ahead::step(orchestrator, handle.id, step);
     each_thread(orchestrator, handle, |sandbox| {
         set_stage(sandbox, SandboxStage::Starting);
         sandbox.step = Some(step);
@@ -409,6 +433,7 @@ pub fn give_up(orchestrator: &Orchestrator, box_id: Uuid, problem: &Problem) {
 }
 
 fn fail(orchestrator: &Orchestrator, handle: &BoxHandle, problem: &Problem) {
+    ahead::failed(orchestrator, handle.id, problem);
     let problem = super::for_thread(problem);
     each_thread(orchestrator, handle, |sandbox| {
         set_stage(sandbox, SandboxStage::Failed);
@@ -480,6 +505,7 @@ fn asleep(state: &AppState, handle: &BoxHandle, slept: Slept) {
         sandbox.state = SandboxBoxState::Asleep;
         set_stage(sandbox, SandboxStage::Asleep);
     });
+    ahead::changed(&state.orchestrator, handle.id);
     state.sandboxes.tell(handle.id, Event::Asleep);
 }
 
@@ -515,6 +541,7 @@ pub fn gone(state: &AppState, box_id: Uuid, how: Gone) {
     if let Err(error) = state.store.sandbox_box_update(box_id, note) {
         tracing::error!(target: "kybern::sandbox", %box_id, %error, "could not note that a box is gone");
     }
+    ahead::changed(&state.orchestrator, box_id);
     threads.iter().for_each(|thread| recover::put_aside(state, *thread));
     let places = lock(&state.sandboxes.boxes).get(&box_id).map(|handle| handle.places()).unwrap_or_default();
     state.sandboxes.forget(box_id);

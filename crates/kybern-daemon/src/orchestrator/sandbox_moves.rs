@@ -29,6 +29,7 @@ impl Orchestrator {
         let now = Utc::now();
         let naming = sandboxes.naming();
         let mut row = SandboxBoxRow::new(&old.service, old.project_id, names::for_replacement(store, &old)?, now);
+        names::go_on(&old, &mut row);
         row.size = old.size.clone();
         row.data["project_dir"] = old.data["project_dir"].clone();
         if let Some(from) = sign_in {

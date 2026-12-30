@@ -62,6 +62,8 @@ pub mod sandbox_subjects {
     pub const UNSUPPORTED: &str = "sandbox_unsupported";
     /// The disk of a sandbox is almost full and can't grow.
     pub const DISK_FULL: &str = "sandbox_disk_full";
+    /// Nobody decided yet which env files of the project may be copied to the service.
+    pub const ENV_FILES: &str = "sandbox_env_files";
 }
 
 /// `ProblemAction.id`: open Settings → Sandboxes; `params.service` names the service it is about, when there is one.
@@ -220,7 +222,8 @@ impl ThreadSandbox {
 pub struct SandboxRequest {
     /// The sandbox service's id.
     pub service: String,
-    /// Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: a new box.
+    /// Join this box, which has to be of the same project and service; it is woken when it sleeps. Absent: one that was
+    /// made ahead of time (`sandboxes.create`) when the project has one there, else a new box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub box_id: Option<Uuid>,
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
@@ -231,6 +234,9 @@ pub struct SandboxRequest {
     /// `sandbox.sign_in_choice.v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SandboxSignInFrom>,
+    /// A new box, also when one was made ahead of time: the user chose so. Needs `sandboxes.ahead.v1`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 /// Sandboxes on this machine (Settings → Sandboxes).
