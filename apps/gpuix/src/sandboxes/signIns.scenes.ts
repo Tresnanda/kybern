@@ -165,7 +165,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     const signed = path.join(tmpdir(), `signed-${theme}.json`)
     rmSync(signed, { force: true })
     await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'ended', SANDBOX_ENDED: 'cursor', SANDBOX_OWNER: 'studio', SANDBOX_OFF: '1', SANDBOX_SIGNED: signed }, async ({ a, shot, type, click }) => {
-      await a.getByText('Cursor is signed out in sandboxes').waitFor({ timeoutMs: 15_000 })
+      await a.getByText('Grok Build is signed out in sandboxes').waitFor({ timeoutMs: 15_000 })
       await a.getByText('Sign in').click()
       await a.getByTestId('sandbox-agent-key-field').waitFor({ timeoutMs: 8000 })
       await shot('thread-sign-in-owner')

@@ -1,6 +1,7 @@
 // Shared primitives and the active theme. Sizes mirror the desktop kit: 28px
 // rows and controls with a 10px radius, 14px UI text, SF Pro for UI and
 // JetBrains Mono for code.
+import { plainModelId } from '../../../packages/kybern-client/src/models.ts'
 import { spawnSync } from 'node:child_process'
 import './locale.ts'
 import { createContext, useContext, type ReactNode } from 'react'
@@ -127,8 +128,9 @@ export function ProviderMark({ kind, size = 14, tone = 'default' }: { kind: stri
 export const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 504 315"><path fill="#000" transform="matrix(0.99941953434 0 0 1.115949597003 0 0)" d="M423.91998 0.59084c105.84003 15.68001 112.56 281.67997-12.31997 281.67997-62.72004 0-101.92002-73.35997-136.64002-92.39998-10.08002-5.04-21.28-7.27999-33.04001-4.48001-34.15999 7.84003-63.27998 67.76001-118.15999 90.15996-8.96 3.36005-20.16 6.72003-33.03999 6.16004-54.88 1.11999-90.72-66.07998-90.72-141.11998 0-75.04001 36.4-142.23999 90.72-140.56 60.47998 0.56 91.84 53.76001 127.12 81.76001 13.43997 10.63998 23.51999 15.67998 37.51999 15.11999 40.88-1.68001 62.16-52.08002 112.55999-82.88 13.44001-7.84 33.04001-15.12 56-13.44z"/></svg>`
 
 /** `claude-opus-5-5` → `Opus 5.5`; other ids are shown as the harness reports them. */
-export function modelLabel(model: string | null | undefined): string {
-  if (!model) return 'Default model'
+export function modelLabel(id: string | null | undefined): string {
+  if (!id) return 'Default model'
+  const model = plainModelId(id)
   const claude = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/)
   if (claude) return `${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`
   return model

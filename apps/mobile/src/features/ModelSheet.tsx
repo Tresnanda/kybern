@@ -25,6 +25,8 @@
 // only switches the list; choosing a model commits the agent, account and model
 // together through the caller's switching code. The bar works on the committed
 // model and hides what the model doesn't offer.
+import { signedInOf } from "../../../../packages/kybern-client/src/machineAgents";
+import { oneGrokBuild } from "../../../../packages/kybern-client/src/grokBuild";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
@@ -363,7 +365,7 @@ export function ModelSheet({
   const currentInstance = current?.instance;
   const tiles = useMemo<RailTile[]>(
     () =>
-      providers.flatMap((provider) => {
+      oneGrokBuild(providers, { current: currentKind, usable: (provider) => provider.available && signedInOf(provider.kind, accounts) !== false }).flatMap((provider) => {
         const own = railAccounts(provider, accounts, {
           current: provider.kind === currentKind ? currentInstance : null,
           ran,

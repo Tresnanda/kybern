@@ -198,7 +198,7 @@ the button or `null`. An id that isn't in the table, or that cannot run with the
 
 | Id | Does |
 | --- | --- |
-| `install_tool` (`params.tool`) | types the installer into a terminal sheet on the project's machine (`problems/install.ts`: winget on Windows, Homebrew on a Mac that has it, `npm install -g` for the agents; Cursor runs its own setup); opens the download page only when there is no installer |
+| `install_tool` (`params.tool`) | types the installer into a terminal sheet on the project's machine (`problems/install.ts`: winget on Windows, Homebrew on a Mac that has it, `npm install -g` for the agents, xAI's installer for Grok Build); opens the download page only when there is no installer |
 | `sign_in` (`params.provider`) | `gh auth login` in the terminal sheet for `gh`; the Add account sheet (`useAccountLogin`) for an agent; Settings › Accounts otherwise |
 | `open_settings` (`params.section`), `open_machines` | `openSettingsTab` |
 | `retry` | the surface's own `context.retry` |

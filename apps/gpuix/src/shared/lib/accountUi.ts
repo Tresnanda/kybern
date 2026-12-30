@@ -3,7 +3,8 @@
 // imports, so node tests load it directly.
 
 import type { AccountSummary, ProviderInstance, ProviderKind, ProviderLimits, Thread } from "../../../../../packages/kybern-client/src/types.ts"
-import { hasSignIn } from "../../../../../packages/kybern-client/src/machineAgents.ts"
+import { hasSignIn, signedInOf } from "../../../../../packages/kybern-client/src/machineAgents.ts"
+import { oneGrokBuild } from "../../../../../packages/kybern-client/src/grokBuild.ts"
 import type { SandboxSignInRow, SandboxSignInRows } from "../../../../../packages/kybern-client/src/sandboxAgentChoice.ts"
 import { versionAtLeast } from "../../../../../packages/kybern-client/src/newChat.ts"
 import { CLI_ACCOUNT_NAME, CLI_INSTANCE, isCliInstance, withoutSignIn } from "./accounts.ts"
@@ -99,7 +100,8 @@ export function pickerTabs({
 }): PickerTab[] {
   const tabs: PickerTab[] = [{ type: "starred", key: "starred", selected: starredView, label: "Starred", tooltip: "Starred models" }]
   // Agents that aren't installed follow the ones that are, each group in its own order, so the usable rows come first.
-  const ordered = [...agents.filter((agent) => agent.available), ...agents.filter((agent) => !agent.available)]
+  const shown = oneGrokBuild(agents, { current: current.kind, usable: (agent) => agent.available && signedInOf(agent.kind, accounts) !== false })
+  const ordered = [...shown.filter((agent) => agent.available), ...shown.filter((agent) => !agent.available)]
   for (const agent of ordered) {
     if (machineName && !agent.available) continue
     const own = accountsOfKind(accounts, agent.kind)

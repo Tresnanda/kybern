@@ -158,6 +158,7 @@ export const AUTH_QUERY_PARAM = "token";
 
 // ---- model ----
 
+/** `cursor` is Grok Build (Cursor was renamed); `grok-build` comes only from older daemons. See `grokBuild.ts`. */
 export type ProviderKind =
   "claude-code" | "codex" | "opencode" | "pi" | "omp" | "cursor" | "antigravity" | "grok-build" | "acp";
 
@@ -167,7 +168,7 @@ export const PROVIDER_DISPLAY_NAME: Record<ProviderKind, string> = {
   opencode: "OpenCode",
   pi: "pi",
   omp: "Oh My Pi",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   antigravity: "Antigravity",
   "grok-build": "Grok Build",
   acp: "ACP agent",
@@ -1527,7 +1528,7 @@ export interface UserInputOption {
   description?: string | null;
   /** Text or code shown while the option is focused. Markdown. */
   preview?: string | null;
-  /** The harness's own id for the option (Cursor). */
+  /** The harness's own id for the option (Grok Build). */
   value?: string | null;
 }
 
@@ -1554,7 +1555,7 @@ export interface RequestAnswerer {
 }
 
 export const NORMALIZED_ANSWERS_KEY = "kybern_answers";
-/** `tool_name` of a question Cursor asks through `cursor/ask_question`. */
+/** `tool_name` of a question Grok Build asks through `cursor/ask_question`. */
 export const CURSOR_QUESTION_TOOL = "cursor_ask_question";
 
 export interface ApprovalRequest {
@@ -4252,7 +4253,7 @@ export interface ComputerSetupParams {
 
 export type CursorAccount = "signed_in" | "signed_out" | "api_key" | "unknown";
 
-/** The Cursor SDK on the daemon machine, set up from Settings or `kybern cursor`. */
+/** Only for older clients: this one never calls `cursor.status` or `cursor.setup`. */
 export interface CursorSetupStatus {
   /** The exact `@cursor/sdk` version this daemon installs and requires. */
   sdk_version: string;
@@ -4488,6 +4489,8 @@ export const ACP_AGENTS_FEATURE = "acp.agents.v1";
 export const FILES_THREAD_ROOT_FEATURE = "files.thread_root.v1";
 /** The daemon expands a Kybern UI block's reply chip (`kybern://reply/…`) for the agent; without it a reply goes out as plain text (`replyParts`). */
 export const KYBERN_UI_FEATURE = "kybern.ui.v1";
+/** `cursor` runs on Grok Build 2: every permission mode, named accounts. Older daemons run it on Cursor's SDK and also report `grok-build`. */
+export const GROK_BUILD_V2_FEATURE = "grok_build.v2";
 
 // ---- ACP agents ----
 

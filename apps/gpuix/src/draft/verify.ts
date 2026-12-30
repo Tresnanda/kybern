@@ -38,7 +38,6 @@ const daemon = await connect(state)
   const listed = await daemon.call('providers.list', {} as never) as { providers: { kind: string; available: boolean }[] }
   const live = listed.providers.filter((p) => p.available).map((p) => p.kind)
   console.log('available harnesses:', live.join(', '))
-  // Cursor runs through its SDK and cannot be pointed away; it stays unselected (claude-code, the stub, is the default).
   if (live.some((kind) => kind !== 'claude-code' && kind !== 'cursor')) throw Error(`Refusing to send: a real harness is available (${live.join(', ')})`)
 }
 

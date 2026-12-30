@@ -25,7 +25,7 @@ export interface TokenCounts {
 export interface CostEstimate {
   /** `model_priced`: tokens times the model's list price from Kybern's price table. */
   modelPriced: number
-  /** `provider_reported`: the cost the agent reported itself (OpenCode, Pi and Grok do). */
+  /** `provider_reported`: the cost the agent reported itself (OpenCode, Pi and Grok Build do). */
   providerReported: number
   /** The agents whose own figures make up `providerReported`, for the note. */
   reportedBy: ProviderKind[]

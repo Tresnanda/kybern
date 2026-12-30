@@ -1,3 +1,4 @@
+import { namedAgents } from "../../../../packages/kybern-client/src/grokBuild";
 import { receiveUpdateStatus, initializeUpdateStorage } from "../machines/updateRun";
 import { EARLIER_HISTORY_ENTRIES, FIRST_PAGE_BUDGET } from "../../../../packages/kybern-client/src/historyPaging";
 import { applyThreadList, hasListCursor, moreParams, refreshParams, type ThreadListState } from "../../../../packages/kybern-client/src/threadListCursor";
@@ -1563,9 +1564,10 @@ async function refreshPrimary(early: boolean): Promise<void> {
   if (!providerRefreshPromise) {
     providerRefreshPromise = rpc("providers.list", {}, hub?.primaryMachineId).then((result) => {
       if (epoch !== generation) return;
-      publish({ providers: result.providers });
+      const providers = namedAgents(result.providers);
+      publish({ providers });
       // Kept for the next launch: the composer's agent and model show before this machine answers again.
-      listCache().put(hub?.primaryMachineId, "providers", result.providers);
+      listCache().put(hub?.primaryMachineId, "providers", providers);
     }).catch((e) => {
       if (epoch === generation) publish({ error: errorText(e, "load your agents") });
     }).finally(() => {

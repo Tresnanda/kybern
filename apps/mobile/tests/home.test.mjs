@@ -48,7 +48,7 @@ test("the bento: the hero names who waits and the newest such thread; logos are 
   assert.equal(bento.needs.spoken, "3 threads need you, Codex and Claude Code. Newest: Fix the login redirect");
   assert.equal(bento.running.count, 1);
   assert.deepEqual(bento.running.marks, ["cursor"]);
-  assert.equal(bento.running.spoken, "1 thread running, Cursor");
+  assert.equal(bento.running.spoken, "1 thread running, Grok Build");
   assert.equal(bento.review.spoken, "1 thread to review");
 });
 

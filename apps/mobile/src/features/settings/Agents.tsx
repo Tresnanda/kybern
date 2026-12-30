@@ -1,5 +1,6 @@
 // Agents: the coding agents installed on the computer, their updates, and each
 // one's executable, model and environment (on its own page).
+import { oneGrokBuild } from "../../../../../packages/kybern-client/src/grokBuild";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import type { HarnessUpdate } from "../../state/protocol";
@@ -45,8 +46,9 @@ function AgentsBody() {
   const { settings: current } = useSettings();
   const settings = current!;
   const { updates, error } = useHarnessUpdates();
-  const installed = providers.filter((p) => p.available);
-  const missing = providers.filter((p) => !p.available);
+  const listed = oneGrokBuild(providers, { current: settings.default_provider });
+  const installed = listed.filter((p) => p.available);
+  const missing = listed.filter((p) => !p.available);
   const row = (provider: (typeof providers)[number]) => {
     const update = updates.find((u) => u.kind === provider.kind);
     return (

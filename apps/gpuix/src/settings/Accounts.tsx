@@ -2,10 +2,11 @@
 // detail pane, the way System Settings shows Internet Accounts. The list says where each account works in one line; the
 // pane gives each machine one status and at most one action (`accounts/detail.ts`), then the account's own choices.
 // Shared sign-ins close the page: one pop-up per agent that another machine can lend.
+import { isGrokBuild, oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ACCOUNT_COLORS, ACCOUNT_COLOR_LABELS, isAccountColor, isNameValid, withoutSignIn } from '../shared/lib/accounts.ts'
 import { limitFamily, bindingLimit, PROVIDER_NAMES, windowLabel } from '../shared/lib/providerUsage.ts'
-import type { MachineId, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
+import { GROK_BUILD_V2_FEATURE, type MachineId, type ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { goPage } from '../nav/history.ts'
 import { N } from '../nav/glyphs.ts'
 import { toastProblem } from '../problems/toast.ts'
@@ -58,10 +59,13 @@ const agentName = (kind: ProviderKind) => PROVIDER_NAMES[kind] ?? kind
 export const TERMINAL_COMMANDS: Partial<Record<ProviderKind, { signIn: string; signOut: string }>> = {
   'claude-code': { signIn: 'claude auth login', signOut: 'claude auth logout' },
   codex: { signIn: 'codex login', signOut: 'codex logout' },
-  cursor: { signIn: 'cursor-agent login', signOut: 'cursor-agent logout' },
+  cursor: { signIn: 'grok login', signOut: 'grok logout' },
   antigravity: { signIn: 'agy', signOut: 'agy' },
   'grok-build': { signIn: 'grok login', signOut: 'grok logout' },
 }
+/** An older daemon signs Grok Build in with the CLI Cursor had before the rename. */
+const terminalCommands = (kind: ProviderKind, features: readonly string[]) =>
+  kind === 'cursor' && !features.includes(GROK_BUILD_V2_FEATURE) ? { signIn: 'cursor-agent login', signOut: 'cursor-agent logout' } : TERMINAL_COMMANDS[kind]
 const copyCommand = (command: string) => { void copyText(command); toast.success(`Copied ${command}`) }
 
 /** The heading's end-aligned action. Hidden for older daemons, which cannot add accounts from the app. */
@@ -98,7 +102,7 @@ export function Accounts() {
     : [{ id: `${group.kind}:@agent`, kind: group.kind, group }]), [groups])
   const listed = listedOffers(offers)
   const outdated = useMemo(() => outdatedMachines(view.machines), [view.machines])
-  const missing = providers.filter((p) => !withoutSignIn(p.kind) && view.machines.every((m) => m.providers?.find((x) => x.kind === p.kind)?.available === false))
+  const missing = oneGrokBuild(providers).filter((p) => !withoutSignIn(p.kind) && view.machines.every((m) => m.providers?.find((x) => x.kind === p.kind)?.available === false))
   const [selected, setSelected] = useState<string | null>(lastSelected)
   const current = items.find((item) => item.id === selected) ?? items[0]
   const select = (id: string) => { lastSelected = id; setSelected(id) }
@@ -123,11 +127,14 @@ export function Accounts() {
   </>
 }
 
+const oneOrBoth = (groups: HarnessGroup[]) => (groups.filter((group) => isGrokBuild(group.kind)).every((group) => group.accounts.length) ? groups : oneGrokBuild(groups, { usable: (group) => group.accounts.length > 0 }))
+
 /** The agents in the order the agent list has them, then any only another machine has. */
 function orderGroups(view: UnifiedView, order: ProviderKind[]): HarnessGroup[] {
   const rank = (kind: ProviderKind) => { const i = order.indexOf(kind); return i < 0 ? order.length : i }
   // omp, OpenCode and pi have no account: they are listed only for profiles set up before Kybern stopped offering them.
-  return view.groups.filter((group) => group.accounts.length > 0 || group.signedOutTerminals.some((entry) => entry.online)).sort((a, b) => rank(a.kind) - rank(b.kind))
+  // Of Grok Build's two kinds, one an older daemon has no account for isn't listed twice.
+  return oneOrBoth(view.groups.filter((group) => group.accounts.length > 0 || group.signedOutTerminals.some((entry) => entry.online))).sort((a, b) => rank(a.kind) - rank(b.kind))
 }
 
 function Note({ children, color }: { children: string; color?: string }) {
@@ -364,7 +371,7 @@ function MachineLine({ row, account, view, onPending }: { row: MachineRow; accou
   const id = `${account.id}-${row.machineId}`
   const named = row.standing?.presences.find((p) => !p.terminal)
   const terminal = row.standing?.presences.find((p) => p.terminal && p.state !== 'signed_out')
-  const commands = TERMINAL_COMMANDS[account.kind]
+  const commands = terminalCommands(account.kind, machine.features)
   const agent = agentName(account.kind)
   // The one action the state allows, beside its status.
   let action: ReactNode = null
@@ -409,7 +416,7 @@ function MachineMenu({ id, machine, children }: { id: string; machine: string; c
 function AgentMachineLine({ row, kind, view }: { row: MachineRow; kind: ProviderKind; view: UnifiedView }) {
   const machine = view.machines.find((m) => m.machineId === row.machineId)!
   const id = `${kind}-${row.machineId}`
-  const commands = TERMINAL_COMMANDS[kind]
+  const commands = terminalCommands(kind, machine.features)
   let action: ReactNode = null
   if (row.state === 'outdated') action = <UpdateButton machine={{ machineId: row.machineId, name: row.machine }} testId={`machine-update-${id}`} />
   else if (row.state === 'not_signed_in') action = canSignInTerminal(kind, machine.features)

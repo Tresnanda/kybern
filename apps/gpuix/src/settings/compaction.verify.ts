@@ -39,7 +39,7 @@ async function settings(theme: string) {
     for (const text of ['Compaction', 'Compact idle threads', 'Before the cache expires', 'Threads over 200K tokens are compacted about 2 minutes before their prompt cache expires, while the history is still cached.', '1 account uses its own setting.', 'Auto-compact at', 'Claude Code', '400K', 'Codex', 'OpenCode', 'Oh My Pi']) {
       assert.ok(await has(f, text), `painted: ${text}`)
     }
-    assert.ok(!(await has(f, 'Cursor')), 'an agent without its own limit has no row')
+    assert.ok(!(await has(f, 'Grok Build')), 'an agent without its own limit has no row')
     await f.app.screenshot({ path: `${out}/compaction-settings-${theme}.png` })
     await f.app.getByTestId('account-menu-open').click()
     await f.app.getByTestId('account-idle').waitFor()

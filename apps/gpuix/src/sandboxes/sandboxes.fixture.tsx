@@ -55,7 +55,7 @@ const signedIn = DEMO === 'ready' || used
 const signIns: SandboxSignIn[] = [
   { agent: 'claude-code', status: signedIn ? 'signed_in' : 'signed_out', methods: ['browser', 'setup_token', 'api_key'], key_variables: ['ANTHROPIC_API_KEY'], ...(signedIn ? { source: { kind: 'browser' }, expires_at: new Date(now + 340 * 86_400_000).toISOString() } : {}) },
   { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account', 'api_key'], key_variables: ['OPENAI_API_KEY'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
-  { agent: 'cursor', status: 'signed_out', methods: ['api_key'], key_variables: ['CURSOR_API_KEY'] },
+  { agent: 'cursor', status: 'signed_out', methods: ['api_key'], key_variables: ['CURSOR_API_KEY', 'XAI_API_KEY'] },
   { agent: 'opencode', status: used ? 'signed_in' : 'signed_out', methods: ['api_key'], key_variables: KEYS, ...(used ? { source: { kind: 'api_key', variable: 'OPENROUTER_API_KEY' } } : {}) },
   { agent: 'pi', status: 'signed_out', methods: ['api_key'], key_variables: KEYS },
 ]
@@ -117,8 +117,8 @@ const provider = (kind: ProviderKind, display_name: string): ProviderStatus => (
 const BUSY = process.env.SANDBOX_HOME === 'busy'
 const claudeModels = [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true, efforts: ['low', 'medium', 'high', 'max'], default_effort: 'high' }, { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }]
 const providers = BUSY
-  ? [{ ...provider('claude-code', 'Claude Code'), models: claudeModels }, provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), { ...provider('pi', 'pi'), available: false, models: [], supported_permission_modes: [] }, provider('antigravity', 'Antigravity'), { ...provider('grok-build', 'Grok Build'), models: [{ id: 'grok-build-2', display_name: 'Grok Build 2', is_default: true }] }] as ProviderStatus[]
-  : [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Cursor'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
+  ? [{ ...provider('claude-code', 'Claude Code'), models: claudeModels }, provider('codex', 'Codex'), { ...provider('cursor', 'Grok Build'), models: [{ id: 'grok-build-2', display_name: 'Grok Build 2', is_default: true }] }, provider('opencode', 'OpenCode'), { ...provider('pi', 'pi'), available: false, models: [], supported_permission_modes: [] }, { ...provider('antigravity', 'Antigravity'), models: [{ id: 'gemini-3.5-pro', display_name: 'Gemini 3.5 Pro', is_default: true }] }] as ProviderStatus[]
+  : [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Grok Build'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
 const account = (kind: string, instance: string, name: string, email: string, plan: string, is_default: boolean) => ({ provider: { kind, instance }, name, status: 'signed_in', is_default, projects: [], managed: instance !== 'default', can_sign_out: false, identity: { email, plan }, key: `${kind}:${email}` })
 const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false),
   ...(BUSY ? [account('claude-code', 'beme', 'BeMe Claude', 'sam@beme.example', 'Team', false), ...['Personal', 'Studio', 'Lab'].map((name, i) => account('antigravity', i ? name.toLowerCase() : 'default', i ? name : 'CLI account', `${name.toLowerCase()}@hey.example`, 'Pro', !i))] : [])]

@@ -60,7 +60,7 @@ export interface CardModel {
 }
 
 /** The harness's name in card copy ("Decline and tell Claude …"), not the product name. */
-export const AGENT_NAMES: Record<string, string> = { 'claude-code': 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', omp: 'Pi', cursor: 'Cursor', 'grok-build': 'Grok' }
+export const AGENT_NAMES: Record<string, string> = { 'claude-code': 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', omp: 'Pi', cursor: 'Grok', 'grok-build': 'Grok' }
 export const agentName = (provider: string | undefined): string => AGENT_NAMES[provider ?? ''] ?? 'the agent'
 
 const text = (value: string): Part => ({ text: value })
@@ -129,8 +129,8 @@ function opencodeScope(approval: ApprovalRequest): Scope {
   return { names: names.length ? scopeNames(names, prefix) : [text('every '), code(approval.tool_name), text(' request')], session: true }
 }
 
-/** The label of Cursor's own "always" option for this request, or null when it offers none (Cursor would then allow once). */
-function cursorAlways(approval: ApprovalRequest): Part[] | null {
+/** The label of Grok Build's own "always" option for this request, or null when it offers none (it would then allow once). */
+function ownAlways(approval: ApprovalRequest): Part[] | null {
   const option = array(record(approval.input).options).map(record).find((o) => /^allowalways/i.test(string(o.kind).replace(/[_\s-]/g, '')))
   if (!option) return null
   const name = string(option.name).trim()
@@ -156,8 +156,8 @@ const piNoun = (noun: Noun) => (noun === 'command' ? 'this exact command' : noun
 /**
  * The "allow for this session" option, worded for what the harness really allows, or null when it allows nothing beyond one run:
  * Claude applies the rules in `suggestions` (an empty list changes nothing), OpenCode its `always` patterns, Codex (through
- * Kybern's driver) later commands or edits on the thread, Pi (through Kybern's extension, which gives the call an id) this exact call, and Cursor offers its
- * own "always" option. Pi's other permission prompts and a Cursor request without that option only approve once.
+ * Kybern's driver) later commands or edits on the thread, Pi (through Kybern's extension, which gives the call an id) this exact call, and Grok Build offers its
+ * own "always" option. Pi's other permission prompts and a Grok Build request without that option only approve once.
  */
 export function sessionLabel(approval: ApprovalRequest, provider: string | undefined, noun: Noun, subject = ''): Part[] | null {
   const lead = (scope: Scope): Part[] => scope.session ? [text('Allow '), ...scope.names, text(' for this session')] : [text('Always allow '), ...scope.names]
@@ -169,7 +169,7 @@ export function sessionLabel(approval: ApprovalRequest, provider: string | undef
     case 'opencode': return lead(opencodeScope(approval))
     case 'codex': return [text(`Allow ${codexNoun(noun)} for this session`)]
     case 'pi': case 'omp': return approval.tool_call_id ? [text(`Allow ${piNoun(noun)} for this session`)] : null
-    case 'cursor': return cursorAlways(approval)
+    case 'cursor': return ownAlways(approval)
     default: return [text(`Allow ${subject || 'this'} for this session`)]
   }
 }

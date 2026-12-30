@@ -115,7 +115,7 @@ test("agents that aren't installed sort after the installed ones, each group kee
   const mixed = [
     { kind: "pi", display_name: "Pi", available: false },
     { kind: "claude-code", display_name: "Claude Code", available: true },
-    { kind: "cursor", display_name: "Cursor", available: false },
+    { kind: "cursor", display_name: "Grok Build", available: false },
     { kind: "codex", display_name: "Codex", available: true },
   ]
   const tabs = accountTabs(pickerTabs({ ...base, agents: mixed, accounts: [], current: { kind: "codex", instance: "default" } }))

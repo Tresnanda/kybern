@@ -60,7 +60,7 @@ describe('session option', () => {
     expect(plain(sessionLabel(request('bash', { command: 'x' }), 'pi', 'command'))).toBe('Allow this exact command for this session')
     expect(sessionLabel({ ...request('bash', { command: 'x' }), tool_call_id: null }, 'omp', 'command')).toBeNull()
   })
-  test('Cursor offers its own always option, or nothing when it has none', () => {
+  test('Grok Build offers its own always option, or nothing when it has none', () => {
     const options = (kinds: string[]) => ({ title: 'Run ls', options: kinds.map((kind, i) => ({ id: String(i), name: kind === 'AllowAlways' ? 'allow always' : kind, kind })) })
     expect(plain(sessionLabel(request('execute', options(['AllowOnce', 'AllowAlways', 'RejectOnce'])), 'cursor', 'command'))).toBe('Allow always')
     expect(sessionLabel(request('execute', options(['AllowOnce', 'RejectOnce'])), 'cursor', 'command')).toBeNull()

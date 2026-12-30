@@ -50,14 +50,14 @@ test("several backends group by backend, the default's backend first", () => {
     m("openrouter/x-ai/grok-4.7", "Grok 4.7", "openrouter"),
   ];
   const sections = modelSections(catalog);
-  assert.deepEqual(sections.map((s) => s.label), ["Cursor", "Apple", "OpenRouter"]);
+  assert.deepEqual(sections.map((s) => s.label), ["Grok Build", "Apple", "OpenRouter"]);
   assert.deepEqual(sections[0].models.map((x) => x.id), ["cursor/default", "cursor/grok-4.7"]);
 });
 
 test("a repeated name is qualified by its backend, a unique one is not", () => {
   const catalog = [m("cursor/grok-4.7", "Grok 4.7", "cursor"), m("openrouter/x-ai/grok-4.7", "Grok 4.7", "openrouter"), m("cursor/auto", "Auto", "cursor")];
   assert.equal(modelQualifier(catalog, catalog[1]), "OpenRouter");
-  assert.equal(modelQualifier(catalog, catalog[0]), "Cursor");
+  assert.equal(modelQualifier(catalog, catalog[0]), "Grok Build");
   assert.equal(modelQualifier(catalog, catalog[2]), null);
 });
 
@@ -76,7 +76,7 @@ test("a large catalog without backends groups by family with singles under Other
 
 test("search matches every word across name, id and backend", () => {
   const catalog = [m("openrouter/x-ai/grok-4.7", "Grok 4.7", "openrouter"), m("cursor/grok-4.7", "Grok 4.7", "cursor"), m("cursor/claude-fable-5", "Claude Fable 5", "cursor")];
-  assert.deepEqual(searchModels(catalog, "grok cursor").map((x) => x.id), ["cursor/grok-4.7"]);
+  assert.deepEqual(searchModels(catalog, "grok openrouter").map((x) => x.id), ["openrouter/x-ai/grok-4.7"]);
   assert.deepEqual(searchModels(catalog, "x-ai").map((x) => x.id), ["openrouter/x-ai/grok-4.7"]);
   assert.deepEqual(searchModels(catalog, "fable").map((x) => x.id), ["cursor/claude-fable-5"]);
 });

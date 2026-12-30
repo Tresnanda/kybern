@@ -22,7 +22,7 @@ for (const [look, env] of Object.entries(LOOKS)) {
         'SatyaMas is offline', // a machine that is away (family 3)
         'Install Tailscale to turn on the network', // Tailscale missing (family 3)
         'Install Claude Code to finish this reply', // a harness that is not installed (family 1)
-        'Install Node.js to set up Cursor', // npm ci / Cursor's SDK (family 1)
+        'Install Node.js to set up the agent', // npm ci (family 1)
         'Some pull requests didn’t load', // a partial list (family 2)
       ]) assert.ok(text.includes(title), `${title} is painted`)
       assert.ok(text.includes('Couldn’t read kybern / app, docs. The rest are listed below.'), 'the partial list names what is missing')

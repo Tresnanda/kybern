@@ -13,7 +13,7 @@ import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import { Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { hasSignIn } from '../../../../packages/kybern-client/src/machineAgents.ts'
-import { agents, assumeReady, cursorSetup, openPopover, openSheet, recheck, setDefaultAgent, signInWithBrowser, type Agent } from './agentsStore.ts'
+import { agents, assumeReady, openPopover, openSheet, recheck, setDefaultAgent, signInWithBrowser, type Agent } from './agentsStore.ts'
 import { POPOVER_DEFAULT } from './model.ts'
 import { bez } from './motion.tsx'
 
@@ -32,7 +32,7 @@ function copy(agent: Agent, isDefault: boolean): { lead: string; sentence: strin
     case 'signin': return { lead: `Sign in to ${name}`, sentence: 'Kybern uses it as soon as you are signed in.' }
     case 'unknown': return { lead: `${name} is installed`, sentence: 'Kybern can’t tell if you are signed in. Sign in, or check again.' }
     case 'models': return { lead: `${name} lists no models yet`, sentence: `${name} runs on the providers you set up in it. Add one there, then check again. Kybern lists every model it reports.` }
-    case 'missing': return { lead: `${name} isn’t installed`, sentence: agent.kind === 'cursor' ? 'Kybern installs Cursor’s SDK for you in one step.' : hasSignIn(agent.kind) ? `Install it in a terminal, then sign in. Nothing runs until you press Return.` : `Install it in a terminal, then set up a provider in it. Nothing runs until you press Return.` }
+    case 'missing': return { lead: `${name} isn’t installed`, sentence: hasSignIn(agent.kind) ? `Install it in a terminal, then sign in. Nothing runs until you press Return.` : `Install it in a terminal, then set up a provider in it. Nothing runs until you press Return.` }
     case 'update': return { lead: `${name} needs an update`, sentence: (agent.reason && plainSentence(agent.reason.replace(/\s+/g, ' '))) || `Update ${name}, then check again.` }
     case 'waiting': return { lead: `Signing in to ${name}`, sentence: 'Finish signing in in your browser. This page updates when you are done.' }
     case 'installing': return { lead: `Installing ${name}`, sentence: 'Kybern checks again when it is done.' }
@@ -42,7 +42,6 @@ function copy(agent: Agent, isDefault: boolean): { lead: string; sentence: strin
 
 function Actions({ agent, isDefault }: { agent: Agent; isDefault: boolean }) {
   const { kind, state } = agent
-  const cli = kind !== 'cursor'
   const row = (children: React.ReactNode) => <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignSelf: 'stretch' }}>{children}</div>
   if (state === 'ready') return isDefault ? null : row(<Button testId="agent-make-default" block onClick={() => { setDefaultAgent(kind); closePopover() }}>Start new chats with it</Button>)
   if (state === 'signin' || state === 'unknown') {
@@ -53,19 +52,14 @@ function Actions({ agent, isDefault }: { agent: Agent; isDefault: boolean }) {
     </>)
     return row(<>
       <Button testId="agent-signin-browser" block variant="secondary" onClick={() => signInWithBrowser(kind)}>Sign in with your browser</Button>
-      {cli && kind !== 'opencode' && <Button testId="agent-signin-terminal" block variant="ghost" onClick={() => void openSheet(kind, 'login')}>Sign in in the terminal</Button>}
-      {cli && kind === 'opencode' && <Button testId="agent-signin-terminal" block variant="ghost" onClick={() => void openSheet(kind, 'login')}>Sign in in the terminal</Button>}
+      <Button testId="agent-signin-terminal" block variant="ghost" onClick={() => void openSheet(kind, 'login')}>Sign in in the terminal</Button>
       {state === 'unknown' && <Button testId="agent-works" block variant="ghost" onClick={() => assumeReady(kind)}>It already works</Button>}
     </>)
   }
   if (state === 'models') return row(<Button testId="agent-works" block variant="ghost" onClick={() => assumeReady(kind)}>It already works</Button>)
-  if (state === 'missing') {
-    return cli
-      ? row(<Button testId="agent-install" block onClick={() => void openSheet(kind, 'install')}>Install in terminal</Button>)
-      : row(<Button testId="agent-install" block onClick={() => void cursorSetup('install')}>Install</Button>)
-  }
-  if (state === 'update') return cli ? row(<Button testId="agent-update" block onClick={() => void openSheet(kind, 'update')}>Update in terminal</Button>) : row(<Button block onClick={() => { closePopover(); void recheck(kind) }}>Check again</Button>)
-  if (state === 'waiting') return cli ? row(<Button block variant="secondary" onClick={() => signInWithBrowser(kind)}>Open sign-in again</Button>) : row(<Button block variant="ghost" onClick={() => void cursorSetup('cancel_sign_in')}>Cancel</Button>)
+  if (state === 'missing') return row(<Button testId="agent-install" block onClick={() => void openSheet(kind, 'install')}>Install in terminal</Button>)
+  if (state === 'update') return row(<Button testId="agent-update" block onClick={() => void openSheet(kind, 'update')}>Update in terminal</Button>)
+  if (state === 'waiting') return row(<Button block variant="secondary" onClick={() => signInWithBrowser(kind)}>Open sign-in again</Button>)
   return null
 }
 

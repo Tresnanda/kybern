@@ -1,3 +1,4 @@
+import { agentKind } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { useSidebarRowLease } from './Window.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { startProjectRename, stopProjectRename, useRenamingProject } from './renameProject.ts'
@@ -310,7 +311,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
                   <MenuLabel>Agent</MenuLabel>
                   <MenuItem id="agent-all" label="All agents" checked={!filter.agent} onSelect={() => setNav({ filter: { ...getNav().filter, agent: null } })} />
                   {agents.map((kind) => (
-                    <MenuItem key={kind} id={`agent-${kind}`} label={providerLabel(kind)} checked={filter.agent === kind} onSelect={() => setNav({ filter: { ...getNav().filter, agent: kind } })} />
+                    <MenuItem key={kind} id={`agent-${kind}`} label={providerLabel(kind)} checked={!!filter.agent && agentKind(filter.agent) === kind} onSelect={() => setNav({ filter: { ...getNav().filter, agent: kind } })} />
                   ))}
                 </>
               )}

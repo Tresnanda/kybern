@@ -2,6 +2,7 @@
 // machine's come from that machine (`providers.list` there), so changing the machine chip changes the agent list.
 // A machine that is away keeps the list it last answered; one never heard from this launch borrows a live member's
 // (`providerSource.ts`), so the composer can still pick agents and models for a send that waits in the outbox (#245).
+import { namedAgents } from "../../../../packages/kybern-client/src/grokBuild";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { MachineId, ProviderStatus, Thread } from "../../../../packages/kybern-client/src/types";
 import { useDraft } from "./draft";
@@ -37,8 +38,9 @@ function load(machineId: MachineId, force = false): Promise<void> {
   const request = (async () => {
     try {
       const result = await machineHub().clientFor(machineId).call("providers.list", force ? { force_refresh: true } : {});
-      lists.set(machineId, result.providers);
-      listCache().put(machineId, "providers", result.providers);
+      const providers = namedAgents(result.providers);
+      lists.set(machineId, providers);
+      listCache().put(machineId, "providers", providers);
       changed();
     } catch {
       // An away machine keeps the list it last answered.

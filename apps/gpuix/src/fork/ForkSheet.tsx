@@ -153,7 +153,7 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
             {addPlan && addPlan.target.online && <Button size="sm" variant="ghost" testId="fork-provision-change" style={{ flexShrink: 0 }} disabled={busy} onClick={() => setChanging(true)}>Change folder…</Button>}
           </div>}
       </div>}
-      {/* Only the agents installed there; a signed-out Claude, Codex or Cursor says so (omp, OpenCode and pi have no sign-in). */}
+      {/* Only the agents installed there; a signed-out Claude, Codex or Grok Build says so (omp, OpenCode and pi have no sign-in). */}
       {target && installed.length > 0 && <Field label="Agent"><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <div role="radiogroup" aria-label="Agent" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flexGrow: 1 }}>

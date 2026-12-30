@@ -2,11 +2,11 @@
 // onto a flow GPUIX already has, so a button never invents a new one. An id that isn't here, or that cannot run with the context it was
 // given (no `retry` to call, no detail to copy), renders no button. The heavy flows load on the click, so importing the table is free.
 import type { ProblemViewAction } from '../../../../packages/kybern-client/src/problems.ts'
-import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { ProviderKind, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { ProblemButton } from '../kit/Problem.tsx'
 import { writeClipboardText } from '../platform/os.ts'
 import type { SandboxSheet } from '../sandboxes/store.ts'
-import { installPlan, providerOf } from './install.ts'
+import { agentPlan, installPlan, providerOf } from './install.ts'
 
 /** What the surface that shows a problem knows about it. */
 export interface ActionContext {
@@ -61,7 +61,6 @@ const installTool: ProblemActionHandler = {
       if (!plan) return
       if (plan.kind === 'command' && !machine.client) return unreachable()
       if (plan.kind === 'page') return void (await import('../settings/external.ts')).openExternal(plan.url).catch(() => {})
-      if (plan.kind === 'cursor') return void (await import('../onboarding/agentsStore.ts')).cursorSetup('install')
       setup.runInSetupSheet(projectId, plan.title, plan.command, done(context))
     })().catch(() => {})
   },
@@ -98,15 +97,23 @@ const useAnotherAccount: ProblemActionHandler = {
   },
 }
 
-/** An agent older than Kybern needs: its update command in the same terminal sheet Settings uses (Cursor updates itself). */
+/** Installs or updates an agent in the window's terminal sheet, on the machine `context` is about. */
+export async function setUpAgent(kind: ProviderKind, mode: 'install' | 'update', context: ActionContext): Promise<void> {
+  const setup = await import('../pulls/ghSetup.ts')
+  const projectId = context.projectId ?? ''
+  const machine = setup.machineFor(projectId)
+  const plan = agentPlan(kind, mode, machine.local)
+  if (!plan) return
+  if (!machine.client) return unreachable()
+  setup.runInSetupSheet(projectId, plan.title, plan.command, done(context))
+}
+
+/** An agent older than Kybern needs: its update command in the window's terminal sheet. */
 const updateAgent: ProblemActionHandler = {
   available: (action) => !!text(action, 'provider') && !!providerOf(text(action, 'provider') as string),
-  run: (action) => {
+  run: (action, context) => {
     const kind = providerOf(text(action, 'provider') ?? '')
-    if (!kind) return
-    void import('../onboarding/agentsStore.ts')
-      .then((store) => (kind === 'cursor' ? store.cursorSetup('install') : store.openSheet(kind, 'update')))
-      .catch(() => {})
+    if (kind) void setUpAgent(kind, 'update', context).catch(() => {})
   },
 }
 

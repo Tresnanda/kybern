@@ -78,7 +78,7 @@ export function Account({ close, provider, instance, named = false, items }: { c
   const view = useAccountsEverywhere()
   const here = view.machines[0]!
   // A single-account sign-in opened directly: Grok Build, a named Antigravity account, or an account being signed in
-  // again. None of them needs the pick step. Antigravity's own login on this computer is signed in only through items
+  // again. None of them needs the pick step. (`grok-build` only comes from an older daemon, which knows one login of it.) Antigravity's own login on this computer is signed in only through items
   // that name it (`ownLogin`, from "this computer's terminal login"); anything else adds a new account.
   const direct = (): SignInItem[] | null => {
     if (items?.length) return items
@@ -735,7 +735,7 @@ export function PickStep(props: { providers: AccountPickerOption[]; kind: Provid
   const t = useTheme()
   const c = useControls()
   const { providers, kind, remote } = props
-  const placeholder = kind === 'claude-code' ? '~/.claude-work' : kind === 'codex' ? '~/.codex-work' : `~/.${kind ?? 'agent'}-work`
+  const placeholder = kind === 'claude-code' ? '~/.claude-work' : kind === 'codex' ? '~/.codex-work' : kind === 'cursor' ? '~/.grok-work' : `~/.${kind ?? 'agent'}-work`
   const TILE = Math.floor((448 - 32 - 16) / 3) - 2
   return <>
     {/* `DialogHeader`: px-4 pt-4 pb-2. */}

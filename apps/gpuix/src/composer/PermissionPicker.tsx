@@ -27,28 +27,19 @@ export const MODES: ModeInfo[] = [
   { mode: 'full-access', label: 'Full access', description: 'Unrestricted access to the internet and any file on your computer', icon: G.shield },
 ]
 
-/** The modes an agent offers, with Cursor's SDK wording (`Composer.tsx:899-906`). */
-export function modesFor(kind: string | undefined, legacyCursor: boolean): ModeInfo[] {
-  if (kind !== 'cursor' || legacyCursor) return MODES
-  return MODES.filter((m) => m.mode === 'auto' || m.mode === 'full-access').map((m) =>
-    m.mode === 'auto'
-      ? { ...m, label: 'Auto-review', description: 'Run in Cursor’s sandbox with automatic review; no approval prompts' }
-      : { ...m, description: 'Disable Cursor’s sandbox and automatic review' },
-  )
-}
-
 export function PermissionPicker({
   mode: modeProp,
   kind,
   status,
-  legacyCursor = false,
+  offered,
   locked,
   onChange,
 }: {
   mode: PermissionMode
   kind: string | undefined
   status: ProviderStatus | undefined
-  legacyCursor?: boolean
+  /** The modes this thread has where they differ from its agent's (`sessionPermissionModes`); the others aren't listed. */
+  offered?: readonly PermissionMode[] | null
   locked?: boolean
   onChange: (mode: PermissionMode) => void
 }) {
@@ -58,8 +49,8 @@ export function PermissionPicker({
   // reason below it. On ACP its status reports every mode and the menu is free.
   const fullAccessOnly = status ? onlyFullAccess(status) : kind === 'antigravity'
   const note = permissionLockNote(status ?? (kind as ProviderStatus['kind'] | undefined))
-  const modes = fullAccessOnly ? MODES.filter((m) => m.mode === 'full-access') : modesFor(kind, legacyCursor)
-  const supported = (m: PermissionMode) => legacyCursor || !status || status.supported_permission_modes.includes(m)
+  const modes = fullAccessOnly ? MODES.filter((m) => m.mode === 'full-access') : offered ? MODES.filter((m) => offered.includes(m.mode)) : MODES
+  const supported = (m: PermissionMode) => !!offered?.includes(m) || !status || status.supported_permission_modes.includes(m)
   if (fullAccessOnly) mode = 'full-access'
   const current = modes.find((m) => m.mode === mode && supported(m.mode))
   const effective = MODES.find((m) => m.mode === mode)!

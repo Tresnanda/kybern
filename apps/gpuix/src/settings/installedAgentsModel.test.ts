@@ -24,7 +24,6 @@ describe('a newer version', () => {
   test('says it is out and offers Update now', () => {
     expect(updateLine(newer(), now)).toEqual({ text: '1.5.0 is out', tone: 'normal' })
     expect(canUpdateNow(provider(), newer(), false)).toBe(true)
-    expect(canUpdateNow(provider({ kind: 'cursor' }), newer({ kind: 'cursor' }), false), 'the Cursor CLI updates too').toBe(true)
   })
   test('not for a custom binary, a missing agent, or nothing newer', () => {
     expect(canUpdateNow(provider(), newer(), true)).toBe(false)
@@ -39,7 +38,6 @@ describe('check for updates', () => {
     expect(canCheckForUpdates(provider({ available: false }), record('current'), false)).toBe(false)
     expect(canCheckForUpdates(provider(), record('current'), true)).toBe(false)
     expect(canCheckForUpdates(provider(), record('unsupported', 'Managed or pinned installation.'), false)).toBe(false)
-    expect(canCheckForUpdates(provider({ kind: 'cursor' }), undefined, false)).toBe(false)
   })
 })
 

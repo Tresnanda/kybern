@@ -274,7 +274,7 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   CEREBRAS_API_KEY: "Cerebras",
   TOGETHER_API_KEY: "Together",
   DEEPSEEK_API_KEY: "DeepSeek",
-  CURSOR_API_KEY: "Cursor",
+  CURSOR_API_KEY: "Grok or Cursor",
   OPENCODE_API_KEY: "OpenCode",
 };
 /** Whose key a variable holds, for a person. */

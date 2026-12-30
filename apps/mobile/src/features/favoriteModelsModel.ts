@@ -3,7 +3,7 @@
 //
 // A favourite is one model of one agent account: `<agent kind>:<account>:<model id>`,
 // the account `default` when it is the agent's own login. The model id may hold
-// colons itself (Cursor selectors), so only the first two separate fields.
+// colons itself (`cursor-model:…`), so only the first two separate fields.
 import { toggleFavoriteModel, isFavoriteModel, favoriteMatches, type FavoriteModel } from "../../../../packages/kybern-client/src/models.ts";
 import type { ProviderModel } from "../../../../packages/kybern-client/src/types.ts";
 
