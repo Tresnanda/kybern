@@ -411,7 +411,7 @@ impl Orchestrator {
                     anyhow::ensure!(!object.contains_key("thread_id"), "HTML tools are bound to the current thread.");
                     object.insert("thread_id".into(), serde_json::json!(thread_id));
                     let params = crate::app_tools::parse(serde_json::Value::Object(object))?;
-                    let result = crate::visuals::preview(&self.inner.paths, params).await?;
+                    let result = crate::visuals::preview(&self.inner.paths, self.inner.home_line.is_some(), params).await?;
                     let metadata = serde_json::json!({"width": result.width, "contentHeight":result.content_height,"capturedHeight":result.captured_height,"consoleMessages":result.console_messages,"missingImages":result.missing_images});
                     return Ok(
                         serde_json::json!({"_kybern_content":[{"type":"text","text":metadata.to_string()},{"type":"image","mimeType":"image/png","data":result.screenshot}]}),
