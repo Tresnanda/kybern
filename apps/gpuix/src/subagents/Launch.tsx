@@ -25,6 +25,9 @@ import { openTabFromPane } from '../tabs/open.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine, machineHub } from '../machines/index.ts'
+import { placeOf } from '../machines/ThreadMachine.tsx'
+import { placeMachine, placeSentence, placeService } from '../../../../packages/kybern-client/src/threadPlace.ts'
+import { sandboxSentence } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { useAccountNames } from '../accounts/store.ts'
 import { otherAccountName } from '../accounts/unified.ts'
 export function LaunchMember({ block, thread, task, delegated = false, grouped = false }: { block: Block; thread?: Thread & { machineId?: string }; task?: RuntimeTask; delegated?: boolean; grouped?: boolean }) {
@@ -42,14 +45,20 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   const pending = useNav(s => delegated && id ? s.pending[id]?.own : undefined)
   const state = pending && (known.phase === 'working' || known.phase === 'waiting') ? { phase: 'waiting' as const, word: pending === 'question' ? 'Needs input' : 'Needs approval' } : known
   const info = thread?.delegation
-  // The machine shows as its badge on the avatar and by name after the model ("Sonnet 5.5 · on Windows PC"), and the workspace only when
-  // the child has its own worktree or a sandbox: a shared checkout is the default and says nothing. Subagent rows keep their type label.
-  const machineId = delegated ? thread?.machineId ?? result?.machine?.id : undefined
+  // Where the child runs (`threadPlace`), on the avatar: a sandbox's logo, or another machine's badge with its name after the model
+  // ("Sonnet 5.5 · on Windows PC": the badge alone is only a letter). A sandbox is never "on" the machine that keeps it, and its logo
+  // says it once. The workspace shows only for the child's own worktree: a shared checkout is the default and says nothing.
+  // Subagent rows keep their type label.
+  const ownerId = delegated ? thread?.machineId ?? result?.machine?.id : undefined
+  const asked = result?.workspace ?? input?.workspace
+  const place = placeOf({ sandbox: thread?.sandbox, machineId: ownerId }, info?.workspace ?? asked)
+  const machineId = delegated ? placeMachine(place) : undefined
   const machineName = machineId ? machineHub().set.displayName(machineId) : undefined
+  const service = delegated ? placeService(place) : undefined
   // A delegated row's line also names the child's account when it isn't the default (`DelegatedMeta`).
   const model = thread?.model ?? result?.model ?? input?.model
-  const asked = result?.workspace ?? input?.workspace
-  const workspace = delegated ? (info ? workspaceLabel(info, thread?.sandbox) : asked === 'worktree' || asked === 'sandbox' ? workspaceLabel({ workspace: asked }) : null) : null
+  const workspace = !delegated ? null : place.kind === 'sandbox' ? (service ? null : 'Sandbox') : info ? workspaceLabel(info) : asked === 'worktree' ? workspaceLabel({ workspace: asked }) : null
+  const sentence = delegated ? placeSentence(place, (id) => machineHub().set.displayName(id) ?? id) : null
   const meta = delegated ? '' : [subagentTypeLabel(thread?.subagent?.agent_type), model].filter(Boolean).join(' · ')
   const start = thread?.subagent ? subagentSpan(thread) : thread ? { startedAt: childStartedAt(thread), endedAt: childEndedAt(thread) } : state.phase === 'working' ? { startedAt: Date.parse(block.at), endedAt: null } : null
   const override = info?.default_override ? defaultOverrideText(info.default_override, catalog) : null
@@ -66,15 +75,15 @@ export function LaunchMember({ block, thread, task, delegated = false, grouped =
   }
   // Avatar · title over meta · then one trailing column pinned to the card's edge: the status word over the elapsed clock, both
   // right-aligned, so every row's status lines up under the group's chevron however long its title is.
-  const row = (pin: ReactNode) => <div testId={`launch-member-${block.id}`} role="button" aria-label={`${id ? 'Open ' : ''}${title}${machineName ? ` on ${machineName}` : ''}, ${state.word}`} tabIndex={0} onClick={id ? () => openThread(id, thread?.machineId) : undefined} style={{ display: 'flex', gap: 10, alignItems: 'center', flexGrow: 1, minHeight: 44, paddingLeft: 6, paddingRight: 5, borderRadius: 8, minWidth: 0, cursor: id ? 'pointer' : 'default', hover: { backgroundColor: t.buttonSecondaryHover } }}>
+  const row = (pin: ReactNode) => <div testId={`launch-member-${block.id}`} role="button" aria-label={`${id ? 'Open ' : ''}${title}${sentence ? `. ${sentence}` : ''}, ${state.word}`} tabIndex={0} onClick={id ? () => openThread(id, thread?.machineId) : undefined} style={{ display: 'flex', gap: 10, alignItems: 'center', flexGrow: 1, minHeight: 44, paddingLeft: 6, paddingRight: 5, borderRadius: 8, minWidth: 0, cursor: id ? 'pointer' : 'default', hover: { backgroundColor: t.buttonSecondaryHover } }}>
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: 12, backgroundColor: t.buttonSecondary, flexShrink: 0 }}>
       <ProviderMark kind={provider} size={12} />
       {machineId && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><MachineBadge glyph={glyphOfMachine(machineId)} size={12} name={machineName} testId={`launch-machine-${block.id}`} /></div>}
-      {!machineId && thread?.sandbox && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><ServiceTile service={thread.sandbox.service} size={12} testId={`launch-sandbox-${block.id}`} /></div>}
+      {service && <div style={{ position: 'absolute', right: -4, bottom: -3, display: 'flex' }}><Tip label={thread?.sandbox ? sandboxSentence(thread.sandbox) : sentence ?? ''} size={12}><ServiceTile service={service} size={12} testId={`launch-sandbox-${block.id}`} /></Tip></div>}
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <Label color={t.text} size={13} lineHeight={18} truncate>{title}</Label>
-      <DelegatedMeta thread={thread} machineId={machineId} line={(account) => delegationMeta(model, provider, catalog, workspace, machineName, account)} />
+      <DelegatedMeta thread={thread} machineId={ownerId} line={(account) => delegationMeta(model, provider, catalog, workspace, machineName, account)} />
     </div>
     {!!info?.conflicts?.length && <Label color={t.red} size={11} style={{ flexShrink: 0 }}>{conflictsLabel(info.conflicts.length)}</Label>}
     {pin}

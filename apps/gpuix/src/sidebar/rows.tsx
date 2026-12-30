@@ -42,10 +42,9 @@ import { DEFAULT_FILTER, getNav, setNav, useNav } from '../nav/store.ts'
 import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
 import { PREFETCH_HOVER_MS } from '../../../../packages/kybern-client/src/threadWarmth.ts'
-import { glyphOfMachine, machineHub } from '../machines/index.ts'
-import { SandboxBadge } from '../sandboxes/ThreadSandbox.tsx'
+import { machineHub } from '../machines/index.ts'
+import { PlaceBadge } from '../machines/ThreadMachine.tsx'
 import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
-import { MachineBadge } from './MachineBadge.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
 import { PROVISION_COPY } from '../../../../packages/kybern-client/src/provision.ts'
@@ -561,10 +560,9 @@ export const ThreadRow = memo(function ThreadRow({
     return () => clearTimeout(timer)
   }, [hover, thread.id])
   const [title, setTitle] = useState(thread.title)
-  // A thread another machine owns: its glyph, and greyed while that machine is offline (design §5.2). The machine the user is at has neither.
+  // Where it runs (`PlaceBadge`): a sandbox's service, or the glyph of another machine. Greyed while the machine that keeps it is
+  // offline (design §5.2), a sandbox thread too: it can't be reached then.
   const remote = thread as StateThread
-  const machineGlyph = remote.machineId ? glyphOfMachine(remote.machineId) : undefined
-  const machineName = remote.machineId ? machineHub().set.displayName(remote.machineId) : undefined
   const splitRoot = useSplitRoot(), focusedPane = useFocusedPane()
   const inSplit = collectThreadPanes(splitRoot).some((pane) => pane.threadId === thread.id)
   const { renderer } = useGpuix()
@@ -642,9 +640,8 @@ export const ThreadRow = memo(function ThreadRow({
               </Label>
             )}
           </div>
-          {thread.sandbox && <SandboxBadge thread={thread} testId={`sandbox-${thread.id}`} />}
           {thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />}
-          {machineGlyph && <MachineBadge glyph={machineGlyph} name={machineName} testId={`machine-${thread.id}`} />}
+          <PlaceBadge thread={remote} sandboxTestId={`sandbox-${thread.id}`} machineTestId={`machine-${thread.id}`} />
           {/* The trailing padding, less the row's 8px gap. */}
           <PadTween width={(reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : 8) - 8} />
         </div>
@@ -773,10 +770,8 @@ export const ChildRow = memo(function ChildRow({
   const { renderer } = useGpuix()
   const rowRef = useRef<PublicInstance | null>(null)
   const info = (thread.subagent ?? thread.delegation)!
-  // A child another machine runs wears that machine's glyph, as a top-level thread row does.
+  // Where the child runs, as a top-level thread row says it: a sandbox's service, or another machine's glyph.
   const machineId = (thread as StateThread).machineId
-  const machineGlyph = machineId ? glyphOfMachine(machineId) : undefined
-  const machineName = machineId ? machineHub().set.displayName(machineId) : undefined
   const delegated = !thread.subagent
   const phase = rowPhase(thread)
   const working = phase === 'working'
@@ -841,7 +836,7 @@ export const ChildRow = memo(function ChildRow({
               </Label>
             )}
           </div>
-          {machineGlyph && <MachineBadge glyph={machineGlyph} name={machineName} testId={`machine-${thread.id}`} />}
+          <PlaceBadge thread={thread as StateThread} sandboxTestId={`sandbox-${thread.id}`} machineTestId={`machine-${thread.id}`} />
         </div>
         {childCount > 0 && (
           <ChildToggle

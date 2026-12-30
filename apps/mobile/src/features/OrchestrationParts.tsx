@@ -11,6 +11,7 @@ import {
   shortBranch,
   workspaceLabel,
 } from "../../../../packages/kybern-client/src/delegations";
+import { sandboxServiceName } from "../../../../packages/kybern-client/src/sandboxes";
 import type { AgentResultItem, ThreadMessagePart } from "../state/protocol";
 import { count } from "../state/format";
 import { Icon, T, Tap, styles } from "../ui/primitives";
@@ -87,9 +88,10 @@ function ResultRow({ item, first }: { item: AgentResultItem; first: boolean }) {
   const state = delegationState(item.status);
   const sandbox = useContext(LaunchChildren).find((child) => child.id === item.thread_id)?.sandbox;
   const files = item.files_touched?.length ?? item.diffstat?.files ?? 0;
+  // Beside the service's tile its name says the rest ("a sandbox at instabox"); without the thread, the words alone.
   const where =
     item.workspace === "sandbox"
-      ? workspaceLabel(item, sandbox)
+      ? sandbox ? sandboxServiceName(sandbox.service) : workspaceLabel(item)
       : item.workspace === "worktree" && item.branch
         ? shortBranch(item.branch)
         : files > 0
@@ -98,7 +100,7 @@ function ResultRow({ item, first }: { item: AgentResultItem; first: boolean }) {
   const preview = resultPreview(item) || (item.status === "running" ? "Still working" : "No result text");
   return (
     <Tap
-      label={["Open " + item.title, state.word, sandbox ? where : ""].filter(Boolean).join(", ")}
+      label={["Open " + item.title, state.word, sandbox ? workspaceLabel(item, sandbox) : ""].filter(Boolean).join(", ")}
       onPress={() => router.push({ pathname: "/thread/[id]", params: { id: item.thread_id } })}
       style={[styles.line, { alignItems: "flex-start", minHeight: 48, gap: 10, paddingVertical: 8 }]}
     >

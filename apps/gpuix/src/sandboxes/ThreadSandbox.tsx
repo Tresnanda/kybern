@@ -12,9 +12,11 @@ import { ServiceTile } from './ServiceTile.tsx'
 
 const said = (thread: Thread) => ({ name: sandboxLabel(thread.sandbox!), word: sandboxStateWord(thread.sandbox!), sentence: sandboxSentence(thread.sandbox!) })
 
-export function SandboxBadge({ thread, testId }: { thread: Thread; testId?: string }) {
+/** `away`: why the thread can't be reached now, said instead of the sandbox's name. */
+export function SandboxBadge({ thread, testId, away }: { thread: Thread; testId?: string; away?: string }) {
   if (!thread.sandbox) return null
-  return <Tip label={said(thread).sentence} side="right"><div testId={testId} aria-label={said(thread).sentence} style={{ display: 'flex', flexShrink: 0 }}><ServiceTile service={thread.sandbox.service} size={14} /></div></Tip>
+  const label = away ?? said(thread).sentence
+  return <Tip label={label} side="right"><div testId={testId} aria-label={label} style={{ display: 'flex', flexShrink: 0 }}><ServiceTile service={thread.sandbox.service} size={14} /></div></Tip>
 }
 
 export function SandboxPill({ thread, testId }: { thread: Thread; testId?: string }) {

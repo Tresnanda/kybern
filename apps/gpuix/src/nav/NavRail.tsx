@@ -43,7 +43,7 @@ import { DURATION, EASE } from '../motion/kit.tsx'
 import { ringValue } from '../motion/success.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { fadeTo, pressRow } from '../shell/motion.ts'
-import { useSandboxesOn } from '../sandboxes/store.ts'
+import { useSandboxesPage } from '../sandboxes/store.ts'
 import { RailSpaces, useRailSpacesVisible } from '../spaces/RailSpaces.tsx'
 
 const RAIL = 52
@@ -72,7 +72,7 @@ export function NavRail() {
   const settingsOpen = useNav((s) => s.settingsOpen)
   const t = useTheme()
   const destination = settingsOpen ? null : page
-  const items = useSandboxesOn() ? EVERY_ITEM : PLAIN_ITEMS
+  const items = useSandboxesPage() ? EVERY_ITEM : PLAIN_ITEMS
   const index = items.findIndex((item) => item.page === destination)
   // ⌘1…⌘5 and the other shortcuts jump; a click slides (`keyboardNav` is cleared by any press).
   const keyboard = useNav((s) => s.keyboardNav)

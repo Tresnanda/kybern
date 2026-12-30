@@ -65,6 +65,26 @@ export const agentScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('approval-row-2').waitFor({ timeoutMs: 15_000 })
     await shot('card-pull-short')
   }),
+  /** Seen from another machine that keeps the threads: an agent in a sandbox shows its service, never that machine. */
+  place: (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_OWNER: 'studio' }, async ({ a, click, shot, text }) => {
+    const none = async (id: string) => assert.equal(await a.getByTestId(id).count(), 0, `${id} is not drawn`)
+    // The sidebar: the thread kept there wears the machine's badge, a sandbox thread and the agents under it the service's mark.
+    await a.getByTestId('machine-lead').waitFor({ timeoutMs: 15_000 })
+    for (const id of ['shared-1', 'agent-cart', 'agent-e2e']) { await a.getByTestId(`sandbox-${id}`).waitFor(); await none(`machine-${id}`) }
+    // The agents list: the service's mark on the avatar and nothing more in the line; no machine.
+    await click('launch-group-tool:call-agent-cart')
+    await a.getByTestId('launch-sandbox-tool:call-agent-cart').waitFor()
+    await none('launch-machine-tool:call-agent-cart')
+    assert.doesNotMatch(await text('launch-member-tool:call-agent-e2e'), /Studio PC|Sandbox at/)
+    await shot('place-agents')
+    // An agent's own thread: the service in the title bar and the composer, not the machine.
+    await click('child-agent-e2e')
+    await a.getByTestId('composer-sandbox').waitFor({ timeoutMs: 15_000 })
+    await a.getByTestId('header-sandbox').waitFor()
+    await none('header-machine')
+    await none('composer-machine')
+    await shot('place-agent-thread')
+  }),
   'agents-settings': (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, click, shot, text }) => {
     await page('rail-settings')
     await page('settings-tab-sandboxes')

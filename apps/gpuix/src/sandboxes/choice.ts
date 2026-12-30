@@ -6,7 +6,7 @@ import type { Project, ProjectId, ProviderKind } from '../../../../packages/kybe
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
 import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
-import { openSandboxSetup, showSandboxSheet, useSandboxes, useSandboxesOn } from './store.ts'
+import { openSandboxSetup, showSandboxSheet, useSandboxesOn, useSandboxSource, type SandboxHome } from './store.ts'
 
 export interface SandboxChoice {
   /** This chat can run in a sandbox: the feature is on, and the project is one repository of the computer the person is at. */
@@ -20,15 +20,17 @@ export interface SandboxChoice {
   /** The person wants a sandbox. The chat never goes to a computer while this is true, even when `target` can't be had. */
   wanted: boolean
   target: SandboxTarget | null
+  /** The machine the sandbox starts from, whose services, sign-ins and sizes these are; unset for this computer. */
+  home?: SandboxHome
 }
 
 export const NO_SANDBOX: SandboxChoice = Object.freeze({ offered: false, needsSetup: false, offers: [], existing: [], last: { sizes: {} }, wanted: false, target: null })
 
-export function useSandboxChoice(projectId: ProjectId | null | undefined, project: Project | undefined, eligible: boolean): SandboxChoice {
-  const on = useSandboxesOn()
-  const services = useSandboxes((s) => s.services)
-  const signIns = useSandboxes((s) => s.signIns)
-  const sizes = useSandboxes((s) => s.sizes)
+export function useSandboxChoice(projectId: ProjectId | null | undefined, project: Project | undefined, eligible: boolean, home?: SandboxHome): SandboxChoice {
+  const here = useSandboxesOn()
+  const { services, signIns, sizes, loaded } = useSandboxSource(home)
+  // Another machine's daemon answers with its services once it can start sandboxes.
+  const on = home ? loaded : here
   const picked = useComposer((d) => (projectId ? d.draft.sandboxes?.[projectId] : undefined))
   const next = useComposer((d) => !!d.draft.sandboxNext)
   const lastService = useComposer((d) => d.draft.sandboxLast?.service)
@@ -41,8 +43,8 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
     const existing = joinableSandboxes(threads, projectId).filter((box) => offers.some((offer) => offer.service === box.service))
     const last = { service: lastService, sizes: lastSizes ?? {} }
     const wanted = next || !!picked
-    return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last) }
-  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId])
+    return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last), ...(home ? { home } : {}) }
+  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home])
 }
 
 /** Run the project's next chats in `target`, or on a computer again (`null`). */
@@ -70,6 +72,6 @@ export const keepNewSandbox = (projectId: ProjectId, target: SandboxTarget, pane
 export function readyToSend(choice: SandboxChoice, agent: ProviderKind | undefined, signIns: Parameters<typeof agentBlocker>[1]): boolean {
   if (!choice.wanted) return true
   if (choice.needsSetup || !choice.target) { openSandboxSetup(() => {}); return false }
-  if (agent && agentBlocker(agent, signIns, choice.target.service) === 'signed_out') { showSandboxSheet({ kind: 'sign_in', agent }); return false }
+  if (agent && agentBlocker(agent, signIns, choice.target.service) === 'signed_out') { showSandboxSheet({ kind: 'sign_in', agent, ...(choice.home ? { machineId: choice.home } : {}) }); return false }
   return true
 }
