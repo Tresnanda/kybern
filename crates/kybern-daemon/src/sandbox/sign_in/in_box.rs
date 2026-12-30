@@ -136,6 +136,10 @@ impl BoxLogins {
         match login {
             SandboxAgentLogin::ApiKey { variable, key } => {
                 env.insert(variable, key.0);
+                // agy uses a key only when told to; else it asks for a Google sign-in nobody can give in a box.
+                if agent == ProviderKind::Antigravity {
+                    env.insert(kybern_drivers::antigravity::KEY_LOGIN_ENV.into(), "1".into());
+                }
                 Ok(None)
             }
             SandboxAgentLogin::Token { .. } => {

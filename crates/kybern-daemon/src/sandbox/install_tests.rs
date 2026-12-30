@@ -32,6 +32,7 @@ async fn the_daemon_is_only_put_in_place_with_its_published_checksum() {
     assert!(DaemonSource::find(Some(&base)).await.is_err(), "nothing is published there");
     for target in TARGETS {
         write(&published.join(format!("kybern-{target}/kybernd")), "#!/bin/sh\necho one\n");
+        write(&published.join(format!("kybern-{target}/kybern")), "#!/bin/sh\necho cli\n");
         sh(
             &published,
             &format!("tar -cJf kybern-{target}.tar.xz kybern-{target}; sha256sum kybern-{target}.tar.xz > kybern-{target}.tar.xz.sha256"),
@@ -51,6 +52,8 @@ async fn the_daemon_is_only_put_in_place_with_its_published_checksum() {
     let done = run(&install_command(work_dir, &source), &work);
     assert_eq!(done.status, 0, "{}", tail(&done.stderr));
     assert_eq!(there().unwrap(), "#!/bin/sh\necho one\n");
+    // Antigravity's tools start `kybern mcp-bridge`, found beside the daemon.
+    assert_eq!(std::fs::read_to_string(work.join(".kybern/bin/kybern")).unwrap(), "#!/bin/sh\necho cli\n");
     assert_eq!(std::fs::read_dir(work.join(".kybern")).unwrap().count(), 1, "nothing is left over");
     // Once: it works without the archive now.
     std::fs::remove_dir_all(&published).unwrap();
