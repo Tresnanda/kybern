@@ -137,7 +137,7 @@ npm install --global --prefix "$HOME/.local" --no-audit --no-fund @earendil-work
             r#"fetch https://omp.sh/install
 if command -v openssl >/dev/null 2>&1; then sh "$dir/install" --binary; else sh "$dir/install" --source; fi"#
         }
-        ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => return None,
+        ProviderKind::Cursor | ProviderKind::GrokBuild | ProviderKind::Acp => return None,
     })
 }
 

@@ -203,9 +203,11 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
         ProviderKind::Codex => vec![SandboxSignInMethod::Account],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp => vec![SandboxSignInMethod::ApiKey],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
+            vec![SandboxSignInMethod::ApiKey]
+        }
         // Not in `SANDBOX_AGENTS`: nothing signs them in.
-        ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
+        ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
     }
 }
 
