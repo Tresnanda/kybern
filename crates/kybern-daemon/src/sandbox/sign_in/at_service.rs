@@ -89,10 +89,14 @@ pub async fn refresh(state: &AppState, service: &dyn SandboxService) {
         Ok(Some(there)) => {
             Known { agents: can.iter().map(|agent| (*agent, there.contains(agent))).collect(), told: true, at: state.sandboxes.now() }
         }
-        answer => {
-            if let Err(error) = answer {
-                tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not ask a service for its agent sign-ins");
-            }
+        // The service says that it can't tell: what it said before doesn't count any more, nor for another day. A create
+        // asks again.
+        Ok(None) => match known(&state.store, service.id()) {
+            Some(before) if before.told => Known { agents: BTreeMap::new(), told: false, at: state.sandboxes.now() },
+            _ => return,
+        },
+        Err(error) => {
+            tracing::info!(target: "kybern::sandbox", service = service.id(), %error, "could not ask a service for its agent sign-ins");
             match known(&state.store, service.id()) {
                 Some(before) if before.told => Known { told: false, ..before },
                 _ => return,
@@ -109,11 +113,17 @@ pub async fn refresh(state: &AppState, service: &dyn SandboxService) {
 /// A new box showed which of `asked` the service has.
 fn seen(state: &AppState, service: &str, asked: &BTreeSet<ProviderKind>, there: &BTreeSet<ProviderKind>) {
     let mut now = known(&state.store, service).unwrap_or_default();
-    // What the service said itself is better than what one box shows.
     if now.told {
-        return;
+        // What the service said itself is better than what one box lacks, but a box that has a sign-in proves it there.
+        let proved: Vec<_> = there.iter().copied().filter(|agent| now.agents.get(agent) == Some(&false)).collect();
+        if proved.is_empty() {
+            return;
+        }
+        now.agents.extend(proved.into_iter().map(|agent| (agent, true)));
+        now.told = false;
+    } else {
+        now.agents.extend(asked.iter().map(|agent| (*agent, there.contains(agent))));
     }
-    now.agents.extend(asked.iter().map(|agent| (*agent, there.contains(agent))));
     now.at = state.sandboxes.now();
     if let Err(error) = learn(state, service, now) {
         tracing::warn!(target: "kybern::sandbox", %error, "could not keep what a new box showed about a service's agent sign-ins");
@@ -276,5 +286,27 @@ pub fn start(state: &AppState, service: &dyn SandboxService) -> Option<SandboxSt
         None
     } else {
         Some(SandboxStart::Fast)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ProviderKind::{ClaudeCode, Codex};
+
+    #[tokio::test]
+    async fn a_box_that_has_a_sign_in_proves_it_over_what_the_service_said() {
+        let dir = crate::network::testutil::TempDir::new("sandbox-told");
+        let state = AppState::initialize_in_memory(&crate::config::Paths::resolve(Some(dir.path().join("data"))).unwrap()).unwrap();
+        state.store.sandbox_service_put(&services::connect::new_row("instabox")).unwrap();
+        let none = Known { agents: [(ClaudeCode, false), (Codex, false)].into(), told: true, at: state.sandboxes.now() };
+        learn(&state, "instabox", none.clone()).unwrap();
+        // A box without them says nothing against the service.
+        seen(&state, "instabox", &[ClaudeCode, Codex].into(), &BTreeSet::new());
+        assert_eq!(known(&state.store, "instabox").unwrap(), none);
+        // One that got Claude Code's proves that one, and no more.
+        seen(&state, "instabox", &[ClaudeCode, Codex].into(), &[ClaudeCode].into());
+        let now = known(&state.store, "instabox").unwrap();
+        assert_eq!((now.agents[&ClaudeCode], now.agents[&Codex], now.told), (true, false, false));
     }
 }

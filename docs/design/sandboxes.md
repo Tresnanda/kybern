@@ -383,7 +383,7 @@ listed and left alone.
 - `sandboxes.services.list`, `.connect` and `.disconnect` are the client methods. A key is checked before it is kept,
   shared sealed with the person's other machines, and never sent back. Another machine that got the key counts the
   service as connected from then on and checks the account once in the background (`connect::arrived`; at start for a
-  key that was never checked there).
+  key that was never checked there, and every other connected service is asked again for its agent sign-ins).
 - A service is connected where its key is: `Sandboxes::is_connected` and `connected` are the one test for the list,
   agents, sizes and sign-ins. The `sandbox_services` row only remembers the account and the last check. A chat whose
   process started before a service was connected is closed when idle at its next turn and resumes with sandboxes for
@@ -681,8 +681,12 @@ uses the service's.
 - **A new box asks for every agent** that the service has connected, Kybern can run and is on `automatic`, not only for
   the first thread's: they can't be added later, and other threads can join. **So every agent in that box can use all of
   those accounts.**
-- **Which there are** is what the service says. instabox tells a key nothing, except that a workspace's key can use none.
-  Boat tells a key with `account.admin`. When nobody can say, the service's are tried. instabox refuses a box with one
+- **Which there are** is what the service says. instabox tells a key nothing, except that a key whose `me.org` is a
+  shared workspace (`kind: workspace`) can use none. `orgId` alone doesn't say that: a key made in the person's own org
+  (as the browser approval makes one) names it too, and acts as the person. Without `org` (older servers) it is unknown.
+  Boat tells a key with `account.admin`. When nobody can say, the service's are tried, and a refusal's code and message
+  are logged. A service's "none" stops counting as soon as it says it can't tell, and a box that has a sign-in proves it
+  whatever the service said. instabox refuses a box with one
   that is missing and doesn't say which, so fewer are asked for until it agrees, seven calls at most. A Boat box is
   looked into before its daemon starts: the look prints the names of agents and nothing else. What was seen counts for a
   day (`sandbox_services.data.sign_ins`), so somebody without any there keeps the fast start.

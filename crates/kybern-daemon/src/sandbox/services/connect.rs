@@ -138,13 +138,20 @@ pub fn arrived(state: &AppState, name: &str) {
     check_in_background(state, kind);
 }
 
-/// Every service whose key is here but whose account was never checked on this machine: a key that came from another
-/// machine before this one checked those itself. Once, when the daemon starts.
-pub fn check_unchecked(state: &AppState) {
+/// Once, when the daemon starts: check the account of every service whose key is here but was never checked on this
+/// machine (a key that came from another machine), and ask the others again which agent sign-ins they have, so that an
+/// answer an earlier version kept wrongly doesn't last.
+pub fn check_at_start(state: &AppState) {
     for kind in kinds_here(state) {
+        if !state.sandboxes.is_connected(kind.id()) {
+            continue;
+        }
         let unchecked = state.store.sandbox_service(kind.id()).ok().flatten().is_none_or(|row| row.checked_at.is_none());
-        if unchecked && state.sandboxes.is_connected(kind.id()) {
+        if unchecked {
             check_in_background(state, kind);
+        } else if let Ok(service) = state.sandboxes.service(kind.id()) {
+            let state = state.clone();
+            tokio::spawn(async move { at_service::refresh(&state, service.as_ref()).await });
         }
     }
 }

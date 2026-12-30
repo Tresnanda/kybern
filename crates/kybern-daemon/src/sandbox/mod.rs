@@ -597,7 +597,7 @@ pub async fn run(state: AppState) {
             sign_in::give::could_sign_in(&AppState { inner }, agent, &row).await
         })
     }));
-    services::connect::check_unchecked(&state);
+    services::connect::check_at_start(&state);
     match state.store.sandbox_boxes() {
         Ok(boxes) => {
             for row in boxes {
