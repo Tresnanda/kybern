@@ -77,7 +77,10 @@ client ──ws──> home daemon ───────────────
   what a sandbox that vanished took along (`lost`). `sandbox.delete` takes the former as `without_saving` when the user
   accepts that. `deleting` says that a deletion was asked for and still waits for that work. See "A way out".
 - `sandboxes.cost`, `sandbox.retry` and `sandbox.run_here` (`sandbox_cost.rs`): what sandboxes cost, and what a thread
-  whose sandbox failed can do ("Cost, limit and recovery").
+  whose sandbox failed can do ("Cost, limit and recovery"). `days` splits the total by day, in the zone the month is
+  counted in; a machine that is older sends none, so its part of the total is on no day.
+- `sandboxes.list` and `sandboxes.prepared.delete` (`sandbox_list.rs`, feature `sandboxes.list.v1`): the sandboxes this
+  machine keeps ("The Sandboxes page"). `sandboxes.changed` says that the answer is another one now, at most every 300 ms.
 - `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
 - `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
   agent is.
@@ -281,9 +284,9 @@ box vanished ──> nothing lost: the waiting messages go on in a new box
 
 What clients draw has its words and rules in `packages/kybern-client/src/sandboxCost.ts` and `sandboxRecovery.ts`:
 
-- **The month** is in Settings → Sandboxes on the desktop (`settings/SandboxCost.tsx`), by service, then by project and
-  sandbox, with the limit below it. The phone has the sum in Settings → Usage. Agent cost and sandbox cost are different
-  money and are never added up; the desktop's Usage page only links here.
+- **The month** is on the desktop's Sandboxes page (`sandboxes/SandboxMonth.tsx`) with its days, by project on the Usage page
+  for that page's period (`usage/SandboxCosts.tsx`), and as a sum in Settings → Usage on the phone. Settings → Sandboxes has
+  only the limit. Agent cost and sandbox cost are different money and are never added up.
 - **The limit card** offers this one sandbox first, then a named higher limit, then no. Any other amount is set in
   Settings. A limit that is too low by then is refused in the card, with the daemon's own sentence. The phone stacks the three
   as equal buttons.
@@ -293,6 +296,24 @@ What clients draw has its words and rules in `packages/kybern-client/src/sandbox
   the last save and Cancel first. A vanished one has a card only when work was lost.
 - Services, sign-ins and the switch are fixed from any computer, also for a thread another one keeps. Only a GitHub login
   is one computer's own, so there the computer is named (`sandboxFixPlace`). A phone fixes none of these and says so.
+
+## The Sandboxes page
+
+`list.rs` answers `sandboxes.list`: one row for each sandbox this machine keeps, and the prepared boxes. The page is about
+the sandboxes, because threads are in the sidebar.
+
+- **Who uses it** is a thread the person started. An agent is counted under the thread at the top of its chain, and the row
+  carries the ids below it only so that a client can name a thread to `sandbox.sleep` and `sandbox.delete`. No client lists an
+  agent by itself.
+- **The state** is all threads of the box together, the first that applies: being deleted, waiting for the person, couldn't
+  start, starting, asleep, working, on.
+- **Several machines:** each answers for its own, so a client asks every machine in reach and doesn't say which one answered
+  (`sandboxes/list.ts`). What they cost is one answer about all machines, asked once. Rows can come to less than the month:
+  sandboxes that were deleted cost money too.
+- **An older machine** without the feature is asked for `threads.list {in_sandbox}`, and `sandboxesOfThreads` in
+  `packages/kybern-client/src/sandboxList.ts` makes the same rows of it, without sizes and prepared boxes.
+- **Deleting** asks with the same rows, so the question names the thread that agents work for ("13 agents of “Rebuild the
+  checkout”"). A prepared box is made again after the next new sandbox of its project.
 
 ## One set of settings
 
