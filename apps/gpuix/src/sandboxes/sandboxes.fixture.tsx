@@ -10,6 +10,7 @@
 // doesn't, `travel` has it and is offline; `mini`, `rack`, `office` and `lab` are like `studio`), `SANDBOX_PROJECT=plain|group` makes acme-web a folder without git or a group,
 // `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes (with `SANDBOX_OWNER`, this computer's only), `SANDBOX_TASK` puts a task
 // in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked.
+// `SANDBOX_OLD` is a daemon without the choice between two sign-ins; `SANDBOX_CHOSEN` is the one every thread was started with.
 //
 // Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
 // while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `none` (the default; sandboxes on,
@@ -115,6 +116,7 @@ const providers = BUSY
 const account = (kind: string, instance: string, name: string, email: string, plan: string, is_default: boolean) => ({ provider: { kind, instance }, name, status: 'signed_in', is_default, projects: [], managed: instance !== 'default', can_sign_out: false, identity: { email, plan }, key: `${kind}:${email}` })
 const accounts = [account('claude-code', 'default', 'CLI account', 'sam@hey.example', 'Max', true), account('codex', 'default', 'CLI account', 'sam@hey.example', 'Plus', true), account('codex', 'work', 'Work', 'sam@acme.example', 'Business', false),
   ...(BUSY ? [account('claude-code', 'beme', 'BeMe Claude', 'sam@beme.example', 'Team', false), ...['Personal', 'Studio', 'Lab'].map((name, i) => account('antigravity', i ? name.toLowerCase() : 'default', i ? name : 'CLI account', `${name.toLowerCase()}@hey.example`, 'Pro', !i))] : [])]
+for (const item of threads) if (process.env.SANDBOX_CHOSEN && item.sandbox) Object.assign(item.sandbox, { sign_in: process.env.SANDBOX_CHOSEN })
 if (BUSY) Object.assign(signIns.find((item) => item.agent === 'codex')!, { models: [{ id: 'gpt-5.6-codex', display_name: 'GPT-5.6 Codex', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'gpt-5.6-mini', display_name: 'GPT-5.6 mini' }], default_model: 'gpt-5.6-codex' })
 const settings: Record<string, unknown> = {
   default_provider: 'claude-code', default_permission_mode: 'full-access', worktrees_default: false, generate_titles: true, notifications: false, auto_update_harnesses: false, check_harness_versions: false, auto_update_daemon: false,
@@ -167,7 +169,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
     const notify = (method: string, params: unknown) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
     const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
     const handlers: Record<string, () => unknown> = {
-      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1'], data_dir: '/fixture', scopes: [] }),
+      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
       'threads.list': () => (!self.keeps ? { threads: [] } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),
@@ -192,7 +194,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       },
       ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions.filter((id) => id.startsWith(`${self.id}-`))) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
       ...workHandlers(p),
-      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting' }) : null } } },
+      'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting', ...(p.sandbox.sign_in ? { sign_in: p.sandbox.sign_in } : {}) }) : null } } },
       'sandboxes.agents.get': () => agentsSummary(p.thread_id),
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },
       'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) envCopied = p.env_files; return projectSandboxes(p) },

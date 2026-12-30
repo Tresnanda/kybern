@@ -63,7 +63,10 @@ export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null
 export const startInSandbox = () => patchDraft({ sandboxNext: true })
 
 /** The chat went to `target`. The next one gets a new sandbox again, not a place in the same one. */
-export const keepNewSandbox = (projectId: ProjectId, target: SandboxTarget, paneId: string) => chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}) }, paneId)
+export function keepNewSandbox(projectId: ProjectId, target: SandboxTarget, paneId: string) {
+  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}) }, paneId)
+  patchDraft({ sandboxSignIns: undefined }, paneId)
+}
 
 /**
  * Whether the message can go now. If something is missing it opens right here and the message stays in the composer: the two

@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  modelStays,
   sandboxAgent,
   sandboxAgentAfterComputerPick,
   sandboxCatalog,
   sandboxModelChoice,
   sandboxProviders,
+  sandboxSignInRows,
   sandboxSignInsMissing,
+  signInsWithModels,
   terminalAgentClis,
+  threadSignInRows,
 } from "../src/sandboxAgentChoice.ts";
 
 const signIn = (agent, more = {}) => ({ agent, status: "signed_out", methods: ["browser"], ...more });
@@ -86,4 +90,65 @@ test("a sandbox thread's terminal offers none of this computer's agent CLIs", ()
   const installed = [{ kind: "codex", available: true, binary_path: "/usr/local/bin/codex" }, { kind: "pi", available: false }];
   assert.deepEqual(terminalAgentClis(installed, false).map((p) => p.kind), ["codex"]);
   assert.deepEqual(terminalAgentClis(installed, true), []);
+});
+
+// ---- one of two sign-ins ----
+
+const at = (service, service_has, through = "service") => ({ service, through, ...(service_has === undefined ? {} : { service_has }) });
+const boat = { id: "boat", sign_ins_bring_others: true };
+const instabox = { id: "instabox" };
+const rows = (more, signIns = [signIn("claude-code", { status: "signed_in", services: [at("boat", true), at("instabox", true)] })]) =>
+  sandboxSignInRows({ signIns, service: instabox, settings: {}, projectId: "p1", ...more });
+const shown = (all) => (all["claude-code"] ?? []).map((row) => [row.name, row.selected]);
+
+test("an agent with both sign-ins has two rows, and the settings' one is selected until another is chosen", () => {
+  assert.deepEqual(shown(rows({})), [["instabox", true], ["Kybern", false]]);
+  const kyberns = [signIn("claude-code", { status: "signed_in", prefer: "kybern", services: [at("instabox", true, "kybern")] })];
+  assert.deepEqual(shown(rows({}, kyberns)), [["instabox", false], ["Kybern", true]]);
+  assert.deepEqual(shown(rows({ chosen: { "claude-code": "service" } }, kyberns)), [["instabox", true], ["Kybern", false]]);
+  assert.deepEqual(shown(rows({ chosen: { "claude-code": "kybern" } })), [["instabox", false], ["Kybern", true]]);
+});
+
+test("one sign-in, or one the service only might have, is one row", () => {
+  for (const more of [
+    { status: "signed_out", services: [at("instabox", true)] },
+    { status: "expired", services: [at("instabox", true)] },
+    { status: "signed_in", services: [at("instabox", false, "kybern")] },
+    { status: "signed_in", services: [at("instabox", undefined, "kybern")] },
+    { status: "signed_in", services: [at("boat", true)] },
+    { status: "signed_in" },
+  ]) assert.deepEqual(rows({}, [signIn("claude-code", more)]), {}, JSON.stringify(more));
+});
+
+test("a service whose sign-ins bring GitHub offers them only where GitHub is allowed", () => {
+  const names = (settings) => shown(rows({ service: boat, settings })).map(([name]) => name);
+  assert.deepEqual(names({}), ["Boat", "Kybern"]);
+  assert.deepEqual(names({ github: false }), []);
+  assert.deepEqual(names({ github: false, github_projects: { p1: true } }), ["Boat", "Kybern"]);
+  assert.deepEqual(names({ github_projects: { p1: false } }), []);
+  assert.deepEqual(shown(rows({ settings: { github: false } })).length, 2, "instabox's bring nothing else");
+});
+
+test("a thread shows the sign-in that was chosen for it, and nothing when nobody chose", () => {
+  const thread = (sandbox) => ({ provider: { kind: "claude-code", instance: "default" }, sandbox });
+  assert.deepEqual(shown(threadSignInRows(thread({ service: "instabox", sign_in: "service" }))), [["instabox", true]]);
+  assert.deepEqual(shown(threadSignInRows(thread({ service: "instabox", sign_in: "kybern" }))), [["Kybern", true]]);
+  assert.deepEqual(threadSignInRows(thread({ service: "instabox" })), {});
+  assert.deepEqual(threadSignInRows(thread(null)), {});
+});
+
+test("the models are those of the chosen sign-in", () => {
+  const entry = signIn("claude-code", {
+    status: "signed_in", services: [at("instabox", true)], models: [opus], default_model: "opus",
+    models_by: [{ service: "instabox", models: [opus], default_model: "opus" }, { models: [sonnet] }],
+  });
+  const read = (chosen, one = entry) => signInsWithModels([one], rows({ chosen: { "claude-code": chosen } }, [one]))[0];
+  assert.deepEqual([read("service").models, read("service").default_model], [[opus], "opus"]);
+  assert.deepEqual([read("kybern").models, read("kybern").default_model], [[sonnet], undefined]);
+  // Only the other one has reported: the computer's list, not that one.
+  assert.equal(read("kybern", { ...entry, models_by: [entry.models_by[0]] }).models, undefined);
+  assert.deepEqual(read("kybern", { ...entry, models_by: undefined }).models, [opus]);
+  assert.equal(modelStays(entry, { from: "kybern" }, "opus"), false);
+  assert.equal(modelStays(entry, { from: "kybern" }, "sonnet"), true);
+  assert.equal(modelStays({ ...entry, models_by: undefined }, { from: "kybern" }, "opus"), true);
 });

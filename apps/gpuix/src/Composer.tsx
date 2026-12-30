@@ -46,6 +46,8 @@ import {
   type ProjectId,
   type ProviderInstance,
   type ProviderStatus,
+  type SandboxSignInFrom,
+  SANDBOX_SIGN_IN_CHOICE_FEATURE,
   type TaskItem,
   type Thread,
   type UserMessage,
@@ -148,7 +150,7 @@ import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxe
 import { keepNewSandbox, readyToSend, useSandboxChoice } from './sandboxes/choice.ts'
 import { agentBlocker } from './sandboxes/model.ts'
 import { sandboxHomeOf, useSandboxSource } from './sandboxes/store.ts'
-import { SANDBOX_INSTANCE, sandboxAgent, sandboxAgentAfterComputerPick, sandboxModelChoice, sandboxProviders, sandboxSignInsMissing } from '../../../packages/kybern-client/src/sandboxAgentChoice.ts'
+import { modelStays, SANDBOX_INSTANCE, sandboxAgent, sandboxAgentAfterComputerPick, sandboxModelChoice, sandboxProviders, sandboxSignInRows, sandboxSignInsMissing, signInsWithModels, threadSignInRows, type SandboxSignInRows } from '../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 
 export const COMPOSER_RADIUS = 19.2
 const DEFAULT_PLACEHOLDER = 'Ask anything, @ to mention, $ skills, or / commands'
@@ -206,7 +208,9 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
   // the sign-ins of the machine that keeps the thread, whose daemon runs the sandbox.
   const { signIns } = useSandboxSource(thread.sandbox ? sandboxHomeOf(thread) : undefined)
   const inBox = !!thread.sandbox && signIns.length > 0
-  const boxProviders = useMemo(() => (inBox ? sandboxProviders(signIns, composerProviders) : null), [inBox, signIns, composerProviders])
+  const boxSignIn = thread.sandbox?.sign_in
+  const boxSignIns = useMemo(() => threadSignInRows(thread), [boxSignIn, thread.sandbox?.service, thread.provider.kind]) // eslint-disable-line react-hooks/exhaustive-deps
+  const boxProviders = useMemo(() => (inBox ? sandboxProviders(signInsWithModels(signIns, boxSignIns), composerProviders) : null), [inBox, signIns, boxSignIns, composerProviders])
   const targetChanged = !!target && (target.target.provider.kind !== thread.provider.kind || target.target.provider.instance !== thread.provider.instance)
   const mode = targetChanged ? target?.pending_permission_mode ?? thread.permission_mode : thread.permission_mode
   const coordinator = !!thread.coordinator_project_id
@@ -268,7 +272,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       provider={provider}
       providers={boxProviders ?? composerProviders}
       accounts={boxProviders ? NO_ACCOUNTS : accounts}
-      {...(boxProviders ? { inSandbox: true } : {
+      {...(boxProviders ? { inSandbox: true, sandboxSignIns: boxSignIns } : {
         accountFollowsDefaults: target ? !target.account_override : undefined,
         accountKept: keepsAccount(thread, provider, accounts, infoOf(thread.machineId ?? primaryId())?.version),
         onAccountChange: coordinator ? running ? undefined : (instance: string | null) => switchHarness({ ...provider, instance: instance ?? 'default' }, thread.model ?? undefined, thread.effort ?? undefined) : (instance: string | null) => chooseTarget({ ...provider, instance: instance ?? 'default' }, target?.target.model ?? undefined, target?.target.effort ?? undefined, instance === null),
@@ -330,12 +334,21 @@ export function useDraftTarget(stayLocal = false) {
   )
   // In a sandbox only the agents it runs are offered, each with its one sign-in: no accounts, nothing about the computer's
   // installs. The computer's own agent, account and models stay in the draft for when a computer is chosen again.
-  const { signIns, loaded: sandboxLoaded, error: sandboxError } = useSandboxSource(sandboxHome)
+  const { services, signIns, loaded: sandboxLoaded, error: sandboxError } = useSandboxSource(sandboxHome)
   const inSandbox = sandbox.wanted && signIns.length > 0
   const service = sandbox.target?.service
-  const boxProviders = useMemo(() => (inSandbox ? sandboxProviders(signIns, machineProviders) : null), [inSandbox, signIns, machineProviders])
+  // An agent signed in both at the service and in Kybern can use either in a new sandbox; one that exists has its own.
+  const atService = inSandbox && !sandbox.target?.boxId && infoOf(sandboxHome ?? primaryId())?.features?.includes(SANDBOX_SIGN_IN_CHOICE_FEATURE) ? services.find((item) => item.id === service) : undefined
+  const sandboxSettings = settings?.sandboxes, chosenSignIns = service ? draft.sandboxSignIns?.[service] : undefined
+  const signInRows = useMemo<SandboxSignInRows>(
+    () => (atService ? sandboxSignInRows({ signIns, service: atService, settings: sandboxSettings, projectId, chosen: chosenSignIns }) : {}),
+    [atService, signIns, sandboxSettings, projectId, chosenSignIns],
+  )
+  const boxProviders = useMemo(() => (inSandbox ? sandboxProviders(signInsWithModels(signIns, signInRows), machineProviders) : null), [inSandbox, signIns, signInRows, machineProviders])
   const boxKind = inSandbox ? sandboxAgent({ chosen: draft.sandboxAgent, computer: computerProvider?.kind, signIns, service }) : null
   const provider = useMemo<ProviderInstance | null>(() => (!inSandbox ? computerProvider : boxKind ? { kind: boxKind, instance: SANDBOX_INSTANCE } : null), [inSandbox, computerProvider, boxKind])
+  // Only what the person chose is sent; otherwise the daemon follows its settings.
+  const signInFrom = boxKind && signInRows[boxKind] ? chosenSignIns?.[boxKind] : undefined
   const signInsMissing = useMemo(() => (inSandbox ? sandboxSignInsMissing(signIns, service) : undefined), [inSandbox, signIns, service])
   const pinAccount = !inSandbox && !!provider && draftSendAccount(draft.provider, provider).pin
   const sendAccount = !provider ? null : inSandbox ? provider : draftSendAccount(draft.provider, provider).provider
@@ -346,7 +359,7 @@ export function useDraftTarget(stayLocal = false) {
   const choice = !provider ? undefined : inSandbox ? sandboxModelChoice({ sandbox: draft.sandboxModels?.[provider.kind], computer: draft.models[provider.kind], catalog: status?.models ?? [] }) : draft.models[provider.kind]
   return {
     draft, projectId, project, listed, machine, sandbox, providers: boxProviders ?? machineProviders, accounts: inSandbox ? NO_ACCOUNTS : accounts, listsLoading, listsLoaded,
-    provider, pinAccount, sendAccount, mode, status, useWorktree, choice, inSandbox, signIns, signInsMissing, sandboxLoading: !sandboxLoaded && !sandboxError,
+    provider, pinAccount, sendAccount, mode, status, useWorktree, choice, inSandbox, signIns, signInsMissing, signInRows, signInFrom, sandboxLoading: !sandboxLoaded && !sandboxError,
   }
 }
 
@@ -374,7 +387,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
     if (status === 'open') ensureLoaded()
   }, [status])
   const coordinator = useApp(s => s.draft.purpose === 'coordinator')
-  const { projectId, project, listed, machine, sandbox, providers, accounts, listsLoading: loading, provider, pinAccount, sendAccount, mode, useWorktree, choice, draft, inSandbox, signIns: sandboxSignIns, signInsMissing, sandboxLoading } = useDraftTarget(coordinator || !!extras.task)
+  const { projectId, project, listed, machine, sandbox, providers, accounts, listsLoading: loading, provider, pinAccount, sendAccount, mode, useWorktree, choice, draft, inSandbox, signIns: sandboxSignIns, signInsMissing, signInRows, signInFrom, sandboxLoading } = useDraftTarget(coordinator || !!extras.task)
   const sandboxBlocked = !sandbox.wanted ? undefined : sandboxLoading ? 'Reading your sandboxes…' : provider && agentBlocker(provider.kind, sandboxSignIns) === 'unsupported' ? `${PROVIDER_LABEL[provider.kind] ?? 'This agent'} can’t run in a sandbox yet. Choose another agent.` : undefined
   // An unedited group spans every target member without needing to translate any source paths, even offline.
   const groupNeedsMapping = machine.groupPathsReady === false && draft.group?.projectId === projectId &&
@@ -404,6 +417,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
       inSandbox={inSandbox}
       startsInSandbox={sandbox.wanted}
       sandboxSignInsMissing={signInsMissing}
+      sandboxSignIns={signInRows}
       onModelChange={async (model, effort) => {
         if (!provider) return
         const draft = getData(pane.id).draft
@@ -418,6 +432,19 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
         const keepMode = !nextStatus || onlyFullAccess(nextStatus) || nextStatus.supported_permission_modes.includes(mode)
         const modeChange = keepMode ? {} : { mode: nextStatus!.supported_permission_modes.includes('supervised') ? 'supervised' as const : nextStatus!.supported_permission_modes[0] ?? mode }
         if (inSandbox) {
+          const service = sandbox.target?.service
+          if (nextChoice?.signIn && service) {
+            const from = nextChoice.signIn
+            const { [next.kind]: held, ...otherModels } = draft.sandboxModels ?? {}
+            const stays = modelStays(sandboxSignIns.find((entry) => entry.agent === next.kind), signInRows[next.kind]?.find((row) => row.from === from), held?.model)
+            patchDraft({
+              sandboxAgent: next.kind,
+              sandboxSignIns: { ...draft.sandboxSignIns, [service]: { ...draft.sandboxSignIns?.[service], [next.kind]: from } },
+              ...(stays ? {} : { sandboxModels: otherModels }),
+              ...modeChange,
+            }, pane.id)
+            return
+          }
           const { model, effort } = nextChoice ?? {}
           patchDraft({ sandboxAgent: next.kind, ...(nextChoice ? { sandboxModels: { ...draft.sandboxModels, [next.kind]: { model, effort } } } : {}), ...modeChange }, pane.id)
           return
@@ -565,7 +592,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
         const box = sandbox.wanted ? sandbox.target : null
         if (projectId && box) {
           // The thread opens at once and says how far its sandbox is; the message waits at the daemon until the sandbox takes it.
-          const starting = { service: box.service, ...(box.boxId ? { box_id: box.boxId, name: sandbox.existing.find((item) => item.boxId === box.boxId)?.name ?? null } : box.size ? { size: box.size } : {}), state: 'starting' as const, stage: 'starting' as const, since: new Date().toISOString() }
+          const starting = { service: box.service, ...(box.boxId ? { box_id: box.boxId, name: sandbox.existing.find((item) => item.boxId === box.boxId)?.name ?? null } : box.size ? { size: box.size } : {}), ...(signInFrom ? { sign_in: signInFrom } : {}), state: 'starting' as const, stage: 'starting' as const, since: new Date().toISOString() }
           keepNewSandbox(projectId, box, pane.id)
           await launch({ ...optimisticThread({ ...base, projectId }), sandbox: starting }, false, (first, messageId) => client.call('threads.create', {
             project_id: projectId,
@@ -576,7 +603,7 @@ export function DraftComposer({ tray, extras = {} }: { tray?: ReactNode; extras?
             effort: choice?.effort,
             use_worktree: false,
             base_branch: draft.baseBranch ?? undefined,
-            sandbox: { service: box.service, ...(box.boxId ? { box_id: box.boxId } : box.size ? { size: box.size } : {}) },
+            sandbox: { service: box.service, ...(box.boxId ? { box_id: box.boxId } : box.size ? { size: box.size } : {}), ...(signInFrom ? { sign_in: signInFrom } : {}) },
             message: first,
             ...ids(messageId),
           }))
@@ -672,7 +699,7 @@ export interface ComposerViewProps {
   model?: string | null
   effort?: string | null
   onModelChange?: (model: string | undefined, effort: string | undefined) => Promise<void>
-  onProviderChange?: (provider: ProviderInstance, choice?: { model?: string; effort?: string; pinAccount?: boolean }) => Promise<void>
+  onProviderChange?: (provider: ProviderInstance, choice?: { model?: string; effort?: string; pinAccount?: boolean; signIn?: SandboxSignInFrom }) => Promise<void>
   catalogLoading: boolean
   onReloadModels: (force: boolean) => Promise<void>
   above?: ReactNode
@@ -705,6 +732,8 @@ export interface ComposerViewProps {
   startsInSandbox?: boolean
   /** In a sandbox: the agents that wait for a sign-in. */
   sandboxSignInsMissing?: readonly ProviderKind[]
+  /** In a sandbox: the agents that can sign in either way there, or whose sign-in was chosen. */
+  sandboxSignIns?: SandboxSignInRows
   /** The machine the machine chip names for a new chat, and its own project id: `/`, `$` and `@` read that machine's lists. */
   listsOn?: { id: MachineId; projectId?: ProjectId }
 }
@@ -1348,6 +1377,7 @@ export function ComposerView(input: ComposerViewProps) {
                 {...(props.agentsOn ? { machineName: props.agentsOn } : {})}
                 {...(props.inSandbox ? { inSandbox: true } : {})}
                 {...(props.sandboxSignInsMissing ? { sandboxSignInsMissing: props.sandboxSignInsMissing } : {})}
+                {...(props.sandboxSignIns ? { sandboxSignIns: props.sandboxSignIns } : {})}
                 model={model}
                 effort={effort}
                 canPickModel={canPickModel}

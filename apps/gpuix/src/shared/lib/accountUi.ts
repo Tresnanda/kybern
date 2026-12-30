@@ -4,6 +4,7 @@
 
 import type { AccountSummary, ProviderInstance, ProviderKind, ProviderLimits, Thread } from "../../../../../packages/kybern-client/src/types.ts"
 import { hasSignIn } from "../../../../../packages/kybern-client/src/machineAgents.ts"
+import type { SandboxSignInRow, SandboxSignInRows } from "../../../../../packages/kybern-client/src/sandboxAgentChoice.ts"
 import { versionAtLeast } from "../../../../../packages/kybern-client/src/newChat.ts"
 import { CLI_ACCOUNT_NAME, CLI_INSTANCE, isCliInstance, withoutSignIn } from "./accounts.ts"
 
@@ -56,6 +57,8 @@ export type PickerTab =
       notSetUp: boolean
       /** In a sandbox: the agent can be chosen now and asks for its sign-in when the message is sent. */
       signInOnSend?: boolean
+      /** In a sandbox: whose sign-in this row is, when the agent has two or one was chosen. */
+      signIn?: SandboxSignInRow
       /** Another agent while the thread can't change agent. */
       disabled: boolean
     }
@@ -79,6 +82,7 @@ export function pickerTabs({
   starredView,
   machineName,
   sandboxSignInsMissing,
+  sandboxSignIns,
 }: {
   agents: readonly PickerAgent[]
   accounts: readonly AccountSummary[]
@@ -90,6 +94,8 @@ export function pickerTabs({
   /** The thread runs in a sandbox: `agents` are the ones that run there, each with one sign-in and no accounts; these wait for
    *  theirs. */
   sandboxSignInsMissing?: readonly ProviderKind[]
+  /** In a sandbox: one row per sign-in for these agents. */
+  sandboxSignIns?: SandboxSignInRows
 }): PickerTab[] {
   const tabs: PickerTab[] = [{ type: "starred", key: "starred", selected: starredView, label: "Starred", tooltip: "Starred models" }]
   // Agents that aren't installed follow the ones that are, each group in its own order, so the usable rows come first.
@@ -125,23 +131,24 @@ export function pickerTabs({
             : needsSignIn
               ? `${base} — needs sign-in`
               : base
-      tabs.push({
+      for (const signIn of sandboxSignIns?.[agent.kind] ?? [undefined]) tabs.push({
         type: "account",
-        key: `${agent.kind}:${instance}`,
+        key: `${agent.kind}:${instance}${signIn ? `:${signIn.from}` : ""}`,
         kind: agent.kind,
         instance,
         name,
         color: cli ? null : account.color ?? null,
-        selected,
+        selected: selected && signIn?.selected !== false,
         multi,
         label: multi && selected ? (cli ? "CLI" : name) : null,
         rail: !multi ? agent.display_name : cli ? `${agent.display_name.replace(/ Code$/, "")} CLI` : name,
-        tooltip,
-        ariaLabel: !agent.available ? `${agent.display_name}, not set up` : signedOutThere ? `${base}, signed out on ${machineName}` : needsSignIn ? `${base}, needs sign-in` : base,
+        tooltip: signIn ? `${tooltip} · ${signIn.name}` : tooltip,
+        ariaLabel: signIn ? `${base}, ${signIn.name} sign-in` : !agent.available ? `${agent.display_name}, not set up` : signedOutThere ? `${base}, signed out on ${machineName}` : needsSignIn ? `${base}, needs sign-in` : base,
         needsSignIn,
         ...(signedOutThere ? { signedOutOn: machineName } : {}),
         notSetUp: !agent.available,
         ...(signInOnSend ? { signInOnSend } : {}),
+        ...(signIn ? { signIn } : {}),
         disabled: !isCurrentKind && !canPickProvider,
       })
     }

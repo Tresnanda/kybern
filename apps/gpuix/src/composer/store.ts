@@ -34,6 +34,7 @@ import type {
   ProviderKind,
   ProviderStatus,
   QueuedMessage,
+  SandboxSignInFrom,
   Settings,
   Thread,
   MachineId,
@@ -75,6 +76,8 @@ export interface DraftChoices {
   sandboxAgent?: ProviderKind
   /** Models chosen in a sandbox's list, apart from the computer's. */
   sandboxModels?: Partial<Record<ProviderKind, { model?: string; effort?: string }>>
+  /** The sign-in chosen for an agent that has two at a service, by service. It counts for one new sandbox. */
+  sandboxSignIns?: Record<string, Partial<Record<ProviderKind, SandboxSignInFrom>>>
 }
 
 /** What the composer reads from another machine: its agents, accounts and settings (the local ones are `ComposerData`'s own). */
@@ -145,8 +148,9 @@ export function patch(next: Partial<ComposerData> | ((d: ComposerData) => Partia
   for (const l of listeners) l()
 }
 
-/** What survives a restart: a group chat's repositories and branches are picked for one chat, never remembered for the next. */
-const savedDraft = ({ group: _group, sandboxNext: _next, ...draft }: DraftChoices): DraftChoices => draft
+/** What survives a restart: a group chat's repositories and branches, and a sandbox's sign-in, are picked for one chat, never
+ *  remembered for the next. */
+const savedDraft = ({ group: _group, sandboxNext: _next, sandboxSignIns: _signIns, ...draft }: DraftChoices): DraftChoices => draft
 
 export function patchDraft(next: Partial<DraftChoices>, paneId = getFocusedPaneId()) {
   const draft = { ...(paneDrafts.get(paneId) ?? data.draft), ...next }

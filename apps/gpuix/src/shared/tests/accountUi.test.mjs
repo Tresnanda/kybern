@@ -124,3 +124,16 @@ test("agents that aren't installed sort after the installed ones, each group kee
   // Favorites stays first.
   assert.equal(pickerTabs({ ...base, agents: mixed, accounts: [] })[0].type, "starred")
 })
+
+test("in a sandbox, an agent with two sign-ins has a row for each, told apart by words as well as marks", () => {
+  const rows = (selected) => ({ "claude-code": [{ from: "service", service: "instabox", name: "instabox", selected: selected === "service" }, { from: "kybern", name: "Kybern", selected: selected === "kybern" }] })
+  const inBox = { agents: agents.slice(0, 2), accounts: [], current: { kind: "claude-code", instance: "default" }, canPickProvider: true, starredView: false, sandboxSignInsMissing: [] }
+  const read = (more) => accountTabs(pickerTabs({ ...inBox, ...more })).map((t) => [t.key, t.rail, t.ariaLabel, t.tooltip, t.selected])
+  assert.deepEqual(read({ sandboxSignIns: rows("kybern") }), [
+    ["claude-code:default:service", "Claude Code", "Claude Code, instabox sign-in", "Claude Code · instabox", false],
+    ["claude-code:default:kybern", "Claude Code", "Claude Code, Kybern sign-in", "Claude Code · Kybern", true],
+    ["codex:default", "Codex", "Codex", "Codex", false],
+  ])
+  assert.deepEqual(read({ sandboxSignIns: rows("service"), current: { kind: "codex", instance: "default" } }).map((t) => t[4]), [false, false, true])
+  assert.deepEqual(read({ sandboxSignIns: {} }), read({}))
+})
