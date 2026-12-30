@@ -1725,6 +1725,8 @@ function readRemoteApprovals(machineId: MachineId, key: string, force = false) {
     (result) => {
       if (epoch !== generation || approvalReads.get(machineId) !== key) return;
       approvalReads.delete(machineId);
+      // No list carries a delegated agent's thread: without its machine, the answer would go to the paired computer.
+      for (const approval of result.approvals) h.rememberThreadOwner(approval.thread_id, machineId);
       remoteApprovals.set(machineId, { key, approvals: result.approvals });
       publishApprovals();
     },
