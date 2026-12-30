@@ -291,6 +291,24 @@ pub struct BoxOpenParams {
     /// The box has no login for the project's origin, so its pushes there are made by the home machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_through_home: bool,
+    /// The project is a group: its repositories, each at its path in the project's folder and in the checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<BoxMember>,
+}
+
+/// One repository of a group in a box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxMember {
+    /// As in [`ProjectMember::path`].
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_through_home: bool,
+    /// It was not there on the home machine, so it isn't in the box either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -460,6 +478,9 @@ pub struct BoxCommitsParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BoxCommitsResult {
     pub commits: Vec<String>,
+    /// For a group, the commits of each repository instead, by member path.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub members: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `box.save`: write a save of a thread, for the home machine to fetch. Answered with a [`BoxJobResult`].

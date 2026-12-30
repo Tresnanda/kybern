@@ -451,6 +451,8 @@ export interface Thread {
 export const SANDBOXES_FEATURE = "sandboxes.v1";
 /** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
 export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
+/** `DaemonInfo.features`: a group of repositories can run in a sandbox like any other project. */
+export const SANDBOX_GROUPS_FEATURE = "sandboxes.groups.v1";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
 /** What the sandbox service last said about the box. */

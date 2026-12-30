@@ -399,6 +399,9 @@ pub struct BoxGitParams {
     /// The box has no login for the project's origin, so its pushes there are made by the home machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_through_home: bool,
+    /// The same for the repositories of a group, by member path: those named here push through the home machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members_through_home: Vec<String>,
     /// Changes when the home machine's settings for new sessions did. As with a changed login, idle sessions end, and
     /// the next message starts them anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
