@@ -85,6 +85,9 @@ function reset() {
   // Only an agent waits here: Home and Threads count the thread it works for, once.
   add("lead-2", "Translate the shop", 8, [["you", "Translate the shop to German and Dutch."], ["agent", "Two agents translate, one for each language."]], null, { status: "idle" });
   agent("a-dutch", "Translate to Dutch", 6, { box_id: "box-9", name: "shop-4" }, { status: "awaiting-approval", parent_thread_id: "lead-2" });
+  // An agent that needs a second sandbox: the thread that started it asks for it.
+  add("lead-3", "Compare two search engines", 3, [["you", "Try both search engines and compare them."], ["agent", "One agent tries the first. The other needs a second sandbox."]], null, { status: "idle" });
+  agent("a-second", "Try the second engine", 3, { stage: "starting", state: "starting", step: null, box_id: "box-10", name: undefined }, { status: "awaiting-approval", parent_thread_id: "lead-3" });
 
   const card = (from, id, thread_id, input = {}, more = {}) => ({ ...from, id, thread_id, turn_id: "00000000-0000-0000-0000-000000000000", created_at: minutesAgo(1), requested_at: minutesAgo(1), input: { ...from.input, ...input }, ...more });
   const command = (id, thread_id, run) => ({ id, thread_id, turn_id: "00000000-0000-0000-0000-000000000000", tool_name: "Bash", summary: "Bash", input: { command: run }, created_at: minutesAgo(2), requested_at: minutesAgo(2) });
@@ -97,6 +100,7 @@ function reset() {
     card(limitCard, "c-limit", "q-limit", { price_micros_per_hour: 36_000 }),
     card(agentsCard, "c-agents", "q-agents"),
     card(pullCard, "c-pull", "q-pull"),
+    card(envCard, "c-second", "a-second"),
     command("c-pay", "a-pay", "pnpm --filter checkout test apple-pay"),
     command("c-google", "a-google", "curl -s https://pay.example.com/v1/methods"),
     command("c-dutch", "a-dutch", "pnpm i18n:extract --locale nl"),
@@ -105,7 +109,7 @@ function reset() {
 }
 reset();
 
-const PER_HOUR = { "box-1": 36_000, "box-2": 136_000, "box-9": 36_000 };
+const PER_HOUR = { "box-1": 36_000, "box-2": 136_000, "box-9": 36_000, "box-10": 36_000 };
 function agentsSummary(threadId) {
   const running = [...world.threads.values()].filter((t) => t.parent_thread_id === threadId && t.delegation?.workspace === "sandbox");
   const at = running.filter((t) => t.delegation.status === "running");
@@ -221,7 +225,11 @@ const answers = {
     services: [{ service: "boat", service_name: "Boat", cost: spend(8_420_000, 140) }, { service: "instabox", service_name: "instabox", cost: spend(4_220_000, 50) }],
     limit: { limit: { micros: 20_000_000, currency: "USD" }, spent_micros: 12_640_000, held_micros: 0, left_micros: 7_360_000, at_least: false, reached: false, month_start: minutesAgo(40_000), month_end: minutesAgo(-4000) },
   },
-  "usage.summary": () => ({ total: { key: "total", turns: 41, input_tokens: 812_000, output_tokens: 94_000, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 9.4 }, rows: [{ key: "claude-code", turns: 41, input_tokens: 812_000, output_tokens: 94_000, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 9.4 }] }),
+  "usage.limits": () => ({ providers: [] }),
+  "usage.summary": () => {
+    const row = (key) => ({ key, turns: 41, cost_usd: 9.4, usage: { input_tokens: 812_000, output_tokens: 94_000, cache_read_tokens: 0, cache_write_tokens: 0 } });
+    return { total: row("total"), rows: [row("claude-code")] };
+  },
 };
 
 const server = http.createServer((req, res) => {
