@@ -71,7 +71,7 @@ import { answersInBlock, pendingBlockQuestion, replyToQuestion, useQuestionDrawi
 import { registerThreadModelPicker, setThreadComposerFocus } from './composer/focus.ts'
 import { markLaunchEnter } from './draft/store.ts'
 import { handleCardKey, isRowCard } from './requests/actions.ts'
-import { cardKeyHandler, focusCard, setComposerEmpty } from './requests/ui.ts'
+import { agentCardKey, cardKeyHandler, focusCard, leaveAgentCard, setComposerEmpty } from './requests/ui.ts'
 import { noteKeystroke, openHeldCard } from './requests/typingGuard.ts'
 import { createDraftStore } from './composer/drafts.ts'
 import { kitOverlayOpen } from './kit/AlertDialog.tsx'
@@ -910,7 +910,7 @@ export function ComposerView(input: ComposerViewProps) {
   const arrowToCard = (key: string): boolean => {
     if (!empty || sending || !props.currentThreadId) return false
     const route = cardRoute(pane.get().open.pendingApprovals[0])
-    if (!route) return false
+    if (!route) return agentCardKey(props.currentThreadId, key)
     focusCard()
     return route(key)
   }
@@ -921,15 +921,13 @@ export function ComposerView(input: ComposerViewProps) {
     const m = e.modifiers
     if (m?.cmd || m?.alt || m?.ctrl || m?.shift) return false
     if (!empty || sending || !props.currentThreadId || !/^([1-9]|escape)$/.test(e.key ?? '')) return false
-    const approval = pane.get().open.pendingApprovals[0]
-    if (!approval) return false
     // Last: off macOS the focus query waits on the UI thread, and this runs for every key typed anywhere.
     if (pane.frozen || !editor.current || renderer.getFocusedElementId?.() !== editor.current.id) return false
-    const route = cardRoute(approval)
-    if (!route) return false
+    const threadId = props.currentThreadId
+    const route = cardRoute(pane.get().open.pendingApprovals[0]) ?? ((key: string) => agentCardKey(threadId, key))
     // Return is never taken from the composer, so a stray Enter cannot approve anything.
-    keyboardAnswer()
     if (!route(e.key!)) return false
+    keyboardAnswer()
     if (!/^[1-9]$/.test(e.key!)) return true
     approvalDigit.current = e.key!
     // GPUIX 0.10 delivers events asynchronously and cannot prevent native text
@@ -1233,6 +1231,7 @@ export function ComposerView(input: ComposerViewProps) {
                   const hit = props.readOnly || secretCatchRef.current ? null : scanInsert(textNow.current, next)
                   if (hit && !keptSecrets.has(hit.value)) setSecretCatch({ match: hit, phase: 'detected' })
                   textNow.current = next
+                  if (next) leaveAgentCard()
                   // A card waiting for a pause (`requests/typingGuard.ts`) starts its idle window over.
                   noteKeystroke()
                   setText(next)
@@ -1290,6 +1289,7 @@ export function ComposerView(input: ComposerViewProps) {
                 }
                 if (e.key === 'enter' && !e.modifiers?.shift && !e.modifiers?.alt && !e.modifiers?.ctrl) {
                   e.preventDefault()
+                  if (empty && !sending && props.currentThreadId && agentCardKey(props.currentThreadId, 'enter')) return
                   void submit()
                 }
               }}

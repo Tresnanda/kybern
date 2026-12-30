@@ -26,7 +26,7 @@ import { FONT_MONO } from '../theme.ts'
 import { respondApproval } from '../transcript/store.ts'
 import { Label } from '../ui.tsx'
 import { cancelTurn } from './actions.ts'
-import { CancelLink, CardShell, HintText, Hints, Kbd, OptionList, OptionRow, RequestHeader, StatusRow, useCardTokens, Well } from './Card.tsx'
+import { CancelLink, CardShell, HintText, Hints, Kbd, OptionList, OptionRow, RequestHeader, StatusRow, useArrivalFocus, useCardTokens, Well } from './Card.tsx'
 import { keyboardAnswer } from './Panel.tsx'
 import { beginElementPick, declinePick, endPick, sendElementPick, stopElementPick } from '../pick/controller.ts'
 import { forgetPickUi, patchPickUi, usePickUi } from '../pick/store.ts'
@@ -170,6 +170,7 @@ function ElementPick({ approval, input, badge }: { approval: ApprovalRequest; in
 interface Row { entry: FileEntry; depth: number }
 
 function PathPick({ approval, input, badge }: { approval: ApprovalRequest; input: PickRequestInput; badge?: string }) {
+  const arrivalFocus = useArrivalFocus()
   const k = useCardTokens()
   const renderer = useGpuixRequired()
   const thread = useApp(s => s.threads.find(candidate => candidate.id === approval.thread_id))
@@ -252,7 +253,7 @@ function PathPick({ approval, input, badge }: { approval: ApprovalRequest; input
     <CardShell testId="pick-panel" stealFocus={false}>
       <RequestHeader glyph={folder ? ICONS.folder : G.file} title={header} chip={thread && threadFolder(thread) ? { label: threadFolder(thread).split('/').slice(-2).join('/'), mono: true } : undefined} badge={badge} meta={input.prompt ? quote(input.prompt) : undefined} />
       <Well style={{ gap: 6, paddingLeft: 6, paddingRight: 6 }}>
-        <SearchField label={folder ? 'Filter folders' : 'Filter files'} testId="pick-filter" value={query} onChange={setQuery} placeholder={folder ? 'Filter folders' : 'Find a file'} autoFocus size="md" shell={{ height: 28 }}
+        <SearchField label={folder ? 'Filter folders' : 'Filter files'} testId="pick-filter" value={query} onChange={setQuery} placeholder={folder ? 'Filter folders' : 'Find a file'} autoFocus={arrivalFocus} size="md" shell={{ height: 28 }}
           interceptKeys={['enter', 'escape']} onKeyDown={e => { if (e.key === 'enter') { e.preventDefault(); void send(selected) } }} />
         <div testId="pick-tree" role="tree" style={{ display: 'flex', flexDirection: 'column', maxHeight: 176, overflowY: 'scroll', minHeight: 0 }}>
           {folder && !query.trim() && (
