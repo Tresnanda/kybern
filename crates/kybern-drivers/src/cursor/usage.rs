@@ -45,15 +45,36 @@ fn env(env: &BTreeMap<String, String>, name: &str) -> Option<String> {
     env.get(name).cloned().or_else(|| std::env::var(name).ok()).map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
+/// The key of the sign-in Kybern made with Cursor's SDK, unless it expired.
+pub fn saved_key(environment: &BTreeMap<String, String>) -> Option<String> {
+    saved_login(environment).map(|credentials| credentials.api_key)
+}
+
 /// `CURSOR_API_KEY` wins over the saved SDK login, matching the session host.
 fn credentials(environment: &BTreeMap<String, String>) -> Option<Credentials> {
-    let backend_override = env(environment, "CURSOR_BACKEND_URL");
     if let Some(api_key) = env(environment, "CURSOR_API_KEY") {
-        return Some(Credentials { api_key, backend: backend_override.unwrap_or_else(|| DEFAULT_BACKEND.into()) });
+        let backend = env(environment, "CURSOR_BACKEND_URL").unwrap_or_else(|| DEFAULT_BACKEND.into());
+        return Some(Credentials { api_key, backend });
     }
-    let path = env(environment, "KYBERN_CURSOR_AUTH_FILE").map(PathBuf::from).or_else(|| {
+    saved_login(environment)
+}
+
+/// Forget that sign-in, so that signing out of `grok` doesn't leave the account signed in through it.
+pub fn forget_saved_key(environment: &BTreeMap<String, String>) {
+    if let Some(path) = login_file(environment) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn login_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    env(environment, "KYBERN_CURSOR_AUTH_FILE").map(PathBuf::from).or_else(|| {
         env(environment, "HOME").or_else(|| env(environment, "USERPROFILE")).map(|home| PathBuf::from(home).join(".cursor/sdk/auth.json"))
-    })?;
+    })
+}
+
+fn saved_login(environment: &BTreeMap<String, String>) -> Option<Credentials> {
+    let backend_override = env(environment, "CURSOR_BACKEND_URL");
+    let path = login_file(environment)?;
     let saved: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let api_key = saved.get("apiKey").and_then(Value::as_str).filter(|key| !key.is_empty())?.to_string();
     let expires = saved.get("apiKeyExpiresAtMs").and_then(Value::as_i64);

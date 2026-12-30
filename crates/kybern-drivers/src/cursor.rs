@@ -1,26 +1,18 @@
-//! Cursor's official local SDK, isolated in one supervised Node host per account.
+//! Cursor's local SDK, for the conversations Kybern started before Cursor became Grok Build.
 //!
-//! New session IDs are namespaced so existing ACP sessions continue to resume
-//! with the CLI that created them. We never reinterpret a CLI conversation as
-//! an SDK agent or silently replace a missing conversation with an empty one.
-mod acp;
-mod auto_update;
-mod models;
+//! `grok` can't open an SDK agent, so a `cursor-sdk:` thread keeps running here, with its whole context, for as
+//! long as this machine still has the SDK and a sign-in ([`usable`]). Nothing new starts here, and Kybern no
+//! longer installs or signs in to the SDK. See `README.md`.
 mod pool;
 mod runtime;
-pub use models::legacy_model_selection;
 mod stream;
 pub mod usage;
 
-pub use auto_update::{Update, auto_update, auto_update_state, enable_auto_update};
 pub(crate) use pool::Connection;
-pub use runtime::{
-    SDK_VERSION, auth_status, install, installed, login_command, node_version, npm_available, outdated, previous_version, setup_command,
-    setup_error, sign_out, updating,
-};
+pub use runtime::{installed, usable};
 
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use async_trait::async_trait;
@@ -29,20 +21,10 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::{
-    AgentDriver, AgentSession, DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, ProbeContext, Result, SessionConfig,
-    SpawnedSession,
+    AgentSession, DriverError, DriverEvent, McpGatewaySession, NativeToolBridge, ProbeContext, Result, SessionConfig, SpawnedSession,
 };
 
 pub const SDK_SESSION_PREFIX: &str = "cursor-sdk:";
-
-/// A setup error as a sentence for people, without the error-kind prefix.
-pub fn reason(error: DriverError) -> String {
-    match error {
-        DriverError::BinaryNotFound(text) | DriverError::Protocol(text) | DriverError::Unsupported(text) => text,
-        error => error.to_string(),
-    }
-}
-pub struct CursorDriver;
 
 pub(crate) fn sdk_id(id: &str) -> Result<&str> {
     id.strip_prefix(SDK_SESSION_PREFIX)
@@ -55,7 +37,7 @@ fn validate_mode(mode: PermissionMode) -> Result<()> {
         Ok(())
     } else {
         Err(DriverError::Unsupported(
-            "Cursor SDK has no interactive approvals. Choose Auto-review (auto) or Full access. Existing CLI chats retain their original approvals.".into(),
+            "This conversation started on Cursor’s SDK, which can’t ask before it acts. Choose Auto or Full access.".into(),
         ))
     }
 }
@@ -98,131 +80,59 @@ fn gateway_servers(gateway: Option<&McpGatewaySession>) -> Value {
     )
 }
 
-#[async_trait]
-impl AgentDriver for CursorDriver {
-    fn kind(&self) -> ProviderKind {
-        ProviderKind::Cursor
+/// Continues a `cursor-sdk:` conversation.
+pub(crate) async fn spawn(config: SessionConfig) -> Result<SpawnedSession> {
+    if config.fork || config.rewind.is_some() {
+        return Err(DriverError::Unsupported("Cursor SDK does not expose native conversation forks or rollback".into()));
     }
-    fn supports_fork(&self) -> bool {
-        false
-    }
-
-    async fn probe(&self, binary: Option<&PathBuf>) -> ProviderStatus {
-        self.probe_with_context(&ProbeContext { binary: binary.cloned(), ..ProbeContext::default() }).await
-    }
-
-    async fn probe_with_context(&self, context: &ProbeContext) -> ProviderStatus {
-        let mut status = ProviderStatus {
-            kind: self.kind(),
-            display_name: "Cursor".into(),
-            available: false,
-            binary_path: None,
-            version: None,
-            unavailable_reason: None,
-            supported_permission_modes: vec![PermissionMode::Auto, PermissionMode::FullAccess],
-            supports_fork: false,
-            supports_model_switch: true,
-            supports_effort_switch: true,
-            supported_efforts: vec![],
-            models: vec![],
-            instances: vec!["default".into()],
-        };
-        match runtime::probe(context).await {
-            Ok((binary, value)) => {
-                status.available = true;
-                status.binary_path = Some(binary.display().to_string());
-                status.version = Some(format!("SDK {}", value["version"].as_str().unwrap_or(SDK_VERSION)));
-                status.models = serde_json::from_value(value["models"].clone()).unwrap_or_default();
-                for model in &status.models {
-                    // A variant can offer efforts the row's default combination lacks.
-                    let variant_efforts = model.variants.iter().flat_map(|variant| &variant.efforts);
-                    for effort in model.efforts.iter().chain(variant_efforts) {
-                        if !status.supported_efforts.contains(effort) {
-                            status.supported_efforts.push(effort.clone());
-                        }
-                    }
-                }
-            }
-            Err(error) => status.unavailable_reason = Some(reason(error)),
-        }
-        status
-    }
-
-    async fn list_sessions(&self, context: &ProbeContext, cursor: Option<&str>, query: &str) -> Result<methods::SessionsListResult> {
-        crate::sessions::list(self.kind(), context, cursor, query).await
-    }
-
-    async fn read_session(&self, context: &ProbeContext, id: &str) -> Result<crate::sessions::SessionHistory> {
-        crate::sessions::read(self.kind(), context, id).await
-    }
-
-    async fn open_session_reader(&self, context: &ProbeContext) -> Result<Box<dyn crate::sessions::SessionReader>> {
-        crate::sessions::reader(self.kind(), context).await
-    }
-
-    async fn spawn(&self, config: SessionConfig) -> Result<SpawnedSession> {
-        if config.resume_session_id.as_ref().is_some_and(|id| !id.starts_with(SDK_SESSION_PREFIX)) {
-            return acp::CursorAcpDriver.spawn(config).await;
-        }
-        if config.fork || config.rewind.is_some() {
-            return Err(DriverError::Unsupported("Cursor SDK does not expose native conversation forks or rollback".into()));
-        }
-        validate_mode(config.permission_mode)?;
-        let tools = native_tools(config.native_tool_bridge.as_ref())?;
-        // The SDK has no system channel, so a new conversation carries the guide
-        // on its first ordinary prompt. A project Coordinator's lead instructions
-        // and a thread's project brief ride in the same block, since there is no
-        // system channel for them either. A resumed conversation that already
-        // holds it gets nothing: sending it on every respawn (each idle release)
-        // would pile up one more copy per resume, and what changed since then
-        // reaches it as provider-only updates. One that never received it (the
-        // daemon keeps track by session id) gets it once.
-        let guide = match (&config.resume_session_id, config.resume_lacks_instructions) {
-            (None, _) | (Some(_), true) => config.native_tool_bridge.as_ref().and_then(|bridge| bridge.provider_instructions()),
-            (Some(_), false) => None,
-        };
-        let delivery = Arc::new(StdMutex::new(DeliveryState::new(guide)));
-        let context = ProbeContext { binary: config.binary.clone(), cwd: Some(config.cwd.clone()), env: config.env.into_iter().collect() };
-        // Say "updating" or how to update, not "isn't installed", while only an earlier release's SDK is there.
-        runtime::ensure_current(&context)?;
-        let (connection, events) = Connection::spawn_with_delivery(&context, delivery.clone())?;
-        let agent_id = config.resume_session_id.as_deref().map(sdk_id).transpose()?;
-        let opened = connection
-            .call(
-                "open",
-                json!({
-                    "cwd": config.cwd, "model": config.model, "effort": config.effort, "mode": config.permission_mode,
-                    "agentId": agent_id, "nativeTools": tools, "mcpServers": gateway_servers(config.mcp_gateway.as_ref()),
-                }),
-            )
-            .await?;
-        let id = opened["agentId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| DriverError::Protocol("Cursor SDK returned no agent id".into()))?;
-        connection
-            .emit(DriverEvent::SessionBound {
-                session_id: format!("{SDK_SESSION_PREFIX}{id}"),
-                model: opened["model"].as_str().map(str::to_string),
-            })
-            .await;
-        connection
-            .emit(DriverEvent::CommandsUpdated(vec![ProviderCommand {
-                name: "compress".into(),
-                description: "Compact the Cursor conversation".into(),
-                ..Default::default()
-            }]))
-            .await;
-        Ok(SpawnedSession {
-            session: Box::new(Session {
-                connection,
-                model: Mutex::new(config.model),
-                delivery,
-                pending_steers: StdMutex::new(HashSet::new()),
+    validate_mode(config.permission_mode)?;
+    let tools = native_tools(config.native_tool_bridge.as_ref())?;
+    // The SDK has no system channel, so a new conversation carries the guide
+    // on its first ordinary prompt. A project Coordinator's lead instructions
+    // and a thread's project brief ride in the same block, since there is no
+    // system channel for them either. A resumed conversation that already
+    // holds it gets nothing: sending it on every respawn (each idle release)
+    // would pile up one more copy per resume, and what changed since then
+    // reaches it as provider-only updates. One that never received it (the
+    // daemon keeps track by session id) gets it once.
+    let guide = match (&config.resume_session_id, config.resume_lacks_instructions) {
+        (None, _) | (Some(_), true) => config.native_tool_bridge.as_ref().and_then(|bridge| bridge.provider_instructions()),
+        (Some(_), false) => None,
+    };
+    let delivery = Arc::new(StdMutex::new(DeliveryState::new(guide)));
+    let context = ProbeContext { binary: config.binary.clone(), cwd: Some(config.cwd.clone()), env: config.env.into_iter().collect() };
+    let (connection, events) = Connection::spawn_with_delivery(&context, delivery.clone())?;
+    let agent_id = config.resume_session_id.as_deref().map(sdk_id).transpose()?;
+    let opened = connection
+        .call(
+            "open",
+            json!({
+                "cwd": config.cwd, "model": config.model, "effort": config.effort, "mode": config.permission_mode,
+                "agentId": agent_id, "nativeTools": tools, "mcpServers": gateway_servers(config.mcp_gateway.as_ref()),
             }),
-            events,
+        )
+        .await?;
+    let id = opened["agentId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DriverError::Protocol("Cursor SDK returned no agent id".into()))?;
+    connection
+        .emit(DriverEvent::SessionBound {
+            session_id: format!("{SDK_SESSION_PREFIX}{id}"),
+            model: opened["model"].as_str().map(str::to_string),
         })
-    }
+        .await;
+    connection
+        .emit(DriverEvent::CommandsUpdated(vec![ProviderCommand {
+            name: "compress".into(),
+            description: "Compact the Cursor conversation".into(),
+            ..Default::default()
+        }]))
+        .await;
+    Ok(SpawnedSession {
+        session: Box::new(Session { connection, model: Mutex::new(config.model), delivery, pending_steers: StdMutex::new(HashSet::new()) }),
+        events,
+    })
 }
 
 #[derive(Default)]
@@ -605,34 +515,6 @@ mod tests {
         assert_eq!(gateway_servers(Some(&McpGatewaySession::default())), Value::Null);
     }
 
-    #[tokio::test]
-    async fn starting_a_session_with_only_an_earlier_sdk_says_to_update_without_starting_node() {
-        let home = tempfile::tempdir().unwrap();
-        let old = home.path().join(".kybern/cache/cursor-sdk/1.2.0/node_modules/@cursor/sdk");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("package.json"), r#"{"version":"1.2.0"}"#).unwrap();
-        let config = SessionConfig {
-            cwd: home.path().into(),
-            model: None,
-            effort: None,
-            permission_mode: PermissionMode::Auto,
-            native_tool_bridge: None,
-            resume_session_id: None,
-            resume_lacks_instructions: false,
-            fork: false,
-            rewind: None,
-            binary: None,
-            env: std::collections::HashMap::from([
-                ("HOME".into(), home.path().display().to_string()),
-                ("USERPROFILE".into(), home.path().display().to_string()),
-            ]),
-            compaction: Default::default(),
-            mcp_gateway: None,
-        };
-        let Err(error) = CursorDriver.spawn(config).await else { panic!("a session started without the pinned SDK") };
-        assert_eq!(reason(error), runtime::outdated("1.2.0"));
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn only_runners_whose_conversation_lacks_the_guide_send_it_once_and_retry_it_after_rejection() {
@@ -694,7 +576,7 @@ for line in sys.stdin:
             // descriptor on Linux, producing ETXTBSY until their child execs.
             let mut attempts = 0;
             let spawned = loop {
-                match CursorDriver.spawn(config.clone()).await {
+                match spawn(config.clone()).await {
                     Err(DriverError::Io(error)) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 50 => {
                         attempts += 1;
                         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -836,7 +718,7 @@ for line in sys.stdin:
             compaction: Default::default(),
             mcp_gateway: None,
         };
-        let mut spawned = CursorDriver.spawn(config).await.unwrap();
+        let mut spawned = spawn(config).await.unwrap();
         async fn wait_turn(events: &mut tokio::sync::mpsc::Receiver<DriverEvent>) {
             while let Some(event) = events.recv().await {
                 if matches!(event, DriverEvent::TurnCompleted { .. } | DriverEvent::TurnFailed { .. }) {
@@ -939,7 +821,7 @@ for line in sys.stdin:
             compaction: Default::default(),
             mcp_gateway: None,
         };
-        let mut spawned = CursorDriver.spawn(config).await.unwrap();
+        let mut spawned = spawn(config).await.unwrap();
         assert!(spawned.session.steer_may_pend());
         spawned.session.send_message("m1", &UserMessage::text("Work")).await.unwrap();
         spawned.session.steer("s1", &UserMessage::text("Focus on tests")).await.unwrap();
@@ -1072,7 +954,7 @@ for line in sys.stdin:
             compaction: Default::default(),
             mcp_gateway: None,
         };
-        let mut spawned = CursorDriver.spawn(config).await.unwrap();
+        let mut spawned = spawn(config).await.unwrap();
         async fn wait_turn(events: &mut tokio::sync::mpsc::Receiver<DriverEvent>) {
             while let Some(event) = events.recv().await {
                 if matches!(event, DriverEvent::TurnCompleted { .. } | DriverEvent::TurnFailed { .. }) {

@@ -1,8 +1,10 @@
 use super::*;
 
-pub(super) async fn connect(context: &ProbeContext) -> Result<ReadRpc> {
+/// `grok agent stdio`, past `initialize`, with what that answered. No sign-in is needed yet.
+pub(super) async fn connect(context: &ProbeContext) -> Result<(ReadRpc, Value)> {
     let mut cmd = command(ProviderKind::Cursor, context)?;
-    cmd.arg("acp");
+    crate::grok::apply_environment(&mut cmd, &context.env);
+    cmd.args(["--no-auto-update", "agent", "stdio"]);
     let mut rpc = ReadRpc::spawn_acp(cmd)?;
     let (init, _) = rpc
         .call(
@@ -11,9 +13,9 @@ pub(super) async fn connect(context: &ProbeContext) -> Result<ReadRpc> {
         )
         .await?;
     if init.pointer("/agentCapabilities/sessionCapabilities/list").is_none() {
-        return Err(DriverError::Unsupported("This Cursor CLI cannot list saved sessions. Update Cursor CLI and try again.".into()));
+        return Err(DriverError::Unsupported("This Grok Build can't list saved sessions. Update it and try again.".into()));
     }
-    Ok(rpc)
+    Ok((rpc, init))
 }
 
 fn summary(value: &Value) -> Option<SavedSession> {
@@ -41,7 +43,7 @@ async fn page(rpc: &mut ReadRpc, context: &ProbeContext, cursor: Option<&str>) -
 }
 
 pub(super) async fn list(context: &ProbeContext, cursor: Option<&str>, query: &str) -> Result<SessionsListResult> {
-    let mut rpc = connect(context).await?;
+    let (mut rpc, _) = connect(context).await?;
     list_with(&mut rpc, context, cursor, query).await
 }
 
@@ -57,14 +59,14 @@ pub(super) async fn list_with(rpc: &mut ReadRpc, context: &ProbeContext, cursor:
             break;
         }
         if !seen.insert(cursor.clone()) {
-            return Err(DriverError::Protocol("Cursor repeated a session page. Refresh and try again.".into()));
+            return Err(DriverError::Protocol("Grok Build repeated a session page. Refresh and try again.".into()));
         }
     }
     Ok(SessionsListResult { sessions, next_cursor: cursor })
 }
 
 pub(super) async fn read(context: &ProbeContext, id: &str) -> Result<SessionHistory> {
-    let mut rpc = connect(context).await?;
+    let (mut rpc, _) = connect(context).await?;
     read_with(&mut rpc, context, id, None).await
 }
 
@@ -82,18 +84,23 @@ pub(super) async fn read_with(rpc: &mut ReadRpc, context: &ProbeContext, id: &st
                 }
                 cursor = result.next_cursor;
                 if cursor.as_ref().is_none_or(|cursor| !seen.insert(cursor.clone())) {
-                    return Err(DriverError::Protocol("Cursor chat was not found. Refresh the session list and try again.".into()));
+                    return Err(DriverError::Protocol(
+                        "This Grok Build conversation was not found. Refresh the session list and try again.".into(),
+                    ));
                 }
             }
         }
     };
-    rpc.call("authenticate", json!({"methodId":"cursor_login"})).await?;
-    let (_, updates) = rpc.call("session/load", json!({"sessionId":id,"cwd":session.cwd,"mcpServers":[]})).await?;
+    // Grok can leave the load unanswered once it has replayed the conversation.
+    let params = json!({"sessionId":id,"cwd":session.cwd,"mcpServers":[]});
+    let (_, mut updates) = rpc.call_until("session/load", params, crate::acp::LOAD_TIMEOUT, Some(crate::acp::LOAD_REPLAY_IDLE)).await?;
+    // A subagent's conversation comes under its own id.
+    updates.retain(|update| update["params"]["sessionId"].as_str().is_none_or(|session| session == id));
     Ok(parse(session, updates))
 }
 
 pub(super) fn parse(session: SavedSession, updates: Vec<Value>) -> SessionHistory {
-    parse_replay(session, updates, "[Image from the original Cursor session]")
+    parse_replay(session, updates, "[Image from the original conversation]")
 }
 
 /// A `session/load` replay as history: message chunks joined per role, tool calls with their final status.
@@ -109,7 +116,9 @@ pub(super) fn parse_replay(session: SavedSession, updates: Vec<Value>, image_not
         }
         let text = std::mem::take(text);
         match role {
-            "user_message_chunk" => history.user(at, UserMessage::text(text)),
+            // Grok tells itself about a finished background command; nobody wrote that.
+            "user_message_chunk" if text.starts_with("<system-reminder>") => {}
+            "user_message_chunk" => history.user(at, UserMessage::text(crate::cursor::without_guide(&text))),
             "agent_thought_chunk" => history.assistant(at, String::new(), Some(text)),
             _ => history.assistant(at, text, None),
         }

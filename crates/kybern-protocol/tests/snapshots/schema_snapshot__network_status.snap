@@ -400,7 +400,6 @@ expression: schema_for!(NetworkStatus)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

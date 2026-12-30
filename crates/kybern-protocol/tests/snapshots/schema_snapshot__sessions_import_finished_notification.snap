@@ -209,7 +209,6 @@ expression: schema_for!(SessionsImportFinished)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

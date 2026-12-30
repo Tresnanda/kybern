@@ -13,6 +13,17 @@ pub fn resolve(kind: ProviderKind, override_path: Option<&PathBuf>) -> Result<Pa
 
 fn resolve_with_home(kind: ProviderKind, override_path: Option<&PathBuf>, home: Option<&Path>) -> Result<PathBuf> {
     let name = kind.default_binary();
+    if kind == ProviderKind::Cursor {
+        // A path kept from when this setting named Cursor's own command line is not Grok Build's.
+        let override_path = override_path.filter(|path| !is_cursor_cli(&expand_tilde(path, home)));
+        return resolve_with(
+            kind,
+            override_path,
+            home,
+            || grok_on_machine(home, std::env::var("GROK_HOME").ok().as_deref()),
+            || crate::windows_path::look_again(name, &[], |entries| which::which_in(name, std::env::join_paths(entries).ok(), ".").ok()),
+        );
+    }
     resolve_with(
         kind,
         override_path,
@@ -47,7 +58,7 @@ fn resolve_with(
         .ok_or_else(|| DriverError::BinaryNotFound(kind.default_binary().to_string()))
 }
 
-fn user_home() -> Option<PathBuf> {
+pub(crate) fn user_home() -> Option<PathBuf> {
     home_from_env(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
 }
 
@@ -84,7 +95,6 @@ fn installed_location(kind: ProviderKind) -> Option<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let candidates = match kind {
         ProviderKind::Antigravity => antigravity_candidates(home.as_deref(), local_app_data.as_deref()),
-        ProviderKind::GrokBuild => grok_candidates(home.as_deref(), std::env::var("GROK_HOME").ok().as_deref()),
         _ => return None,
     };
     candidates.into_iter().find(|path| path.is_file())
@@ -126,6 +136,37 @@ pub(crate) fn grok_candidates(home: Option<&Path>, grok_home_var: Option<&str>) 
     }
     candidates.extend([home.join(".grok").join("bin").join(name), home.join(".local").join("bin").join(name)]);
     candidates
+}
+
+/// The file a command name leads to, without its folders.
+fn real_name(path: &Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    real.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The command line that is `grok`, `agent` and `cursor-agent` at once since version 2, as its own installer
+/// lays it out: all of them are links to `agent-host-<version>-<platform>`.
+fn is_unified_grok(path: &Path) -> bool {
+    real_name(path).starts_with("agent-host")
+}
+
+/// Cursor's own command line (`agent`, `cursor-agent`), from before it became Grok Build.
+fn is_cursor_cli(path: &Path) -> bool {
+    let named = path.file_stem().is_some_and(|name| name == "agent" || name == "cursor-agent");
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    (named || real.to_string_lossy().contains("cursor-agent")) && !is_unified_grok(path)
+}
+
+/// The `grok` to run. An older one, or Cursor's `agent`, can come first on PATH after version 2 was installed
+/// beside it, so a version 2 wins wherever it is; then `grok`, and last Cursor's command line, which only
+/// tells Kybern that there is something to update.
+fn grok_on_machine(home: Option<&Path>, grok_home_var: Option<&str>) -> Option<PathBuf> {
+    let on_path = |name: &str| which::which_all(name).into_iter().flatten().collect::<Vec<_>>();
+    let mut found = on_path("grok");
+    found.extend(grok_candidates(home, grok_home_var).into_iter().filter(|path| path.is_file()));
+    found.extend(["agent", "cursor-agent"].into_iter().flat_map(on_path).filter(|path| is_unified_grok(path) || is_cursor_cli(path)));
+    let unified = found.iter().position(|path| is_unified_grok(path)).unwrap_or(0);
+    (!found.is_empty()).then(|| found.swap_remove(unified))
 }
 
 pub(crate) fn antigravity_candidates(home: Option<&Path>, local_app_data: Option<&Path>) -> Vec<PathBuf> {

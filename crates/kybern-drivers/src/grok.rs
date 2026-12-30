@@ -1,25 +1,35 @@
-//! Grok Build driver: ACP over stdio (`grok agent stdio`).
+//! Grok Build driver: ACP over stdio (`grok agent stdio`), on `grok` 2.
+//!
+//! Cursor became Grok Build on 2026-11-30, and the old `grok` and Cursor's `agent` command lines became one
+//! `grok` 2 (https://docs.grok.com/build/whats-new). Kybern's Cursor and Grok Build are this one agent. A
+//! conversation Kybern had with Cursor's SDK (`cursor-sdk:` ids) can't be opened by `grok` 2, so it goes on
+//! with the SDK while that still works (`cursor.rs`), and is handed over to a new `grok` session after that.
 //!
 //! A flavor of the shared ACP client (`crate::acp`), which owns the session; this file holds what is Grok's own.
 //!
-//! Seen from a real `grok` 1.0.92 (`grok --help`, `grok agent --help`, and `initialize` /
-//! `session/new` without a login):
+//! Seen from a real `grok` 2.0.31, signed out, with a local model server configured in `config.toml`:
 //! - `--permission-mode <default|acceptEdits|auto|dontAsk|bypassPermissions|plan>` and
 //!   `--no-auto-update` are top-level options; `--always-approve` belongs to `agent`.
-//! - `initialize` answers `promptCapabilities.image: true`, `loadSession: true`, and
-//!   `_meta.modelState` with each model's `totalContextTokens` and `reasoningEfforts`.
-//! - Grok reads `GROK_HOME` (it wrote its `config.toml`, `sessions/` and `logs/` there).
+//! - `initialize`'s `_meta.modelState` lists the models with `totalContextTokens` and `supportsReasoningEffort`
+//!   (only "Auto" while signed out); `session/set_config_option` sets `model` and `reasoning_effort`.
 //! - `session/new` while signed out fails with `-32000 Authentication required`.
+//! - `_x.ai/interject` puts text into the running prompt.
+//! - `turn_completed` and `prompt_complete` arrive just before the prompt's answer, which has the usage.
+//! - A backgrounded command sends `_x.ai/task_backgrounded` and `_x.ai/task_completed`; then Grok replies by
+//!   itself, under the prompt id `task-completed-…`, and ends that with `turn_completed` too.
+//! - A subagent's conversation comes as `session/update`s of its own session id, between
+//!   `subagent_spawned` and `subagent_finished`.
 //!
-//! Grok's own extension methods (`x.ai/…`, `_x.ai/…`) and the shapes of their params come from
-//! T3 Code's Grok provider (`packages/provider-grok`), not from a recorded `grok` session; they are
-//! marked "(T3 Code)" where they are used.
+//! The question and plan requests follow T3 Code's former Grok provider (`packages/provider-grok`), not a
+//! recorded session; they are marked "(T3 Code)" where they are used.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, Meta, PermissionOption, RequestPermissionRequest, RequestPermissionResponse, ToolCallUpdateFields, ToolKind,
+    ContentBlock, InitializeResponse, Meta, PermissionOption, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption,
+    SessionModeState, SessionNotification, ToolCall as AcpToolCall, ToolCallUpdateFields, ToolKind,
 };
 use async_trait::async_trait;
 use kybern_protocol::process::NoWindow;
@@ -28,16 +38,123 @@ use kybern_protocol::*;
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 
-use crate::acp::{self, AcpFlavor, Ask, Extension, ExtensionAsk, Startup, ToolIdentity, rejects_arguments, stderr_text};
-use crate::binary::{at_least, resolve, version_of};
-use crate::{AgentDriver, DriverError, DriverEvent, ProbeContext, Result, SessionConfig, SpawnedSession};
+use crate::acp::{self, AcpFlavor, Ask, ExtensionAsk, Startup, ToolIdentity, rejects_arguments, stderr_text};
+use crate::binary::{parse_semver, resolve, version_of};
+use crate::cursor::SDK_SESSION_PREFIX;
+use crate::{
+    AgentDriver, DriverError, DriverEvent, DriverRuntimeTask, DriverRuntimeTaskUpdate, ProbeContext, Result, SessionConfig, SpawnedSession,
+};
 
-/// Minimum Grok Build version that ships a stable `agent stdio` ACP mode.
-const MIN_VERSION: (u64, u64, u64) = (0, 2, 0);
+/// The major version of the command line that is both the old `grok` and Cursor's `agent`.
+const MAJOR: u64 = 2;
 
-/// Keeps every short-lived `grok` (`--version`, `models`, `--help`) from starting Grok's updater.
+/// Whether `grok --version` names a version Kybern runs. Cursor's own command line numbered its versions by
+/// date (`2026.10.20-…`), which is not a newer `grok`.
+pub fn runs(version: &str) -> bool {
+    parse_semver(version).is_some_and(|(major, ..)| (MAJOR..1000).contains(&major))
+}
+
+/// Keeps every short-lived `grok` (`--version`, `whoami`, `usage`) from starting Grok's updater.
 /// Sessions also pass `--no-auto-update`.
 pub const DISABLE_AUTOUPDATER: (&str, &str) = ("GROK_DISABLE_AUTOUPDATER", "1");
+
+/// Where `grok` 2 reads a Cursor key and a `grok_…` key.
+pub const ACCOUNT_KEY: &str = "CURSOR_API_KEY";
+/// Where it reads an xAI developer key (`xai-…`).
+pub const XAI_KEY: &str = "XAI_API_KEY";
+
+/// The variable a key belongs in. `grok` 2 takes a Cursor key and a `grok_…` key in `CURSOR_API_KEY`, and an
+/// xAI developer key only in `XAI_API_KEY`; people paste any of them in one field.
+pub fn key_variable(key: &str) -> &'static str {
+    if key.trim_start().starts_with("xai-") { XAI_KEY } else { ACCOUNT_KEY }
+}
+
+/// `grok`'s environment for an account: each key in the variable it belongs in, `GROK_HOME` with its `~`
+/// expanded, and the updater off. `None` removes a variable (an account that uses its own login sets a key
+/// empty so that the machine's isn't used). An account without a login or key of its own in `grok` uses the
+/// sign-in Kybern made for Cursor's SDK, which is an API key.
+pub fn environment(env: &BTreeMap<String, String>) -> Vec<(String, Option<String>)> {
+    let mut out: BTreeMap<String, Option<String>> = env.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect();
+    let mut keys = Vec::new();
+    for name in [ACCOUNT_KEY, XAI_KEY] {
+        if let Some(value) = env.get(name) {
+            out.insert(name.into(), None);
+            if !value.trim().is_empty() {
+                keys.push(value.trim().to_owned());
+            }
+        }
+    }
+    let own_key =
+        !keys.is_empty() || [ACCOUNT_KEY, XAI_KEY].iter().any(|name| !env.contains_key(*name) && std::env::var_os(name).is_some());
+    for key in keys {
+        out.insert(key_variable(&key).into(), Some(key));
+    }
+    let home = env.get("HOME").map(PathBuf::from).or_else(crate::binary::user_home);
+    let configured = env.get("GROK_HOME").cloned().or_else(|| std::env::var("GROK_HOME").ok());
+    if let Some(grok_home) = crate::binary::grok_home_override(home.as_deref(), configured.as_deref()) {
+        out.insert("GROK_HOME".into(), Some(grok_home.display().to_string()));
+    }
+    let signed_in = crate::binary::grok_home(home.as_deref(), configured.as_deref()).is_some_and(|home| home.join("auth.json").is_file());
+    if !own_key
+        && !signed_in
+        && let Some(key) = crate::cursor::usage::saved_key(env)
+    {
+        out.insert(ACCOUNT_KEY.into(), Some(key));
+    }
+    out.insert(DISABLE_AUTOUPDATER.0.into(), Some(DISABLE_AUTOUPDATER.1.into()));
+    out.into_iter().collect()
+}
+
+/// Give `command` [`environment`].
+pub(crate) fn apply_environment(command: &mut Command, env: &BTreeMap<String, String>) {
+    for (key, value) in environment(env) {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+}
+
+/// [`environment`] for a terminal or a child that can only be given variables, not have them removed. `grok`
+/// reads an empty key as none.
+pub fn process_environment(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    environment(env).into_iter().map(|(key, value)| (key, value.unwrap_or_default())).collect()
+}
+
+/// [`process_environment`] to sign in or out with: a key in the environment would stand in for the login.
+pub fn login_environment(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = process_environment(env);
+    for key in [ACCOUNT_KEY, XAI_KEY] {
+        env.insert(key.into(), String::new());
+    }
+    env
+}
+
+/// The account's plan usage: `grok`'s own answer for a `grok login`, and Cursor's dashboard service for a key,
+/// which `grok usage` doesn't take.
+pub async fn read_account_usage(binary: Option<&PathBuf>, env: &BTreeMap<String, String>) -> Option<(Vec<UsageLimit>, Option<String>)> {
+    let env = process_environment(env);
+    if env.get(ACCOUNT_KEY).is_some_and(|key| !key.is_empty()) {
+        return crate::cursor::usage::read_account_usage(&env).await.map(|usage| (usage.limits, usage.plan));
+    }
+    let mut command = Command::new(resolve(ProviderKind::Cursor, binary).ok()?).no_window();
+    command.args(["usage", "--json"]).envs(&env).stdin(std::process::Stdio::null());
+    let output = tokio::time::timeout(Duration::from_secs(15), crate::process_tree::output(&mut command)).await.ok()?.ok()?;
+    parse_usage(&serde_json::from_slice(&output.stdout).ok()?)
+}
+
+/// `grok usage --json`: `{"status": "ok", "plan": "Pro", "period": "weekly", "usedPercent": 42.5, "resetsAt": "…"}`.
+fn parse_usage(usage: &Value) -> Option<(Vec<UsageLimit>, Option<String>)> {
+    let used = usage["usedPercent"].as_f64().filter(|used| used.is_finite())?;
+    let (name, window_minutes) = match usage["period"].as_str() {
+        Some("weekly") => ("Weekly", Some(7 * 24 * 60)),
+        Some("monthly") => ("Monthly", Some(30 * 24 * 60)),
+        _ => ("Included usage", None),
+    };
+    let resets_at = usage["resetsAt"].as_str().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.timestamp());
+    let limit = UsageLimit { name: name.into(), used_percent: used.clamp(0.0, 100.0), window_minutes, resets_at };
+    Some((vec![limit], usage["plan"].as_str().map(str::to_owned)))
+}
 
 /// JSON-RPC error code Grok uses for a usage limit (T3 Code, `xAiRateLimitedErrorCode`).
 const RATE_LIMITED: i32 = -32003;
@@ -60,116 +177,93 @@ impl GrokDriver {
             unavailable_reason: None,
             // Supervised and Accept edits launch Grok with `--permission-mode default` and answer its
             // `session/request_permission` (Kybern accepts workspace edits itself in Accept edits); Auto
-            // is xAI's own classifier, which asks only for what it refuses; Full access is `--always-approve`.
+            // is Grok's own classifier, which asks only for what it refuses; Full access is `--always-approve`.
             supported_permission_modes: PermissionMode::ALL.to_vec(),
             supports_fork: false,
-            // The model is chosen at session start (setSessionConfigOption); `set_model` is not wired, so no live switch.
-            supports_model_switch: false,
-            supports_effort_switch: false,
+            supports_model_switch: true,
+            supports_effort_switch: true,
             supported_efforts: vec![],
             models: vec![],
             instances: vec!["default".into()],
         };
-
         let bin = match resolve(kind, context.binary.as_ref()) {
             Ok(b) => b,
-            Err(e) => {
-                status.unavailable_reason = Some(format!("{e}. {}", install_hint()));
+            Err(_) => {
+                status.unavailable_reason = Some(install_hint().into());
                 return status;
             }
         };
         status.binary_path = Some(bin.display().to_string());
-
-        match version_of(&bin, &["--version"]).await {
-            Some(v) => {
-                let ok = at_least(&v, MIN_VERSION);
-                status.available = ok;
-                status.version = Some(v.clone());
-                if !ok {
-                    status.unavailable_reason =
-                        Some(format!("Grok Build {v} is older than the required {}.{}.{}", MIN_VERSION.0, MIN_VERSION.1, MIN_VERSION.2));
-                }
-                if ok {
-                    status.models = discover_models(&bin, context).await;
+        let Some(version) = version_of(&bin, &["--version"]).await else {
+            status.unavailable_reason = Some("Grok Build didn’t start. Install it again, then refresh.".into());
+            return status;
+        };
+        status.available = runs(&version);
+        if status.available {
+            // The list needs a sign-in; without one Grok offers its own default alone.
+            if let Ok(init) = crate::sessions::grok_initialize(context).await {
+                status.models = models(&init["_meta"]["modelState"]);
+            }
+            for effort in status.models.iter().flat_map(|model| &model.efforts) {
+                if !status.supported_efforts.contains(effort) {
+                    status.supported_efforts.push(effort.clone());
                 }
             }
-            None => {
-                status.unavailable_reason = Some("could not run `grok --version`".into());
-            }
+        } else {
+            status.unavailable_reason = Some(update_hint(&version));
         }
+        status.version = Some(version);
         status
     }
 }
 
-/// Best-effort model list. Falls back to empty if the command is missing or fails.
-async fn discover_models(bin: &std::path::Path, context: &ProbeContext) -> Vec<ProviderModel> {
-    let mut cmd = Command::new(bin).no_window();
-    cmd.args(["models"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    if let Some(cwd) = &context.cwd {
-        cmd.current_dir(cwd);
-    }
-    for (k, v) in &context.env {
-        cmd.env(k, v);
-    }
-    cmd.env(DISABLE_AUTOUPDATER.0, DISABLE_AUTOUPDATER.1);
-    if let Some(grok_home) = grok_home_for_child(context.env.get("GROK_HOME").map(String::as_str)) {
-        cmd.env("GROK_HOME", grok_home);
-    }
-
-    let output = tokio::time::timeout(std::time::Duration::from_secs(8), crate::process_tree::output(&mut cmd))
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .filter(|o| o.status.success());
-
-    let Some(output) = output else { return Vec::new() };
-    parse_models(&String::from_utf8_lossy(&output.stdout))
-}
-
-/// `GROK_HOME` with a leading `~` expanded, from the provider's own environment or else the daemon's,
-/// when it needs expanding: `grok` does not expand it itself.
-fn grok_home_for_child(configured: Option<&str>) -> Option<PathBuf> {
-    let inherited = std::env::var("GROK_HOME").ok();
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    crate::binary::grok_home_override(home.as_deref(), configured.or(inherited.as_deref()))
-}
-
-/// How to get Grok Build when it is not installed. The shell installer is for macOS and Linux only.
+/// What to do when Grok Build is not installed.
 fn install_hint() -> &'static str {
-    if cfg!(windows) {
-        "Install Grok Build from https://x.ai/cli, then restart Kybern."
-    } else {
-        "Install Grok Build: https://x.ai/cli (or `curl -fsSL https://x.ai/cli/install.sh | bash`)"
+    "Grok Build isn’t installed on this machine."
+}
+
+/// What to do about a `grok` 1, or the command line Cursor had before it became Grok Build.
+fn update_hint(version: &str) -> String {
+    match parse_semver(version) {
+        Some((major, ..)) if major >= 1000 => "Cursor is now Grok Build. Update it to version 2.".into(),
+        _ => "Kybern needs Grok Build 2. Update it to continue.".into(),
     }
 }
 
-/// The models in `grok models` output: one per line, the id first and anything after it (a
-/// "(default)" marker, a description) optional. Headings, blank lines and separators are skipped.
-fn parse_models(text: &str) -> Vec<ProviderModel> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            let starred = line.starts_with(['*', '>', '•']);
-            let line = line.trim_start_matches(['*', '>', '•', '-', ' ']);
-            let (id, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            let id = id.trim_matches(['`', ',']);
-            let first = id.chars().next()?;
-            // Model ids look like `grok-4` or `grok-code-fast-1`; "Available models:" or "MODEL" do not.
-            if !first.is_ascii_alphanumeric() || id.ends_with(':') || !id.contains(['-', '.']) && !id.chars().any(|c| c.is_ascii_digit()) {
-                return None;
-            }
-            let rest = rest.trim();
-            let marked_default = starred || rest.to_ascii_lowercase().contains("default");
-            let description = rest.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':')).to_string();
+/// The efforts `grok` 2 offers for a model that says it takes one without listing them.
+const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// The models in `initialize`'s `_meta.modelState` (and `session/new`'s `models`).
+fn models(state: &Value) -> Vec<ProviderModel> {
+    let current = state["currentModelId"].as_str();
+    state["availableModels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model["modelId"].as_str().filter(|id| !id.is_empty())?;
+            let meta = &model["_meta"];
+            let listed: Vec<String> = meta["reasoningEfforts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|effort| ["value", "id", "effort"].iter().find_map(|key| effort[*key].as_str()).or_else(|| effort.as_str()))
+                .map(str::to_owned)
+                .collect();
+            let efforts = match (listed.is_empty(), meta["supportsReasoningEffort"].as_bool()) {
+                (false, _) => listed,
+                (true, Some(true)) => EFFORTS.map(str::to_owned).to_vec(),
+                (true, _) => vec![],
+            };
             Some(ProviderModel {
-                id: id.to_string(),
-                display_name: id.to_string(),
+                id: id.to_owned(),
+                display_name: model["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(id).to_owned(),
                 resolved_id: None,
-                description: (!description.is_empty()).then_some(description),
-                provider: Some("xai".into()),
-                efforts: vec![],
-                default_effort: None,
-                is_default: marked_default || id.contains("grok-build"),
+                description: model["description"].as_str().filter(|text| !text.is_empty()).map(str::to_owned),
+                provider: None,
+                default_effort: meta["reasoningEffort"].as_str().filter(|effort| efforts.iter().any(|e| e == effort)).map(str::to_owned),
+                efforts,
+                is_default: current == Some(id),
                 parameters: vec![],
                 variants: vec![],
             })
@@ -177,10 +271,36 @@ fn parse_models(text: &str) -> Vec<ProviderModel> {
         .collect()
 }
 
+/// The model and effort in a `cursor-model:<base64url JSON>` selection, which Kybern stored while this agent
+/// ran on Cursor's SDK. Its context size and fast mode have no counterpart in `grok`.
+fn stored_selection(model: &str) -> Option<(String, Option<String>)> {
+    use base64::Engine;
+    let encoded = model.strip_prefix("cursor-model:")?;
+    let selection: Value = serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
+    let id = selection["id"].as_str().filter(|id| !id.is_empty())?;
+    let effort = selection["params"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|param| matches!(param["id"].as_str(), Some("effort" | "reasoning" | "reasoning_effort" | "thinking")))
+        .and_then(|param| param["value"].as_str())
+        .map(str::to_owned);
+    Some((id.to_owned(), effort))
+}
+
+/// A session Kybern opened with Cursor's SDK.
+fn is_sdk_session(id: &str) -> bool {
+    id.starts_with(SDK_SESSION_PREFIX)
+}
+
 #[async_trait]
 impl AgentDriver for GrokDriver {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::GrokBuild
+        ProviderKind::Cursor
+    }
+
+    fn supports_fork(&self) -> bool {
+        false
     }
 
     async fn probe(&self, binary: Option<&PathBuf>) -> ProviderStatus {
@@ -193,41 +313,89 @@ impl AgentDriver for GrokDriver {
 
     async fn list_sessions(
         &self,
-        _context: &ProbeContext,
-        _cursor: Option<&str>,
-        _query: &str,
+        context: &ProbeContext,
+        cursor: Option<&str>,
+        query: &str,
     ) -> Result<kybern_protocol::methods::SessionsListResult> {
-        Ok(kybern_protocol::methods::SessionsListResult { sessions: vec![], next_cursor: None })
+        crate::sessions::list(self.kind(), context, cursor, query).await
     }
 
-    async fn read_session(&self, _context: &ProbeContext, _id: &str) -> Result<crate::sessions::SessionHistory> {
-        Err(DriverError::Unsupported("Grok Build session history is not implemented yet".into()))
+    async fn read_session(&self, context: &ProbeContext, id: &str) -> Result<crate::sessions::SessionHistory> {
+        crate::sessions::read(self.kind(), context, id).await
     }
 
-    async fn open_session_reader(&self, _context: &ProbeContext) -> Result<Box<dyn crate::sessions::SessionReader>> {
-        Err(DriverError::Unsupported("Grok Build session reader is not implemented yet".into()))
+    async fn open_session_reader(&self, context: &ProbeContext) -> Result<Box<dyn crate::sessions::SessionReader>> {
+        crate::sessions::reader(self.kind(), context).await
     }
 
     async fn spawn(&self, config: SessionConfig) -> Result<SpawnedSession> {
-        acp::spawn(Grok, config).await
+        if config.resume_session_id.as_deref().is_some_and(is_sdk_session) {
+            return crate::cursor::spawn(config).await;
+        }
+        if config.fork || config.rewind.is_some() {
+            return Err(DriverError::Unsupported("Grok Build conversation forks and rollback".into()));
+        }
+        // Say to install or update it, instead of failing on an option an older command line doesn't know.
+        let bin = resolve(self.kind(), config.binary.as_ref())?;
+        if let Some(version) = version_of(&bin, &["--version"]).await
+            && !runs(&version)
+        {
+            return Err(DriverError::problem(crate::failure::update_needed_problem(self.kind(), &format!("{}: {version}", bin.display()))));
+        }
+        acp::spawn(Grok::default(), config).await
     }
 }
 
+/// A `spawn_subagent` call whose subagent Grok hasn't announced yet.
+struct Launch {
+    tool_call_id: String,
+    description: String,
+    prompt: String,
+}
+
+/// What Grok's notices refer back to.
+#[derive(Default)]
+struct Tasks {
+    launches: Vec<Launch>,
+    /// Subagents seen, by session id: one can be resumed.
+    subagents: HashSet<String>,
+    /// Each model's context window, and the model in use.
+    windows: HashMap<String, u64>,
+    model: Option<String>,
+}
+
 /// Grok Build as an ACP flavor.
-struct Grok;
+#[derive(Default)]
+struct Grok {
+    tasks: std::sync::Mutex<Tasks>,
+}
+
+impl Grok {
+    fn tasks(&self) -> std::sync::MutexGuard<'_, Tasks> {
+        self.tasks.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 impl AcpFlavor for Grok {
     // Grok can leave `session/load` unanswered once it has replayed the conversation.
     const REPLAY_IDLE: Option<Duration> = Some(crate::acp::LOAD_REPLAY_IDLE);
     const LOAD_TIMEOUT: Option<Duration> = Some(crate::acp::LOAD_TIMEOUT);
     type Completion = PromptComplete;
-    const KIND: ProviderKind = ProviderKind::GrokBuild;
+    const KIND: ProviderKind = ProviderKind::Cursor;
     // Grok has no system channel: the guide rides on the first ordinary prompt.
     const CARRIES_GUIDE: bool = true;
     // The mode is a launch flag (`--permission-mode`, `--always-approve`); Grok has no runtime switch.
     const NO_MODE_SWITCH: &'static str = "Grok Build permission mode cannot be changed after session start";
-    const NO_MODEL_SWITCH: Option<&'static str> = Some("Grok Build model switch is not implemented yet");
-    const NO_EFFORT_SWITCH: &'static str = "Grok Build does not expose effort switching over ACP";
+    const CONFIG_AT_NEXT_PROMPT: bool = true;
+    const EFFORT_OPTION: Option<&'static str> = Some("reasoning_effort");
+    const COMPACT: Option<&'static str> = Some("/compact");
+    // An image can't go into a running prompt: the message is sent as a follow-up.
+    const STEER_FALLBACK: bool = true;
+    const INTERJECTS: bool = true;
+    const BACKGROUND_REPLIES: bool = true;
+    const NAMES_REPLIES: bool = true;
+    const CHILD_SESSIONS: bool = true;
+    const ENDS_WITH_PROCESS: bool = true;
 
     fn name(&self) -> &str {
         "Grok Build"
@@ -236,13 +404,7 @@ impl AcpFlavor for Grok {
     fn command(&self, bin: &Path, config: &SessionConfig) -> Command {
         let mut cmd = Command::new(bin).no_window();
         cmd.args(launch_args(config.permission_mode));
-        for (k, v) in &config.env {
-            cmd.env(k, v);
-        }
-        cmd.env(DISABLE_AUTOUPDATER.0, DISABLE_AUTOUPDATER.1);
-        if let Some(grok_home) = grok_home_for_child(config.env.get("GROK_HOME").map(String::as_str)) {
-            cmd.env("GROK_HOME", grok_home);
-        }
+        apply_environment(&mut cmd, &config.env.iter().map(|(key, value)| (key.clone(), value.clone())).collect());
         cmd
     }
 
@@ -278,6 +440,86 @@ impl AcpFlavor for Grok {
         turn_usage(meta)
     }
 
+    fn selection(&self, model: Option<String>, effort: Option<String>) -> (Option<String>, Option<String>) {
+        let Some(wanted) = model else { return (None, effort) };
+        let (id, stored) = stored_selection(&wanted).unwrap_or((wanted, None));
+        // Cursor's SDK called its own choice "auto"; `grok` lists it as `default`, named Auto.
+        let id = if id == "auto" { "default".into() } else { id };
+        (Some(id), effort.or(stored))
+    }
+
+    fn session_bound(
+        &self,
+        init: &InitializeResponse,
+        _protocol: u32,
+        _modes: Option<&SessionModeState>,
+        _options: &[SessionConfigOption],
+    ) {
+        let Some(state) = init.meta.as_ref().and_then(|meta| meta.get("modelState")) else { return };
+        let mut tasks = self.tasks();
+        tasks.model = state["currentModelId"].as_str().map(str::to_owned);
+        for model in state["availableModels"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(window)) = (model["modelId"].as_str(), model["_meta"]["totalContextTokens"].as_u64()) {
+                tasks.windows.insert(id.to_owned(), window);
+            }
+        }
+    }
+
+    fn context_usage(&self, meta: Option<&Meta>) -> Option<ContextUsage> {
+        let meta = meta?;
+        let mut tasks = self.tasks();
+        if let Some(model) = meta.get("modelId").and_then(Value::as_str) {
+            tasks.model = Some(model.to_owned());
+        }
+        // `/compact` answers 0: what is left is in its own notice.
+        context(&tasks, meta.get("totalTokens").and_then(Value::as_u64).filter(|used| *used > 0)?)
+    }
+
+    fn steers_with_prompt(&self, _init: &InitializeResponse) -> bool {
+        true
+    }
+
+    fn interjection(&self, session_id: &str, blocks: &[ContentBlock]) -> Option<(&'static str, Value)> {
+        let text = blocks.iter().map(|block| if let ContentBlock::Text(text) = block { Some(text.text.as_str()) } else { None });
+        let text = text.collect::<Option<Vec<_>>>()?.concat();
+        let id = uuid::Uuid::new_v4().to_string();
+        (!text.trim().is_empty()).then(|| ("_x.ai/interject", json!({ "sessionId": session_id, "text": text, "interjectionId": id })))
+    }
+
+    fn stop_task(&self, session_id: &str, task: &RuntimeTask) -> Option<(&'static str, Value)> {
+        Some(match task.kind {
+            RuntimeTaskKind::Agent => ("_x.ai/subagent/cancel", json!({ "sessionId": session_id, "subagentId": task.id })),
+            _ => ("_x.ai/task/kill", json!({ "sessionId": session_id, "taskId": task.id })),
+        })
+    }
+
+    fn reply_id(&self, update: &SessionNotification) -> Option<String> {
+        let id = update.meta.as_ref()?.get("promptId")?.as_str()?;
+        (!id.starts_with("kybern-")).then(|| id.to_owned())
+    }
+
+    fn notice_events(&self, method: &str, params: &Value) -> Vec<DriverEvent> {
+        notice_events(&mut self.tasks(), method, params)
+    }
+
+    fn tool_call(&self, call: &AcpToolCall) -> (String, Value) {
+        let identity = self.tool_identity(&call.kind, &call.title, call.meta.as_ref(), call.raw_input.as_ref());
+        if identity.name == "spawn_subagent"
+            && let Some(input) = &call.raw_input
+        {
+            let text = |key: &str| input[key].as_str().unwrap_or_default().to_owned();
+            self.tasks().launches.push(Launch {
+                tool_call_id: call.tool_call_id.to_string(),
+                description: text("description"),
+                prompt: text("prompt"),
+            });
+        }
+        match identity.mcp_arguments {
+            Some(arguments) => (identity.name, arguments),
+            None => (identity.name, json!({ "title": call.title, "raw": call.raw_input })),
+        }
+    }
+
     fn prompt_failure(&self, error: &agent_client_protocol::Error) -> DriverEvent {
         prompt_failure(error)
     }
@@ -307,8 +549,127 @@ impl AcpFlavor for Grok {
         permission_response(options, decision)
     }
 
-    fn extension_request(&self, method: &str, params: &Value) -> Option<Extension> {
-        XaiRequest::parse(method, params).map(|ask| Extension::Ask(Box::new(ask)))
+    fn extension_request(&self, method: &str, params: &Value) -> Option<Box<dyn ExtensionAsk>> {
+        XaiRequest::parse(method, params).map(|ask| Box::new(ask) as Box<dyn ExtensionAsk>)
+    }
+}
+
+/// The context in use as clients show it. The window is unknown (0) for a model Grok didn't list.
+fn context(tasks: &Tasks, used_tokens: u64) -> Option<ContextUsage> {
+    let window_tokens = tasks.model.as_ref().and_then(|model| tasks.windows.get(model)).copied().unwrap_or(0);
+    Some(ContextUsage { used_tokens, window_tokens, unknown: false, auto_compact_tokens: None })
+}
+
+/// The end of a command's output that its task shows.
+const OUTPUT_TAIL: usize = 2000;
+
+/// Grok's notices about work that goes on beside the prompt, and about compaction.
+fn notice_events(tasks: &mut Tasks, method: &str, params: &Value) -> Vec<DriverEvent> {
+    if !matches!(
+        method.trim_start_matches('_'),
+        "x.ai/session_notification" | "x.ai/session/update" | "x.ai/task_backgrounded" | "x.ai/task_completed"
+    ) {
+        return vec![];
+    }
+    let update = &params["update"];
+    let text = |value: &Value| value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
+    let task = |id: String, kind: RuntimeTaskKind, title: String| DriverRuntimeTask {
+        id,
+        kind,
+        status: RuntimeTaskStatus::Running,
+        title,
+        detail: None,
+        provider_type: None,
+        parent_id: None,
+        tool_call_id: None,
+        provider_thread_id: None,
+        model: None,
+        effort: None,
+        backgrounded: false,
+        last_tool_name: None,
+        usage: None,
+        turn_usage: None,
+        stats: Default::default(),
+        capabilities: RuntimeTaskCapabilities { stop: true, background: false },
+    };
+    let info = |text: &str| DriverEvent::Notice { level: NoticeLevel::Info, text: text.into(), data: None };
+    match update["sessionUpdate"].as_str().unwrap_or_default() {
+        "task_backgrounded" => {
+            let Some(id) = text(&update["task_id"]) else { return vec![] };
+            let command = text(&update["command"]);
+            let title = text(&update["description"]).or_else(|| command.clone()).unwrap_or_else(|| "Background command".into());
+            vec![DriverEvent::RuntimeTaskStarted(DriverRuntimeTask {
+                detail: command,
+                provider_type: Some("bash".into()),
+                tool_call_id: text(&update["tool_call_id"]),
+                backgrounded: true,
+                ..task(id, RuntimeTaskKind::Process, title)
+            })]
+        }
+        "task_completed" => {
+            let snapshot = &update["task_snapshot"];
+            let Some(id) = text(&snapshot["task_id"]) else { return vec![] };
+            let status = match snapshot["exit_code"].as_i64() {
+                _ if snapshot["explicitly_killed"] == true => RuntimeTaskStatus::Stopped,
+                Some(0) => RuntimeTaskStatus::Completed,
+                Some(_) => RuntimeTaskStatus::Failed,
+                None if snapshot["signal"].is_string() => RuntimeTaskStatus::Stopped,
+                None => RuntimeTaskStatus::Completed,
+            };
+            let detail = text(&snapshot["output"]).map(|output| {
+                let start = output.char_indices().rev().nth(OUTPUT_TAIL - 1).map_or(0, |(index, _)| index);
+                output[start..].to_owned()
+            });
+            vec![DriverEvent::RuntimeTaskCompleted(DriverRuntimeTaskUpdate { detail, ..DriverRuntimeTaskUpdate::status(id, status) })]
+        }
+        "subagent_spawned" => {
+            let Some(id) = text(&update["child_session_id"]).or_else(|| text(&update["subagent_id"])) else { return vec![] };
+            let description = text(&update["description"]).unwrap_or_default();
+            // Grok doesn't say which call launched it: the oldest open one with its description did.
+            let launch =
+                tasks.launches.iter().position(|launch| launch.description == description).map(|index| tasks.launches.remove(index));
+            if !tasks.subagents.insert(id.clone()) {
+                return vec![DriverEvent::RuntimeTaskResumed(DriverRuntimeTaskUpdate::status(id, RuntimeTaskStatus::Running))];
+            }
+            let title = if description.is_empty() { "Subagent".into() } else { description };
+            let started = DriverRuntimeTask {
+                provider_type: text(&update["subagent_type"]),
+                parent_id: text(&update["parent_session_id"]).filter(|parent| tasks.subagents.contains(parent)),
+                tool_call_id: launch.as_ref().map(|launch| launch.tool_call_id.clone()),
+                provider_thread_id: Some(id.clone()),
+                model: text(&params["_meta"]["x.ai/subagentModelName"]).or_else(|| text(&update["model"])),
+                ..task(id.clone(), RuntimeTaskKind::Agent, title)
+            };
+            let prompt = launch.map(|launch| launch.prompt).filter(|prompt| !prompt.is_empty());
+            let mut events = vec![DriverEvent::RuntimeTaskStarted(started)];
+            events.extend(prompt.map(|prompt| DriverEvent::SubagentPrompt { task_id: id, prompt }));
+            events
+        }
+        "subagent_finished" => {
+            let Some(id) = text(&update["child_session_id"]).or_else(|| text(&update["subagent_id"])) else { return vec![] };
+            let status = match update["status"].as_str() {
+                Some("completed") | None => RuntimeTaskStatus::Completed,
+                Some("cancelled" | "canceled" | "killed" | "stopped") => RuntimeTaskStatus::Stopped,
+                Some(_) => RuntimeTaskStatus::Failed,
+            };
+            let stats = RuntimeTaskStats {
+                token_count: update["tokens_used"].as_u64().filter(|tokens| *tokens > 0),
+                tool_uses: update["tool_calls"].as_u64(),
+                duration_ms: update["duration_ms"].as_u64(),
+                ..Default::default()
+            };
+            vec![DriverEvent::RuntimeTaskCompleted(DriverRuntimeTaskUpdate {
+                stats: Some(stats),
+                ..DriverRuntimeTaskUpdate::status(id, status)
+            })]
+        }
+        "auto_compact_started" => vec![info("Grok Build is compacting the conversation")],
+        "auto_compact_completed" => {
+            let left = update["tokens_after"].as_u64().filter(|left| *left > 0).and_then(|left| context(tasks, left));
+            let usage = left.map(|context| ProviderUsage { context: Some(context), limits: None, prompt_cache: None });
+            std::iter::once(info("Grok Build compacted the conversation")).chain(usage.map(DriverEvent::UsageUpdated)).collect()
+        }
+        _ => vec![],
     }
 }
 
@@ -505,12 +866,13 @@ fn xai_answers(questions: &[Value], response: &Value) -> Value {
 
 /// Grok said a prompt finished without answering `session/prompt` (T3 Code, `xaiAcpExtension.ts`):
 /// `x.ai/session/prompt_complete {sessionId, promptId, stopReason, agentResult}`, or a `turn_completed`
-/// update on `x.ai/session_notification`. A background wake (`task-completed-…`) is not a prompt.
+/// update on `x.ai/session_notification`, which also ends a reply Grok started by itself and says what it used.
 #[derive(Debug, Clone, PartialEq)]
 struct PromptComplete {
     prompt_id: Option<String>,
     stop_reason: Option<String>,
     agent_result: Option<Value>,
+    usage: Option<Value>,
 }
 
 impl acp::Completion for PromptComplete {
@@ -530,21 +892,20 @@ fn prompt_complete(method: &str, params: &Value) -> Option<PromptComplete> {
             prompt_id: text(params.get("promptId")),
             stop_reason: text(params.get("stopReason")),
             agent_result: params.get("agentResult").filter(|value| !value.is_null()).cloned(),
+            usage: None,
         }),
         "x.ai/session_notification" | "x.ai/session/update" => {
             let update = params.get("update")?;
             if update.get("sessionUpdate").and_then(Value::as_str) != Some("turn_completed") {
                 return None;
             }
-            // Only a turn that names its prompt: background completions and other turns do not settle ours.
+            // Only a turn that names its prompt: it settles that one, or the reply Grok gave that id.
             let prompt_id = text(update.get("prompt_id")).or_else(|| text(update.get("promptId")))?;
-            if prompt_id.starts_with("task-completed-") {
-                return None;
-            }
             Some(PromptComplete {
                 prompt_id: Some(prompt_id),
                 stop_reason: text(update.get("stop_reason")).or_else(|| text(update.get("stopReason"))),
                 agent_result: update.get("agent_result").filter(|value| !value.is_null()).cloned(),
+                usage: update.get("usage").filter(|value| value.is_object()).cloned(),
             })
         }
         _ => None,
@@ -574,13 +935,13 @@ fn completion_event(complete: &PromptComplete, duration_ms: u64) -> DriverEvent 
     let stop = match complete.stop_reason.as_deref() {
         Some("rate_limit") => {
             let error = words.unwrap_or_else(|| "Grok Build reached its usage limit.".into());
-            let problem = crate::failure::rate_limited_problem(ProviderKind::GrokBuild, detail.as_deref().unwrap_or(&error));
+            let problem = crate::failure::rate_limited_problem(ProviderKind::Cursor, detail.as_deref().unwrap_or(&error));
             return DriverEvent::TurnFailed { error, problem: Some(problem), turn_usage: None };
         }
         Some("error") => {
             let error = words.unwrap_or_else(|| "Grok Build ended the turn with an error.".into());
             let detail = detail.unwrap_or_else(|| "x.ai/session/prompt_complete: stopReason \"error\" without an agentResult".into());
-            let problem = crate::failure::classify(ProviderKind::GrokBuild, &detail).unwrap_or_else(|| {
+            let problem = crate::failure::classify(ProviderKind::Cursor, &detail).unwrap_or_else(|| {
                 Problem::new(ProblemKind::Internal, detail)
                     .with_subject("grok")
                     .with_copy(
@@ -595,18 +956,19 @@ fn completion_event(complete: &PromptComplete, duration_ms: u64) -> DriverEvent 
         Some("max_tokens" | "max_turn_requests") => StopReason::MaxTurns,
         _ => StopReason::Completed,
     };
+    let used = complete.usage.as_ref().map(|usage| turn_usage(Some(&Meta::from_iter([("usage".to_owned(), usage.clone())]))));
     DriverEvent::TurnCompleted {
         stop_reason: stop,
-        usage: Usage::default(),
-        cost_usd: None,
+        usage: used.as_ref().map(TurnUsage::legacy).unwrap_or_default(),
+        cost_usd: used.as_ref().and_then(|used| used.reported_cost).map(|cost| cost.usd),
         duration_ms,
         anchors: Default::default(),
-        turn_usage: None,
+        turn_usage: used,
     }
 }
 
 fn usage_limit_failure(error: String) -> DriverEvent {
-    let problem = Some(crate::failure::rate_limited_problem(ProviderKind::GrokBuild, &error));
+    let problem = Some(crate::failure::rate_limited_problem(ProviderKind::Cursor, &error));
     DriverEvent::TurnFailed { error, problem, turn_usage: None }
 }
 
@@ -615,7 +977,7 @@ fn prompt_failure(error: &agent_client_protocol::Error) -> DriverEvent {
     if i32::from(error.code) == RATE_LIMITED {
         return usage_limit_failure(error.to_string());
     }
-    DriverEvent::turn_failed(ProviderKind::GrokBuild, error.to_string())
+    DriverEvent::turn_failed(ProviderKind::Cursor, error.to_string())
 }
 
 /// What a failed start means: an outdated `grok`, a cause `failure::classify` names (signed out, offline,
@@ -623,14 +985,21 @@ fn prompt_failure(error: &agent_client_protocol::Error) -> DriverEvent {
 /// Only `grok`'s own `stderr` while it launches or initializes can say it rejected an option: an error a
 /// later request answers with (`session/new`, `session/load`) is about that request, whatever its words.
 fn startup_problem(step: Startup, detail: &str, stderr: &str) -> Problem {
-    let kind = ProviderKind::GrokBuild;
+    let kind = ProviderKind::Cursor;
     if matches!(step, Startup::Launch | Startup::Initialize) && rejects_arguments(stderr) {
         return crate::failure::update_needed_problem(kind, detail);
     }
     if let Some(problem) = crate::failure::classify(kind, detail) {
         return problem;
     }
-    const CHECK: &str = "Check that Grok Build is signed in (run `grok login`), then try again.";
+    // Grok lets one process at a time write a conversation.
+    if detail.contains("held_by_other_process") {
+        return Problem::new(ProblemKind::Internal, detail)
+            .with_subject("grok")
+            .with_copy("This conversation is open in another Grok Build window", "Close it there, then try again.")
+            .with_action(ProblemAction::retry("Try again"));
+    }
+    const CHECK: &str = "Check that Grok Build is signed in, then try again.";
     let (title, hint) = match step {
         Startup::Launch => ("Grok Build quit while starting", CHECK),
         Startup::Initialize => ("Grok Build didn't start", CHECK),
@@ -739,7 +1108,7 @@ fn turn_usage(meta: Option<&Meta>) -> TurnUsage {
             TurnUsageStatus::Complete,
             input.unwrap_or(0),
             tokens(&["cachedReadTokens", "cachedInputTokens", "cache_read_tokens", "cachedTokens", "cached_tokens"]),
-            tokens(&["cachedWriteTokens", "cacheWriteTokens", "cache_write_tokens"]),
+            tokens(&["cachedWriteTokens", "cacheWriteTokens", "cacheCreationTokens", "cache_write_tokens"]),
             output.unwrap_or(0),
             tokens(&["reasoningTokens", "reasoning_tokens", "thoughtTokens"]),
         ),
@@ -802,16 +1171,21 @@ mod grok_meta_tests {
     }
 
     #[test]
-    fn models_parse_with_markers_and_descriptions_and_skip_headings() {
-        let models = parse_models(
-            "Available models:\n\nMODEL  CONTEXT\n-----\ngrok-4  (default)  Flagship reasoning model\n* grok-code-fast-1\n  grok-build - Agentic coding\n# comment\n",
+    fn models_come_from_the_model_state_with_the_efforts_a_model_takes() {
+        // `grok` 2.0.31's `initialize`, with two models of a local server.
+        let list = models(&json!({ "currentModelId": "fake-1", "availableModels": [
+            { "modelId": "fake-1", "name": "Fake One", "_meta": { "totalContextTokens": 200000, "supportsReasoningEffort": true } },
+            { "modelId": "fake-2", "name": "", "_meta": { "totalContextTokens": 100000 } },
+            { "modelId": "fake-3", "_meta": { "reasoningEfforts": [{ "value": "low" }, "max"], "reasoningEffort": "max" } },
+        ] }));
+        assert_eq!(
+            list.iter().map(|m| (m.id.as_str(), m.display_name.as_str(), m.is_default)).collect::<Vec<_>>(),
+            [("fake-1", "Fake One", true), ("fake-2", "fake-2", false), ("fake-3", "fake-3", false),]
         );
-        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["grok-4", "grok-code-fast-1", "grok-build"]);
-        assert_eq!(models[0].description.as_deref(), Some("(default)  Flagship reasoning model"));
-        assert!(models[0].is_default && models[1].is_default && models[2].is_default);
-        assert_eq!(models[2].description.as_deref(), Some("Agentic coding"));
-        assert!(parse_models("").is_empty());
+        assert_eq!(list[0].efforts, EFFORTS);
+        assert!(list[1].efforts.is_empty());
+        assert_eq!((list[2].efforts.join(","), list[2].default_effort.as_deref()), ("low,max".into(), Some("max")));
+        assert!(models(&Value::Null).is_empty());
     }
 
     #[test]
@@ -839,7 +1213,7 @@ mod grok_meta_tests {
         assert!(bound.is_none());
         let Ok(Err(error)) = rx.try_recv() else { panic!("expected the startup error") };
         assert_eq!(error.to_string(), "session/new: Internal error: boom", "the error's text is the technical detail");
-        let problem = crate::failure::classify_error(ProviderKind::GrokBuild, &error).expect("a worded problem");
+        let problem = crate::failure::classify_error(ProviderKind::Cursor, &error).expect("a worded problem");
         assert_eq!(problem.title.as_deref(), Some("Grok Build couldn't start a conversation"));
 
         let tail = std::sync::Mutex::new(String::new());

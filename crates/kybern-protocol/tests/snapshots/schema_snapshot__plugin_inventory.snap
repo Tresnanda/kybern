@@ -87,7 +87,6 @@ expression: schema_for!(PluginInventory)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

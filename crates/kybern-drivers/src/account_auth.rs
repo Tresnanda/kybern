@@ -51,12 +51,11 @@ pub async fn identity(kind: ProviderKind, context: &ProbeContext) -> (AccountSta
     match kind {
         ProviderKind::ClaudeCode => claude_identity(context).await,
         ProviderKind::Codex => codex_identity(context).await,
-        ProviderKind::Cursor => cursor_identity(context).await,
+        ProviderKind::Cursor => grok_identity(context).await,
         ProviderKind::Omp => omp_identity(context).await,
         ProviderKind::Opencode => opencode_identity(context),
         ProviderKind::Pi => pi_identity(context),
         ProviderKind::Antigravity => antigravity_identity(context).await,
-        ProviderKind::GrokBuild => grok_identity(context),
         // An ACP agent says nothing about who is signed in; a failed start says it needs a sign-in.
         ProviderKind::Acp => (AccountStatus::Unknown, None),
     }
@@ -64,11 +63,33 @@ pub async fn identity(kind: ProviderKind, context: &ProbeContext) -> (AccountSta
 
 // ---- Grok Build ----
 
-fn grok_identity(context: &ProbeContext) -> (AccountStatus, Option<AccountIdentity>) {
-    if env_value(context, "XAI_API_KEY").is_some() {
-        return (AccountStatus::SignedIn, Some(AccountIdentity { email: None, plan: Some("API key".into()), organization: None }));
+async fn grok_identity(context: &ProbeContext) -> (AccountStatus, Option<AccountIdentity>) {
+    if [crate::grok::ACCOUNT_KEY, crate::grok::XAI_KEY].iter().any(|key| env_value(context, key).is_some()) {
+        return (AccountStatus::SignedIn, Some(AccountIdentity { plan: Some("API key".into()), ..Default::default() }));
     }
-    (AccountStatus::Unknown, None)
+    let Ok(binary) = crate::binary::resolve(ProviderKind::Cursor, context.binary.as_ref()) else {
+        return (AccountStatus::Unknown, None);
+    };
+    let mut command = crate::binary::command(binary).no_window();
+    command.args(["whoami", "--format", "json"]).stdin(std::process::Stdio::null());
+    crate::grok::apply_environment(&mut command, &context.env);
+    let output = tokio::time::timeout(PROBE_TIMEOUT, crate::process_tree::output(&mut command)).await;
+    let status = output.ok().and_then(|output| serde_json::from_slice::<Value>(&output.ok()?.stdout).ok());
+    status.map_or((AccountStatus::Unknown, None), |status| grok_identity_from_status(&status))
+}
+
+/// `grok whoami --format json`. The email's place is not documented, so each likely one is read.
+pub fn grok_identity_from_status(status: &Value) -> (AccountStatus, Option<AccountIdentity>) {
+    let email = ["/email", "/userEmail", "/user/email", "/userInfo/email"]
+        .iter()
+        .find_map(|path| status.pointer(path).and_then(Value::as_str))
+        .filter(|email| !email.is_empty())
+        .map(str::to_string);
+    match status["isAuthenticated"].as_bool() {
+        Some(true) => (AccountStatus::SignedIn, Some(AccountIdentity { email, ..Default::default() })),
+        Some(false) => (AccountStatus::SignedOut, None),
+        None => (AccountStatus::Unknown, None),
+    }
 }
 
 // ---- Antigravity ----
@@ -240,25 +261,6 @@ fn jwt_claims(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-// ---- Cursor ----
-
-async fn cursor_identity(context: &ProbeContext) -> (AccountStatus, Option<AccountIdentity>) {
-    match crate::cursor::auth_status(context).await {
-        Ok(value) => cursor_identity_from_status(&value),
-        Err(_) => (AccountStatus::Unknown, None),
-    }
-}
-
-pub fn cursor_identity_from_status(value: &Value) -> (AccountStatus, Option<AccountIdentity>) {
-    let email = value["email"].as_str().filter(|email| !email.is_empty()).map(str::to_string);
-    match value["status"].as_str() {
-        Some("logged-in") => (AccountStatus::SignedIn, Some(AccountIdentity { email, ..Default::default() })),
-        Some("api-key") => (AccountStatus::SignedIn, Some(AccountIdentity { plan: Some("API key".into()), ..Default::default() })),
-        Some("logged-out") => (AccountStatus::SignedOut, None),
-        _ => (AccountStatus::Unknown, None),
-    }
-}
-
 // ---- omp ----
 
 /// omp has no account of its own: it runs on whichever providers it holds a login
@@ -382,8 +384,7 @@ fn title_case(text: &str) -> String {
 
 // ---- Sign-in commands ----
 
-/// Arguments (after the binary) for a harness sign-in in `mode`. Cursor signs
-/// in through `cursor::login_command`. Harnesses without a mode return an error
+/// Arguments (after the binary) for a harness sign-in in `mode`. Harnesses without a mode return an error
 /// so the caller can fall back to the terminal.
 pub fn login_args(kind: ProviderKind, mode: AccountLoginMode, upstream: Option<&str>) -> Result<Vec<String>> {
     let unsupported = || DriverError::Unsupported(format!("{} can't sign in with that method here.", kind.display_name()));
@@ -394,6 +395,9 @@ pub fn login_args(kind: ProviderKind, mode: AccountLoginMode, upstream: Option<&
         }
         (ProviderKind::Codex, AccountLoginMode::Browser | AccountLoginMode::Terminal) => Ok(strings(&["login"])),
         (ProviderKind::Codex, AccountLoginMode::DeviceCode) => Ok(strings(&["login", "--device-auth"])),
+        // Prints a page that any browser can open and waits for it: nothing listens on this machine.
+        (ProviderKind::Cursor, AccountLoginMode::Browser | AccountLoginMode::DeviceCode) => Ok(strings(&["login", "--device-auth"])),
+        (ProviderKind::Cursor, AccountLoginMode::Terminal) => Ok(strings(&["login"])),
         (ProviderKind::Omp, AccountLoginMode::Browser | AccountLoginMode::Paste) => {
             let mut args = strings(&["login"]);
             if let Some(upstream) = upstream.filter(|upstream| !upstream.is_empty()) {
@@ -415,7 +419,7 @@ pub fn login_args(kind: ProviderKind, mode: AccountLoginMode, upstream: Option<&
 pub fn sign_out_args(kind: ProviderKind, upstream: Option<&str>) -> Option<Vec<String>> {
     match kind {
         ProviderKind::ClaudeCode => Some(vec!["auth".into(), "logout".into()]),
-        ProviderKind::Codex => Some(vec!["logout".into()]),
+        ProviderKind::Codex | ProviderKind::Cursor => Some(vec!["logout".into()]),
         ProviderKind::Omp => upstream.map(|upstream| vec!["logout".into(), upstream.into()]),
         _ => None,
     }
@@ -639,9 +643,9 @@ mod tests {
     }
 
     #[test]
-    fn cursor_omp_and_key_name_shapes() {
-        assert_eq!(cursor_identity_from_status(&json!({"status": "logged-in", "email": "a@b.c"})).0, AccountStatus::SignedIn);
-        assert_eq!(cursor_identity_from_status(&json!({"status": "logged-out"})).0, AccountStatus::SignedOut);
+    fn grok_omp_and_key_name_shapes() {
+        assert_eq!(grok_identity_from_status(&json!({"status": "authenticated", "isAuthenticated": true})).0, AccountStatus::SignedIn);
+        assert_eq!(grok_identity_from_status(&json!({"status": "unauthenticated", "isAuthenticated": false})).0, AccountStatus::SignedOut);
         assert_eq!(omp_identity_from_status(&json!({"ok": false, "reason": "not_configured"})).0, AccountStatus::SignedOut);
         assert_eq!(omp_identity_from_status(&json!({"ok": true, "provider": "Claude Max"})).1.unwrap().plan.as_deref(), Some("Claude Max"));
         let (state, identity) = key_names_identity(r#"{"anthropic": {"type": "api", "key": "sk-secret"}}"#);

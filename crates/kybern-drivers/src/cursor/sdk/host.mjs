@@ -99,21 +99,19 @@ export function runtimePolicy(mode, platform = process.platform) {
   }
 }
 
-// Params travel in the model selector so the existing Kybern model picker can
-// offer native variants without dropping a Cursor-specific parameter.
+// Selectors saved while Kybern listed Cursor's own models carry the parameters
+// a person chose. A model chosen since then is a plain id from `grok`'s list.
 const EFFORT_PARAMS = new Set(["effort", "reason_effort", "reasoning_effort", "reasoningEffort", "reasoning"]);
-const selectorFor = (selection) => `cursor-model:${Buffer.from(JSON.stringify(selection)).toString("base64url")}`;
 
 export function modelSelection(selector, effort) {
   if (!selector || selector === "auto" || selector === "default") {
-    if (effort) throw new Error("Select a model with an effort control first.");
     return { id: "default" };
   }
   if (selector.startsWith("cursor-model:")) {
     const parsed = JSON.parse(Buffer.from(selector.slice(13), "base64url").toString("utf8"));
     if (!parsed || typeof parsed.id !== "string" || !Array.isArray(parsed.params) ||
         parsed.params.some((p) => typeof p.id !== "string" || typeof p.value !== "string")) {
-      throw new Error("Invalid Cursor model variant. Refresh the model list and select it again.");
+      throw new Error("Invalid Cursor model variant. Choose a model again.");
     }
     const legacyEffort = parsed.params.find((p) => EFFORT_PARAMS.has(p.id));
     const effortParam = parsed.effortParam ?? legacyEffort?.id;
@@ -130,108 +128,8 @@ export function modelSelection(selector, effort) {
     }
     return { id: parsed.id, ...(params.length ? { params } : {}) };
   }
-  if (effort) throw new Error("This Cursor model has no effort control.");
+  // The SDK's name for a plain id's effort is not known here, so it keeps its own.
   return { id: selector };
-}
-
-const ON_VALUES = { true: "false", on: "off" };
-const sentence = (text) => { const words = text.replaceAll("_", " ").trim(); return /^zdr$/i.test(words) ? "ZDR" : words.charAt(0).toUpperCase() + words.slice(1); };
-function valueLabel(parameter, value, named) {
-  // Cursor sends sizes as `300k`/`1m` or as plain numbers; show `300K`/`1M`.
-  if (/context/i.test(parameter)) return value.replace(/000000$/, "M").replace(/000$/, "K").replace(/[km]$/, (unit) => unit.toUpperCase());
-  if (value === "true" || value === "on") return "On";
-  if (value === "false" || value === "off") return "Off";
-  if (value === "xhigh") return "X-High";
-  return named || sentence(value);
-}
-
-/**
- * One row per model. Parameters other than effort become structured traits
- * (`parameters`) and each combination that exists is a `variants` entry whose
- * id is the selector the session receives, so the picker never lists a row
- * per combination. The row's own id is the default combination's selector.
- */
-export function modelCatalog(models) {
-  const out = [{ id: "default", display_name: "Default", description: "Cursor’s default model", is_default: true, efforts: [] }];
-  for (const model of models) {
-    if (model.id === "default") continue;
-    const base = model.displayName || model.id;
-    const groups = new Map();
-    for (const variant of model.variants ?? []) {
-      if (!variant.params?.length) continue;
-      const effort = variant.params.find((p) => EFFORT_PARAMS.has(p.id));
-      const params = variant.params.filter((p) => !EFFORT_PARAMS.has(p.id));
-      const key = JSON.stringify([...params].sort((a, b) => a.id.localeCompare(b.id))) + (effort?.id ?? "");
-      let group = groups.get(key);
-      if (!group) {
-        group = { params, effortParam: effort?.id, efforts: [], isDefault: false, allMax: true };
-        groups.set(key, group);
-      }
-      group.isDefault ||= !!variant.isDefault;
-      group.allMax &&= !!variant.isMaxMode;
-      if (effort && !group.efforts.includes(effort.value)) group.efforts.push(effort.value);
-    }
-    if (!groups.size) {
-      const id = model.aliases?.length ? selectorFor({id:model.id,params:[],nativeParams:[],maxMode:false,aliases:model.aliases}) : model.id;
-      out.push({ id, ...(id !== model.id ? {resolved_id:model.id} : {}), display_name: base, description: model.description, is_default: false, efforts: [] });
-      continue;
-    }
-    const list = [...groups.values()];
-    const initial = list.find((g) => g.isDefault) ?? list[0];
-
-    // Parameter order and labels come from the SDK; values seen only in
-    // variants are appended. A variant that omits a parameter is its off state.
-    const declared = new Map((model.parameters ?? []).map((p) => [p.id, p]));
-    const order = [];
-    const seen = new Map();
-    for (const group of list) for (const { id, value } of group.params) {
-      if (!seen.has(id)) { seen.set(id, new Set()); order.push(id); }
-      seen.get(id).add(value);
-    }
-    const missing = (id) => list.some((g) => !g.params.some((p) => p.id === id));
-    const absent = (id) => {
-      const values = [...seen.get(id)];
-      return values.length && values.every((v) => v in ON_VALUES) ? ON_VALUES[values[0]] : "default";
-    };
-    const parameters = [];
-    for (const id of order) {
-      const def = declared.get(id);
-      const values = [...seen.get(id)];
-      if (missing(id)) values.push(absent(id));
-      const known = (def?.values ?? []).map((v) => v.value).filter((v) => values.includes(v));
-      const sorted = [...known, ...values.filter((v) => !known.includes(v))];
-      if (sorted.length < 2) continue;
-      const named = new Map((def?.values ?? []).map((v) => [v.value, v.displayName]));
-      const initialValue = initial.params.find((p) => p.id === id)?.value ?? absent(id);
-      parameters.push({
-        id, label: def?.displayName || sentence(id), default: initialValue,
-        values: sorted.map((value) => ({ value, label: value === "default" ? "Default" : valueLabel(id, value, named.get(value)) })),
-      });
-    }
-
-    const variantFor = (group) => {
-      const defaultEffort = group.efforts.includes("medium") ? "medium" : group.efforts[0];
-      // Only traits different from the native default are explicit choices.
-      // Constant hidden SDK parameters (e.g. cyber=false) have no picker control.
-      const defaultParams = group.params.filter((p) => !parameters.some((parameter) => parameter.id === p.id) ||
-        initial.params.find((value) => value.id === p.id)?.value === p.value);
-      // Keep full params in the opaque ID so existing clients still recognize
-      // saved selectors. defaultParams records what Kybern inferred, not chose.
-      const selection = { id: model.id, params: group.params, defaultParams, nativeParams: group.params, maxMode: group.allMax, ...(model.aliases?.length ? {aliases:model.aliases} : {}),
-        ...(group.effortParam ? { effortParam: group.effortParam, effortValues: group.efforts, defaultEffort } : {}) };
-      const values = {};
-      for (const { id } of parameters) values[id] = group.params.find((p) => p.id === id)?.value ?? absent(id);
-      return { id: selectorFor(selection), params: values, efforts: group.efforts, default_effort: defaultEffort };
-    };
-    const variants = list.map(variantFor);
-    const first = variants[list.indexOf(initial)];
-    out.push({
-      id: first.id, display_name: base, resolved_id: model.id, description: model.description, is_default: false,
-      efforts: first.efforts, ...(first.default_effort ? { default_effort: first.default_effort } : {}),
-      ...(parameters.length ? { parameters, variants } : {}),
-    });
-  }
-  return out;
 }
 
 export function modelError(error, selection) {
@@ -907,33 +805,6 @@ export function createHost(sdk, emit, { apiKey, store, secrets = [], shared = {}
   };
 }
 
-/** Rehydrate the SDK catalog without losing its max-mode resolution rules. */
-export function nativeCatalog(models) {
-  if (!Array.isArray(models)) return undefined;
-  const out = [];
-  for (const model of models) {
-    if (model.id === "default") { out.push({id:"default",displayName:"Default"}); continue; }
-    const selectors = model.variants?.length ? model.variants.map((variant) => variant.id) : [model.id];
-    const variants = [];
-    let id = model.resolved_id || model.id;
-    let aliases;
-    for (const selector of selectors) {
-      if (!selector.startsWith("cursor-model:")) continue;
-      const selection = JSON.parse(Buffer.from(selector.slice(13), "base64url").toString("utf8"));
-      // Older caches did not preserve native max-mode metadata. Discover once
-      // rather than inventing it (or silently sending a smaller context).
-      if (!Array.isArray(selection.nativeParams) || typeof selection.maxMode !== "boolean") return undefined;
-      id = selection.id;
-      aliases = selection.aliases;
-      for (const effort of selection.effortValues?.length ? selection.effortValues : [undefined]) {
-        variants.push({params: [...selection.nativeParams, ...(effort ? [{id:selection.effortParam,value:effort}] : [])],isMaxMode:selection.maxMode});
-      }
-    }
-    out.push({id,displayName:model.display_name, ...(aliases?.length ? {aliases} : {}), ...(variants.length ? {variants} : {})});
-  }
-  return out;
-}
-
 /** Each logical session owns its agent, MCP capability, run, and warm lease. */
 export function createAccountHost(sdk, emit, options = {}) {
   options.secrets ??= [];
@@ -970,12 +841,10 @@ export function createAccountHost(sdk, emit, options = {}) {
   // is fetched in parallel with it. One list serves every agent on the account.
   async function ensureCatalog(request) {
     const started = performance.now();
-    const cached = request.catalog && nativeCatalog(request.catalog);
-    if (cached) shared.catalog = Promise.resolve(cached);
-    const reused = !cached && !!shared.catalog;
+    const reused = !!shared.catalog;
     shared.catalog ??= sdk.Cursor.models.list({apiKey:options.apiKey}).catch((error) => { shared.catalog = undefined; throw error; });
     process.env.CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON = JSON.stringify(await shared.catalog);
-    timing("model_catalog", started, {session:request.session ?? "default",source:cached ? "daemon" : reused ? "host" : "fetched"});
+    timing("model_catalog", started, {session:request.session ?? "default",source:reused ? "host" : "fetched"});
   }
   return {
     safeError: (error) => [...sessions.values()].reduce((message,session)=>session.host.safeError(message), errorText(error, options.secrets)),
@@ -987,14 +856,6 @@ export function createAccountHost(sdk, emit, options = {}) {
     },
     async request(request) {
       if (request.type === "shutdown") { await this.close(); return {}; }
-      if (request.type === "catalog") {
-        const catalog=nativeCatalog(request.catalog);
-        if (catalog) {
-          shared.catalog=Promise.resolve(catalog);
-          process.env.CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON=JSON.stringify(catalog);
-        }
-        return {};
-      }
       const id = request.session ?? "default";
       let session = sessions.get(id);
       if (!session) {
@@ -1016,9 +877,9 @@ async function loadSdk() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < 22 || (major === 22 && minor < 13)) throw new Error("Cursor SDK requires Node.js 22.13 or newer.");
   const root = process.env.KYBERN_CURSOR_SDK_DIR;
-  if (!root) throw new Error("Cursor’s SDK isn’t installed. Install it in Settings → Agent providers, or run `kybern cursor install`.");
+  if (!root) throw new Error("Cursor’s SDK isn’t installed.");
   const manifest = JSON.parse(await readFile(join(root, "node_modules/@cursor/sdk/package.json"), "utf8"));
-  if (manifest.version !== SDK_VERSION) throw new Error(`Kybern requires @cursor/sdk ${SDK_VERSION}. Install it in Settings → Agent providers, or run \`kybern cursor install\`.`);
+  if (manifest.version !== SDK_VERSION) throw new Error(`Kybern requires @cursor/sdk ${SDK_VERSION}.`);
   return createRequire(join(resolve(root), "package.json"))("@cursor/sdk");
 }
 
@@ -1038,39 +899,10 @@ async function main(mode) {
   await configureAgentTransport(sdk, { warn: log });
   timing("sdk_load", sdkStarted);
   const credentialStore = new sdk.FileCredentialStore(process.env.KYBERN_CURSOR_AUTH_FILE);
-  if (mode === "version") { await emit({ version: SDK_VERSION }); return; }
-  if (mode === "login") {
-    if (process.env.CURSOR_API_KEY?.trim()) throw new Error("CURSOR_API_KEY overrides browser sign-in. Remove it before signing in.");
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    process.once("SIGINT", abort);
-    process.once("SIGTERM", abort);
-    // The daemon may run on another machine, so it relays the page to the
-    // client that asked instead of opening a browser here.
-    const relay = process.env.KYBERN_CURSOR_LOGIN_EVENTS === "1";
-    const result = await sdk.Cursor.auth.login({
-      apiKeyName: "Kybern", store: credentialStore, signal: controller.signal,
-      ...(relay ? { openBrowser: false } : {}),
-      onLoginUrl: (url) => relay ? void emit({ status: "login-url", url }) : log(`Open this page to sign in to Cursor:\n${url}`),
-    });
-    await emit({ status: "logged-in", email: result.email, apiKeyExpiresAtMs: result.apiKeyExpiresAtMs });
-    return;
-  }
-  if (mode === "logout") { await sdk.Cursor.auth.logout({ store: credentialStore }); await emit({ status: "logged-out" }); return; }
-  if (mode === "status") {
-    await emit(process.env.CURSOR_API_KEY?.trim() ? { status: "api-key", source: "CURSOR_API_KEY" } : await sdk.Cursor.auth.status({ store: credentialStore }));
-    return;
-  }
   const saved = await credentialStore.load();
   const apiKey = process.env.CURSOR_API_KEY?.trim() || (saved && (!saved.apiKeyExpiresAtMs || saved.apiKeyExpiresAtMs > Date.now()) ? saved.apiKey : undefined);
   runtimeSecrets.push(apiKey);
   const store = process.env.KYBERN_CURSOR_STATE_DIR ? new sdk.JsonlLocalAgentStore(process.env.KYBERN_CURSOR_STATE_DIR) : undefined;
-  if (mode === "probe") {
-    if (!apiKey) throw new Error("Sign in to Cursor in Settings → Agent providers, or run `kybern cursor login`. Signing in to the Cursor app or CLI doesn’t carry over.");
-    const models = await sdk.Cursor.models.list({ apiKey });
-    await emit({ version: SDK_VERSION, models: modelCatalog(models) });
-    return;
-  }
   if (mode !== "stdio") throw new Error(`Unknown Cursor SDK host mode: ${mode}`);
   const host = createAccountHost(sdk, emit, { apiKey, store, secrets: runtimeSecrets, lingerMs: Number(process.env.KYBERN_CURSOR_LINGER_MS) || undefined });
   sanitize = host.safeError;
@@ -1085,7 +917,7 @@ async function main(mode) {
       try {
         if (line.length > 32 * 1024 * 1024) throw new Error("Cursor SDK request exceeds the 32 MB limit.");
         request = JSON.parse(line);
-        if (request.type === "open" && !apiKey) throw new Error("Sign in to Cursor in Settings → Agent providers, or run `kybern cursor login`.");
+        if (request.type === "open" && !apiKey) throw new Error("Sign in to Grok Build in Settings → Agent providers.");
         const result = await host.request(request);
         await emit({ id: request.id, result });
         if (request.type === "shutdown") await stop();

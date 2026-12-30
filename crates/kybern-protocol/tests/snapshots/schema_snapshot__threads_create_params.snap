@@ -155,7 +155,6 @@ expression: schema_for!(ThreadsCreateParams)
         "omp",
         "cursor",
         "antigravity",
-        "grok-build",
         "acp"
       ]
     },

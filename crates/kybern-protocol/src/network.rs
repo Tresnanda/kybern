@@ -99,6 +99,9 @@ pub mod features {
     /// `threads.session.clear` (`/clear`) and the `session_cleared` / `turn_settings_changed` events.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const SESSION_CLEAR_V1: &str = "session.clear.v1";
+    /// Cursor and Grok Build are one agent, `cursor`, that runs on `grok` 2: this daemon has no `grok-build` agent.
+    /// A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const GROK_BUILD_V2: &str = "grok_build.v2";
     /// Accounts across machines: `Settings.accounts_shared` is kept and synced, `AccountSummary` has
     /// `key` and `terminal`, a signed-out terminal login can be signed in, and `accounts.offers` answers.
     /// A daemon feature, not a network one, so it is not part of [`ALL`].

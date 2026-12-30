@@ -10,8 +10,6 @@ import {
   kybernTools,
   toolResult,
   blockedInlineMcpServers,
-  nativeCatalog,
-  modelCatalog,
   modelSelection,
   runtimePolicy,
   errorText,
@@ -120,6 +118,8 @@ function fixture({ duringStart, failStart, warmGate, fetch, platform, checkpoint
   return { host, agent, events, calls, terminal, started, waitForEvent, delta: (update) => callback({ update }) };
 }
 const open = (host, extra = {}) => host.request({ type: "open", cwd: "/repo", mode: "auto", model: "model", ...extra });
+// How Kybern stored a chosen Cursor model.
+const selector = (selection) => `cursor-model:${Buffer.from(JSON.stringify(selection)).toString("base64url")}`;
 const tick = () => new Promise((done) => setImmediate(done));
 
 test("sandbox approval policy is explicit; model variants retain parameters", () => {
@@ -129,8 +129,10 @@ test("sandbox approval policy is explicit; model variants retain parameters", ()
   assert.deepEqual(runtimePolicy("full-access", "linux"), { sandboxOptions: { enabled: false }, autoReview: false });
   assert.throws(() => runtimePolicy("supervised"), /no interactive approvals/);
   assert.throws(() => runtimePolicy("accept-edits"));
-  const models = modelCatalog([{ id: "m", variants: [{ displayName: "Thinking", params: [{ id: "thinking", value: "on" }] }] }]);
-  assert.deepEqual(modelSelection(models[1].id), { id: "m" });
+  assert.deepEqual(modelSelection(selector({ id: "m", params: [{ id: "thinking", value: "on" }] })), { id: "m", params: [{ id: "thinking", value: "on" }] });
+  // A model chosen from Grok Build's own list, with an effort the SDK has no name for.
+  assert.deepEqual(modelSelection("grok-4.7", "high"), { id: "grok-4.7" });
+  assert.deepEqual(modelSelection("default", "high"), { id: "default" });
   assert.equal(errorText(new Error("secret failed"), ["secret"]), "[redacted] failed");
 });
 
@@ -186,7 +188,6 @@ test("permission changes resume the same agent with sandbox primed before full a
   assert.equal(f.calls.filter((c) => c[0] === "resume").at(-1)[2].local.autoReview, true);
   await f.host.close();
 });
-
 
 // Stands in for the daemon's per-conversation MCP endpoint.
 function daemonTools(requests = []) {
@@ -312,90 +313,9 @@ test("run errors redact the SDK key and scoped MCP capability", async () => {
   await f.host.close();
 });
 
-
-test("variants fold into one row with structured traits", () => {
-  const models = modelCatalog([{ id: "gpt", displayName: "GPT", variants: [
-    { params: [{ id: "reasoning_effort", value: "low" }] },
-    { params: [{ id: "reasoning_effort", value: "high" }] },
-    { params: [{ id: "context", value: "1000000" }, { id: "reasoning_effort", value: "high" }] },
-    { params: [{ id: "zdr", value: "true" }] },
-  ] }]);
-  assert.equal(models.length, 2);
-  const [, row] = models;
-  assert.equal(row.display_name, "GPT");
-  assert.equal(row.resolved_id, "gpt");
-  assert.deepEqual(row.efforts, ["low", "high"]);
-  assert.deepEqual(row.parameters.map((p) => [p.id, p.label, p.default, p.values.map((v) => v.label)]), [
-    ["context", "Context", "default", ["1M", "Default"]],
-    ["zdr", "ZDR", "false", ["On", "Off"]],
-  ]);
-  assert.equal(row.variants.length, 3);
-  assert.equal(row.id, row.variants[0].id);
-  assert.deepEqual(row.variants[1].params, { context: "1000000", zdr: "false" });
-  assert.deepEqual(row.variants[2].params, { context: "default", zdr: "true" });
-  assert.deepEqual(modelSelection(row.id, "high"), { id: "gpt", params: [{ id: "reasoning_effort", value: "high" }] });
-  assert.deepEqual(modelSelection(row.variants[1].id), { id: "gpt", params: [{ id: "context", value: "1000000" }] });
-  assert.throws(() => modelSelection(row.id, "max"), /does not offer/);
-  assert.deepEqual(modelSelection(`cursor-model:${Buffer.from(JSON.stringify({id: "gpt", params: [{id: "reason_effort", value: "low"}]})).toString("base64url")}`),
-    {id: "gpt", params: [{id: "reason_effort", value: "low"}]});
-});
-
-test("context and fast combinations are one row, never fast: false", () => {
-  const combos = [];
-  for (const context of ["300000", "1000000"]) for (const fast of ["false", "true"]) {
-    combos.push({ isDefault: context === "300000" && fast === "false",
-      params: [{ id: "context", value: context }, { id: "fast", value: fast }, { id: "effort", value: "low" }] });
-    combos.push({ params: [{ id: "context", value: context }, { id: "fast", value: fast }, { id: "effort", value: "high" }] });
-  }
-  const models = modelCatalog([{ id: "opus", displayName: "Claude Opus 5.5", parameters: [
-    { id: "fast", displayName: "Fast", values: [{ value: "false" }, { value: "true" }] },
-  ], variants: combos }]);
-  assert.equal(models.length, 2);
-  const [, row] = models;
-  assert.equal(row.display_name, "Claude Opus 5.5");
-  assert.deepEqual(row.efforts, ["low", "high"]);
-  assert.deepEqual(row.parameters.map((p) => [p.id, p.label, p.default]), [["context", "Context", "300000"], ["fast", "Fast", "false"]]);
-  assert.deepEqual(row.parameters[0].values.map((v) => v.label), ["300K", "1M"]);
-  assert.equal(row.variants.length, 4);
-  assert.ok(!JSON.stringify(models).includes("fast: false"));
-  const fast = row.variants.find((v) => v.params.context === "1000000" && v.params.fast === "true");
-  assert.deepEqual(modelSelection(fast.id, "high").params, [
-    { id: "context", value: "1000000" }, { id: "fast", value: "true" }, { id: "effort", value: "high" }]);
-});
-
-
-test("lowercase context sizes and xhigh read as labels", () => {
-  const [, row] = modelCatalog([{ id: "g", displayName: "G", variants: [
-    { params: [{ id: "context", value: "300k" }, { id: "reasoning", value: "low" }] },
-    { params: [{ id: "context", value: "1m" }, { id: "reasoning", value: "xhigh" }] },
-  ] }]);
-  assert.deepEqual(row.parameters.map((p) => [p.id, p.values.map((v) => v.label)]), [["context", ["300K", "1M"]]]);
-  assert.deepEqual(row.variants.map((v) => v.efforts), [["low"], ["xhigh"]]);
-});
-
-test("GPT-style `reasoning` is an effort, not a trait, and missing combinations stay missing", () => {
-  const combos = [["300k", "false"], ["300k", "true"], ["1m", "false"]];
-  const variants = [];
-  for (const [context, fast] of combos) for (const reasoning of ["low", "high"]) {
-    variants.push({ isDefault: context === "300k" && fast === "false" && reasoning === "low",
-      params: [{ id: "reasoning", value: reasoning }, { id: "context", value: context }, { id: "fast", value: fast }] });
-  }
-  const [, row] = modelCatalog([{ id: "gpt-5.5", displayName: "GPT-5.5", variants }]);
-  assert.deepEqual(row.parameters.map((p) => p.id), ["context", "fast"]);
-  assert.equal(row.variants.length, 3);
-  assert.deepEqual(row.efforts, ["low", "high"]);
-  assert.ok(!row.variants.some((v) => v.params.context === "1m" && v.params.fast === "true"));
-  assert.deepEqual(modelSelection(row.id, "high").params.at(-1), { id: "reasoning", value: "high" });
-  const old = `cursor-model:${Buffer.from(JSON.stringify({ id: "gpt-5.5", params: [{ id: "reasoning", value: "high" }] })).toString("base64url")}`;
-  assert.deepEqual(modelSelection(old, "low").params, [{ id: "reasoning", value: "low" }]);
-});
-
 test("the effort control reaches native sends and survives permission changes", async () => {
   const f = fixture();
-  const [, model] = modelCatalog([{id:"m", variants:[
-    {params:[{id:"reason_effort",value:"low"}]},
-    {params:[{id:"reason_effort",value:"high"}]},
-  ]}]);
+  const model = {id: selector({id:"m",params:[],effortParam:"reason_effort",effortValues:["low","high"]})};
   await open(f.host, {model:model.id, effort:"high"});
   assert.deepEqual(f.calls.find((c) => c[0] === "create")[1].model.params, [{id:"reason_effort",value:"high"}]);
   await f.host.request({type:"set_effort",effort:"low"});
@@ -406,19 +326,11 @@ test("the effort control reaches native sends and survives permission changes", 
   await f.host.close();
 });
 
-
 test("native defaults never become chosen effort, context, fast or hidden cyber settings", () => {
-  const [, row] = modelCatalog([{ id: "opus", variants: [
-    { isDefault: true, params: [{id:"cyber",value:"false"},{id:"context",value:"300k"},{id:"fast",value:"false"},{id:"effort",value:"medium"}] },
-    { params: [{id:"cyber",value:"false"},{id:"context",value:"1m"},{id:"fast",value:"false"},{id:"effort",value:"medium"}] },
-  ] }]);
-  assert.deepEqual(modelSelection(row.id), {id:"opus"});
-  const encoded = JSON.parse(Buffer.from(row.id.slice(13),"base64url").toString("utf8"));
-  // The shared picker compares full params in saved opaque selectors. Keeping
-  // those identities must not turn inferred defaults into SDK request params.
-  assert.deepEqual(encoded.params,[{id:"cyber",value:"false"},{id:"context",value:"300k"},{id:"fast",value:"false"}]);
-  assert.deepEqual(encoded.defaultParams,encoded.params);
-  assert.deepEqual(modelSelection(row.variants[1].id), {id:"opus",params:[{id:"context",value:"1m"}]});
+  const defaults=[{id:"cyber",value:"false"},{id:"context",value:"300k"},{id:"fast",value:"false"}];
+  assert.deepEqual(modelSelection(selector({id:"opus",params:defaults,defaultParams:defaults,effortParam:"effort"})), {id:"opus"});
+  const wide=[defaults[0],{id:"context",value:"1m"},defaults[2]];
+  assert.deepEqual(modelSelection(selector({id:"opus",params:wide,defaultParams:[defaults[0],defaults[2]],effortParam:"effort"})), {id:"opus",params:[{id:"context",value:"1m"}]});
   const legacy = `cursor-model:${Buffer.from(JSON.stringify({id:"opus",params:[{id:"cyber",value:"false"},{id:"context",value:"1m"},{id:"fast",value:"false"}],effortParam:"effort",defaultEffort:"medium"})).toString("base64url")}`;
   assert.deepEqual(modelSelection(legacy), {id:"opus",params:[{id:"context",value:"1m"},{id:"fast",value:"false"}]});
 });
@@ -431,7 +343,6 @@ test("registry errors name the model and explicit values without downgrading the
   const auth=new Error("Unauthorized");
   assert.equal(modelError(auth,model),auth);
 });
-
 
 test("account host shares SDK/platform/catalog but scopes concurrent agents, events, askpass and close", async () => {
   const {spawnSync} = await import("node:child_process");
@@ -466,9 +377,6 @@ test("account host shares SDK/platform/catalog but scopes concurrent agents, eve
     await tick();
     assert.deepEqual(seen.sort(),[["agent1","scope-a-capability|scope-a-browser"],["agent2","scope-b-capability|scope-b-browser"]]);
     assert.ok(events.filter(event=>event.type==="update").every(event=>event.update.text===(event.session==="a"?"agent1":"agent2")));
-    assert.equal(catalogs,1);
-    await host.request({type:"catalog",catalog:modelCatalog([{id:"m",displayName:"M"},{id:"new",displayName:"New"}])});
-    assert.ok(JSON.parse(process.env.CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON).some(model=>model.id==="new"));
     assert.equal(catalogs,1);
     assert.equal(platforms,1);
     assert.equal(process.env.KYBERN_ASKPASS_TOKEN,undefined);
@@ -520,20 +428,6 @@ test("workspace executors are shared, warmed before the catalog, and linger afte
   assert.equal(calls.filter(call=>call==="sandbox prime").length,1);
 });
 
-test("cached catalog preserves native max mode; old incomplete metadata triggers discovery", () => {
-  const raw=[{id:"m",displayName:"M",aliases:["m-latest"],variants:[
-    {isDefault:true,params:[{id:"context",value:"300k"},{id:"effort",value:"low"}]},
-    {isMaxMode:true,params:[{id:"context",value:"1m"},{id:"effort",value:"high"}]},
-  ]}];
-  const catalog=nativeCatalog(modelCatalog(raw));
-  assert.deepEqual(catalog[1].aliases,["m-latest"]);
-  assert.equal(catalog[1].variants.find(variant=>variant.params.some(param=>param.value==="1m")).isMaxMode,true);
-  assert.equal(catalog[1].variants.find(variant=>variant.params.some(param=>param.value==="300k")).isMaxMode,false);
-  const old="cursor-model:"+Buffer.from(JSON.stringify({id:"m",params:[]})).toString("base64url");
-  assert.equal(nativeCatalog([{id:old}]),undefined);
-});
-
-
 test("interrupt during workspace prewarm never admits the pending prompt", async () => {
   const gate=Promise.withResolvers();
   const f=fixture({warmGate:gate.promise});
@@ -545,7 +439,6 @@ test("interrupt during workspace prewarm never admits the pending prompt", async
   assert.ok(!f.calls.some(call=>call[0]==="send"));
   await f.host.close();
 });
-
 
 test("close during pending prewarm returns immediately and never sends the queued prompt", async () => {
   const gate=Promise.withResolvers();
@@ -561,7 +454,6 @@ test("close during pending prewarm returns immediately and never sends the queue
   assert.ok(!f.calls.some(call=>call[0]==="send"));
   assert.ok(f.calls.some(call=>call[0]==="close"));
 });
-
 
 test("compress uses the SDK summarize run", async () => {
   const f = fixture();
