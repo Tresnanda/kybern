@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.36.0-dev.2
+
+<!-- kybern-release-title: Sandboxes that feel like home -->
+<!-- kybern-release-summary: Sandboxes start faster, agents that work in them show up everywhere, and you answer them from the main thread. -->
+
+- **Answer agents from the main thread.** A delegated agent's approval or question appears in the thread that started it, one at a time. The phone and notifications open it there too, also for threads on your other machines.
+- **Sandbox threads show where they run.** The sidebar, the agents list and the Sandboxes page name instabox or Boat instead of the machine that keeps the thread, and the page lists agents too.
+- **Sandboxes start faster.** Small skills go up together and large ones follow while the agent works. A starting sandbox says what it's doing, and a lost connection carries on where it stopped.
+- **An agent in a sandbox works like at home.** It gets your settings, the agent version and model you chose, your notes, tasks and skills. Pull requests, files, videos and pages work from its thread.
+- **Oh My Pi and Antigravity** run in sandboxes with an API key. Codex takes an OpenAI key as well.
+- **Choose the sign-in.** When an agent is signed in both at the service and in Kybern, the model picker has a row for each.
+- **One set of sandbox settings.** Services, limits and the month's cost are the same on all your machines. The first time, the stricter setting wins.
+- **Agents say Done when they are done.** One that waits for its own background work or helpers keeps working, and everything it reported reaches the thread that started it.
+- **Env files are asked about once** for a project, and agents in a sandbox can't commit them by accident.
+
+Update Kybern on each of your machines to get this.
+
 ## 0.36.0-dev.1
 
 <!-- kybern-release-title: Threads in the cloud -->
