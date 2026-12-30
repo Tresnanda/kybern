@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use clap::{Subcommand, ValueEnum};
 use kybern_client::Client;
-use kybern_protocol::methods::Empty;
+use kybern_protocol::methods::{DaemonInfoMethod, Empty};
 use kybern_protocol::*;
 
 /// `kybern new --sign-in`.
