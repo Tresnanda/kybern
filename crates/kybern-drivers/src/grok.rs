@@ -382,7 +382,7 @@ impl AcpFlavor for Grok {
     const LOAD_TIMEOUT: Option<Duration> = Some(crate::acp::LOAD_TIMEOUT);
     type Completion = PromptComplete;
     const KIND: ProviderKind = ProviderKind::Cursor;
-    // Grok has no system channel: the guide rides on the first ordinary prompt.
+    // A new session takes the guide as rules; a resumed one that lacks it gets it on its next prompt.
     const CARRIES_GUIDE: bool = true;
     // The mode is a launch flag (`--permission-mode`, `--always-approve`); Grok has no runtime switch.
     const NO_MODE_SWITCH: &'static str = "Grok Build permission mode cannot be changed after session start";
@@ -418,6 +418,14 @@ impl AcpFlavor for Grok {
 
     fn initialize_meta(&self) -> Option<Meta> {
         Some(initialize_meta())
+    }
+
+    // `--rules` for one session: part of its system prompt, which `session/load` keeps. On a prompt the guide
+    // would also become the session's title.
+    fn system_prompt_meta(&self, _init: &InitializeResponse, guide: &str) -> Option<Meta> {
+        let mut meta = Meta::new();
+        meta.insert("rules".into(), json!(guide));
+        Some(meta)
     }
 
     fn blocks(&self, message: &UserMessage) -> Vec<ContentBlock> {
@@ -1189,7 +1197,7 @@ mod grok_meta_tests {
     }
 
     #[test]
-    fn the_guide_rides_on_the_first_ordinary_prompt_only() {
+    fn a_resumed_session_that_lacks_the_guide_gets_it_on_its_first_ordinary_prompt() {
         let mut guide = Some("# Working in Kybern".to_string());
         // A slash command keeps the start of its prompt and leaves the guide for later.
         assert_eq!(prompt_with_guide(&mut guide, "/compact".into()), ("/compact".into(), None));
