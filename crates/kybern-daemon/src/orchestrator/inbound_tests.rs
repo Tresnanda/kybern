@@ -564,7 +564,12 @@ async fn messaging_a_finished_remote_child_reopens_both_copies_and_notifies_agai
     assert_eq!(status["agents"][0]["status"], "running");
     p.end_parent_turn().await;
     agent.finish("second remote result").await;
-    eventually(|| async { p.results().iter().any(|item| item.task_id == task && item.result.as_deref() == Some("second remote result")).then_some(()) }).await;
+    // With the first in front of it, when the parent had not read that one yet.
+    let said = |text: &str| {
+        text == "second remote result" || (text.starts_with("first remote result") && text.ends_with("second remote result"))
+    };
+    eventually(|| async { p.results().iter().any(|item| item.task_id == task && item.result.as_deref().is_some_and(said)).then_some(()) })
+        .await;
     eventually(|| async { (p.row(task).state == RemoteChildState::Completed && p.row(task).info.parent_notified).then_some(()) }).await;
     assert_eq!(p.row(task).info.result.as_deref(), Some("second remote result"));
 }
