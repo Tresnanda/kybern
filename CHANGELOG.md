@@ -6,7 +6,7 @@
 <!-- kybern-release-summary: A skill you have as a plugin and as a copy for other agents shows once in the / menu, under the plugin's name. -->
 
 - **The plugin's skill wins in the `/` menu.** If you have a skill both as a plugin and as a copy for your other agents, the menu shows only the plugin's, under its own name. A different skill that only shares the name keeps its row.
-- **The Sandboxes page is about your sandboxes.** Each one has a row with its size, what it does and what it cost this month, also when another of your machines keeps it. Open it to see which threads use it, each with the logo of its agent. This month's cost is at the top, day by day. Cost by project is in Usage now, and Settings keeps the monthly limit. `kybern sandboxes list` shows the same in a terminal.
+- **The Sandboxes page is about your sandboxes.** Each one has a row with its size, what it does and what it cost this month, also when another of your machines keeps it. Open it to see which threads use it, each with the logo of its agent. This month's cost is at the top, with a line that shows how it added up; point at a day to see its own. Cost by project is in Usage now, and Settings keeps the monthly limit. `kybern sandboxes list` shows the same in a terminal.
 
 ## 0.36.0-dev.2
 

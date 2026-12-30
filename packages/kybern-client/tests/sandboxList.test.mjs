@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canSleepListed, deletePreparedCopy, listedPlace, namedUses, sandboxAwake, sandboxDayHeights, sandboxDayLabel, sandboxesInOrder, sandboxesOfThreads, sandboxListWord, sandboxMonth, sandboxShort, spokenUse } from "../src/sandboxList.ts";
+import { sandboxAddedUp, canSleepListed, deletePreparedCopy, listedPlace, namedUses, sandboxAwake, sandboxDayLabel, sandboxesInOrder, sandboxesOfThreads, sandboxListWord, sandboxMonth, sandboxShort, spokenUse } from "../src/sandboxList.ts";
 import { deleteSandboxAsk } from "../src/sandboxRecovery.ts";
 
 const at = (n) => `2026-12-${String(n).padStart(2, "0")}T10:00:00Z`;
@@ -61,11 +61,11 @@ test("a month has every one of its days, in the person's time zone", () => {
   assert.deepEqual(["less than $0.01", "at least $4.20", "$4.20", "less than a minute"].map(sandboxShort), ["<$0.01", "$4.20+", "$4.20", "<1 min"]);
 });
 
-test("a day stands as high as it cost, or as long as it ran while a price is missing", () => {
-  const day = (cost) => ({ date: "2026-12-01", cost, ahead: false });
-  assert.deepEqual(sandboxDayHeights([day(spend(50)), day(null), day(spend(200))]), [0.25, 0, 1]);
-  assert.deepEqual(sandboxDayHeights([day(spend(50)), day({ amounts: [], at_least: false, running_seconds: 120 })]), [0.5, 1]);
-  assert.deepEqual(sandboxDayHeights([day(null), day({ ...spend(0), running_seconds: 0 })]), [0, 0]);
+test("the month adds up day by day until today, by time awake while a price is missing", () => {
+  const day = (cost, ahead = false) => ({ date: "2026-12-01", cost, ahead });
+  assert.deepEqual(sandboxAddedUp([day(null), day(spend(50)), day(null), day(spend(150)), day(null, true)]), [0, 0.25, 0.25, 1]);
+  assert.deepEqual(sandboxAddedUp([day(spend(50)), day({ amounts: [], at_least: false, running_seconds: 180 })]), [0.25, 1]);
+  assert.deepEqual(sandboxAddedUp([day(null), day({ ...spend(0), running_seconds: 0 })]), [0, 0]);
 });
 
 test("deleting a sandbox names the thread that agents work for, not each agent", () => {

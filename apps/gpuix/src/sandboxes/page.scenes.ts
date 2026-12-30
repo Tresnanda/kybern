@@ -20,13 +20,15 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
   page: (theme) => run(theme, USED, async (tools) => {
     const { a, click, shot, text } = tools
     await ready(tools)
-    assert.match(await text('sandbox-month-total'), /About \$4\.17/)
+    assert.match(await text('sandbox-month-total'), /\$4\.17/)
     assert.equal(await a.getByTestId('sandbox-row-b2').count(), 1)
     assert.match(await text('sandbox-row-b1'), /acme-web-1.*4 CPUs, 8 GB · acme-web.*Waiting for you/s)
     await shot('page-in-use')
     await click('sandbox-row-i2')
     await a.getByTestId('sandbox-use-shared-2').waitFor()
-    await a.getByTestId('sandbox-day-8').hover()
+    await a.getByTestId('sandbox-month-days').hover()
+    // The middle of the month, wherever the pointer is above or below the line.
+    assert.match(await text('sandbox-month-detail'), /^[A-Z][a-z]{2} 1[56]/)
     await shot('page-open')
     await click('sandbox-row-menu-i2')
     await a.getByTestId('sandbox-menu-delete').waitFor()
@@ -98,7 +100,7 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
   }),
   'page-missing': (theme) => run(theme, { ...USED, SANDBOX_COST: 'missing' }, async (tools) => {
     await ready(tools)
-    assert.match(await tools.text('sandbox-month-total'), /At least \$4\.17/)
+    assert.match(await tools.text('sandbox-month-total'), /\$4\.17\+/)
   }),
   /** Every sandbox is deleted: the month stays, and no row is left. */
   'page-all-deleted': (theme) => run(theme, { SANDBOX_DEMO: 'ready', SANDBOX_COST: 'one' }, async ({ a, page, shot }) => {
@@ -107,6 +109,14 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
     await a.getByTestId('sandboxes-new').waitFor()
     await shot('page-all-deleted')
   }),
+  /** The month's first days, and one whose first sandbox came late: the line is short or flat, and still ends at the amount. */
+  'page-early': async (theme) => {
+    for (const [name, env] of [['day-1', { SANDBOX_TODAY: '1' }], ['day-2', { SANDBOX_TODAY: '2' }], ['late', { SANDBOX_SINCE: '24' }]] as const) await run(theme, { ...ALONE, SANDBOX_LIMIT: '100', ...env }, async (tools) => {
+      await ready(tools, 'box-heavy')
+      assert.match(await tools.text('sandbox-month-total'), /\$42\.10.*of \$100/s)
+      await tools.shot(`page-${name}`)
+    })
+  },
   'page-nothing-ran': (theme) => run(theme, { ...USED, SANDBOX_COST: 'nothing' }, async (tools) => {
     await ready(tools)
     assert.equal(await tools.a.getByTestId('sandbox-month').count(), 0)

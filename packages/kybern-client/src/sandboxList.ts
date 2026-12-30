@@ -126,13 +126,15 @@ export function sandboxMonth(days: readonly SandboxDayCost[], now: Date, timeZon
   });
 }
 
-/** How high each day stands, from 0 to 1: its cost, or its time awake while a price isn't known or there are two currencies. */
-export function sandboxDayHeights(days: readonly SandboxDay[]): number[] {
-  const ran = days.flatMap((day) => (day.cost && day.cost.running_seconds > 0 ? [day.cost] : []));
-  const priced = ran.every((cost) => cost.amounts.length === 1 && cost.amounts[0]!.currency === ran[0]!.amounts[0]!.currency);
-  const values = days.map(({ cost }) => (!cost ? 0 : priced ? cost.amounts[0]?.micros ?? 0 : cost.running_seconds));
-  const most = Math.max(...values);
-  return values.map((value) => (most > 0 ? value / most : 0));
+/** How much of the month so far there was at the end of each day, from 0 to 1: its cost, or its time awake while a price isn't
+ *  known or there are two currencies. It ends with today. */
+export function sandboxAddedUp(days: readonly SandboxDay[]): number[] {
+  const past = days.filter((day) => !day.ahead);
+  const ran = past.flatMap((day) => (day.cost && day.cost.running_seconds > 0 ? [day.cost] : []));
+  const priced = ran.every((cost) => cost.amounts.length === 1 && cost.amounts[0]!.micros > 0 && cost.amounts[0]!.currency === ran[0]!.amounts[0]!.currency);
+  let sum = 0;
+  const sums = past.map(({ cost }) => (sum += !cost ? 0 : priced ? cost.amounts[0]?.micros ?? 0 : cost.running_seconds));
+  return sums.map((value) => (sum > 0 ? value / sum : 0));
 }
 
 /** "Dec 30". */

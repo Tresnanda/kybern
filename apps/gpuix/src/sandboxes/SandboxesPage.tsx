@@ -76,10 +76,10 @@ function InUse({ sandboxes, cost, problem, costProblem, again }: ReturnType<type
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>
     <div key="title" style={{ ...inset, flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 40, paddingBottom: 20 }}>
       <Label color={t.text} size={24} lineHeight={30} weight={600} style={{ flexGrow: 1, minWidth: 0 }}>Sandboxes</Label>
-      {here && <Button variant="primary" testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
+      {here && <Button testId="sandboxes-new" onClick={newSandboxThread}>New thread</Button>}
     </div>
     {cost && cost.total.running_seconds > 0
-      ? <div key="month" style={{ ...inset, paddingBottom: 24 }}><SandboxMonth cost={cost} /></div>
+      ? <div key="month" style={{ ...inset, paddingTop: 16, paddingBottom: 40 }}><SandboxMonth cost={cost} /></div>
       : costProblem && !problem && <div key="month" style={{ ...inset, paddingBottom: 24 }}><ProblemLine error={costProblem} action="read what sandboxes cost" retry={again} testId="sandboxes-cost-problem" /></div>}
     {problem && <div key="problem" style={{ ...inset, paddingBottom: 12 }}><ProblemLine error={problem} action="load the sandboxes" retry={again} testId="sandboxes-problem" /></div>}
     {sandboxes.map((item, i) => <SandboxRow key={`${item.machineId ?? ''}:${item.box_id}`} item={item} gutter={gutter} first={i === 0} />)}

@@ -284,7 +284,7 @@ box vanished ──> nothing lost: the waiting messages go on in a new box
 
 What clients draw has its words and rules in `packages/kybern-client/src/sandboxCost.ts` and `sandboxRecovery.ts`:
 
-- **The month** is on the desktop's Sandboxes page (`sandboxes/SandboxMonth.tsx`) with its days, by project on the Usage page
+- **The month** is on the desktop's Sandboxes page (`sandboxes/SandboxMonth.tsx`) as a line that adds its days up, by project on the Usage page
   for that page's period (`usage/SandboxCosts.tsx`), and as a sum in Settings → Usage on the phone. Settings → Sandboxes has
   only the limit. Agent cost and sandbox cost are different money and are never added up.
 - **The limit card** offers this one sandbox first, then a named higher limit, then no. Any other amount is set in
