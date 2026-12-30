@@ -381,7 +381,7 @@ async fn pi_receives_the_guide() {
 }
 
 #[tokio::test]
-async fn grok_build_receives_the_guide_on_its_first_prompt() {
+async fn grok_build_receives_the_guide() {
     run_guide_turn(ProviderKind::Cursor).await;
 }
 
