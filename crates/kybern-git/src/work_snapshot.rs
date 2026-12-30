@@ -464,12 +464,25 @@ pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Resul
     // `--directory` names a wholly ignored folder once instead of everything in it.
     let listed = repo.git(&["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]).await?;
     let stack = listed.split('\0').filter(|path| !path.is_empty()).rev().map(str::to_string).collect();
-    let (found, left, _) = small_files(&repo.workdir, stack, rules, budget);
+    let (found, left, _) = small_files(&repo.workdir, stack, None, rules, budget);
     Ok((found, left))
 }
 
+/// Whether `dir` is a git repository, a linked worktree or a bare repository. Only its own entries are looked at.
+pub fn is_repository(dir: &Path) -> bool {
+    let has = |name: &str| std::fs::symlink_metadata(dir.join(name));
+    has(".git").is_ok()
+        || (has("HEAD").is_ok_and(|head| head.is_file()) && ["objects", "refs"].iter().all(|name| has(name).is_ok_and(|dir| dir.is_dir())))
+}
+
+/// Whether a folder of this name holds only packages or caches in every project.
+pub fn is_always_generated(name: &str) -> bool {
+    ALWAYS_GENERATED.contains(&name)
+}
+
 /// The files in a folder that is no repository itself and holds the repositories `members`, by the same measure:
-/// those of `entries`, or all of them. They are named relative to `folder`.
+/// those of `entries`, or all of them. They are named relative to `folder`. The ones directly in it come first, so a large
+/// folder doesn't take their place. No repository is entered, whether it is a member or not.
 pub fn loose_files(
     folder: &Path,
     members: &[String],
@@ -483,20 +496,28 @@ pub fn loose_files(
             .map(|found| found.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
             .unwrap_or_default(),
     };
-    stack.sort_unstable_by(|a, b| b.cmp(a));
+    // The last one is looked at first: the files, then the folders, each by name.
+    stack.sort_by_cached_key(|entry| (!folder.join(entry).is_dir(), std::cmp::Reverse(entry.clone())));
     // Without git nobody says that a folder called `build` is only output.
-    let (found, left, nested) = small_files(folder, stack, &Rules { secret: rules.secret, generated: &[] }, budget);
+    let (found, left, nested) = small_files(folder, stack, Some(members), &Rules { secret: rules.secret, generated: &[] }, budget);
     let mut work = WorkSnapshot { left_out: left, ..Default::default() };
-    for path in nested.iter().filter(|path| !members.contains(path)) {
+    for path in &nested {
         work.leave_out(path, LeftOutReason::NestedRepository);
     }
     (found, work.left_out)
 }
 
 /// The files of `stack`, folders and files under `root`, that are small enough to save, and the repositories met there,
-/// which are not entered.
-fn small_files(root: &Path, mut stack: Vec<String>, rules: &Rules<'_>, budget: u64) -> (Vec<SourceFile>, Vec<LeftOut>, Vec<String>) {
-    let generated = |name: &str| ALWAYS_GENERATED.contains(&name) || rules.generated.iter().any(|entry| entry == name);
+/// which are not entered. `beside` are the repositories the files lie beside: they are passed over, and what is directly
+/// in `root` comes before what is in folders.
+fn small_files(
+    root: &Path,
+    mut stack: Vec<String>,
+    beside: Option<&[String]>,
+    rules: &Rules<'_>,
+    budget: u64,
+) -> (Vec<SourceFile>, Vec<LeftOut>, Vec<String>) {
+    let generated = |name: &str| is_always_generated(name) || rules.generated.iter().any(|entry| entry == name);
     let mut work = WorkSnapshot::default();
     let mut found: Vec<SourceFile> = Vec::new();
     let mut nested = Vec::new();
@@ -511,6 +532,9 @@ fn small_files(root: &Path, mut stack: Vec<String>, rules: &Rules<'_>, budget: u
         if path.split('/').any(|part| generated(part) || is_git_dir(part)) {
             continue;
         }
+        if beside.is_some_and(|members| members.iter().any(|member| member == path)) {
+            continue;
+        }
         let full = root.join(path);
         let Ok(meta) = std::fs::symlink_metadata(&full) else { continue };
         if meta.is_dir() {
@@ -518,7 +542,7 @@ fn small_files(root: &Path, mut stack: Vec<String>, rules: &Rules<'_>, budget: u
             if full.join("CACHEDIR.TAG").exists() {
                 continue;
             }
-            if full.join(".git").exists() {
+            if is_repository(&full) {
                 nested.push(path.to_string());
                 continue;
             }
@@ -543,7 +567,8 @@ fn small_files(root: &Path, mut stack: Vec<String>, rules: &Rules<'_>, budget: u
             Err(None) => {}
         }
     }
-    found.sort_by(|a, b| a.size.cmp(&b.size).then_with(|| a.rel.cmp(&b.rel)));
+    let in_folder = |file: &SourceFile| beside.is_some() && file.rel.contains('/');
+    found.sort_by(|a, b| (in_folder(a), a.size, &a.rel).cmp(&(in_folder(b), b.size, &b.rel)));
     let mut total = 0;
     let mut names = HashSet::new();
     found.retain(|file| {
