@@ -644,6 +644,9 @@ impl Orchestrator {
         };
         self.inner.delegation.changed.notify_waiters();
         self.publish_remote_child(&updated);
+        if updated.state.is_terminal() {
+            self.delegation_look(updated.parent_thread_id);
+        }
         Ok(Some(updated))
     }
 

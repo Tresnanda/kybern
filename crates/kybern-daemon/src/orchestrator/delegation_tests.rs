@@ -423,8 +423,8 @@ async fn depth_and_active_children_limits_come_from_settings_and_explain_the_nex
     assert_eq!(grandchild.delegation.unwrap().depth, 2);
     assert_eq!(grandchild.parent_thread_id, Some(child.id));
 
-    // Finished agents free their slot.
-    t.agent("one").await.finish("done one").await;
+    // Finished agents free their slot. The first one still waits for its own.
+    t.agent("two").await.finish("done two").await;
     eventually(|| async { (t.fixture.store.delegation_active_count(t.parent.id).unwrap() == 1).then_some(()) }).await;
     t.delegate(json!({"task": "three"})).await;
 }

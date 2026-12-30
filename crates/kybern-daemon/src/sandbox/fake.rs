@@ -1160,6 +1160,28 @@ struct Turn {
     answers: Arc<watch::Sender<HashMap<String, bool>>>,
 }
 
+fn background(name: &str) -> kybern_drivers::DriverRuntimeTask {
+    kybern_drivers::DriverRuntimeTask {
+        id: name.into(),
+        kind: RuntimeTaskKind::Process,
+        status: RuntimeTaskStatus::Running,
+        title: name.into(),
+        detail: None,
+        provider_type: None,
+        parent_id: None,
+        tool_call_id: None,
+        provider_thread_id: None,
+        model: None,
+        effort: None,
+        backgrounded: true,
+        last_tool_name: None,
+        usage: None,
+        turn_usage: None,
+        stats: Default::default(),
+        capabilities: Default::default(),
+    }
+}
+
 fn ended(stop_reason: StopReason) -> DriverEvent {
     DriverEvent::TurnCompleted {
         stop_reason,
@@ -1223,6 +1245,22 @@ impl Turn {
                         waiting.insert(rest.into());
                     });
                     let _ = self.script.gates.subscribe().wait_for(|open| open.contains(rest)).await;
+                }
+                // A command that runs in the background until its gate opens. Then the agent goes on by itself, as Claude
+                // Code does.
+                "background" => {
+                    self.emit(DriverEvent::RuntimeTaskStarted(background(rest))).await;
+                    let (script, out, name) = (self.script.clone(), self.out.clone(), rest.to_string());
+                    tokio::spawn(async move {
+                        let _ = script.gates.subscribe().wait_for(|open| open.contains(&name)).await;
+                        let done = kybern_drivers::DriverRuntimeTaskUpdate::status(name.clone(), RuntimeTaskStatus::Completed);
+                        let _ = out.send(DriverEvent::RuntimeTaskCompleted(done)).await;
+                        let text = format!("{name} passed");
+                        let message_id = Uuid::now_v7().to_string();
+                        let said = DriverEvent::MessageCompleted { message_id, origin: EventOrigin::Root, text, thinking: None };
+                        let _ = out.send(said).await;
+                        let _ = out.send(ended(StopReason::Completed)).await;
+                    });
                 }
                 // An agent that shows its own sign-in, in its words and in a command's output.
                 "leak" => {

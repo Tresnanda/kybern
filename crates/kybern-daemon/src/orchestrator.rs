@@ -80,6 +80,7 @@ mod secret_request;
 mod session_clear;
 mod settle;
 mod spaces;
+mod still_working;
 mod subagent_messaging;
 mod subagents;
 mod tasks;
@@ -1745,6 +1746,7 @@ impl Orchestrator {
         ) {
             self.track_child_question(ev);
         }
+        self.track_hold(ev);
         if task_order.is_some() {
             self.track_task_run(ev);
         }
@@ -6152,6 +6154,7 @@ impl Orchestrator {
                         self.emit(thread_id, Some(turn.id), EventPayload::TurnResumed)?;
                         thread.status = ThreadStatus::Running;
                         self.update_thread(thread)?;
+                        self.delegation_resumed(thread_id);
                         *guard = Some(turn);
                     }
                 }
@@ -12512,6 +12515,7 @@ for line in sys.stdin:
     include!("orchestrator/group_transfer_tests.rs");
     include!("orchestrator/federated_tools_tests.rs");
     include!("orchestrator/child_questions_tests.rs");
+    include!("orchestrator/still_working_tests.rs");
     include!("orchestrator/idle_compaction_flow_tests.rs");
     include!("orchestrator/secret_tests.rs");
     include!("orchestrator/pi_sessions_tests.rs");

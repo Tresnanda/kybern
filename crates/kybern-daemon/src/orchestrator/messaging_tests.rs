@@ -713,15 +713,21 @@ async fn only_running_shared_children_are_tracked_and_paths_outside_the_checkout
         .unwrap();
     assert!(t.fixture.store.thread_get(t.parent.id).unwrap().unwrap().delegation.is_none());
 
-    // A finished child stops recording.
+    // A stopped child stops recording, and so does a finished one.
     t.agent("stay inside").await.finish("done").await;
     eventually(|| async {
         let info = t.fixture.store.thread_get(child.id).unwrap().unwrap().delegation.unwrap();
         (info.status == DelegationStatus::Completed).then_some(())
     })
     .await;
+    // Unless it goes on by itself, as Claude Code does for background work: then it is not finished after all.
     t.fixture.orchestrator.process_driver_event(child.id, &live, edit_call("late", &format!("{}/late.rs", child.cwd)), false).await.unwrap();
-    assert!(t.fixture.store.thread_get(child.id).unwrap().unwrap().delegation.unwrap().files_touched.is_empty());
+    let info = t.fixture.store.thread_get(child.id).unwrap().unwrap().delegation.unwrap();
+    assert_eq!((info.status, info.files_touched), (DelegationStatus::Running, vec!["late.rs".to_string()]));
+    t.fixture.orchestrator.delegation_stop(child.id, false).await.unwrap();
+    t.fixture.orchestrator.process_driver_event(child.id, &live, edit_call("later", &format!("{}/later.rs", child.cwd)), false).await.unwrap();
+    let info = t.fixture.store.thread_get(child.id).unwrap().unwrap().delegation.unwrap();
+    assert_eq!((info.status, info.files_touched), (DelegationStatus::Cancelled, vec!["late.rs".to_string()]));
 }
 
 #[tokio::test]
@@ -838,7 +844,7 @@ async fn a_failed_child_is_started_directly_when_its_parent_messages_it() {
 }
 
 #[tokio::test]
-async fn a_follow_up_queued_to_a_running_child_reopens_its_delegation_when_it_is_consumed() {
+async fn a_follow_up_queued_to_a_running_child_is_part_of_the_same_delegation() {
     let t = Delegating::new().await;
     let started = t.delegate(json!({"task": "First round"})).await;
     let child = t.delegation(&started["task_id"]);
@@ -848,17 +854,17 @@ async fn a_follow_up_queued_to_a_running_child_reopens_its_delegation_when_it_is
     assert_eq!(sent["delivered_as"], "queued");
     assert_eq!(t.delegation(&started["task_id"]).delegation.unwrap().status, DelegationStatus::Running);
     agent.finish("round one").await;
-    eventually(|| async { (t.delegation(&started["task_id"]).delegation.unwrap().status == DelegationStatus::Completed).then_some(()) }).await;
+    eventually(|| async { t.fixture.orchestrator.is_held(child.id).then_some(()) }).await;
 
     t.fixture.orchestrator.drain_queues().await.unwrap();
     eventually(|| async { agent.transcript().await.contains("Also check the docs").then_some(()) }).await;
     let info = t.delegation(&started["task_id"]).delegation.unwrap();
-    assert_eq!(info.status, DelegationStatus::Running, "consuming the parent's follow-up reopened it");
+    assert_eq!(info.status, DelegationStatus::Running, "the parent's follow-up keeps it going");
 
     agent.finish("round two").await;
     eventually(|| async {
         t.parent_messages.lock().await.iter().find_map(|m| match m.parts.as_slice() {
-            [ContentPart::AgentResults { items }] if items.iter().any(|item| item.result.as_deref() == Some("round two")) => Some(()),
+            [ContentPart::AgentResults { items }] if items.iter().any(|item| item.result.as_deref().is_some_and(|text| text.starts_with("round one") && text.ends_with("round two"))) => Some(()),
             _ => None,
         })
     })
@@ -961,6 +967,6 @@ async fn a_new_child_turn_reopens_delegation_even_without_the_local_parent_sende
     eventually(|| async { agent.transcript().await.contains("Continue from a forwarded sender").then_some(()) }).await;
     agent.finish("new findings").await;
     eventually(|| async {
-        t.parent_messages.lock().await.iter().any(|m| matches!(m.parts.as_slice(), [ContentPart::AgentResults { items }] if items.iter().any(|item| item.result.as_deref() == Some("new findings")))).then_some(())
+        t.parent_messages.lock().await.iter().any(|m| matches!(m.parts.as_slice(), [ContentPart::AgentResults { items }] if items.iter().any(|item| item.result.as_deref().is_some_and(|text| text.ends_with("new findings"))))).then_some(())
     }).await;
 }

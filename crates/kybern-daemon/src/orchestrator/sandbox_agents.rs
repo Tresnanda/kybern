@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::delegation::TurnOutcome;
+use super::still_working::Finished;
 use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
@@ -56,7 +57,7 @@ fn branch_key(thread_id: ThreadId) -> String {
     format!("sandbox_branch:{thread_id}")
 }
 
-fn settled_key(thread_id: ThreadId) -> String {
+pub(super) fn settled_key(thread_id: ThreadId) -> String {
     format!("sandbox_settled:{thread_id}")
 }
 
@@ -676,8 +677,8 @@ impl Orchestrator {
     // ---- the child's result ----
 
     /// The newest turn of a thread, by its events: its last one, and how it ended if it did.
-    fn last_turn(&self, thread_id: ThreadId) -> Result<Option<(TurnId, EventSeq, Option<TurnOutcome>)>> {
-        let last = self.inner.store.latest_event_of_kinds(thread_id, &["turn_started", "turn_completed", "turn_failed"])?;
+    pub(super) fn last_turn(&self, thread_id: ThreadId) -> Result<Option<(TurnId, EventSeq, Option<TurnOutcome>)>> {
+        let last = self.inner.store.latest_event_of_kinds(thread_id, &["turn_started", "turn_resumed", "turn_completed", "turn_failed"])?;
         Ok(last.and_then(|event| {
             let outcome = match event.payload {
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
@@ -701,26 +702,30 @@ impl Orchestrator {
         });
     }
 
-    async fn settle_sandbox_child(&self, thread_id: ThreadId, saved: bool) -> Result<()> {
+    pub(super) async fn settle_sandbox_child(&self, thread_id: ThreadId, saved: bool) -> Result<()> {
         let store = &self.inner.store;
         let _one = self.inner.sandboxes.settling.lock().await;
         let Some(child) = store.thread_get(thread_id)?.filter(in_sandbox) else { return Ok(()) };
         let work = if saved { self.sandbox_branch_follow(&child).await? } else { None };
         let Some(child) = store.thread_get(thread_id)?.filter(is_running) else { return Ok(()) };
         // A message that waits starts another turn, which ends with a save too.
-        if place::has_waiting(store, thread_id) {
-            return Ok(());
-        }
+        let message_waits = place::has_waiting(store, thread_id);
         let Some((turn_id, ended, Some(outcome))) = self.last_turn(thread_id)? else { return Ok(()) };
         let key = settled_key(thread_id);
         if store.meta_get(&key)?.as_deref() == Some(&turn_id.to_string()) {
             return Ok(());
         }
-        let note = if saved {
+        if saved {
             let places = store.sandbox_places_of(thread_id)?;
             if places.first().and_then(|place| place.data["saved_seq"].as_i64()).unwrap_or(0) < ended {
                 return Ok(());
             }
+        }
+        if message_waits && !still_working::ended_well(&outcome) {
+            return Ok(());
+        }
+        let Some(finished) = self.finished_working(&child, turn_id, &outcome, saved).await? else { return Ok(()) };
+        let note = if saved {
             let project = store.project_get(child.project_id)?.ok_or_else(|| anyhow!("the project is gone"))?;
             let loose = match &work {
                 Some(work) => work_snapshot::is_uncommitted(&Repo::new(&project.path), &work.work).await.unwrap_or(false),
@@ -735,7 +740,7 @@ impl Orchestrator {
             )
         };
         store.meta_set(&key, &turn_id.to_string())?;
-        self.delegation_complete_child(&child, turn_id, outcome, note).await
+        self.delegation_complete_child(&child, turn_id, outcome, note, finished).await
     }
 
     /// The agent can't go on: `why` is for its parent. With `give_up` its messages are dropped, so that nothing starts
@@ -761,7 +766,7 @@ impl Orchestrator {
         if give_up {
             self.delegation_drop_queued(thread_id);
         }
-        self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None).await
+        self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None, Finished::default()).await
     }
 
     /// After a restart of this machine's daemon the boxes went on: a child is only finished when its box says so.

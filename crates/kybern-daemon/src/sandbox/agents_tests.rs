@@ -178,6 +178,47 @@ async fn agents_share_a_new_sandbox_or_get_their_own_and_every_branch_comes_back
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_in_a_sandbox_is_finished_when_nothing_will_wake_it() {
+    let caller = Caller::new("allowed").await;
+    let world = &caller.world;
+    let status =
+        async |child: &Child| caller.tool("kybern_agent_status", json!({ "task_ids": [child.task] })).await.unwrap()["agents"][0].clone();
+    // Its turn ended and its work is here, but its tests still run.
+    let child = caller.start("write one.txt one\ncommit one\nbackground tests\nsay I wait for the tests", json!({})).await.unwrap();
+    let home = &world.home.state.orchestrator;
+    world.eventually("it is known to wait", async || home.is_held(child.id)).await;
+    let waits = status(&child).await;
+    assert_eq!((&waits["status"], &waits["waits_for"]), (&json!("running"), &json!(["tests"])), "{waits}");
+    world.service.script.open("tests");
+    let done = caller.finished(&child).await;
+    assert_eq!((&done["status"], &done["result"]), (&json!("completed"), &json!("tests passed")), "{done}");
+
+    // A server is found out by the daemon that can see its processes.
+    let child = caller.start("background server\nsay it serves", json!({})).await.unwrap();
+    world.eventually("it is known to wait", async || home.is_held(child.id)).await;
+    assert_eq!(status(&child).await["status"], "running");
+    let there = world.service.daemon(world.box_of(child.id).await).await.unwrap();
+    there.orchestrator.leave_processes_running(child.id).await;
+    let done = caller.finished(&child).await;
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["result"], "it serves\n\n[Kybern: left running in the background: \"server\".]", "{done}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_that_waits_for_an_agent_in_a_sandbox_costs_no_result() {
+    let caller = Caller::new("allowed").await;
+    let world = &caller.world;
+    let child = caller.start("wait first\nsay fixed it", json!({})).await.unwrap();
+    world.service.script.reached("first").await;
+    world.send(child.id, "say and tested it").await;
+    world.service.script.open("first");
+    let done = caller.finished(&child).await;
+    let result = done["result"].as_str().unwrap();
+    let (first, second) = (result.find("fixed it").expect(result), result.find("and tested it").expect(result));
+    assert!(first < second, "{result}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_user_can_allow_sandboxes_for_agents() {
     let caller = Caller::new("ask").await;
     let world = &caller.world;
