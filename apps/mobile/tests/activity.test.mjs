@@ -13,6 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { buildLists } = await import("../src/state/machineLists.ts");
+const { pendingOf } = await import("../../../packages/kybern-client/src/threadAttention.ts");
 const { activityRows, homeBento, spaceThreads } = await import("../src/features/homeModel.ts");
 const { MachineSet } = await import("../../../packages/kybern-client/src/machines.ts");
 const { MachineCache } = await import("../../../packages/kybern-client/src/machineCache.ts");
@@ -87,4 +88,16 @@ test("Home and the Activity page read the same lists and the same selector", () 
   assert.match(page, /activityRows\(live, lists\.activity, isWorking\)/);
   assert.doesNotMatch(page, /app\.(threads|activity)\b/, "the page never reads only the computer the phone is at");
   assert.doesNotMatch(home, /View agent activity/, "no working link among the composer's pickers");
+});
+
+test("a thread that waits for the person is counted once on Home, also when only its agents ask", () => {
+  const at = "2026-10-02T00:00:00Z";
+  const threads = [thread("lead", "p", at, { status: "running" }), thread("both", "p", at, { status: "awaiting-approval" }), thread("quiet", "p", at)];
+  // What the daemon's activity says: the lead's agents ask, and the other one asks itself while its agent does too.
+  const pending = Object.fromEntries([
+    { thread_id: "lead", pending_request: null, pending_child_request: "approval" },
+    { thread_id: "both", pending_request: "approval", pending_child_request: "question" },
+  ].map((summary) => [summary.thread_id, pendingOf(summary)]));
+  const { needs, running } = homeBento(threads, { unread: {}, pending }, (t) => t.status === "running", []);
+  assert.deepEqual([needs.count, running.count], [2, 0]);
 });

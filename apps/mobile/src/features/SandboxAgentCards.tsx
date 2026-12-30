@@ -1,5 +1,5 @@
-// The two cards of agents that work in sandboxes: may they use them for this project, and the pull request one of them wants to
-// open. The same words and answers as the desktop (`packages/kybern-client/src/sandboxAgents.ts`).
+// The pull request an agent in a sandbox wants to open: a card in the conversation, because it is work to read and not only a
+// question. The same words and answers as the desktop (`packages/kybern-client/src/sandboxAgents.ts`).
 import { LinearGradient } from "expo-linear-gradient";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
@@ -7,28 +7,56 @@ import {
   PULL_REQUEST_ANSWERS,
   longPullRequestBody,
   pullRequestTitle,
-  SANDBOX_AGENTS_ANSWERS,
-  sandboxAgentsAllows,
-  sandboxAgentsTitle,
   type PullRequestCardInput,
 } from "../../../../packages/kybern-client/src/sandboxAgents";
-import type { ApprovalRequest, SandboxAgentsCardInput } from "../state/protocol";
+import type { ApprovalDecision, ApprovalRequest } from "../state/protocol";
 import { quietHeadings } from "../state/sandbox";
 import { Markdown } from "../ui/Markdown";
-import { T, Tap } from "../ui/primitives";
-import { ServiceTile } from "../ui/ServiceTile";
+import { Button, ErrorBanner, T, Tap } from "../ui/primitives";
 import { MONO, radius, space, useTheme } from "../ui/theme";
-import { RequestCardShell, RequestHeader } from "./RequestCards";
-import { Choice, LastingChoice, useAnswer } from "./SandboxCards";
+import { errorText } from "../state/runtime";
+import { haptics } from "../ui/haptics";
+import { RequestCardShell, RequestHeader, respondApproval } from "./RequestCards";
 
-export function SandboxAgentsCard({ approval, input }: { approval: ApprovalRequest; input: SandboxAgentsCardInput }) {
-  const reply = useAnswer(approval);
-  const title = sandboxAgentsTitle(input);
+function useAnswer(approval: ApprovalRequest) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const answer = async (decision: ApprovalDecision) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await respondApproval(approval, decision);
+      haptics.success();
+    } catch (e) {
+      setError(errorText(e, "send your answer"));
+      setBusy(false);
+    }
+  };
+  return { busy, error, answer };
+}
+
+const HALF = { flexGrow: 1, minWidth: "47%" } as const;
+
+/** No and yes, side by side and of one size, as on every approval. */
+function Choice({ no, yes, busy, disabled, error, answer }: { no: string; yes: { label: string; decision: ApprovalDecision }; disabled?: boolean } & ReturnType<typeof useAnswer>) {
   return (
-    <RequestCardShell label={title}>
-      <RequestHeader mark={<ServiceTile service={input.service} size={22} />} title={title} meta={sandboxAgentsAllows(input)} />
-      <LastingChoice once={SANDBOX_AGENTS_ANSWERS.once} lasting={SANDBOX_AGENTS_ANSWERS.project} always={{ decision: "allow_always" }} {...reply} />
-    </RequestCardShell>
+    <>
+      <ErrorBanner error={error} />
+      {/* Large text puts them under each other, the yes on top, instead of cutting them. */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap-reverse", gap: 10 }}>
+        <View style={HALF}>
+          <Button disabled={busy} onPress={() => void answer({ decision: "deny" })}>
+            {no}
+          </Button>
+        </View>
+        <View style={HALF}>
+          <Button role="prominent" busy={busy} disabled={disabled} onPress={() => void answer(yes.decision)}>
+            {yes.label}
+          </Button>
+        </View>
+      </View>
+    </>
   );
 }
 

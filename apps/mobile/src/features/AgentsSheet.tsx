@@ -2,8 +2,8 @@
 //
 //   AgentsList          Agents (live open, finished folded) | Processes (running only;
 //                       the segment hides when none run), inbox-style rows. Rendered by the `/agents` sheet, the
-//                       full-screen `/tasks` route and the iPad inspector. Agents at work in sandboxes stand
-//                       under theirs, below the price and "Stop all" (`SandboxAgents.tsx`).
+//                       full-screen `/tasks` route and the iPad inspector. Agents in sandboxes stand in a card
+//                       for each, above everyone else (`SandboxAgents.tsx`).
 //   RunningProcessesRow a compact transcript row ("3 processes running ›") that opens
 //                       the sheet on Processes, so a running thread never lists every
 //                       process at once. The transcript lane places it.
@@ -22,10 +22,9 @@ import { HeldSection, useThreadHeld } from "./HeldMessages";
 import { SectionHeader } from "../ui/List";
 import { Segmented } from "../ui/Segmented";
 import { agentGroups, agentsSegments, answersHere, liveProcessesOnly, rowParts, shownSegment, type AgentsSegment } from "./agentsListModel";
-import { SandboxAgentsHead, sandboxRows, useSandboxAgents } from "./SandboxAgents";
+import { SandboxBox, useAgentBoxes, useStopAll, type SandboxAgents } from "./SandboxAgents";
 import { Empty, Icon, T, Tap } from "../ui/primitives";
 import { ProviderMark } from "../ui/ProviderMark";
-import { ServiceTile } from "../ui/ServiceTile";
 import { AttentionDot, StatusGlyph } from "../ui/TaskGlyphs";
 import { MONO, radius, space, useTheme } from "../ui/theme";
 
@@ -168,6 +167,8 @@ export function AgentsList({
   onOpen,
   beforeOpen,
   onAnswer,
+  boxed,
+  stopInHeader = false,
 }: {
   threadId: string;
   model: AgentsModel & { children?: readonly Thread[] };
@@ -178,6 +179,10 @@ export function AgentsList({
   beforeOpen?: () => void;
   /** Leaves for the thread, whose end shows the card of the waiting agent that was tapped. Beside the thread there is nothing to leave. */
   onAnswer?: () => void;
+  /** Its agents in sandboxes (`useSandboxAgents`); null while there are none. */
+  boxed: SandboxAgents | null;
+  /** The page's header has "Stop all". */
+  stopInHeader?: boolean;
 }) {
   const waits = useThreadWaits();
   const openRow =
@@ -203,11 +208,11 @@ export function AgentsList({
   const segments = agentsSegments(model);
   const segment = shownSegment(model, requested);
   const processes = model.processes.filter((row) => row.active);
-  // Agents at work in a sandbox stand under it; everyone else, and whoever waits on the reader, keeps the usual groups.
-  const boxed = useSandboxAgents(threadId, model.children);
+  // Whoever is in a sandbox stands in its card and nowhere else; everyone else keeps the usual groups.
   const now = useNow(!!boxed);
-  const boxRows = useMemo(() => (boxed ? sandboxRows(boxed.groups, now, waits) : []), [boxed, now, waits]);
-  const { needsYou, working, boxes, finished } = agentGroups(model.agents, boxRows);
+  const boxes = useAgentBoxes(boxed, now);
+  const stopAll = useStopAll(threadId);
+  const { needsYou, working, finished } = agentGroups(model.agents, boxes);
   const groups =
     segment === "processes"
       ? [{ key: "running", title: "Running", rows: processes }]
@@ -246,24 +251,20 @@ export function AgentsList({
       ) : null}
       {/* Held messages wait at the top of Agents: the capsule's badge opens the sheet here. */}
       {segment === "agents" && <HeldSection {...waiting} senders={model.children} beforeOpen={beforeOpen} />}
-      {segment === "agents" && boxed && <SandboxAgentsHead threadId={threadId} agents={boxed} />}
+      {segment === "agents" && boxed && (
+        <View style={{ gap: 14, marginTop: segments.length || waiting.held.length ? space.md : 0 }}>
+          {!stopInHeader && <SectionHeader title="Sandboxes" action={{ title: "Stop all", label: "Stop all agents in sandboxes", onPress: stopAll.stop }} first />}
+          {boxes.map((box) => (
+            <SandboxBox key={box.key} box={box} onOpen={openRow} onReview={open} />
+          ))}
+        </View>
+      )}
       {groups
         .filter((group) => group.rows.length)
         .map((group) => (
           <Fragment key={group.key}>
             <SectionHeader title={group.title} count={group.rows.length} leading={headerIcon(group.key)} first={isFirst()} />
             <Rows rows={group.rows} onOpen={open} reduced={reduced} />
-          </Fragment>
-        ))}
-      {segment === "agents" &&
-        boxes.map((box) => (
-          <Fragment key={box.key}>
-            <SectionHeader
-              title={box.title}
-              leading={box.service ? <ServiceTile service={box.service} size={16} /> : <StatusGlyph phase="queued" size={12} />}
-              first={isFirst()}
-            />
-            <Rows rows={box.rows} onOpen={open} reduced={reduced} />
           </Fragment>
         ))}
       {segment === "agents" && finished.length ? (

@@ -145,7 +145,9 @@ Status hues for glyphs come from `taskColors()` in `TaskGlyphs.tsx`.
 48 pt (forms, sheets, bottom bars), `medium` 36 pt, or `small` 32 pt (inline
 actions under a message; the target grows to 44 pt). Never a white or red slab;
 a red fill exists only inside a confirmation. Full-width buttons only in forms,
-sheets and bottom bars, never mid-reading or in menus.
+sheets and bottom bars, never mid-reading or in menus. `capsule` is the answer on
+a panel or in a sheet's card: fully round, `ink` on `background` when it is the one
+that goes on, a quiet fill when it is not.
 
 ### `Field`, `SearchField`, `ListSearch` (`primitives.tsx`, `Search.tsx`)
 
@@ -515,6 +517,34 @@ harness logo (a terminal for a process), the title with its age trailing, and a
 12 pt status glyph with the status line under it. Segment, headers and logos all
 start on the page's 24 pt edge; the row highlight bleeds 12 pt past it.
 
+Agents in sandboxes come first and stand by sandbox only: one soft card each (the
+Home card's surface and radius) with the service's tile, the name and the price an
+hour, its agents inside with one status line, and "Review" on the ones that wait. They
+are in none of the groups below, which keep the agents on a computer. The sheet's
+header is then Close · Agents · Stop all.
+
+### Composer panel (`GrowingSurface.tsx`, `src/features/SandboxPanel.tsx`)
+
+What a thread needs before it can go on is a panel the composer card grows into, not
+a card in the conversation: the same surface, 12 pt from the sides, `xl` corners, 20 pt
+inside. The service's tile (44 pt), a `headline` title that asks or names the way out,
+one `subhead` line, what it is about in a well, two capsules side by side (stacked
+when their words don't fit). The one that goes on is trailing.
+
+- One at a time. The tool pills, the queue and the question pill give way at once; the
+  conversation scrolls clear of the panel as it does of the composer.
+- The composer stays mounted under it: the draft, caret and attachments survive.
+- The grabber, a pull or a flick puts it away; a line above the composer (tile, title,
+  chevron) brings it back as it was left. It stays away for as long as the app runs. The
+  keyboard has the page for itself: writing shows the line.
+- At most 72 % of the page; a long list scrolls between the title and the answers. With
+  little room (landscape, a small phone at 160 % text) it reaches the header, never over
+  it, and all of it scrolls.
+- Motion: one critically damped spring on the height (380 ms), content riding on the top
+  edge; retargets mid-way and carries a finger's speed. Glass is one childless layer that
+  never fades. What arrives while the page opens is there without growing. Reduce Motion:
+  the new size at once, contents fade.
+
 ### Pull request card, sheet and page (`PrLinkCard.tsx`, `PrFacts.tsx`, `app/pr-sheet.tsx`, `app/pull.tsx`, `prSheetModel.ts`)
 
 A pull request a turn linked reads as a compact card: title and number, one line
@@ -838,12 +868,12 @@ target) whose tap clears it. No
   row as a card and opens the thread menu; the phone keeps Pin and Archive
   swipes. The spoken label adds the pull requests and the reply's first
   100 characters.
-- A thread in a sandbox shows the service's tile (`ServiceTile`, 14 pt) in the
-  machine's place: its step while it starts ("Copying your project"), else the
-  service and its state ("Boat · Asleep"), the service alone while it is up.
-  No branch glyph and no dimming: asleep is a quiet thread. The computer is
-  named only while that is offline. A sandbox that starts counts as Running;
-  one that couldn't start is Failed under Needs you.
+- A thread in a sandbox shows the service's tile (`ServiceTile`, 14 pt) and the
+  sandbox's name in the machine's place (the service's until it has one), and
+  "Asleep" after it in muted text. Other states get a word only when a person
+  can act: one that couldn't start is under Needs you with "Reconnect" or "Not
+  started" in amber at the time's place. No branch glyph and no dimming. The
+  computer is named only while that is offline.
 - Row data (`src/state/rowPreview.ts`, `rowFacts.ts`): the reply is the
   daemon's `Thread.latest_reply_preview`, else the last finished answer of a
   transcript the phone holds (memory, the disk cache, or the small
@@ -925,7 +955,7 @@ glass entrances settle without overshoot. Header actions are the same on both
   for Reanimated CSS transitions), `EASE_IN_OUT` for in-place morphs.
   Durations in `DURATION`; nothing without a finger runs past 300 ms.
 - Animate transform and opacity. Width/height only on absolute, childless
-  layers (the segmented thumb).
+  layers (the segmented thumb, the growing composer's surface).
 - Reduce Motion: every spring carries `ReduceMotion.System`; travel becomes a
   `FADE` cross-fade. Native iOS components keep their system motion.
 - No motion on tab/scope switches, scrolling or typing. No `entering` on list

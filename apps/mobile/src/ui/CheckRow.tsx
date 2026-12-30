@@ -49,6 +49,23 @@ export function Check({ checked, size = 24 }: { checked: boolean; size?: number 
   );
 }
 
+/** A path on one line. Its folder gives way first, so the file's own name stays whole. */
+function Path({ children }: { children: string }) {
+  const name = children.lastIndexOf("/");
+  return (
+    <View style={{ flexDirection: "row" }}>
+      {name > 0 && (
+        <T variant="callout" numberOfLines={1} style={{ flexShrink: 1000 }}>
+          {children.slice(0, name)}
+        </T>
+      )}
+      <T variant="callout" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {children.slice(Math.max(name, 0))}
+      </T>
+    </View>
+  );
+}
+
 export function CheckRow({
   title,
   titleDetail,
@@ -58,6 +75,7 @@ export function CheckRow({
   onToggle,
   disabled,
   trailing,
+  file = false,
 }: {
   title: string;
   /** Muted text after the title on the same line ("· main"). */
@@ -68,6 +86,8 @@ export function CheckRow({
   onToggle: () => void;
   disabled?: boolean;
   trailing?: ReactNode;
+  /** The title is a path in a well: regular weight, the folder cut first, with the check at the end. */
+  file?: boolean;
 }) {
   const [pressed, setPressed] = useState(false);
   return (
@@ -89,7 +109,7 @@ export function CheckRow({
           flexDirection: "row",
           alignItems: "center",
           gap: 14,
-          minHeight: 52,
+          minHeight: file ? 48 : 52,
           paddingVertical: 10,
           opacity: disabled ? 0.38 : pressed ? 0.72 : 1,
           transitionProperty: "opacity",
@@ -97,16 +117,20 @@ export function CheckRow({
           transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
         }}
       >
-        <Check checked={checked} />
+        {!file && <Check checked={checked} />}
         <View style={{ flex: 1, gap: 3 }}>
-          <T variant="label" numberOfLines={1}>
-            {title}
-            {titleDetail ? (
-              <T variant="footnote" tone="muted">
-                {` · ${titleDetail}`}
-              </T>
-            ) : null}
-          </T>
+          {file ? (
+            <Path>{title}</Path>
+          ) : (
+            <T variant="label" numberOfLines={1}>
+              {title}
+              {titleDetail ? (
+                <T variant="footnote" tone="muted">
+                  {` · ${titleDetail}`}
+                </T>
+              ) : null}
+            </T>
+          )}
           {!!detail && (
             <T variant="footnote" tone={detailTone}>
               {detail}
@@ -114,6 +138,7 @@ export function CheckRow({
           )}
         </View>
         {trailing}
+        {file && <Check checked={checked} />}
       </Animated.View>
     </Pressable>
   );

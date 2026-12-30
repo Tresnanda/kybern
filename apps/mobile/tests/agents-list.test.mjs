@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentsModel } from "../src/state/agents.ts";
-import { agentGroups, agentSections, agentsSegments, answersHere, liveProcessesOnly, rowParts, shownSegment } from "../src/features/agentsListModel.ts";
+import { agentBoxes, agentGroups, agentSections, agentsSegments, answersHere, liveProcessesOnly, rowParts, shownSegment } from "../src/features/agentsListModel.ts";
+import { AT, agentsSummary, agentThreads } from "./sandbox-fixtures.mjs";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const at = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -89,14 +90,21 @@ test("a waiting agent says what it waits for, and its clock stands still from th
   assert.equal(agentsModel([ended], [], NOW, waits).agents[0].phase, "done");
 });
 
-test("an agent in a sandbox that waits stands under Needs you, not under its sandbox", () => {
-  const box = (key, ids, service) => ({ key, title: key, ...(service ? { service } : {}), rows: agentsModel(ids.map((id) => working(id, "sandbox")), [], NOW, waits).agents });
-  const model = agentsModel([working("home"), working("asks", "sandbox"), working("busy", "sandbox")], [], NOW, waits);
-  const groups = agentGroups(model.agents, [box("acme-6", ["asks", "busy"], "boat"), box("acme-7", ["asks"], "boat"), box("starting", ["asks"])]);
-  assert.deepEqual(groups.needsYou.map((row) => row.title), ["asks"]);
-  assert.deepEqual(groups.working.map((row) => row.title), ["home"]);
-  // A sandbox that costs money keeps its heading; the one for sandboxes still being made has nobody left to name.
-  assert.deepEqual(groups.boxes.map((one) => [one.key, one.rows.map((row) => row.title)]), [["acme-6", ["busy"]], ["acme-7", []]]);
+test("every agent stands once: in its sandbox's card, or among the ones on the computer", () => {
+  const start = Date.parse(AT);
+  const threads = [...agentThreads(start), { ...agentThreads(start)[0], id: "a-home", title: "Update the help pages", sandbox: null, delegation: { status: "running", workspace: "worktree", started_at: AT } }];
+  const summary = { ...agentsSummary, sandboxes: [...agentsSummary.sandboxes, { box_id: "box-third", service: "boat", name: "acme-web-8", state: "awake", agents: ["a-cart"] }] };
+  const boxes = agentBoxes(summary, new Map(threads.map((thread) => [thread.id, thread])), new Map(), start);
+  assert.deepEqual(boxes.map((box) => [box.title, box.price, box.rows.map((row) => row.state)]), [
+    ["acme-web-6", "$0.200 an hour", ["Needs approval", "Working · 14m", "Working · 6m", "Finished"]],
+    ["acme-web-7", "$0.048 an hour", ["Working · 9m", "Working · 4m"]],
+    ["acme-web-8", null, []],
+  ]);
+  const { needsYou, working: busy, finished } = agentGroups(agentsModel(threads, [], start).agents, boxes);
+  const shown = [...boxes.flatMap((box) => box.rows), ...needsYou, ...busy, ...finished].map((row) => row.key);
+  assert.equal(new Set(shown).size, shown.length);
+  assert.equal(shown.length, threads.length);
+  assert.deepEqual(busy.map((row) => row.key), ["thread:a-home"]);
 });
 
 test("a tap on a waiting agent answers it in the thread; every other row opens", () => {

@@ -9,7 +9,8 @@ import * as sandbox from "../src/state/sandbox.ts";
 import { serviceTileLook } from "../src/ui/serviceTileLook.ts";
 import { groupSandboxAgents } from "../../../packages/kybern-client/src/sandboxAgents.ts";
 import { threadRow } from "../src/state/agents.ts";
-import { AT, agentsSummary, agentThreads, envCard, setupCard, stages, thread } from "./sandbox-fixtures.mjs";
+import { SANDBOX_SUBJECTS } from "../../../packages/kybern-client/src/types.ts";
+import { AT, agentsCard, agentsSummary, agentThreads, envCard, limitCard, pullCard, setupCard, stages, thread } from "./sandbox-fixtures.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const queued = (id, thread_id = "s-asleep") => ({ id, thread_id, message: { parts: [{ type: "text", text: id }] } });
@@ -26,20 +27,21 @@ test("the bundled marks are the desktop's own files", () => {
   assert.equal(serviceTileLook("someone-new", 16).mark, null);
 });
 
-test("a row says what the sandbox does, and asleep is neither offline nor an error", () => {
-  const text = Object.fromEntries(Object.entries(stages).map(([stage, value]) => [stage, sandbox.sandboxRowText(value)]));
+test("a row names the sandbox, and asleep is neither offline nor an error", () => {
+  const text = Object.fromEntries(Object.entries(stages).map(([stage, value]) => [stage, Object.values(sandbox.sandboxRowPlace(value.sandbox))]));
   assert.deepEqual(text, {
-    starting: "Starting",
-    working: "shop-1",
-    idle: "instabox",
-    asleep: "shop-1 · Asleep",
-    saving: "shop-3 · Saving",
-    deleted: "Boat · Deleted",
-    failed: "instabox · Couldn’t start",
+    starting: ["shop-1", false],
+    working: ["shop-1", false],
+    idle: ["instabox", false],
+    asleep: ["shop-1", true],
+    saving: ["shop-3", false],
+    deleted: ["Boat", false],
+    failed: ["instabox", false],
   });
+  assert.equal(sandbox.sandboxFailedWord(stages.failed), "Reconnect");
+  assert.equal(sandbox.sandboxFailedWord(thread("x", "x", { stage: "failed" })), "Not started");
   assert.equal(sandbox.sandboxSpoken(stages.asleep.sandbox), "shop-1 at Boat, asleep");
   assert.equal(sandbox.sandboxSpoken(stages.idle.sandbox), "Sandbox at instabox");
-  assert.equal(sandbox.sandboxRowText({ ...stages.starting, status: "awaiting-approval" }), "shop-1 · Starting", "the card is what it waits for");
   const working = (t) => t.status === "running" || sandbox.sandboxStarting(t);
   const status = (t, signals = {}) => rowStatus(t, signals, working(t));
   assert.equal(status(stages.asleep), null, "asleep shows the time, like any quiet thread");
@@ -87,18 +89,22 @@ test("a message that waits for the sandbox is a bubble with one live line", () =
   assert.equal(edited[0].message.parts[0].text, "new words");
 });
 
-test("a failed sandbox keeps the message and names the computer it can go on on", () => {
+test("a failed sandbox says the way out, and the daemon's own words stay under the details", () => {
   const options = { waiting: true, computer: "Studio" };
   const failed = sandbox.failedSandbox(stages.failed, options);
-  assert.equal(failed.problem.title, "instabox no longer accepts Kybern's connection");
-  assert.equal(failed.problem.body, "Approve Kybern there again. Do this in Kybern on your computer. Your message is kept.");
-  assert.equal(failed.problem.detail, "401 from the service");
-  assert.deepEqual([failed.problem.actions, failed.again, failed.runThere], [[], "Try again", "Run on Studio"], "the phone never connects a service");
+  assert.deepEqual([failed.title, failed.body, failed.again, failed.runThere], ["Reconnect instabox", "Approve Kybern again on your computer.", "Try again", "Run on Studio"]);
+  assert.equal(failed.details, "instabox no longer accepts Kybern's connection. Approve Kybern there again. Do this in Kybern on your computer. Your message is kept.\n\n401 from the service");
   const bare = sandbox.failedSandbox(thread("x", "x", { stage: "failed" }), { waiting: false });
   assert.equal(bare.runThere, "Run on your computer");
-  assert.doesNotMatch(bare.problem.title + bare.problem.body, /sandbox_|undefined|message is kept/);
-  const kept = thread("y", "y", { stage: "failed", problem: { kind: "offline", subject: "sandbox_unreachable", title: "This sandbox can't be reached", hint: "Kybern keeps trying. Your messages are kept." } });
-  assert.equal(sandbox.failedSandbox(kept, options).problem.body, "Kybern keeps trying. Your messages are kept.", "said once");
+  assert.equal(bare.details, "");
+  const problem = (subject, more = {}) => sandbox.failedSandbox(thread("y", "y", { stage: "failed", problem: { kind: "offline", subject, title: "The daemon's title", hint: "Its hint.", ...more } }), options);
+  for (const subject of Object.values(SANDBOX_SUBJECTS)) {
+    const { title, body, details } = problem(subject);
+    assert.doesNotMatch(title + body, /sandbox_|undefined|null|Settings →/, subject);
+    assert.ok(title.length <= 32 && body.length <= 64, `${subject} fits a phone`);
+    assert.match(title + details, /The daemon's title/, `${subject} keeps the daemon's words`);
+  }
+  assert.equal(problem("sandbox_from_the_future").title, "The daemon's title");
 });
 
 test("a vanished sandbox says what went with it, and nothing when nothing did", () => {
@@ -106,8 +112,24 @@ test("a vanished sandbox says what went with it, and nothing when nothing did", 
   assert.equal(sandbox.lostSandbox(gone, undefined, "Studio"), null);
   assert.equal(sandbox.lostSandbox(gone, { found_at: AT, work_lost: false }, "Studio"), null);
   const lost = sandbox.lostSandbox(gone, { found_at: AT, work_lost: true, since: AT }, "Studio");
-  assert.match(lost.problem.body, /^What the agent did after .+ is lost\. Everything before that is saved\.$/);
+  assert.match(lost.body, /^Work after .+ is lost\.$/);
+  assert.match(lost.details, /Everything before that is saved\.$/);
   assert.equal(lost.runThere, "Run on Studio");
+});
+
+test("one question at a time: the thread's own, oldest first, then the one its agents are at", () => {
+  const at = (card, id, minute) => ({ ...card, id, created_at: AT.replace(":00:00", `:0${minute}:00`) });
+  const own = [at(setupCard, "setup", 2), at(envCard, "env", 1), at(pullCard, "pull", 0)];
+  const agents = at(agentsCard, "agents", 0);
+  assert.equal(sandbox.sandboxQuestion(own, agents).id, "env");
+  assert.equal(sandbox.sandboxQuestion(own.slice(0, 1), agents).id, "setup");
+  assert.equal(sandbox.sandboxQuestion([], agents).id, "agents");
+  assert.equal(sandbox.sandboxQuestion([own[2]], undefined), null, "a pull request is read in the conversation");
+});
+
+test("the limit is asked in two short lines", () => {
+  assert.deepEqual(sandbox.sandboxLimitWords(limitCard.input), { title: "Go over your $20 limit?", body: "A new sandbox is $0.034 an hour.", raise: "Raise to $25" });
+  assert.equal(sandbox.sandboxLimitWords({ ...limitCard.input, price_micros_per_hour: undefined }).body, "Sandboxes have cost about $20.31 this month.");
 });
 
 test("a sandbox's problems speak of the computer by name and never of machines being offline", () => {

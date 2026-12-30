@@ -7,8 +7,10 @@ import { QueuedPrompts } from "../../src/features/QueuedPrompts";
 import { FloatingHeader, GlassCircleButton, GlassPill, GlassSurface, HEADER_ROW, ProgressiveEdge } from "../../src/ui/glass";
 import { ProviderMark } from "../../src/ui/ProviderMark";
 import { ServiceTile } from "../../src/ui/ServiceTile";
-import { SandboxEnded, useSandboxWaiting } from "../../src/features/Sandbox";
-import { sandboxSpoken } from "../../src/state/sandbox";
+import { useSandboxWaiting } from "../../src/features/Sandbox";
+import { SandboxPanelLine, useSandboxPanel } from "../../src/features/SandboxPanel";
+import { NotStarted } from "../../src/features/UserMessageBubble";
+import { isSandboxQuestion, sandboxSpoken } from "../../src/state/sandbox";
 import { sandboxPlaceholder } from "../../../../packages/kybern-client/src/sandboxes";
 import { randomUUID } from "expo-crypto";
 import {
@@ -357,6 +359,11 @@ export default function ThreadScreen() {
     if (questionNow.current) touchQuestion(questionNow.current);
   }, []);
   const reducedMotion = useReducedMotion();
+  // The footer's pills fade in when they come back, not with the page.
+  const footerSeen = useRef(false);
+  useEffect(() => {
+    footerSeen.current = true;
+  }, []);
   // Notices stand clear of the composer and what is stacked on it.
   useToastClearance(footerHeight, focused);
   const userScrolled = useRef(false);
@@ -413,6 +420,9 @@ export default function ThreadScreen() {
   const senderName = useSenderName(agents.children);
   // Requests of the agents this thread started, at any depth: answered here, one at a time after the thread's own.
   const surfaced = useSurfacedRequests(id, agents.children);
+  // What the thread's sandbox needs before it can go on: the composer grows into it.
+  const sandboxPanel = useSandboxPanel({ thread, own: snapshot.pendingApprovals, surfaced: surfaced[0], waiting: sandboxed.hasWaiting });
+  const { panel } = sandboxPanel;
   const subagent = isSubagentThread(thread);
   const subagentWorking = !!thread && subagent && subagentThreadPhase(thread) === "working";
   useFocusEffect(
@@ -729,6 +739,7 @@ export default function ThreadScreen() {
             </View>
           ) : (
             // The rows of the agents this thread started find them here: the main list leaves them out.
+            <NotStarted value={thread?.sandbox?.stage === "failed" ? sandboxed.first : null}>
             <LaunchChildren.Provider value={agents.children}>
             <LegendList
               key={id}
@@ -833,6 +844,7 @@ export default function ThreadScreen() {
                   {snapshot.pendingApprovals
                     .filter(
                       (a) =>
+                        !isSandboxQuestion(a) &&
                         !snapshot.blocks.some(
                           (b) =>
                             b.kind === "approval" && b.approval.id === a.id,
@@ -841,7 +853,7 @@ export default function ThreadScreen() {
                     .map((a) => (
                       <ApprovalPanel key={a.id} approval={a} />
                     ))}
-                  {!subagent && surfaced[0] && (
+                  {!subagent && surfaced[0] && !isSandboxQuestion(surfaced[0].approval) && (
                     <SummonedCard
                       key={surfaced[0].approval.id}
                       threadId={id}
@@ -853,7 +865,6 @@ export default function ThreadScreen() {
                       moveList={moveList}
                     />
                   )}
-                  {thread?.sandbox && <SandboxEnded thread={thread} waiting={sandboxed.hasWaiting} />}
                   <ThreadPanels thread={thread} />
                   {snapshot.pendingQuestions?.map((q) => (
                     <AsyncQuestions key={q.id} request={q} threadId={id} />
@@ -869,6 +880,8 @@ export default function ThreadScreen() {
                             ? waitingLabel(chat.machineName ?? "that machine")
                             : chat?.worktree && chat.state === "creating"
                               ? PREPARING_WORKTREE
+                              : sandboxPanel.asks
+                                ? (starting ?? "Waiting for you")
                               : snapshot.pendingApprovals.length || thread?.status === "awaiting-approval"
                                 ? "Waiting for your approval"
                                 : snapshot.pendingQuestions?.length
@@ -883,6 +896,7 @@ export default function ThreadScreen() {
               }
             />
             </LaunchChildren.Provider>
+            </NotStarted>
           )}
         </View>
         <ThreadHeader thread={thread} threadId={id} onHeight={setHeaderHeight}>
@@ -919,14 +933,22 @@ export default function ThreadScreen() {
               )}
             </FooterCard>
           )}
-          <WorkspacePill
-            threadId={id}
-            activeTasks={snapshot.tasks.filter(taskActive).length}
-            childThreads={agents.children}
-            waiting={held.length}
-            onJumpToLatest={away ? jump : undefined}
-          />
-          {queued.length > 0 && (
+          {/* The tools and what is queued give way while the panel is up: it stands where they are, and grows over them at once. */}
+          {!panel && (
+            <Animated.View
+              pointerEvents="box-none"
+              entering={footerSeen.current ? glassEntering({ from: "below", reduced: reducedMotion }) : undefined}
+            >
+              <WorkspacePill
+                threadId={id}
+                activeTasks={snapshot.tasks.filter(taskActive).length}
+                childThreads={agents.children}
+                waiting={held.length}
+                onJumpToLatest={away ? jump : undefined}
+              />
+            </Animated.View>
+          )}
+          {!panel && queued.length > 0 && (
             <FooterCard>
               <QueuedPrompts items={queued} />
             </FooterCard>
@@ -945,7 +967,12 @@ export default function ThreadScreen() {
               </View>
             </FooterCard>
           )}
-          {questionAway && (
+          {sandboxPanel.folded && (
+            <FooterCard>
+              <SandboxPanelLine {...sandboxPanel.folded} />
+            </FooterCard>
+          )}
+          {!panel && questionAway && (
             <Animated.View key={questionAway.approval.id} pointerEvents="box-none" entering={glassEntering({ from: "below", reduced: reducedMotion })}>
               <FooterCard>
                 <QuestionAway approval={questionAway.approval} place={questionAway.place} onShow={() => showQuestion(questionAway.key, questionAway.approval.id)} />
@@ -1003,6 +1030,9 @@ export default function ThreadScreen() {
                 prompt={editPrompt}
                 promptAttachments={editAttachments}
                 onPromptConsumed={() => { setEditPrompt(""); setEditAttachments(undefined); }}
+                panel={panel}
+                onFoldPanel={sandboxPanel.onFold}
+                focusKey={sandboxPanel.focusKey || undefined}
               />
             )}
           </View>

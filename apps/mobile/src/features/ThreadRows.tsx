@@ -43,7 +43,7 @@ import type { IconName } from "../ui/icons";
 import { ProviderMark } from "../ui/ProviderMark";
 import { ServiceTile } from "../ui/ServiceTile";
 import { radius, useTheme } from "../ui/theme";
-import { sandboxRowText, sandboxSpoken, sandboxStarting } from "../state/sandbox";
+import { sandboxFailed, sandboxFailedWord, sandboxRowPlace, sandboxSpoken } from "../state/sandbox";
 import { useSettings } from "../state/settings";
 import { originLabel } from "../../../../packages/kybern-client/src/forkMachine";
 import { threadPlace } from "../../../../packages/kybern-client/src/threadPlace";
@@ -94,10 +94,11 @@ function PulseDot({ color }: { color: string }) {
   );
 }
 
-/** The status dot: breathing while the agent works, red for a failure, accent otherwise. */
-function StatusDot({ state }: { state: RowStatus }) {
+/** The status dot: breathing while the agent works, red for a failure, accent otherwise. `way`: amber, there is a way out. */
+function StatusDot({ state, way }: { state: RowStatus; way?: string }) {
   const { colors } = useTheme();
   if (state === "working") return <PulseDot color={colors.accent} />;
+  if (way) return <Dot color={colors.warning} />;
   return <Dot color={state === "failed" ? colors.negative : colors.accent} />;
 }
 
@@ -107,22 +108,22 @@ const labelTone = (state: RowStatus) => (state === "failed" ? "negative" : state
 /** Requests and failures say what they are; working and an unseen finish are a dot alone, as in Synara. */
 const labelled = (state: RowStatus) => state === "approval" || state === "input" || state === "failed";
 
-/** The status as a dot and its short label. */
-function StatusLabel({ state, dot = true }: { state: RowStatus; dot?: boolean }) {
+/** The status as a dot and its short label, or the one word that gets the thread's sandbox going again. */
+function StatusLabel({ state, way, dot = true }: { state: RowStatus; way?: string; dot?: boolean }) {
   return (
     <View style={[styles.line, { gap: 6, flexShrink: 0 }]}>
-      {dot ? <StatusDot state={state} /> : null}
-      <T variant="caption" tone={labelTone(state)} numberOfLines={1}>
-        {STATUS_LABEL[state]}
+      {dot && !way ? <StatusDot state={state} /> : null}
+      <T variant="caption" tone={way ? "warning" : labelTone(state)} numberOfLines={1}>
+        {way ?? STATUS_LABEL[state]}
       </T>
     </View>
   );
 }
 
-function Status({ state, thread, child, compact }: { state: RowState; thread: Thread; child: boolean; compact: boolean }) {
+function Status({ state, way, thread, child, compact }: { state: RowState; way?: string; thread: Thread; child: boolean; compact: boolean }) {
   const { colors } = useTheme();
   // The narrow sidebar puts the label under the title; the dot stays in the column.
-  if (state) return compact || !labelled(state) ? <StatusDot state={state} /> : <StatusLabel state={state} />;
+  if (state) return compact || !labelled(state) ? <StatusDot state={state} way={way} /> : <StatusLabel state={state} way={way} />;
   if (child) return null;
   if (thread.pinned) return <Icon name="pin.fill" size={12} color={colors.muted} />;
   return (
@@ -133,12 +134,12 @@ function Status({ state, thread, child, compact }: { state: RowState; thread: Th
 }
 
 /** The title line's trailing marks: the branch glyph, then the status. */
-function Trailing({ state, thread, child, compact, branch }: { state: RowState; thread: Thread; child: boolean; compact: boolean; branch: boolean }) {
+function Trailing({ state, way, thread, child, compact, branch }: { state: RowState; way?: string; thread: Thread; child: boolean; compact: boolean; branch: boolean }) {
   const { colors } = useTheme();
   return (
     <View style={[styles.line, { gap: 8, flexShrink: 0 }]}>
       {branch ? <Icon name="arrow.triangle.branch" size={13} color={colors.muted} /> : null}
-      <Status state={state} thread={thread} child={child} compact={compact} />
+      <Status state={state} way={way} thread={thread} child={child} compact={compact} />
     </View>
   );
 }
@@ -169,14 +170,19 @@ function Meta({ icon, text }: { icon: "folder" | "laptopcomputer"; text: string 
   );
 }
 
-/** Where a sandbox thread runs, in the machine's place: the service's tile and what the sandbox is doing. */
-function SandboxMeta({ service, text }: { service: string; text: string }) {
+/** Where a sandbox thread runs, in the machine's place: the service's tile, the sandbox's name, and that it sleeps. */
+function SandboxMeta({ service, name, asleep }: { service: string; name: string; asleep: boolean }) {
   return (
     <View style={[styles.line, { gap: 5, flexShrink: 1, minWidth: 0 }]}>
       <ServiceTile service={service} size={14} />
       <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-        {text}
+        {name}
       </T>
+      {asleep ? (
+        <T variant="footnote" tone="muted" numberOfLines={1}>
+          Asleep
+        </T>
+      ) : null}
     </View>
   );
 }
@@ -225,8 +231,10 @@ type RowViewProps = {
   title: string;
   project?: string;
   machine?: string;
-  /** The words beside the service's tile, for a thread that runs in a sandbox. */
-  sandbox?: string;
+  /** It runs in its sandbox, and not on `machine` (which then says that the computer keeping it is away). */
+  boxed: boolean;
+  /** The word that gets a failed sandbox going again, in place of "Failed". */
+  way?: string;
   /** A helper's "Subagent · Claude Code" in place of project and machine. */
   detail?: string;
   /** Two lines of the latest reply; none keeps the row to its title and meta line. */
@@ -247,7 +255,7 @@ type RowViewProps = {
 };
 
 /** The row itself. `compact` is the iPad sidebar's narrower column: label-sized title, 10 pt sides. */
-function InboxRow({ thread, title, project, machine, sandbox, detail, preview, prs, branch, state, child, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
+function InboxRow({ thread, title, project, machine, boxed, way, detail, preview, prs, branch, state, child, compact, selected, dimmed, label, menu, swipe, onPress, onPressIn }: RowViewProps) {
   const { colors } = useTheme();
   const ink = rowInk({ offline: !!dimmed });
   const body = (onLongPress?: LongPress, active = false) => (
@@ -281,24 +289,23 @@ function InboxRow({ thread, title, project, machine, sandbox, detail, preview, p
             <T variant={compact ? "label" : "rowTitle"} tone={ink.titleTone} numberOfLines={1} style={{ flex: 1 }}>
               {title}
             </T>
-            <Trailing state={state} thread={thread} child={child} compact={compact} branch={branch} />
+            <Trailing state={state} way={way} thread={thread} child={child} compact={compact} branch={branch} />
           </View>
           {preview ? (
             <T variant={compact ? "footnote" : "subhead"} tone="secondary" numberOfLines={2} style={{ marginBottom: 3 }}>
               {preview}
             </T>
           ) : null}
-          {project || machine || sandbox || detail || prs || (compact && state) ? (
+          {project || machine || boxed || detail || prs || (compact && state) ? (
             <View style={[styles.line, { gap: 12 }]}>
-              {/* A sandbox that starts says so itself, beside its tile. */}
-              {compact && state && !(state === "working" && sandboxStarting(thread)) ? <StatusLabel state={state} dot={false} /> : null}
+              {compact && state ? <StatusLabel state={state} way={way} dot={false} /> : null}
               {detail ? (
                 <T variant="footnote" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
                   {detail}
                 </T>
               ) : null}
               {project ? <Meta icon="folder" text={project} /> : null}
-              {sandbox ? <SandboxMeta service={thread.sandbox!.service} text={sandbox} /> : null}
+              {boxed ? <SandboxMeta service={thread.sandbox!.service} {...sandboxRowPlace(thread.sandbox!)} /> : null}
               {machine ? <Meta icon="laptopcomputer" text={machine} /> : null}
               {prs ? <PrMark text={prs} /> : null}
             </View>
@@ -439,7 +446,8 @@ function ThreadListRowView({ row, ctx }: RowProps) {
   let stateWord = "";
   let project: string | undefined;
   let machine: string | undefined;
-  let sandbox: string | undefined;
+  let boxed = false;
+  let way: string | undefined;
   let named = false;
   let detail: string | undefined;
   let label: string;
@@ -458,14 +466,15 @@ function ThreadListRowView({ row, ctx }: RowProps) {
     const attention = threadAttention(thread, attentionSignals(list));
     const running = threadHasActivity(thread, ctx.activity ?? appActivity);
     state = rowStatus(thread, attentionSignals(list), running);
-    stateWord = state ? STATUS_SPOKEN[state] : "";
+    way = state === "failed" && sandboxFailed(thread) ? sandboxFailedWord(thread) : undefined;
+    stateWord = way ?? (state ? STATUS_SPOKEN[state] : "");
     project = ctx.projectName(thread.project_id);
     // With two or more machines every row names where it runs (`threadPlace`); a fork or delegation from another one says so too.
     // A sandbox runs at its service: the computer that keeps it is named only while it is away, since the thread can't be
     // reached then.
     const from = originLabel(thread);
     const place = threadPlace({ sandbox: thread.sandbox, machineId: home?.machineId });
-    if (place.kind === "sandbox") sandbox = sandboxRowText(thread);
+    boxed = place.kind === "sandbox";
     named = !!home && (place.kind === "machine" || home.offline);
     machine = [named ? home!.name : "", from, home?.offline ? "Offline" : ""].filter(Boolean).join(" · ") || undefined;
     label = [
@@ -528,7 +537,8 @@ function ThreadListRowView({ row, ctx }: RowProps) {
         title={untitled(thread)}
         project={project}
         machine={machine}
-        sandbox={sandbox}
+        boxed={boxed}
+        way={way}
         detail={detail}
         preview={preview}
         prs={prs}
