@@ -68,25 +68,6 @@
       "apps/mobile/src/features/ThreadPanels.tsx"
     ]
   },
-  "threads.browser.resolve": {
-    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
-    "callers": [
-      "apps/gpuix/src/transcript/pageOpen.ts",
-      "apps/mobile/src/features/Transcript.tsx"
-    ]
-  },
-  "threads.browser.callback": {
-    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
-    "callers": [
-      "apps/gpuix/src/transcript/PageRow.tsx"
-    ]
-  },
-  "browser.handoff": {
-    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
-    "callers": [
-      "apps/gpuix/src/transcript/pageOpen.ts"
-    ]
-  },
   "requests.act": {
     "why": "The card is the computer's own, which answers it. A sandbox can't send one (sandbox/home_copy.rs).",
     "callers": [
