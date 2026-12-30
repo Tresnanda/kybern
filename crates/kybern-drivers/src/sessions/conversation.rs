@@ -402,10 +402,12 @@ mod tests {
         write(dir.path().join("one/claude/.credentials.json"), "login");
         write(dir.path().join(format!("one/codex/sessions/2026/12/29/rollout-2026-12-29T08-11-30-{ID}.jsonl")), "codex\n");
         write(dir.path().join(format!("one/home/.pi/agent/sessions/--work-app--/2026_{ID}.jsonl")), "pi\n");
+        write(dir.path().join(format!("one/home/.omp/agent/sessions/--work-app--/2026_{ID}.jsonl")), "omp\n");
         for (kind, count, main) in [
             (ProviderKind::ClaudeCode, 2, format!("two/claude/projects/-work-app/{ID}.jsonl")),
             (ProviderKind::Codex, 1, format!("two/codex/sessions/2026/12/29/rollout-2026-12-29T08-11-30-{ID}.jsonl")),
             (ProviderKind::Pi, 1, format!("two/home/.pi/agent/sessions/--work-app--/2026_{ID}.jsonl")),
+            (ProviderKind::Omp, 1, format!("two/home/.omp/agent/sessions/--work-app--/2026_{ID}.jsonl")),
         ] {
             let files = collect(kind, &one, ID, dir.path()).await.unwrap();
             assert_eq!(files.len(), count, "{files:?}");

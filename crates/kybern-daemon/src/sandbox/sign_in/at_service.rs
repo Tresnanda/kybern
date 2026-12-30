@@ -207,7 +207,8 @@ fn look_command(agents: &BTreeSet<ProviderKind>) -> BoxCommand {
             ProviderKind::Codex => (None, ".codex/auth.json"),
             ProviderKind::Opencode => (Some(OPENCODE_KEY), ".local/share/opencode/auth.json"),
             ProviderKind::Pi => (None, ".pi/agent/auth.json"),
-            _ => continue,
+            // No service signs these in: a pi or OpenCode sign-in there is not one of Oh My Pi's.
+            ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => continue,
         };
         let variables = crate::provider_accounts::credential_keys(*agent).iter().copied().chain(more);
         let values: Vec<_> = variables.map(|name| format!("\"${name}\"")).collect();

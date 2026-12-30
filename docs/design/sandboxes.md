@@ -381,8 +381,13 @@ before asking for it, and its `service_box_id` as soon as the service answers. A
 listed and left alone.
 
 - `sandboxes.services.list`, `.connect` and `.disconnect` are the client methods. A key is checked before it is kept,
-  shared sealed with the person's other machines, and never sent back. Another machine that got the key shows the
-  service as connected and learns the account at its first check.
+  shared sealed with the person's other machines, and never sent back. Another machine that got the key counts the
+  service as connected from then on and checks the account once in the background (`connect::arrived`; at start for a
+  key that was never checked there).
+- A service is connected where its key is: `Sandboxes::is_connected` and `connected` are the one test for the list,
+  agents, sizes and sign-ins. The `sandbox_services` row only remembers the account and the last check. A chat whose
+  process started before a service was connected is closed when idle at its next turn and resumes with sandboxes for
+  its agents, as `@Computer` does for its tools.
 - Disconnecting forgets the key on this machine only. It first names the threads that still have a box there.
 - The program behind `open_link` listens on `0.0.0.0` in the box: Boat doesn't reach a localhost one.
 - After `create` or `copy`, call `wake` to wait until commands run. On Boat it also closes a box that an organization
@@ -536,8 +541,9 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
   writes them to `<work_dir>/.kybern/setup.json`; they are shown as a card (`kybern_sandbox_setup`) and run nowhere
   before the user answers. A failed step is a notice in the thread, which opens all the same.
 - **Agents** (`agent_apps.rs`): the driver says whether the thread's agent can run in the box. If not, the agent's own
-  installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex
-  and OpenCode, npm for Pi and Cursor's SDK, which need Node.js in the box. A failure stops the thread with
+  installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex,
+  OpenCode and Oh My Pi (its prebuilt program, or with Bun, which it installs, where the box has no openssl to check
+  the program's signature), npm for Pi and Cursor's SDK, which need Node.js in the box. A failure stops the thread with
   `sandbox_agent_not_installed` and the installer's output; the next message tries again. An agent that had to be
   installed is noted for the project, and its prepared box is made again with it, so copies have it.
 - **Files that setup steps create** are in the thread's checkout like any other. When git doesn't ignore them, they show
@@ -648,7 +654,7 @@ uses the service's.
 | --- | --- | --- |
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
 | Codex | The ChatGPT account of the home machine | An access token that ends by itself. What renews it stays at home. |
-| Cursor, OpenCode, Pi | An API key | The key |
+| Cursor, OpenCode, Pi, Oh My Pi | An API key | The key |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 
 - **At home** they are sealed in the secret store. The agents' are shared between the user's own machines; the newest

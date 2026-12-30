@@ -77,8 +77,8 @@ fn prepared_at(state: &AppState, service: &str) -> Result<u32, RpcError> {
     Ok(prepared.iter().filter(|row| row.service == service).count() as u32)
 }
 
-fn describe(state: &AppState, secrets: &SecretStore, kind: &dyn SandboxServiceKind) -> Result<SandboxServiceInfo, RpcError> {
-    let connected = secrets.contains(&secret_name(kind.id())).map_err(RpcError::internal)?;
+fn describe(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<SandboxServiceInfo, RpcError> {
+    let connected = state.sandboxes.is_connected(kind.id());
     let service = state.sandboxes.service(kind.id()).ok().filter(|_| connected);
     let row = state.store.sandbox_service(kind.id()).map_err(RpcError::internal)?.filter(|_| connected);
     Ok(SandboxServiceInfo {
@@ -130,6 +130,54 @@ async fn check(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<(), Rp
     Ok(())
 }
 
+/// A key for a service arrived from another machine (`peer.secrets.put`): it counts from now on, boxes that waited for
+/// it carry on, and whose account it is becomes known without anyone opening a page.
+pub fn arrived(state: &AppState, name: &str) {
+    let Some(kind) = kinds_here(state).into_iter().find(|kind| secret_name(kind.id()) == name) else { return };
+    state.sandboxes.look_again();
+    check_in_background(state, kind);
+}
+
+/// Every service whose key is here but whose account was never checked on this machine: a key that came from another
+/// machine before this one checked those itself. Once, when the daemon starts.
+pub fn check_unchecked(state: &AppState) {
+    for kind in kinds_here(state) {
+        let unchecked = state.store.sandbox_service(kind.id()).ok().flatten().is_none_or(|row| row.checked_at.is_none());
+        if unchecked && state.sandboxes.is_connected(kind.id()) {
+            check_in_background(state, kind);
+        }
+    }
+}
+
+/// [`check`] once, without making anyone wait. A key that arrives during the check is checked once more after it;
+/// nothing is tried again on its own, so a service that is down isn't asked over and over.
+fn check_in_background(state: &AppState, kind: Box<dyn SandboxServiceKind>) {
+    if !state.sandboxes.start_check(kind.id()) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = check(&state, kind.as_ref()).await {
+                tracing::info!(target: "kybern::sandbox", service = kind.id(), error = %error.message, "could not check a sandbox service's key");
+            }
+            if !state.sandboxes.check_again(kind.id()) {
+                break;
+            }
+        }
+    });
+}
+
+/// The services this daemon knows: in tests, the fakes it was given.
+fn kinds_here(state: &AppState) -> Vec<Box<dyn SandboxServiceKind>> {
+    #[cfg(test)]
+    if let Some(kinds) = state.sandboxes.test_kinds() {
+        return kinds;
+    }
+    let _ = state;
+    super::kinds()
+}
+
 pub fn new_row(service: &str) -> SandboxServiceRow {
     SandboxServiceRow { service: service.into(), account: None, problem: None, connected_at: Utc::now(), checked_at: None, data: json!({}) }
 }
@@ -152,8 +200,7 @@ pub(super) async fn list_of(
             checked?;
         }
     }
-    let secrets = secrets(state)?;
-    let services = kinds.iter().map(|kind| describe(state, &secrets, kind.as_ref())).collect::<Result<_, _>>()?;
+    let services = kinds.iter().map(|kind| describe(state, kind.as_ref())).collect::<Result<_, _>>()?;
     Ok(SandboxServicesListResult { services })
 }
 
@@ -185,7 +232,7 @@ pub(super) fn keep(state: &AppState, kind: &dyn SandboxServiceKind, key: &str, a
     row.account = Some(account_json(account));
     state.store.sandbox_service_put(&row).map_err(RpcError::internal)?;
     state.sandboxes.look_again();
-    describe(state, &secrets, kind)
+    describe(state, kind)
 }
 
 /// `service` once more, after its new account was asked for its agent sign-ins: what was known went with the last one.
@@ -194,7 +241,7 @@ pub(super) async fn with_sign_ins(state: &AppState, kind: &dyn SandboxServiceKin
     if let Ok(Some(key)) = secrets.get(&secret_name(kind.id())) {
         at_service::refresh(state, kind.connect(key.expose()).as_ref()).await;
     }
-    describe(state, &secrets, kind).unwrap_or(service)
+    describe(state, kind).unwrap_or(service)
 }
 
 /// Send the key to the person's other machines. It works here whatever becomes of that.

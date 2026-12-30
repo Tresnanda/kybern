@@ -281,6 +281,35 @@ async fn an_agent_that_cannot_resume_starts_from_the_note_and_keeps_the_work() {
 }
 
 #[tokio::test]
+async fn an_oh_my_pi_conversation_continues_in_a_new_box_after_the_first_is_gone() {
+    let world = World::new();
+    let first = world.new_box("one");
+    world.work("one");
+    // Oh My Pi keeps its conversations under `~/.omp`, by the folder it worked in.
+    let context = |name: &str| {
+        let home = world.dir.path().join(name).join("home").to_string_lossy().into_owned();
+        let env = [("HOME".to_string(), home), ("OMP_PROFILE".to_string(), String::new())].into();
+        ProbeContext { binary: None, cwd: Some("/work/app".into()), env }
+    };
+    let conversation = |name: &str| world.dir.path().join(name).join(format!("home/.omp/agent/sessions/--work-app--/2026_{SESSION}.jsonl"));
+    write(conversation("one"), "{\"type\":\"session\"}\n");
+    let one = context("one");
+    let agent = Agent { provider: ProviderKind::Omp, session_id: SESSION, context: &one };
+    let known = world.home.known(world.thread, &world.checkout(), None, &world.base).await;
+    let manifest = prepare(&world.dir.path().join("one/save"), &first, Some(agent), &[], &known).await.unwrap();
+    assert!(manifest.conversation.as_ref().is_some_and(|saved| saved.files.is_some()), "{manifest:?}");
+    world.fetch("one", &manifest);
+    let saved = world.home.accept(world.thread, &world.checkout(), manifest, ProviderKind::Omp, &known).await.unwrap();
+
+    let second = world.new_box("two");
+    let dir = world.dir.path().join("two/restore");
+    let manifest = world.home.pack(world.thread, &world.checkout(), &saved, &world.base, &dir).await.unwrap();
+    assert_eq!(restore(&dir, &manifest, &second, &context("two"), &world.base).await.unwrap(), Continues::Conversation);
+    assert_eq!(std::fs::read(conversation("two")).unwrap(), std::fs::read(conversation("one")).unwrap());
+    assert_eq!(status(&second), status(&first));
+}
+
+#[tokio::test]
 async fn check_out_here_makes_a_worktree_with_the_saved_work() {
     let world = World::new();
     let first = world.new_box("one");

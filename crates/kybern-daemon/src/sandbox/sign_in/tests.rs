@@ -212,10 +212,28 @@ exec sleep 600
 
 // ---- what fits which agent ----
 
+#[test]
+fn oh_my_pi_runs_in_sandboxes_with_an_api_key_of_its_own() {
+    assert!(SANDBOX_AGENTS.contains(&ProviderKind::Omp));
+    for agent in SANDBOX_AGENTS {
+        assert!(!methods(agent).is_empty(), "{agent:?}");
+        assert!(!methods(agent).contains(&SandboxSignInMethod::ApiKey) || !key_variables(agent).is_empty(), "{agent:?}");
+        // Cursor's SDK has code of its own.
+        assert!(agent == ProviderKind::Cursor || crate::sandbox::agent_apps::installer(agent).is_some(), "{agent:?}");
+    }
+    assert_eq!(methods(ProviderKind::Omp), [SandboxSignInMethod::ApiKey]);
+    let key = Credential::ApiKey { variable: "OPENROUTER_API_KEY".into(), key: SecretText("sk-or-v1-made-up".into()) };
+    assert!(key.fits(ProviderKind::Omp));
+    // A service that signs pi or OpenCode in has no sign-in for Oh My Pi.
+    for kind in crate::sandbox::services::kinds() {
+        assert!(!kind.connect("key").capabilities().service_sign_ins.contains(&ProviderKind::Omp), "{}", kind.name());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_claude_subscription_goes_to_claude_code_only() {
     let Some((_cluster, a)) = one().await else { return };
-    for agent in [ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi] {
+    for agent in [ProviderKind::Cursor, ProviderKind::Opencode, ProviderKind::Pi, ProviderKind::Omp] {
         for variable in key_variables(agent) {
             let params = json!({ "agent": agent, "variable": variable, "key": token("subscription") });
             let refused = call::<SandboxSignInSetKey>(&a, params).await.unwrap_err().problem().unwrap();

@@ -69,7 +69,12 @@ fn login_name(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::ClaudeCode => Some("claude"),
         ProviderKind::Codex => Some("codex"),
         ProviderKind::Opencode => Some("opencode"),
-        _ => None,
+        ProviderKind::Pi
+        | ProviderKind::Omp
+        | ProviderKind::Cursor
+        | ProviderKind::Antigravity
+        | ProviderKind::GrokBuild
+        | ProviderKind::Acp => None,
     }
 }
 

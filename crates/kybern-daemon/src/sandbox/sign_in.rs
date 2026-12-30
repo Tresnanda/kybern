@@ -11,7 +11,7 @@
 //! | --- | --- |
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
 //! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. |
-//! | Cursor, OpenCode, Pi | An API key. |
+//! | Cursor, OpenCode, Pi, Oh My Pi | An API key. |
 //!
 //! * **Stored** as one sealed record per agent in the secret store (`sandbox.sign_in.<agent>`), and shared with the
 //!   user's other machines ([`share`]) so any of them can own a sandbox thread.
@@ -202,7 +202,9 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
         ProviderKind::Codex => vec![SandboxSignInMethod::Account],
-        _ => vec![SandboxSignInMethod::ApiKey],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp => vec![SandboxSignInMethod::ApiKey],
+        // Not in `SANDBOX_AGENTS`: nothing signs them in.
+        ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => vec![],
     }
 }
 
@@ -210,8 +212,10 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
 fn key_variables(agent: ProviderKind) -> &'static [&'static str] {
     match agent {
         ProviderKind::ClaudeCode => &["ANTHROPIC_API_KEY"],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi => crate::provider_accounts::credential_keys(agent),
-        _ => &[],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp => {
+            crate::provider_accounts::credential_keys(agent)
+        }
+        ProviderKind::Codex | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => &[],
     }
 }
 
@@ -514,6 +518,8 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
         key_variables: key_variables(agent).iter().map(|variable| variable.to_string()).collect(),
         prefer: record.prefer,
         services: Vec::new(),
+        models: None,
+        default_model: None,
     };
     match &record.credential {
         Some(Credential::SetupToken { expires_at, .. }) => {
@@ -541,7 +547,15 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
         _ => {}
     }
     sign_in.services = at_service::at_services(state, agent, sign_in.status == SandboxSignInStatus::SignedIn);
+    if let Some(known) = super::models::known(state, agent, record.version) {
+        (sign_in.models, sign_in.default_model) = (Some(known.models), known.default_model);
+    }
     sign_in
+}
+
+/// The version of `agent`'s record here, which changes with every change to its sign-in or preference.
+pub(super) fn version_of(state: &AppState, agent: ProviderKind) -> i64 {
+    record_of(state, agent).map(|record| record.version).unwrap_or_default()
 }
 
 /// Whether an account of this machine can be lent: signed in with a subscription here, or borrowed from another machine.

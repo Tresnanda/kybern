@@ -172,16 +172,28 @@ async fn a_key_reaches_the_persons_other_machine() {
     let (a, b) = (cluster.start("a", true).await, cluster.start("b", true).await);
     cluster.form(&a, &[&b], JoinVia::Auto).await;
     eventually("both are linked", WAIT, || linked(&a, &b)).await;
-    let (_fake, kinds) = boat().await;
+    let (fake, kinds) = boat().await;
     let kinds: Arc<Vec<Box<dyn SandboxServiceKind>>> = Arc::new(kinds);
+    let base = fake.base.clone();
+    b.state.sandboxes.use_kinds(Arc::new(move || vec![Box::new(BoatKind::at(&base)) as Box<dyn SandboxServiceKind>]));
+    assert!(b.state.sandboxes.connected().is_empty());
     let answer = tokio::time::timeout(Duration::from_secs(30), connect_of(&a.state, &kinds, params(KEY))).await.unwrap().unwrap();
     assert_eq!(answer.machines.iter().map(|machine| machine.state).collect::<Vec<_>>(), [SecretsPushState::Delivered]);
 
-    // It is connected there too, and a check fills in whose key it is.
+    // It counts there at once, for agents as for the list, before anybody checked the key there.
+    assert_eq!(b.state.sandboxes.connected(), ["boat"]);
     let there = list_of(&b.state, &kinds, SandboxServicesListParams::default()).await.unwrap().services.remove(0);
-    assert!(there.connected && there.account.is_none());
-    let there = list_of(&b.state, &kinds, SandboxServicesListParams { check: true }).await.unwrap().services.remove(0);
+    assert!(there.connected);
+    // And whose key it is becomes known without anyone opening a page.
+    let account = || b.state.store.sandbox_service("boat").unwrap().and_then(|row| row.account);
+    eventually("the pushed key is checked", WAIT, || account().is_some()).await;
+    let there = list_of(&b.state, &kinds, SandboxServicesListParams::default()).await.unwrap().services.remove(0);
     assert_eq!(there.account.unwrap().label, "someone@example.com");
+
+    // A removed key stops counting, though the store still knows the account.
+    store_of(&b.state).unwrap().delete(&secret_name("boat")).unwrap();
+    assert!(b.state.sandboxes.connected().is_empty());
+    assert!(!list_of(&b.state, &kinds, SandboxServicesListParams::default()).await.unwrap().services[0].connected);
 }
 
 #[test]

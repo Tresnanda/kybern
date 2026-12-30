@@ -101,6 +101,7 @@ pub(super) fn inert_session(turn_id: TurnId) -> Arc<LiveSession> {
         session_instance_id: Uuid::now_v7(),
         session: Box::new(InertSession),
         computer_tools: false,
+        sandboxes: None,
         last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
         released: std::sync::atomic::AtomicBool::new(false),
         retained: std::sync::atomic::AtomicBool::new(false),

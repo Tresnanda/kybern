@@ -3,6 +3,7 @@
 //! turned off or removed here counts in the box from then on.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use kybern_protocol::methods::{self, Empty};
 use kybern_protocol::*;
@@ -29,7 +30,7 @@ struct Facts {
 impl Told {
     /// Bring the box up to date for `thread`. A returned problem means its agent can't run there until the user signs
     /// in.
-    pub async fn give(&self, state: &AppState, box_id: Uuid, link: &Link, thread: &Thread) -> Result<Option<Problem>, LinkError> {
+    pub async fn give(&self, state: &AppState, box_id: Uuid, link: &Arc<Link>, thread: &Thread) -> Result<Option<Problem>, LinkError> {
         let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
         let Some(row) = state.store.sandbox_box(box_id).map_err(local)? else { return Ok(None) };
         let mut facts = self.0.lock().await;
@@ -51,6 +52,8 @@ impl Told {
             say_whose(state, thread, &row, &sign_in).map_err(local)?;
             if facts.sign_ins.get(&agent) != Some(&sign_in) {
                 link.call_typed::<BoxSignIn>(&BoxSignInParams { agent, sign_in: sign_in.clone() }).await?;
+                // With another sign-in the agent can have other models.
+                super::super::models::ask_soon(state, link, box_id, thread.id, agent, &sign_in);
                 facts.sign_ins.insert(agent, sign_in);
             }
         }
