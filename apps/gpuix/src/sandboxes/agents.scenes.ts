@@ -1,5 +1,8 @@
 // The scenes of `sandboxes.shots.ts` for agents in sandboxes: the line in their chat, the two cards, their labels, and the settings.
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import type { launchFixture } from '../requests/harness.ts'
 
 type App = Awaited<ReturnType<typeof launchFixture>>['app']
@@ -8,6 +11,17 @@ interface Tools { a: App; page: (id: string) => Promise<void>; click: (id: strin
 type Run = (theme: string, env: Record<string, string>, steps: (tools: Tools) => Promise<void>) => Promise<void>
 
 const LEAD = { SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'lead' }
+
+/** The text the composer queued: what a text field holds can't be read from outside. */
+async function queued(name: string, scene: (sent: { file: string; text: () => Promise<string> }) => Promise<void>) {
+  const file = path.join(tmpdir(), `${name}-${process.pid}.txt`)
+  const text = async () => {
+    const until = Date.now() + 5000
+    while (!existsSync(file) || !readFileSync(file, 'utf8')) { assert.ok(Date.now() < until, 'the message is queued'); await Bun.sleep(50) }
+    return readFileSync(file, 'utf8')
+  }
+  try { await scene({ file, text }) } finally { rmSync(file, { force: true }) }
+}
 
 export const agentScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
   /** Closed at first, then by sandbox, then stopped: the line goes and nothing asks. */
@@ -116,6 +130,39 @@ export const agentScenes = (run: Run): Record<string, (theme: string) => Promise
     assert.equal(await a.getByTestId('question-panel').count(), 0, 'the card waits; the composer stays')
     await shot('asks-typing')
   }),
+  /** The keyboard on an agent's card without a click on it: Return alone does nothing, a digit chooses, Return then sends, and
+   * the digit is not left in front of the next message. */
+  'asks-keys': (theme) => queued(`asks-keys-${theme}`, (sent) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'question', SANDBOX_SENT: sent.file }, async ({ a, click, shot, gone }) => {
+    await a.getByTestId('question-panel').waitFor({ timeoutMs: 15_000 })
+    await click('composer')
+    const composer = a.getByTestId('composer')
+    await composer.press('enter')
+    await Bun.sleep(300)
+    assert.equal(await a.getByTestId('question-panel').count(), 1, 'a stray Return sends nothing')
+    await composer.press('2')
+    await shot('asks-keys-chosen')
+    await composer.press('enter')
+    await gone('question-panel')
+    for (const key of ['o', 'k', 'enter']) await composer.press(key)
+    assert.equal(await sent.text(), 'ok')
+  })),
+  /** A message keeps its digits; in the empty composer one approves, and is not left there. */
+  'asks-keys-typing': (theme) => queued(`asks-keys-typing-${theme}`, (sent) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'approval', SANDBOX_SENT: sent.file }, async ({ a, click, shot, gone }) => {
+    await a.getByTestId('approval-row-1').waitFor({ timeoutMs: 15_000 })
+    await click('composer')
+    const composer = a.getByTestId('composer')
+    await composer.fill('Use version ')
+    await composer.press('1')
+    await Bun.sleep(300)
+    assert.equal(await a.getByTestId('approval-panel').count(), 1, 'a digit in a message answers nothing')
+    await shot('asks-keys-typing')
+    await composer.fill('')
+    await Bun.sleep(100)
+    await composer.press('1')
+    await gone('approval-panel')
+    for (const key of ['o', 'k', 'enter']) await composer.press(key)
+    assert.equal(await sent.text(), 'ok')
+  })),
   'asks-env': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'env' }, async ({ a, shot }) => {
     await a.getByTestId('sandbox-env-approve').waitFor({ timeoutMs: 15_000 })
     await shot('asks-env')

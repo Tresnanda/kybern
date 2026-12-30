@@ -918,6 +918,7 @@ export function ComposerView(input: ComposerViewProps) {
   // Scope approval shortcuts strictly to this editor. Native events cannot
   // prevent text insertion, so consume only the exact digit below.
   useEffect(() => addWindowKeyHandler((e) => {
+    approvalDigit.current = null
     const m = e.modifiers
     if (m?.cmd || m?.alt || m?.ctrl || m?.shift) return false
     if (!empty || sending || !props.currentThreadId || !/^([1-9]|escape)$/.test(e.key ?? '')) return false
@@ -929,13 +930,9 @@ export function ComposerView(input: ComposerViewProps) {
     if (!route(e.key!)) return false
     keyboardAnswer()
     if (!/^[1-9]$/.test(e.key!)) return true
+    // GPUIX delivers events asynchronously and cannot prevent the native insertion: the change that brings exactly this digit
+    // takes it out again (`onChange`), whenever it arrives. The next key ends the wait, so later typing is never removed.
     approvalDigit.current = e.key!
-    // GPUIX 0.10 delivers events asynchronously and cannot prevent native text
-    // insertion. Remove only the exact consumed digit, never subsequent typing.
-    setTimeout(() => {
-      setText((value) => value === e.key ? '' : value)
-      approvalDigit.current = null
-    }, 0)
     return true
   }), [renderer, completion, empty, sending, props.currentThreadId])
 
@@ -1224,8 +1221,12 @@ export function ComposerView(input: ComposerViewProps) {
                 readSelection()
                 setFeedback(pastePending.current ? 'Pasted text' : null)
                 pastePending.current = false
-                if (approvalDigit.current && e.value === approvalDigit.current) setText('')
-                else {
+                if (approvalDigit.current && e.value === approvalDigit.current) {
+                  approvalDigit.current = null
+                  // Out of the native field itself: `value` is still '', so setting it again would change nothing there and
+                  // the digit would start the next message.
+                  if (!tokenEditor.current?.edit(0, 1, '')) setText('')
+                } else {
                   const next = e.value ?? ''
                   // Every way text arrives (⌘V, the menu, a drop) comes through here, so the scan reads what was inserted.
                   const hit = props.readOnly || secretCatchRef.current ? null : scanInsert(textNow.current, next)

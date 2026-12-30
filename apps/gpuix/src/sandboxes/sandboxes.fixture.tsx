@@ -9,7 +9,7 @@
 // For the Run on picker: `SANDBOX_MACHINES` adds other computers, each a second made-up daemon (`studio` has acme-web, `build`
 // doesn't, `travel` has it and is offline; `mini`, `rack`, `office` and `lab` are like `studio`), `SANDBOX_PROJECT=plain|group` makes acme-web a folder without git or a group,
 // `SANDBOX_SIZES=none` leaves the sizes unanswered, `SANDBOX_OFF` is a daemon from before sandboxes (with `SANDBOX_OWNER`, this computer's only), `SANDBOX_TASK` puts a task
-// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked.
+// in Up next, and `SANDBOX_SENT` names the file that receives what `threads.create` was asked, or the text of a queued message.
 //
 // Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
 // while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `none` (the default; sandboxes on,
@@ -175,6 +175,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'threads.messages.list': () => ({ messages: [] }), 'events.subscribe': () => { const subscription_id = `${self.id}-${subscriptions.length}`; subscriptions.push(subscription_id); if (!sockets.has(ws)) sockets.set(ws, new Map()); sockets.get(ws)!.set(subscription_id, p.thread_id); return { subscription_id, head_seq: 8, replay_ready: true } },
       'tasks.list': () => ({ tasks: [] }), 'tasks.items.list': () => ({ tasks: process.env.SANDBOX_TASK ? [task] : [] }), 'notes.list': () => ({ notes: [] }), 'terminals.list': () => ({ terminals: [] }), 'spaces.list': () => ({ spaces: [] }), 'outbox.list': () => ({ items: [] }),
       'queue.list': () => ({ messages: queue[p.thread_id] ?? [] }),
+      'queue.add': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, p.message.parts[0].text); return {} },
       'settings.get': () => settings, 'settings.update': () => Object.assign(settings, p.settings),
       'providers.list': () => ({ providers }), 'providers.accounts.list': () => ({ accounts: accounts.filter((item) => !p.kind || item.provider.kind === p.kind) }), 'providers.accounts.catalog': () => providers[0], 'usage.limits': () => ({ providers: [], accounts: [] }),
       'git.branches': () => ({ current: 'main', branches: [{ name: 'main', is_current: true, remote: false }, { name: 'next', is_current: false, remote: false }] }),
