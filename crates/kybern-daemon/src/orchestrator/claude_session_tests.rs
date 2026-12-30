@@ -263,6 +263,7 @@ fn background_agent(thread: &Thread) -> RuntimeTask {
         model: None,
         effort: None,
         backgrounded: true,
+        left_running: false,
         last_tool_name: None,
         usage: None,
         stats: RuntimeTaskStats::default(),

@@ -371,6 +371,8 @@ replay events received during hydration; preserve row identity and reading posit
   Rules for grouping, phases, copy and sidebar visibility live in
   `packages/kybern-client/src/subagents.ts`; a subagent is an ordinary,
   read-only thread page in the clients.
+- A delegated agent is finished when its turn ended and nothing will start it again (`docs/design/delegated-agents.md`,
+  `orchestrator/still_working.rs`). A harness that wakes its agent for background work belongs in `wakes_its_agent`.
 - Events are append-only. New behavior means a new `EventPayload` variant plus
   handling in `store/projection.rs` and the shared transcript projection in
   `packages/kybern-client` (which GPUIX and mobile use). Clients ignore

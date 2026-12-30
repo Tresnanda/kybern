@@ -323,7 +323,9 @@ pub(super) fn worked_since(state: &AppState, place: &BoxThreadRow) -> Option<Dat
     loop {
         let events = state.store.events_after(Some(place.thread_id), after, 500).unwrap_or_default();
         after = events.last()?.seq;
-        if let Some(turn) = events.iter().find(|event| matches!(event.payload, EventPayload::TurnStarted { .. })) {
+        if let Some(turn) =
+            events.iter().find(|event| matches!(event.payload, EventPayload::TurnStarted { .. } | EventPayload::TurnResumed))
+        {
             return Some(turn.at);
         }
     }

@@ -192,6 +192,7 @@ impl LeadRepo {
             started_at: chrono::Utc::now(),
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
             default_override: None,
         });
         self.fixture.store.thread_upsert(&child).unwrap();

@@ -1,6 +1,7 @@
 //! Orchestrator V2 delegation engine: `kybern_agent_*` tools, child threads,
 //! completion batching, stop/archive cascades, restart recovery and cleanup of
 //! delegated worktrees. See `docs/design/orchestrator-v2.md` (sections 2 and 3).
+//! When a child is finished is decided in `still_working.rs` (`docs/design/delegated-agents.md`).
 //!
 //! The hooks in `orchestrator.rs` stay small and call into this module. Two
 //! rules keep it free of lock inversions: completion work is spawned after
@@ -23,7 +24,9 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::child_questions::WaitingRequests;
 use super::sandbox_agents::{AgentPlace, SandboxAsk};
+use super::still_working::{self, Finished};
 use super::{LiveSession, Orchestrator, SteerSource, derived_operation_id, truncate_utf8};
 use crate::sandbox::project_files;
 
@@ -44,11 +47,12 @@ pub(crate) fn is_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// What a wait that ended on a child's question tells the caller.
-const QUESTION_NOTE: &str = "An agent is waiting on a question. Answer it with kybern_answer_question if the answer follows from your task or the user's instructions; otherwise tell the user it is waiting in Kybern.";
-
 /// Child result text kept on the thread (UTF-8 bytes).
 const RESULT_CAP: usize = 16 * 1024;
+/// Earlier turns whose message a result keeps, when other messages followed them.
+const MAX_SAID: usize = 8;
+/// Between what an agent said before and after another message.
+const NEXT_MESSAGE: &str = "[Kybern: the agent then got another message. What it said after that:]";
 /// Result text returned by `kybern_agent_status`.
 const STATUS_RESULT_CAP: usize = 4 * 1024;
 const FILES_CAP_ITEM: usize = 50;
@@ -120,6 +124,8 @@ pub(super) struct DelegationState {
     pub(super) debounce_ms: std::sync::atomic::AtomicU64,
     /// Children's questions a wait returned, and notices that can still be taken back.
     pub(super) questions: std::sync::Mutex<super::child_questions::ChildQuestions>,
+    /// Agents whose turn ended and that will go on by themselves.
+    pub(super) holds: super::still_working::Holds,
     /// How long `kybern_agent_capabilities` waits for a fresh harness catalog.
     catalog_budget_ms: std::sync::atomic::AtomicU64,
 }
@@ -128,6 +134,7 @@ impl Default for DelegationState {
     fn default() -> Self {
         Self {
             pending: Default::default(),
+            holds: Default::default(),
             inline_delivered: Default::default(),
             changed: Notify::new(),
             create: Default::default(),
@@ -164,6 +171,7 @@ struct PendingBatch {
 }
 
 /// How a turn of a delegated child ended.
+#[derive(Debug, Clone)]
 pub(super) enum TurnOutcome {
     Completed { stop_reason: StopReason, terminal_message_id: Option<MessageId> },
     Failed(String),
@@ -411,6 +419,34 @@ pub(super) fn agent_result_item(thread: &Thread) -> Option<AgentResultItem> {
         files_touched: info.files_touched.iter().take(FILES_CAP_ITEM).cloned().collect(),
         conflicts: info.conflicts.iter().take(CONFLICTS_CAP).cloned().collect(),
     })
+}
+
+/// `meta` key of what a child said in turns that another message followed, until its delegation runs again.
+fn said_key(child_id: ThreadId) -> String {
+    format!("delegation_said:{child_id}")
+}
+
+/// Several messages of one agent as one result, oldest first. None is dropped: over the cap each keeps an equal part.
+fn join_results(said: Vec<String>) -> String {
+    let between = format!("\n\n{NEXT_MESSAGE}\n\n");
+    let whole = said.join(&between);
+    if whole.len() <= RESULT_CAP {
+        return whole;
+    }
+    let part = (RESULT_CAP / said.len()).saturating_sub(between.len());
+    said.iter().map(|text| truncate_with_marker(text, part)).collect::<Vec<_>>().join(&between)
+}
+
+/// A later report of the same agent when its parent has not read the earlier one yet: it gets both.
+fn after_report(earlier: &AgentResultItem, mut later: AgentResultItem) -> AgentResultItem {
+    if let Some(before) = earlier.result.as_ref().filter(|before| !before.trim().is_empty()) {
+        later.result = Some(match later.result.take() {
+            // Sent again, or already with what came before.
+            Some(after) if after.starts_with(before.as_str()) => after,
+            after => join_results(std::iter::once(before.clone()).chain(after).collect()),
+        });
+    }
+    later
 }
 
 /// The JSON a tool returns for one delegation.
@@ -1096,6 +1132,7 @@ impl Orchestrator {
             started_at: now,
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
         };
         let mut thread = Thread {
             id: child_id,
@@ -1219,12 +1256,12 @@ impl Orchestrator {
         );
         let mut thread = child;
         let mut timed_out = false;
-        let mut questions = Vec::new();
+        let mut waiting = WaitingRequests::default();
         if mode == DelegateMode::Wait && thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
             let task_id = thread.delegation.as_ref().map(|info| info.task_id).expect("checked above");
             let (mut threads, _, waited_out, asked) = self.wait_for_delegations(&[task_id], timeout).await?;
             timed_out = waited_out;
-            questions = asked;
+            waiting = asked;
             if let Some(updated) = threads.pop() {
                 thread = updated;
             }
@@ -1253,10 +1290,8 @@ impl Orchestrator {
         if let Some(error) = &info.error {
             object.insert("error".into(), json!(error));
         }
-        if !questions.is_empty() {
-            object.insert("has_pending_question".into(), json!(true));
-            object.insert("pending_questions".into(), json!(questions));
-            object.insert("note".into(), json!(QUESTION_NOTE));
+        if !waiting.is_empty() {
+            waiting.tell(&mut response);
         } else if timed_out {
             object.insert("wait_timed_out".into(), json!(true));
             object.insert(
@@ -1274,6 +1309,22 @@ impl Orchestrator {
 
     // ---- kybern_agent_status / kybern_agent_wait ----
 
+    /// [`delegation_view`], with what a running agent waits for.
+    fn agent_view(&self, thread: &Thread, result_cap: usize) -> Value {
+        let mut view = delegation_view(thread, result_cap);
+        if !thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
+            return view;
+        }
+        if let Some(request) = self.waits_on_user(thread) {
+            view["waits_on_user"] = json!({ "kind": request.kind, "summary": request.summary });
+        }
+        let waits_for = self.waits_for(thread);
+        if !waits_for.is_empty() {
+            view["waits_for"] = json!(waits_for);
+        }
+        view
+    }
+
     fn agent_status(&self, caller: &Thread, args: StatusArgs) -> Result<Value> {
         let (remote, local) = match &args.task_ids {
             Some(ids) => {
@@ -1288,7 +1339,7 @@ impl Orchestrator {
             Some(ids) => self.agent_threads(caller, Some(ids))?,
             None => self.agent_threads(caller, None)?,
         };
-        let mut agents: Vec<Value> = threads.iter().map(|thread| delegation_view(thread, STATUS_RESULT_CAP)).collect();
+        let mut agents: Vec<Value> = threads.iter().map(|thread| self.agent_view(thread, STATUS_RESULT_CAP)).collect();
         agents.extend(remote.iter().take(STATUS_LIMIT).map(|child| self.remote_view(child, STATUS_RESULT_CAP)));
         Ok(json!({ "agents": agents }))
     }
@@ -1352,19 +1403,17 @@ impl Orchestrator {
         if task_ids.is_empty() {
             return Ok(json!({ "agents": [], "wait_timed_out": false, "note": "None of your agents is running." }));
         }
-        let (threads, remote, timed_out, questions) = self.wait_for_delegations(&task_ids, timeout).await?;
+        let (threads, remote, timed_out, waiting) = self.wait_for_delegations(&task_ids, timeout).await?;
         self.mark_inline_delivered(&threads.iter().collect::<Vec<_>>());
         self.mark_task_delivered(&remote.iter().collect::<Vec<_>>());
-        let mut agents: Vec<Value> = threads.iter().map(|thread| delegation_view(thread, RESULT_CAP)).collect();
+        let mut agents: Vec<Value> = threads.iter().map(|thread| self.agent_view(thread, RESULT_CAP)).collect();
         agents.extend(remote.iter().map(|child| self.remote_view(child, RESULT_CAP)));
         let mut response = json!({
             "agents": agents,
             "wait_timed_out": timed_out,
         });
-        if !questions.is_empty() {
-            response["has_pending_question"] = json!(true);
-            response["pending_questions"] = json!(questions);
-            response["note"] = json!(QUESTION_NOTE);
+        if !waiting.is_empty() {
+            waiting.tell(&mut response);
         } else if timed_out {
             response["note"] = json!("Some agents are still running. End your turn: Kybern wakes you with their results.");
         }
@@ -1372,13 +1421,13 @@ impl Orchestrator {
     }
 
     /// Block until every listed delegation leaves `running`, one of them (or an agent below it)
-    /// waits on a question the caller may answer, or the timeout. Returns the threads, whether
-    /// the wait timed out, and the waiting questions.
+    /// waits on a question or on the user, or the timeout. Returns the threads, whether the wait
+    /// timed out, and what waits.
     pub(super) async fn wait_for_delegations(
         &self,
         task_ids: &[Uuid],
         timeout: Duration,
-    ) -> Result<(Vec<Thread>, Vec<RemoteChild>, bool, Vec<Value>)> {
+    ) -> Result<(Vec<Thread>, Vec<RemoteChild>, bool, WaitingRequests)> {
         let deadline = tokio::time::Instant::now() + timeout;
         let (remote_known, local_ids) = self.remote_partition(task_ids)?;
         let remote_ids: Vec<Uuid> = remote_known.iter().map(|child| child.task_id).collect();
@@ -1404,11 +1453,11 @@ impl Orchestrator {
                 threads.iter().any(|thread| thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running))
                     || remote.iter().any(|child| !child.state.is_terminal());
             if !running {
-                return Ok((threads, remote, false, Vec::new()));
+                return Ok((threads, remote, false, WaitingRequests::default()));
             }
-            let questions = self.waiting_questions(&threads);
-            if !questions.is_empty() {
-                return Ok((threads, remote, false, questions));
+            let waiting = self.waiting_requests(&threads, &remote);
+            if !waiting.is_empty() {
+                return Ok((threads, remote, false, waiting));
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 // Read once more so a result persisted at the boundary is not reported as a timeout.
@@ -1416,7 +1465,7 @@ impl Orchestrator {
                 let still_running =
                     threads.iter().any(|thread| thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running))
                         || remote.iter().any(|child| !child.state.is_terminal());
-                return Ok((threads, remote, still_running, Vec::new()));
+                return Ok((threads, remote, still_running, WaitingRequests::default()));
             }
         }
     }
@@ -1490,6 +1539,11 @@ impl Orchestrator {
         };
         self.inner.delegation.changed.notify_waiters();
         self.sandbox_agents_changed(&updated);
+        if let Some(info) = updated.delegation.as_ref().filter(|info| info.status != DelegationStatus::Running) {
+            self.delegation_unhold(thread_id);
+            // The one that delegated it may only have waited for this.
+            self.delegation_look(info.parent_thread_id);
+        }
         Ok(Some(updated))
     }
 
@@ -1534,8 +1588,34 @@ impl Orchestrator {
         {
             // A result a blocked call already returned must not hide the next one.
             self.inner.delegation.inline_delivered.lock().unwrap_or_else(|error| error.into_inner()).remove(&info.task_id);
+            self.inner.store.meta_set(&said_key(child_id), "")?;
         }
         Ok(previous)
+    }
+
+    /// A finished child went on by itself. Its result is taken back if its parent has not been handed it yet.
+    pub(super) fn delegation_reopen_resumed(&self, child_id: ThreadId) -> Result<()> {
+        let finished = |info: &&DelegationInfo| info.status == DelegationStatus::Completed;
+        let Some(child) = self.inner.store.thread_get(child_id)? else { return Ok(()) };
+        let Some(info) = child.delegation.as_ref().filter(finished) else { return Ok(()) };
+        let taken_back = {
+            let mut pending = self.inner.delegation.pending.lock().unwrap_or_else(|error| error.into_inner());
+            pending.get_mut(&info.parent_thread_id).is_some_and(|batch| {
+                let before = batch.items.len();
+                batch.items.retain(|item| item.task_id != info.task_id);
+                batch.items.len() < before
+            })
+        };
+        // What it said before other messages was part of that result, so it is part of the next one.
+        let said = if taken_back { self.inner.store.meta_get(&said_key(child_id))? } else { None };
+        self.delegation_reopen(child_id)?;
+        if let Some(said) = said {
+            self.inner.store.meta_set(&said_key(child_id), &said)?;
+        }
+        if child.sandbox.is_some() {
+            self.inner.store.meta_set(&super::sandbox_agents::settled_key(child_id), "")?;
+        }
+        Ok(())
     }
 
     /// Undo [`Orchestrator::delegation_reopen`] after a failed delivery.
@@ -1585,14 +1665,66 @@ impl Orchestrator {
         // A thread already running its next turn (a queued follow-up started
         // before this bookkeeping ran) reports when that turn ends instead.
         let next_turn_running = matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
+        let delegated = thread.delegation.as_ref().filter(|info| info.status == DelegationStatus::Running);
+        if delegated.is_some() && self.ended_before_a_message(&thread, &outcome).await? {
+            self.keep_said(&thread, turn_id, &outcome)?;
+        }
+        // The home machine decides about a thread in a sandbox, but only the box can look at its processes.
+        if !next_turn_running && (delegated.is_some() || self.inner.home_line.is_some()) {
+            self.watch_for_servers(&thread);
+        }
         // A child in a sandbox is finished when its work is saved here (`sandbox_agents.rs`).
-        let here = |info: &DelegationInfo| info.status == DelegationStatus::Running && info.workspace != DelegationWorkspace::Sandbox;
-        if !next_turn_running && thread.delegation.as_ref().is_some_and(here) {
-            self.delegation_complete_child(&thread, turn_id, outcome, None).await?;
+        if !next_turn_running && delegated.is_some_and(|info| info.workspace != DelegationWorkspace::Sandbox) {
+            self.delegation_settle_child(&thread, turn_id, outcome).await?;
         }
         // A finished parent turn is when merged child branches get cleaned up.
         self.delegation_cleanup_children(thread_id).await;
         Ok(())
+    }
+
+    /// End the delegation of a child on this machine whose turn ended, unless it goes on by itself.
+    async fn delegation_settle_child(&self, child: &Thread, turn_id: TurnId, outcome: TurnOutcome) -> Result<()> {
+        match self.finished_working(child, turn_id, &outcome, true).await? {
+            Some(finished) => self.delegation_complete_child(child, turn_id, outcome, None, finished).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Something a held child may have waited for changed.
+    pub(super) async fn delegation_settle_held(&self, child_id: ThreadId, hold: super::still_working::Hold) -> Result<()> {
+        let Some(child) = self.inner.store.thread_get(child_id)? else { return Ok(()) };
+        let running = child.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running);
+        if !running || matches!(child.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
+            return Ok(());
+        }
+        if child.sandbox.is_some() {
+            return self.settle_sandbox_child(child_id, hold.saved).await;
+        }
+        self.delegation_settle_child(&child, hold.turn_id, hold.outcome).await
+    }
+
+    /// Keep what a child said at the end of a turn, because its next turn answers another message.
+    fn keep_said(&self, child: &Thread, turn_id: TurnId, outcome: &TurnOutcome) -> Result<()> {
+        let TurnOutcome::Completed { terminal_message_id, .. } = outcome else { return Ok(()) };
+        let Some(text) = self.last_assistant_text(child.id, Some(turn_id), *terminal_message_id) else { return Ok(()) };
+        let mut said = self.said_before(child.id, turn_id)?;
+        said.push((turn_id, text));
+        let old = said.len().saturating_sub(MAX_SAID);
+        self.inner.store.meta_set(&said_key(child.id), &serde_json::to_string(&said[old..])?)
+    }
+
+    /// What a child said in the turns before `turn_id` that its parent has not been told, oldest first.
+    fn said_before(&self, child_id: ThreadId, turn_id: TurnId) -> Result<Vec<(TurnId, String)>> {
+        let said = self.inner.store.meta_get(&said_key(child_id))?;
+        let mut said: Vec<(TurnId, String)> = said.and_then(|said| serde_json::from_str(&said).ok()).unwrap_or_default();
+        said.retain(|(turn, _)| *turn != turn_id);
+        Ok(said)
+    }
+
+    /// `turn_id`'s message, after what the child said before other messages.
+    fn whole_result(&self, child_id: ThreadId, turn_id: TurnId, last: Option<String>) -> Result<Option<String>> {
+        let said = self.said_before(child_id, turn_id)?.into_iter().map(|(_, text)| text).chain(last).collect::<Vec<_>>();
+        Ok((!said.is_empty()).then(|| join_results(said)))
     }
 
     /// `note`: what the parent has to know about the child's work beside its result.
@@ -1602,6 +1734,7 @@ impl Orchestrator {
         turn_id: TurnId,
         outcome: TurnOutcome,
         note: Option<&str>,
+        finished: Finished,
     ) -> Result<()> {
         let info = child.delegation.clone().ok_or_else(|| anyhow!("not a delegation"))?;
         // A child out of limit waits for its own account's reset and continues (never another
@@ -1619,7 +1752,13 @@ impl Orchestrator {
             })?;
             return Ok(());
         }
+        let by_itself = matches!(outcome, TurnOutcome::Completed { .. });
         let (status, error, terminal) = match outcome {
+            TurnOutcome::Completed { terminal_message_id, .. } if finished.lost => (
+                DelegationStatus::Interrupted,
+                Some("The agent's background work was cut off before it could go on with it.".to_string()),
+                terminal_message_id,
+            ),
             TurnOutcome::Completed { stop_reason: StopReason::Completed | StopReason::MaxTurns, terminal_message_id } => {
                 (DelegationStatus::Completed, None, terminal_message_id)
             }
@@ -1631,7 +1770,7 @@ impl Orchestrator {
             }
             TurnOutcome::Failed(error) => (DelegationStatus::Failed, Some(cap_error(error)), None),
         };
-        let mut result = self.last_assistant_text(child.id, Some(turn_id), terminal);
+        let mut result = self.whole_result(child.id, turn_id, self.last_assistant_text(child.id, Some(turn_id), terminal))?;
         let in_sandbox = info.workspace == DelegationWorkspace::Sandbox;
         let (head_commit, diffstat) = match in_sandbox {
             true => (info.head_commit.clone(), info.diffstat),
@@ -1650,14 +1789,15 @@ impl Orchestrator {
         };
         // The branch and diffstat only describe commits; say so when edits were left uncommitted.
         let loose = (head_commit.is_some() && dirty).then_some("[Kybern: this worktree still has uncommitted changes that are not on the branch. Ask the agent to commit them, or inspect the worktree before merging.]");
-        if let Some(note) = note.or(loose) {
+        for note in [note.or(loose), finished.note.as_deref()].into_iter().flatten() {
             result = Some(match result {
                 Some(text) if !text.trim().is_empty() => format!("{text}\n\n{note}"),
                 _ => note.to_string(),
             });
         }
         let updated = self.delegation_update(child.id, |info| {
-            if info.status != DelegationStatus::Running {
+            // A turn that began meanwhile reports when it ends.
+            if info.status != DelegationStatus::Running || (by_itself && self.in_a_turn(child.id)) {
                 return false;
             }
             info.status = status;
@@ -1675,6 +1815,10 @@ impl Orchestrator {
             self.delegation_push_result(info.parent_thread_id, item);
         }
         Ok(())
+    }
+
+    fn in_a_turn(&self, thread_id: ThreadId) -> bool {
+        self.last_turn(thread_id).is_ok_and(|last| last.is_some_and(|(_, _, outcome)| outcome.is_none()))
     }
 
     async fn worktree_outcome(&self, child: &Thread, info: &DelegationInfo) -> (Option<String>, Option<DiffStat>) {
@@ -1709,11 +1853,13 @@ impl Orchestrator {
     // ---- batching results to the delegating thread ----
 
     /// Add an outcome to the parent's pending batch; one message goes out after the debounce window.
-    pub(super) fn delegation_push_result(&self, parent_id: ThreadId, item: AgentResultItem) {
+    pub(super) fn delegation_push_result(&self, parent_id: ThreadId, mut item: AgentResultItem) {
         let schedule = {
             let mut pending = self.inner.delegation.pending.lock().unwrap_or_else(|error| error.into_inner());
             let batch = pending.entry(parent_id).or_default();
-            batch.items.retain(|existing| existing.task_id != item.task_id);
+            if let Some(at) = batch.items.iter().position(|existing| existing.task_id == item.task_id) {
+                item = after_report(&batch.items.remove(at), item);
+            }
             batch.items.push(item);
             !std::mem::replace(&mut batch.scheduled, true)
         };
@@ -1806,8 +1952,13 @@ impl Orchestrator {
         let existing = queued.into_iter().find(|queued| matches!(queued.message.parts.as_slice(), [ContentPart::AgentResults { .. }]));
         if let Some(existing) = existing {
             if let [ContentPart::AgentResults { items: earlier }] = existing.message.parts.as_slice() {
-                let mut merged: Vec<AgentResultItem> =
-                    earlier.iter().filter(|old| !items.iter().any(|new| new.task_id == old.task_id)).cloned().collect();
+                let mut merged = Vec::new();
+                for old in earlier {
+                    match items.iter_mut().find(|new| new.task_id == old.task_id) {
+                        Some(new) => *new = after_report(old, new.clone()),
+                        None => merged.push(old.clone()),
+                    }
+                }
                 merged.append(&mut items);
                 items = merged;
             }
@@ -1962,7 +2113,16 @@ impl Orchestrator {
                 self.sandbox_child_after_restart(thread);
                 continue;
             }
-            let result = self.last_assistant_text(thread.id, None, None);
+            let last = self.last_turn(thread.id)?;
+            // One that waits for its own agents, or for a message of theirs, goes on when that comes.
+            if let Some((turn_id, _, Some(outcome))) = &last
+                && still_working::ended_well(outcome)
+                && self.goes_on_after_restart(thread, *turn_id, outcome)?
+            {
+                continue;
+            }
+            let turn_id = last.map_or_else(Uuid::nil, |(turn_id, ..)| turn_id);
+            let result = self.whole_result(thread.id, turn_id, self.last_assistant_text(thread.id, None, None))?;
             self.delegation_update(thread.id, |info| {
                 if info.status != DelegationStatus::Running {
                     return false;

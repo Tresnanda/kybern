@@ -76,6 +76,7 @@ fn delegation(parent: ThreadId, status: DelegationStatus) -> DelegationInfo {
         started_at: chrono::Utc::now(),
         completed_at: None,
         parent_notified: true,
+        waits_on_user: None,
         default_override: None,
     }
 }
@@ -876,4 +877,47 @@ async fn find_reaches_unloaded_history_and_full_tool_results_in_order_and_bounde
     assert_eq!(bounded.hits, found.hits[..3]);
     assert!(client.call::<ThreadsFind>(find("", None)).await.is_err());
     assert!(client.call::<ThreadsFind>(find("zebra", Some(0))).await.is_err());
+}
+
+/// The parent's "an agent waits" comes and goes on a cursor, and what a sandbox needs is no question.
+#[tokio::test]
+async fn a_cursor_tells_that_an_agent_waits_and_that_it_waits_no_more() {
+    let host = Host::start().await;
+    let project = project(&host, "waits");
+    let parent = thread_in(&host, &project, "Parent", 5);
+    let below = |title: &str, parent: &Thread| {
+        let mut child = thread_in(&host, &project, title, 5);
+        child.parent_thread_id = Some(parent.id);
+        child.delegation = Some(delegation(parent.id, DelegationStatus::Running));
+        host.state.store.thread_upsert(&child).unwrap();
+        child
+    };
+    let child = below("Child", &parent);
+    let grandchild = below("Grandchild", &child);
+    notice(&host, parent.id, None, "Setup".into());
+    let client = host.client().await;
+    let list = async |since: Option<i64>| {
+        let list = client.call::<ThreadsList>(ThreadsListParams { since_seq: since, ..Default::default() }).await.unwrap();
+        assert!(list.threads.iter().any(|thread| thread.id == parent.id), "the parent's row comes along");
+        let waits = list.activity.iter().find(|summary| summary.thread_id == parent.id).and_then(|summary| summary.pending_child_request);
+        (waits, list.head_seq)
+    };
+    let (_, start) = list(None).await;
+    let card = ApprovalRequest {
+        id: Uuid::now_v7(),
+        thread_id: grandchild.id,
+        turn_id: Uuid::now_v7(),
+        tool_call_id: None,
+        tool_name: SANDBOX_LIMIT_TOOL.into(),
+        input: json!({}),
+        summary: "Limit".into(),
+        suggestions: vec![],
+        created_at: chrono::Utc::now(),
+        questions: vec![],
+    };
+    host.state.store.approval_insert(&card).unwrap();
+    let (waits, asked) = list(start).await;
+    assert_eq!(waits, Some(PendingRequestKind::Approval));
+    host.state.store.approval_resolve(card.id, &ApprovalDecision::AllowOnce).unwrap();
+    assert_eq!(list(asked).await.0, None);
 }

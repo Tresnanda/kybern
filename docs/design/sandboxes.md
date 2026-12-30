@@ -634,7 +634,8 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
   sign in (`providers[].signed_in_at`). When one starts or works without a sign-in, the person hears it too: a notice with
   the button in the thread at the top of the agents (`say_sign_in_missing`), once until that sign-in changes.
 - **Results.** The branch `kybern/<thread id>` is in the caller's repository from the start and moves with every save, so
-  it is there when the box sleeps or is gone. Base commit and diffstat are as for a worktree.
+  it is there when the box sleeps or is gone. Base commit and diffstat are as for a worktree. When an agent is
+  finished is the same everywhere ([delegated-agents.md](delegated-agents.md)); here its work must be saved too.
 - **What clients draw.** `sandboxes.agents.get` and the notification `sandboxes.agents.changed` have the sandboxes, the
   number of running agents and the price per hour below a thread; `sandboxes.agents.stop` stops them all. The words, the
   grouping by sandbox and the two cards are in `packages/kybern-client/src/sandboxAgents.ts`. The desktop has the line in the

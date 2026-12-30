@@ -237,6 +237,11 @@ pub struct PeerDelegationGetParams {
     pub since_seq: Option<EventSeq>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
+    /// Also return when what the child waits on the user for isn't `known_request` any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_requests: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_request: Option<crate::ApprovalId>,
 }
 
 /// The child as B knows it: the mirror A keeps in `remote_children.info`.
@@ -268,6 +273,9 @@ pub struct PeerDelegationView {
     pub started_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<DateTime<Utc>>,
+    /// What the child, or an agent below it, waits on the user for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_on_user: Option<crate::WaitsOnUser>,
     /// Sequence of the child thread's last event.
     pub last_seq: EventSeq,
 }

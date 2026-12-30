@@ -319,6 +319,12 @@ impl Orchestrator {
             self.after_emit(stored, task_order);
             let turn_id = stored.turn_id.unwrap_or_default();
             let ended = match &stored.payload {
+                // The agent goes on by itself, with new work to save.
+                EventPayload::TurnResumed => {
+                    self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
+                    self.delegation_resumed(event.thread_id);
+                    None
+                }
                 EventPayload::TurnStarted { message_id, .. } => {
                     self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
                     self.messaging_turn_started(event.thread_id, turn_id, *message_id);

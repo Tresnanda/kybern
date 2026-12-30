@@ -217,6 +217,35 @@ pub fn start_of(pid: u32) -> Option<u64> {
     }
 }
 
+/// The processor time each of these processes used, with that of its children that ended.
+pub fn cpu_time(pids: &[u32]) -> Option<HashMap<u32, Duration>> {
+    #[cfg(target_os = "linux")]
+    {
+        Some(pids.iter().filter_map(|pid| Some((*pid, linux::cpu_time(*pid)?))).collect())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let output = std::process::Command::new("/bin/ps").args(["-o", "pid=,time=", "-p", &list]).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).lines().filter_map(parse_ps_time).collect())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pids;
+        None
+    }
+}
+
+/// A line of `ps -o pid=,time=`: `  812   1:02.50`, or with hours and days in front (`2-03:04:05`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_ps_time(line: &str) -> Option<(u32, Duration)> {
+    let (pid, time) = line.trim().split_once(char::is_whitespace)?;
+    let (days, clock) = time.trim().split_once('-').unwrap_or(("0", time.trim()));
+    let seconds = clock.split(':').try_fold(0.0, |total, part| Some(total * 60.0 + part.parse::<f64>().ok()?))?;
+    let total = days.parse::<f64>().ok()? * 86_400.0 + seconds;
+    Some((pid.parse().ok()?, Duration::try_from_secs_f64(total).ok()?))
+}
+
 /// Stop these processes: SIGTERM, then SIGKILL for any still running after [`STOP_GRACE`]. Each pid comes with the
 /// start time it had when it was attributed, so a pid that a new process took meanwhile is never signalled. Returns
 /// the pids that are gone.
@@ -258,7 +287,7 @@ pub async fn stop(targets: &[(u32, u64)]) -> Vec<u32> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{Proc, display_command, marker_in};
+    use super::{Duration, Proc, display_command, marker_in};
 
     pub struct Stat {
         pub state: char,
@@ -279,6 +308,16 @@ mod linux {
             pgid: fields.get(2)?.parse().ok()?,
             start: fields.get(19)?.parse().ok()?,
         })
+    }
+
+    /// Fields 14 to 17: its own time in user and kernel mode, and that of its children it waited for.
+    pub fn cpu_time(pid: u32) -> Option<Duration> {
+        let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let ticks: u64 =
+            text[text.rfind(')')? + 2..].split_whitespace().skip(11).take(4).filter_map(|field| field.parse::<u64>().ok()).sum();
+        // SAFETY: sysconf only reads a constant of the system.
+        let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|rate| *rate > 0)?;
+        Some(Duration::from_millis(ticks * 1000 / per_second))
     }
 
     fn uid_of(pid: u32) -> Option<u32> {

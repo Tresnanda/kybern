@@ -604,6 +604,7 @@ mod tests {
                 started_at: now,
                 completed_at: None,
                 parent_notified: true,
+                waits_on_user: None,
             },
             completed_at_from_target: false,
             created_at: now,
