@@ -68,6 +68,12 @@ fn is_running(thread: &Thread) -> bool {
     thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running)
 }
 
+/// In the meta table: the person was told that `agent` has no sign-in for sandboxes, in that thread. Without a thread, the
+/// start of them all.
+fn signed_out_key(agent: ProviderKind, thread_id: Option<ThreadId>) -> String {
+    format!("sandbox_signed_out:{}:{}", agent.as_str(), thread_id.map(|id| id.to_string()).unwrap_or_default())
+}
+
 /// What the caller calls a box it had made.
 fn label_of(row: &SandboxBoxRow) -> Option<&str> {
     row.data["label"].as_str()
@@ -400,7 +406,13 @@ impl Orchestrator {
     }
 
     /// The agent signs in with a sign-in for sandboxes. Without one its box would be made for nothing.
-    pub(super) async fn ensure_sandbox_sign_in(&self, agent: ProviderKind, choice: &Choice, project: &Project) -> Result<()> {
+    pub(super) async fn ensure_sandbox_sign_in(
+        &self,
+        caller: &Thread,
+        agent: ProviderKind,
+        choice: &Choice,
+        project: &Project,
+    ) -> Result<()> {
         ensure!(
             SANDBOX_AGENTS.contains(&agent),
             "{agent} can't run in a sandbox yet. Choose another provider: {}.",
@@ -411,9 +423,89 @@ impl Orchestrator {
             Choice::New { service, .. } => SandboxBoxRow::new(service, project.id, "", Utc::now()),
         };
         self.inner.sandboxes.has_sign_in(agent, row).await.map_err(|problem| {
+            self.say_sign_in_missing(caller, agent, &problem);
             let title = problem.title.or(problem.detail).unwrap_or_else(|| "The agent has no sign-in for sandboxes".into());
-            anyhow!("{title}. The user can add a sign-in in Settings → Sandboxes; until then use another provider or workspace.")
+            anyhow!("{title}. The user can add a sign-in in Settings → Sandboxes, and Kybern told them so in the main thread; until then use another provider or workspace.")
         })
+    }
+
+    /// The sign-in of `agent` for sandboxes changed. When it is missing after that, it is worth saying again.
+    pub(crate) fn sandbox_sign_in_changed(&self, agent: ProviderKind) {
+        if let Err(error) = self.inner.store.meta_delete_prefix(&signed_out_key(agent, None)) {
+            tracing::warn!(%error, "could not forget that a sign-in for sandboxes was missing");
+        }
+    }
+
+    /// An agent in a sandbox stopped because its sign-in is missing or was refused. Its own thread shows it; the person is
+    /// mostly in another one.
+    pub(crate) fn sandbox_agent_signed_out(&self, thread_id: ThreadId, problem: &Problem) {
+        if problem.subject.as_deref() != Some(sandbox_subjects::AGENT_SIGNED_OUT) {
+            return;
+        }
+        match self.inner.store.thread_get(thread_id) {
+            Ok(Some(thread)) if thread.delegation.is_some() => self.say_sign_in_missing(&thread, thread.provider.kind, problem),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%thread_id, %error, "could not read an agent's thread"),
+        }
+    }
+
+    /// Say in the person's own thread, above `thread` and its agents, what `agent` needs, with the button that fixes it.
+    /// Once, until the sign-in changes: ten agents that all fail on it are one thing to do.
+    fn say_sign_in_missing(&self, thread: &Thread, agent: ProviderKind, problem: &Problem) {
+        if problem.subject.as_deref() != Some(sandbox_subjects::AGENT_SIGNED_OUT) {
+            return;
+        }
+        let said = self.delegation_root(thread).and_then(|root| {
+            let key = signed_out_key(agent, Some(root.id));
+            if root.status == ThreadStatus::Archived || self.inner.store.meta_get(&key)?.is_some() {
+                return Ok(());
+            }
+            self.inner.store.meta_set(&key, "said")?;
+            let text = format!("An agent on {} can't work in a sandbox without a sign-in.", agent.display_name());
+            self.sandbox_notice(root.id, text, Some(problem.clone()));
+            Ok(())
+        });
+        if let Err(error) = said {
+            tracing::warn!(thread_id = %thread.id, %error, "could not say that an agent has no sign-in for sandboxes");
+        }
+    }
+
+    /// The thread at the top of the agents that `thread` belongs to: its own when nobody delegated it.
+    fn delegation_root(&self, thread: &Thread) -> Result<Thread> {
+        let mut root = thread.clone();
+        let mut seen = HashSet::from([root.id]);
+        while let Some(parent) = root.parent_thread_id.filter(|_| root.delegation.is_some()).filter(|id| seen.insert(*id)) {
+            let Some(parent) = self.inner.store.thread_get(parent)? else { break };
+            root = parent;
+        }
+        Ok(root)
+    }
+
+    /// For each agent that can run in a sandbox, the services where a new one could sign in. One that has no sign-in
+    /// anywhere is in it too: the agent then knows what to say to the user.
+    async fn agents_with_sign_ins(&self, project: &Project, services: &[String]) -> Value {
+        let asked = services.iter().map(|service| {
+            let row = SandboxBoxRow::new(service, project.id, "", Utc::now());
+            tokio::time::timeout(Duration::from_secs(5), self.inner.sandboxes.have_sign_ins(SANDBOX_AGENTS.to_vec(), row))
+        });
+        let answers = futures::future::join_all(asked).await;
+        let agents = SANDBOX_AGENTS.iter().enumerate().map(|(index, agent)| {
+            let mut at = Vec::new();
+            let mut unknown = Vec::new();
+            for (service, answer) in services.iter().zip(&answers) {
+                match answer.as_ref().ok().and_then(|answers| answers.get(index)) {
+                    Some(Ok(())) => at.push(service),
+                    Some(Err(_)) => {}
+                    None => unknown.push(service),
+                }
+            }
+            let mut one = json!({ "provider": agent, "signed_in_at": at });
+            if !unknown.is_empty() {
+                one["not_known_at"] = json!(unknown);
+            }
+            one
+        });
+        json!(agents.collect::<Vec<_>>())
     }
 
     // ---- what a caller sees ----
@@ -441,7 +533,9 @@ impl Orchestrator {
             _ => "after the user allows it on a card that your first delegation shows",
         };
         let mut offered = Vec::new();
-        for id in self.inner.sandboxes.connected(&self.inner.store)? {
+        let connected = self.inner.sandboxes.connected(&self.inner.store)?;
+        let agents = self.agents_with_sign_ins(&project, &connected).await;
+        for id in connected {
             let answer = tokio::time::timeout(Duration::from_secs(5), self.inner.sandboxes.sizes(&id)).await;
             let sizes = match answer {
                 Ok(Ok(sizes)) => sizes.iter().map(|size| size_view(size, limits.agents.max_cpus)).collect(),
@@ -467,6 +561,8 @@ impl Orchestrator {
         }
         Ok(Some(json!({
             "may_use": may_use,
+            "providers": agents,
+            "providers_note": "Only these run in a sandbox, and only with a sign-in: pick one whose signed_in_at names the service. The user adds sign-ins in Settings → Sandboxes.",
             "services": offered,
             "sandboxes_of_this_project": there,
             "sandboxes_made_by_agents": format!("{} of {}", self.agent_sandboxes()?, limits.agents.max_sandboxes),

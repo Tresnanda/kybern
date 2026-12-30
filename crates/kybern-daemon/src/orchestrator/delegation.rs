@@ -1011,7 +1011,7 @@ impl Orchestrator {
             };
             _choosing = Some(self.inner.sandboxes.choosing.lock().await);
             let choice = self.choose_sandbox(parent, &project, &sandbox).await?;
-            self.ensure_sandbox_sign_in(kind, &choice, &project).await?;
+            self.ensure_sandbox_sign_in(parent, kind, &choice, &project).await?;
             agent_place = Some(AgentPlace { choice, caller: parent.id, base, base_in_box: base_in_box.is_some() });
         }
         let (cwd, worktree, base_commit, branch, members) = match workspace {

@@ -313,7 +313,12 @@ impl Orchestrator {
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
                     Some(TurnOutcome::Completed { stop_reason: *stop_reason, terminal_message_id: *terminal_message_id })
                 }
-                EventPayload::TurnFailed { error, .. } => Some(TurnOutcome::Failed(error.clone())),
+                EventPayload::TurnFailed { error, problem, .. } => {
+                    if let Some(problem) = problem {
+                        self.sandbox_agent_signed_out(event.thread_id, problem);
+                    }
+                    Some(TurnOutcome::Failed(error.clone()))
+                }
                 _ => None,
             };
             if let Some(outcome) = ended {

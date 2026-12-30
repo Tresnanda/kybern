@@ -290,6 +290,7 @@ impl Place {
         });
         self.ready.send_replace(Ready::Failed(problem.clone().into()));
         if has_waiting(&state.store, self.thread_id) {
+            state.orchestrator.sandbox_agent_signed_out(self.thread_id, problem);
             state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
         }
     }
@@ -299,6 +300,7 @@ impl Place {
     fn signed_in(&self, state: &AppState, missing: Option<Problem>) -> bool {
         let signed_in = missing.is_none();
         if let Some(problem) = &missing {
+            state.orchestrator.sandbox_agent_signed_out(self.thread_id, problem);
             state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
         }
         self.show(state, |sandbox| match missing {

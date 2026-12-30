@@ -169,6 +169,7 @@ fn change(state: &AppState, agent: ProviderKind, edit: impl FnOnce(&mut Record))
         record.version = Utc::now().timestamp_millis().max(before + 1);
         write(&store, agent, &record, &SecretSource::Local)?;
     }
+    state.orchestrator.sandbox_sign_in_changed(agent);
     share::send_soon(state);
     state.sandboxes.sign_ins_changed();
     Ok(())

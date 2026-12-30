@@ -355,11 +355,29 @@ async fn an_agent_can_work_with_the_services_own_sign_in_and_is_refused_without_
     let world = &caller.world;
     world.call("sandbox.sign_ins.remove", json!({ "agent": "claude-code" })).await;
     world.service.signs_in([], true);
-    let refused = caller.start("say one", json!({})).await.err().expect("nobody is signed in");
-    assert!(refused.contains("sign-in"), "{refused}");
+    let signed_in_at = async |agent: &str| {
+        let there = caller.tool("kybern_agent_capabilities", json!({})).await.unwrap()["sandboxes"]["providers"].clone();
+        there.as_array().unwrap().iter().find(|one| one["provider"] == agent).unwrap_or_else(|| panic!("no {agent}: {there}"))["signed_in_at"].clone()
+    };
+    // What the person reads in their own thread, with the button that fixes it.
+    let told = async || {
+        let got = world.get(caller.id).await;
+        let problem = |entry: &TranscriptEntry| match entry {
+            TranscriptEntry::Notice { problem: Some(problem), .. } => problem.action.clone(),
+            _ => None,
+        };
+        got.transcript.iter().filter_map(problem).filter(|action| action.id == SANDBOX_SIGN_IN_ACTION).count()
+    };
+    assert_eq!(signed_in_at("claude-code").await, json!([]));
+    for _ in 0..2 {
+        let refused = caller.start("say one", json!({})).await.err().expect("nobody is signed in");
+        assert!(refused.contains("sign-in"), "{refused}");
+    }
+    assert_eq!(told().await, 1, "once, however often an agent tries");
     assert_eq!(world.service.calls(Op::Create), 0);
 
     world.service.signs_in([ProviderKind::ClaudeCode], true);
+    assert_eq!((signed_in_at("claude-code").await, signed_in_at("pi").await), (json!([fake::ID]), json!([])));
     let child = caller.start("say one", json!({})).await.unwrap();
     world.says(child.id, "one").await;
     assert!(world.service.script.logins().last().unwrap().is_none(), "Kybern gives it nothing");
