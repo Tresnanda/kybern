@@ -122,7 +122,7 @@ impl Preparing {
     }
 
     /// Whether a prepared box is being looked after now.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn building(&self) -> bool {
         !lock(&self.building).is_empty()
     }

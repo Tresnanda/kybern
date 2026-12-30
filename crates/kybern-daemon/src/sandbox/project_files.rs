@@ -67,7 +67,7 @@ impl Target {
         let params = BoxPrepareParams { job: Uuid::now_v7(), thread_id: lane, task: serde_json::to_value(task).map_err(failed)? };
         loop {
             self.in_use(state);
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             trips::count(self.box_id, 0);
             match self.link.call_typed::<BoxPrepare>(&params).await {
                 Ok(BoxJobResult { done: Some(done) }) => {
@@ -115,7 +115,7 @@ impl Target {
     async fn piece(&self, method: HttpMethod, path: &str, bytes: Vec<u8>) -> Result<u64, LinkError> {
         let lost = |why: String| LinkError::Lost(format!("an upload didn't reach the box: {why}"));
         let request = self.link.http(method, path, None).ok_or_else(|| lost("the address can't be used".into()))?;
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         trips::count(self.box_id, bytes.len());
         let answered = async {
             let response = request.body(bytes).send().await?;
@@ -131,7 +131,7 @@ impl Target {
 }
 
 /// Requests to each box and the bytes they carried, for tests that count round trips.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod trips {
     use std::collections::HashMap;
     use std::sync::{LazyLock, Mutex};
@@ -160,7 +160,7 @@ pub mod trips {
 }
 
 /// Large skills that wait until a test lets them go, by the home machine's data folder.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod hold {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -490,7 +490,7 @@ impl SkillsBehind {
             .map(|hash| {
                 let ours = self.ours.clone();
                 async move {
-                    #[cfg(test)]
+                    #[cfg(all(test, unix))]
                     hold::wait(&state.paths.root).await;
                     upload_bundle(state, target, &ours, vec![hash]).await
                 }
