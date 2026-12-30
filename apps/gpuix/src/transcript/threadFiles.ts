@@ -1,4 +1,4 @@
-import { threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
+import { sandboxLabel, threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { getNav } from '../nav/store.ts'
 import { imageSource } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { homedir } from 'node:os'
@@ -44,7 +44,9 @@ export function showThreadFile(id: string, file: string) {
 const pending = new Map<string, Promise<string>>()
 async function downloadFile(id: string, file: string): Promise<string> {
   const machine = machineOfThreadId(id), hub = machineHub()
-  const name = machine ? hub.set.displayName(machine) : activeEnvironment().name
+  // Kept under where it came from: the sandbox it was made in, never the machine that keeps the thread.
+  const sandbox = fileThread(id)?.sandbox
+  const name = sandbox ? sandboxLabel(sandbox) : machine ? hub.set.displayName(machine) : activeEnvironment().name
   const safe = (part: string) => part.replace(/[\\/]/g, '_').replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '_').replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '_$1')
   const parts = file.replace(/\\/g, '/').split('/').filter(part => part && part !== '.' && part !== '..').map(safe)
   const target = path.join(downloadsDir(), 'Kybern', safe(name), ...parts)
