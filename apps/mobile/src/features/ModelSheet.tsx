@@ -51,6 +51,7 @@ import {
   traitValues,
   type ModelChoice,
 } from "../../../../packages/kybern-client/src/models";
+import type { SandboxSignInRows } from "../../../../packages/kybern-client/src/sandboxAgentChoice";
 import { RECOIL, SELECT } from "../components/liquid/motion";
 import { accountLabel } from "../state/accountLabel";
 import { useMachineAccounts } from "../state/machineAccounts";
@@ -314,6 +315,7 @@ export function ModelSheet({
   embedded = false,
   machine,
   sandbox = false,
+  sandboxSignIns,
 }: {
   /** The agents of the machine the thread runs on. */
   providers: readonly ProviderStatus[];
@@ -345,6 +347,8 @@ export function ModelSheet({
   embedded?: boolean;
   /** The thread runs in a sandbox: `providers` are the agents it runs, each with one sign-in and none of the computer's accounts. */
   sandbox?: boolean;
+  /** The sign-in that was chosen for the thread's sandbox, by agent. */
+  sandboxSignIns?: SandboxSignInRows;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -369,11 +373,11 @@ export function ModelSheet({
           key: targetKey({ kind: provider.kind, instance: account.instance }),
           target: { kind: provider.kind, instance: account.instance },
           provider,
-          account: accounts && !sandbox ? account.name : null,
+          account: sandbox ? (sandboxSignIns?.[provider.kind]?.[0]?.name ?? null) : accounts ? account.name : null,
           ...(several && account.initial ? { badge: { initial: account.initial, color: account.color } } : {}),
         }));
       }),
-    [providers, accounts, ran, currentKind, currentInstance],
+    [providers, accounts, sandbox, sandboxSignIns, ran, currentKind, currentInstance],
   );
   /** The account's name for a login, wherever it is shown. */
   const accountName = (kind: string, instance: string) =>
@@ -634,7 +638,7 @@ export function ModelSheet({
                 return (
                   <RailButton
                     key={t.key}
-                    label={`${t.provider.display_name}${account ? `, ${account}` : ""}${t.provider.available ? "" : ", not set up"}`}
+                    label={`${t.provider.display_name}${sandbox && t.account ? `, ${t.account} sign-in` : account ? `, ${account}` : ""}${t.provider.available ? "" : ", not set up"}`}
                     selected={viewing === t.key}
                     dimmed={!t.provider.available || locked(t)}
                     onPress={() => openTile(t)}
