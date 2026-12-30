@@ -107,3 +107,56 @@ async fn a_thread_shows_the_model_that_runs_and_keeps_the_choice() {
     assert_eq!((session.model.as_deref(), session.effort.as_deref()), (Some("opus"), Some("low")));
     assert_eq!(world.model_of(id).as_deref(), Some("claude-opus-5-6"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_in_a_box_runs_with_this_machines_settings_and_none_of_its_secrets() {
+    let world = World::new().await;
+    let change = |with: &dyn Fn(&mut Settings)| {
+        let mut settings = world.home.state.settings.get();
+        with(&mut settings);
+        world.home.state.settings.set(settings).unwrap();
+    };
+    change(&|settings| {
+        settings.compaction.auto_compact_tokens.insert(ProviderKind::ClaudeCode, 300_000);
+        settings.compaction.idle = IdleCompaction::Never;
+        let env = &mut settings.providers.entry(ProviderKind::ClaudeCode).or_default().env;
+        for (name, value) in [
+            ("KYBERN_CLAUDE_TOOL_PLUGIN", "0"),
+            ("ANTHROPIC_BASE_URL", "https://gateway.example.com"),
+            ("ANTHROPIC_CUSTOM_HEADERS", "x-made-up: made-up"),
+            ("CLAUDE_CODE_SHELL", "/opt/homebrew/bin/fish"),
+        ] {
+            env.insert(name.into(), value.into());
+        }
+    });
+    let store = &world.home.state.store;
+    let mut project = store.project_get(world.project.id).unwrap().unwrap();
+    project.brief_in_all_threads = true;
+    store.project_update(&project).unwrap();
+    let note = json!({ "scope": "project", "project_id": project.id, "title": "Brief", "body": "Ship it by Friday.", "project_role": "brief" });
+    world.call("notes.create", note).await;
+
+    let id = world.thread("say one").await;
+    world.says(id, "one").await;
+    let session = world.service.script.session(id);
+    assert_eq!(session.compaction.auto_compact_tokens, Some(300_000));
+    assert!(session.compaction.decline_resume_prompt);
+    assert_eq!(session.env.get("KYBERN_CLAUDE_TOOL_PLUGIN").map(String::as_str), Some("0"));
+    // The box signs in with a Claude token, which is for Anthropic alone.
+    for name in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_SHELL"] {
+        assert_eq!(session.env.get(name), None, "{name}");
+    }
+    let bridge = session.native_tool_bridge.unwrap();
+    assert!(bridge.coordinator_instructions.unwrap().contains("Ship it by Friday."));
+
+    // A change here counts from the next message on, also in a box that is awake.
+    change(&|settings| {
+        let env = &mut settings.providers.entry(ProviderKind::ClaudeCode).or_default().env;
+        env.insert("MAX_THINKING_TOKENS".into(), "9000".into());
+    });
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    let session = world.service.script.session(id);
+    assert!(session.resume_session_id.is_some());
+    assert_eq!(session.env.get("MAX_THINKING_TOKENS").map(String::as_str), Some("9000"));
+}

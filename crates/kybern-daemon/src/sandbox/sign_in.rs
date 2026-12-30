@@ -249,6 +249,14 @@ fn has_service(record: &Record, agent: ProviderKind, row: &SandboxBoxRow) -> boo
     record.prefer == SandboxSignInPreference::Automatic && at_service::in_box(row).is_some_and(|there| there.contains(&agent))
 }
 
+/// Whether the agent of a thread in a box signs in with an API key the user gave Kybern for sandboxes.
+pub fn uses_own_key(state: &AppState, thread: &Thread) -> bool {
+    let agent = thread.provider.kind;
+    let Ok(Some((row, _))) = state.store.sandbox_box_of(thread.id) else { return false };
+    let Ok(record) = record_of(state, agent) else { return false };
+    matches!(record.credential, Some(Credential::ApiKey { .. })) && !uses_service(&record, agent, &row)
+}
+
 /// A box asks for the sign-in of `asked` again, because it was refused, is about to end, or the box daemon started
 /// anew. `placed` is the agent of the thread it asks for, by the home machine's own records: nothing the box says can
 /// widen it, and an agent whose last thread left the box or was archived isn't renewed any more. Which account is given
@@ -677,7 +685,9 @@ async fn set_key(state: &AppState, params: SandboxSignInKeyParams) -> Result<San
     if key.is_empty() || key.len() > 4096 || !key.chars().all(|c| c.is_ascii_graphic()) {
         return Err(refused_key("That doesn't look like an API key".into(), "Copy the whole key and paste it again."));
     }
-    if state.sandbox_sign_ins.keys.refused(variable, key).await {
+    // A key for another address than the maker's means nothing to the maker.
+    let elsewhere = state.orchestrator.sandbox_address(agent).is_some();
+    if !elsewhere && state.sandbox_sign_ins.keys.refused(variable, key).await {
         return Err(refused_key("That key was refused".into(), "Check that it is still active, or make a new one."));
     }
     let credential = Credential::ApiKey { variable: variable.to_string(), key: SecretText(key.to_string()) };

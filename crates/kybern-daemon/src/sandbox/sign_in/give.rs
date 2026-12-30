@@ -55,7 +55,8 @@ impl Told {
             }
         }
 
-        let (git, missing) = github::for_box(state, thread.project_id).await;
+        let (mut git, missing) = github::for_box(state, thread.project_id).await;
+        git.sessions = Some(sessions_mark(state, box_id).map_err(local)?);
         if facts.git.as_ref() != Some(&git) {
             link.call_typed::<BoxGit>(&git).await?;
             facts.git = Some(git);
@@ -155,6 +156,18 @@ fn say_whose(state: &AppState, thread: &Thread, row: &SandboxBoxRow, sign_in: &B
         state.orchestrator.sandbox_notice(thread.id, text, None);
     }
     Ok(())
+}
+
+/// Changes when the sessions of a box would start with other settings of this machine than before.
+fn sessions_mark(state: &AppState, box_id: Uuid) -> anyhow::Result<String> {
+    let mut marks = BTreeSet::new();
+    for place in state.store.sandbox_box_threads(box_id)? {
+        if let Some(thread) = state.store.thread_get(place.thread_id)?.filter(|thread| thread.status != ThreadStatus::Archived) {
+            // An account that is gone has nothing to start with.
+            marks.extend(state.orchestrator.sandbox_settings_mark(&thread).ok());
+        }
+    }
+    Ok(marks.into_iter().collect::<Vec<_>>().join(","))
 }
 
 /// The agents of the threads that work in a box, by this machine's own records. An archived thread doesn't.

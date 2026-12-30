@@ -72,6 +72,7 @@ pub(crate) mod sandbox;
 mod sandbox_agents;
 pub(crate) mod sandbox_cards;
 mod sandbox_moves;
+pub(crate) mod sandbox_settings;
 pub(crate) mod sandbox_tools;
 mod schedule_tools;
 mod schedules;
@@ -5115,7 +5116,7 @@ impl Orchestrator {
         let instructions = self.session_instructions(thread)?;
         let brief_revision = instructions.as_ref().map(|instructions| instructions.brief_revision);
         let lead_settings = instructions.as_ref().and_then(|instructions| instructions.lead_settings.clone());
-        let coordinator_instructions = instructions.map(|instructions| instructions.text);
+        let mut coordinator_instructions = instructions.map(|instructions| instructions.text);
         let computer_tools = self.computer_tools_offered(thread, &restrictions);
         // Antigravity reaches the gateway through the one global `kybern` MCP entry (`kybern
         // mcp-bridge`), which reads this session's endpoint and credential from the environment
@@ -5128,6 +5129,11 @@ impl Orchestrator {
             Some(home) => Some(crate::mcp_gateway::boxed::session(home, thread.id).await),
             None => None,
         };
+        if let Some(from_home) = &from_home {
+            self.take_sandbox_compaction(&thread.provider, &from_home.settings)?;
+            provider_settings.env.extend(from_home.settings.env.clone());
+            coordinator_instructions = coordinator_instructions.or_else(|| from_home.settings.instructions.clone());
+        }
         let antigravity_tools = if thread.provider.kind == ProviderKind::Antigravity && self.inner.native_tools.is_some() {
             self.antigravity_tools_ready(thread).await
         } else {
