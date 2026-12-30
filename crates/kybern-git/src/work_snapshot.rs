@@ -197,6 +197,9 @@ pub struct Rules<'a> {
     pub secret: &'a (dyn Fn(&str) -> bool + Sync),
     /// Names of folders with installed dependencies, caches or build output. They only count when git ignores them.
     pub generated: &'a [String],
+    /// Also untracked folders of [`SNAPSHOT_SKIP_BYTES`] or more. A checkpoint leaves them out too: they are data, not work, and
+    /// half of one is of no use.
+    pub large_folders: bool,
 }
 
 /// Folders that hold installed packages or caches whatever git thinks of them: a project without a `.gitignore`
@@ -257,6 +260,12 @@ pub async fn capture(repo: &Repo, rules: &Rules<'_>) -> Result<WorkSnapshot> {
     work.staged = commit_tree(&repo, &staged, parent.as_deref(), "kybern staged").await?;
     work.worktree = commit_tree(&repo, &worktree, parent.as_deref(), "kybern worktree").await?;
 
+    let large = if rules.large_folders { Vec::new() } else { repo.large_untracked(&[]).await? };
+    let large: Vec<String> = large.into_iter().filter(|entry| !entry.secret).map(|entry| entry.path).collect();
+    for path in &large {
+        work.leave_out(path, LeftOutReason::TooLarge);
+    }
+    let in_large = |path: &str| large.iter().any(|large| path.strip_prefix(large).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let listed = repo.git(&["ls-files", "-z", "-o", "--exclude-standard"]).await?;
     let index = scratch.index("untracked");
     let env = [("GIT_INDEX_FILE", index.text.as_str())];
@@ -265,7 +274,7 @@ pub async fn capture(repo: &Repo, rules: &Rules<'_>) -> Result<WorkSnapshot> {
     let mut paths: Vec<&str> = listed.split('\0').filter(|path| !path.is_empty()).collect();
     paths.sort_unstable();
     for path in paths {
-        if path.split('/').any(|part| ALWAYS_GENERATED.contains(&part)) {
+        if in_large(path) || path.split('/').any(|part| ALWAYS_GENERATED.contains(&part)) {
             continue;
         }
         // Git lists a repository inside this one as a folder.
@@ -499,7 +508,7 @@ pub fn loose_files(
     // The last one is looked at first: the files, then the folders, each by name.
     stack.sort_by_cached_key(|entry| (!folder.join(entry).is_dir(), std::cmp::Reverse(entry.clone())));
     // Without git nobody says that a folder called `build` is only output.
-    let (found, left, nested) = small_files(folder, stack, Some(members), &Rules { secret: rules.secret, generated: &[] }, budget);
+    let (found, left, nested) = small_files(folder, stack, Some(members), &Rules { generated: &[], ..*rules }, budget);
     let mut work = WorkSnapshot { left_out: left, ..Default::default() };
     for path in &nested {
         work.leave_out(path, LeftOutReason::NestedRepository);

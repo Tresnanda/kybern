@@ -72,8 +72,14 @@ pub fn generated(project: &[String]) -> Vec<String> {
     project.iter().cloned().chain(DEFAULT_BUILD_OUTPUT_FOLDERS.iter().chain(MORE_GENERATED).map(|name| name.to_string())).collect()
 }
 
+/// For what comes home from a box: also a large folder that an agent made there.
 pub fn rules(generated: &[String]) -> Rules<'_> {
-    Rules { secret: &is_secret, generated }
+    Rules { secret: &is_secret, generated, large_folders: true }
+}
+
+/// For what goes from the user's checkout to a box.
+pub fn going_out(generated: &[String]) -> Rules<'_> {
+    Rules { large_folders: false, ..rules(generated) }
 }
 
 /// What the tokens GitHub hands out begin with.

@@ -350,7 +350,7 @@ pub async fn capture(repo: &Repo, branch: &str, base: Option<&str>) -> Result<St
         return Ok(Start::Commit(repo.rev_parse(&format!("{base}^{{commit}}")).await?));
     }
     let generated = leave_out::generated(&[]);
-    let mut work = work_snapshot::capture(repo, &leave_out::rules(&generated)).await?;
+    let mut work = work_snapshot::capture(repo, &leave_out::going_out(&generated)).await?;
     work.branch = Some(branch.to_string());
     work.branches = work.head.iter().map(|head| (branch.to_string(), head.clone())).collect();
     Ok(Start::Work(Box::new(work)))
@@ -359,7 +359,7 @@ pub async fn capture(repo: &Repo, branch: &str, base: Option<&str>) -> Result<St
 /// A commit with everything that is in a checkout now, for the branch of an agent that goes on from there in a sandbox.
 /// What stays on its machine for a sandbox isn't in it either.
 pub async fn base_commit(repo: &Repo) -> Result<String> {
-    let work = work_snapshot::capture(repo, &leave_out::rules(&leave_out::generated(&[]))).await?;
+    let work = work_snapshot::capture(repo, &leave_out::going_out(&leave_out::generated(&[]))).await?;
     work_snapshot::as_commit(repo, &work, "kybern delegation base").await
 }
 
