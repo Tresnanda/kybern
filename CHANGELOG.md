@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.36.0-dev.3
+
+<!-- kybern-release-title: One row per skill, the plugin's -->
+<!-- kybern-release-summary: A skill you have as a plugin and as a copy for other agents shows once in the / menu, under the plugin's name. -->
+
+- **The plugin's skill wins in the `/` menu.** If you have a skill both as a plugin and as a copy for your other agents, the menu shows only the plugin's, under its own name. A different skill that only shares the name keeps its row.
+
 ## 0.36.0-dev.2
 
 <!-- kybern-release-title: Sandboxes that feel like home -->

@@ -14,7 +14,7 @@ const SCOPE_LABELS: Record<string, string> = {
 
 /**
  * Where a skill comes from, as the slash menu says it. A plugin's own skill (scope "app" with `plugin` set) is "Plugin";
- * a standalone skill the plugin also ships an identical copy of is "Plugin · Personal" (its own label after the dot).
+ * a daemon before 0.36.0-dev.3 lists a standalone copy of it instead, as "Plugin · Personal" (its own label after the dot).
  */
 export function skillSourceLabel(skill: SkillSourceFields): string {
   const own = SCOPE_LABELS[skill.scope] ?? 'Provider';

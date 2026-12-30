@@ -362,42 +362,28 @@ fn plugin_in_path(path: &Path) -> Option<String> {
     Some(name.to_string())
 }
 
-/// What `skills.list` shows when a skill is installed twice, once as a plugin and once as a standalone skill (plugins only
-/// reach some agents, so people keep the standalone copy for the rest). Identical `SKILL.md` files are one row, the
-/// standalone one, which then names the plugin; different files stay two rows. Standalone skills in another agent's
-/// folder (`home` set) are not what the selected agent loads, so they never replace a plugin row.
+/// What `skills.list` shows when a skill is installed twice, once as a plugin and once as a standalone skill: only the
+/// plugin's, which updates itself. People keep the standalone copy for the agents that plugins don't reach. A standalone
+/// skill is a copy when it has the plugin skill's name and either its description (an older version) or its contents;
+/// another skill that only shares the name keeps its row.
 pub fn merge_plugin_copies(skills: Vec<SkillInfo>) -> Vec<SkillInfo> {
     let mut seen = HashSet::new();
-    let mut skills: Vec<SkillInfo> =
+    let skills: Vec<SkillInfo> =
         skills.into_iter().filter(|skill| skill.plugin.is_none() || seen.insert(skill.name.to_ascii_lowercase())).collect();
-    let mut standalone: BTreeMap<String, usize> = BTreeMap::new();
-    for (index, skill) in skills.iter().enumerate() {
-        if skill.plugin.is_none() && skill.home.is_none() && skill.scope != SkillScope::Plugin {
-            standalone.entry(skill.name.to_ascii_lowercase()).or_insert(index);
-        }
+    let mut plugins: BTreeMap<String, Vec<(Option<String>, String)>> = BTreeMap::new();
+    for skill in skills.iter().filter(|skill| skill.plugin.is_some()) {
+        let base = skill.name.rsplit(':').next().unwrap_or_default().to_ascii_lowercase();
+        plugins.entry(base).or_default().push((skill.description.clone(), skill.path.clone()));
     }
-    let mut hashes: std::collections::HashMap<String, Option<[u8; 32]>> = Default::default();
-    let mut hash_of = |path: &str| *hashes.entry(path.to_string()).or_insert_with(|| content_hash(Path::new(path)));
-    let mut dropped = HashSet::new();
-    // The plugin rows as listed, before a standalone row takes a plugin's name.
-    let plugin_rows: Vec<usize> =
-        (0..skills.len()).filter(|&index| skills[index].plugin.is_some() && skills[index].scope != SkillScope::Plugin).collect();
-    for index in plugin_rows {
-        let Some(plugin) = skills[index].plugin.clone() else { continue };
-        let base = skills[index].name.rsplit(':').next().unwrap_or_default().to_ascii_lowercase();
-        let Some(&other) = standalone.get(&base) else { continue };
-        let (Some(theirs), Some(ours)) = (hash_of(&skills[other].path), hash_of(&skills[index].path)) else { continue };
-        if theirs == ours {
-            skills[other].plugin = Some(plugin);
-            dropped.insert(index);
-        }
-    }
-    let mut index = 0;
-    skills.retain(|_| {
-        index += 1;
-        !dropped.contains(&(index - 1))
-    });
-    skills
+    let is_copy = |skill: &SkillInfo| {
+        let Some(theirs) = plugins.get(&skill.name.to_ascii_lowercase()) else { return false };
+        theirs.iter().any(|(description, path)| {
+            let described = description.as_deref().is_some_and(|text| !text.trim().is_empty());
+            (described && *description == skill.description)
+                || content_hash(Path::new(path)).is_some_and(|hash| content_hash(Path::new(&skill.path)) == Some(hash))
+        })
+    };
+    skills.into_iter().filter(|skill| skill.plugin.is_some() || !is_copy(skill)).collect()
 }
 
 fn content_hash(path: &Path) -> Option<[u8; 32]> {
@@ -991,46 +977,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plugin_skill_with_an_identical_standalone_copy_is_one_row_that_names_the_plugin() {
+    async fn a_plugin_skill_wins_over_its_standalone_copies() {
+        use kybern_protocol::SkillScope::User;
         let tree = TempTree::new();
-        let plugin = write_skill(&tree.0.join("plugin/skills"), "better-colors", "Same body");
-        let own = write_skill(&tree.0.join("own"), "better-colors", "Same body");
-        let other = write_skill(&tree.0.join("own"), "better-layout", "Not a plugin skill");
+        for name in ["better-colors", "better-layout", "better-ui"] {
+            write_skill(&tree.0.join("plugin/skills"), name, "Plugin body");
+        }
         let mut skills = super::plugin_skills(vec![("interfaces".into(), tree.0.join("plugin"))]).await.expect("plugin skills");
-        assert_eq!(skills[0].path, plugin.canonicalize().unwrap().to_string_lossy());
-        skills.push(standalone(&own, "better-colors", kybern_protocol::SkillScope::User, None));
-        skills.push(standalone(&other, "better-layout", kybern_protocol::SkillScope::User, None));
+        for skill in &mut skills {
+            skill.description = Some(format!("What {} does", skill.name));
+        }
+        let own = |folder: &str, name: &str, body: &str, description: Option<&str>, home| {
+            let path = write_skill(&tree.0.join(folder), name, body);
+            kybern_protocol::SkillInfo { description: description.map(Into::into), ..standalone(&path, name, User, home) }
+        };
+        // The same file, an older version, a copy for another agent, one that only shares the name, and one of its own.
+        skills.push(own("own", "better-colors", "Plugin body", None, None));
+        skills.push(own("own", "better-layout", "Older body", Some("What interfaces:better-layout does"), None));
+        skills.push(own("agents", "better-colors", "Plugin body", None, Some(SkillHome::Agents)));
+        skills.push(own("own", "better-ui", "Something else", Some("My own rules"), None));
+        skills.push(own("own", "deploy", "Mine", None, None));
         let merged = super::merge_plugin_copies(skills);
-        let rows: Vec<_> = merged.iter().map(|skill| (skill.name.as_str(), skill.scope, skill.plugin.as_deref())).collect();
-        assert_eq!(
-            rows,
-            [
-                ("better-colors", kybern_protocol::SkillScope::User, Some("interfaces")),
-                ("better-layout", kybern_protocol::SkillScope::User, None)
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_plugin_skill_whose_standalone_copy_differs_keeps_both_rows() {
-        let tree = TempTree::new();
-        write_skill(&tree.0.join("plugin/skills"), "better-colors", "Plugin body");
-        let own = write_skill(&tree.0.join("own"), "better-colors", "My own edit");
-        let mut skills = super::plugin_skills(vec![("interfaces".into(), tree.0.join("plugin"))]).await.expect("plugin skills");
-        skills.push(standalone(&own, "better-colors", kybern_protocol::SkillScope::User, None));
-        let merged = super::merge_plugin_copies(skills);
-        let rows: Vec<_> = merged.iter().map(|skill| (skill.name.as_str(), skill.plugin.as_deref())).collect();
-        assert_eq!(rows, [("interfaces:better-colors", Some("interfaces")), ("better-colors", None)]);
-    }
-
-    #[tokio::test]
-    async fn a_copy_in_another_agents_folder_does_not_replace_the_plugin_row() {
-        let tree = TempTree::new();
-        write_skill(&tree.0.join("plugin/skills"), "better-colors", "Same body");
-        let elsewhere = write_skill(&tree.0.join("agents"), "better-colors", "Same body");
-        let mut skills = super::plugin_skills(vec![("interfaces".into(), tree.0.join("plugin"))]).await.expect("plugin skills");
-        skills.push(standalone(&elsewhere, "better-colors", kybern_protocol::SkillScope::User, Some(SkillHome::Agents)));
-        assert_eq!(super::merge_plugin_copies(skills).len(), 2);
+        let mut rows: Vec<_> = merged.iter().map(|skill| skill.name.as_str()).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, ["better-ui", "deploy", "interfaces:better-colors", "interfaces:better-layout", "interfaces:better-ui"]);
     }
 
     #[test]
