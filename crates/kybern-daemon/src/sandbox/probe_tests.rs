@@ -64,6 +64,32 @@ async fn an_agent_keeps_its_box_awake_by_itself_until_its_turn_ends() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_that_ends_while_the_home_machine_is_gone_leaves_its_box_to_the_services_own_pause() {
+    let mut world = World::asking().await;
+    let asked = world.now();
+    let (box_id, _, lease_over) = world.leaves_an_agent_alone().await;
+    assert!(lease_over < asked + Time::minutes(11), "no more than it needs: the box speaks for itself");
+    world.service.script.open("gone");
+    world.hears(box_id, false, "nothing runs").await;
+    assert!(world.service.is_busy(box_id, asked + Time::minutes(9)).await);
+    assert!(!world.service.is_busy(box_id, lease_over).await, "the service's idle time starts here");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_is_asked_to_keep_a_box_on_twice_in_the_time_it_grants() {
+    let world = World::asking().await;
+    let id = world.thread("wait on").await;
+    world.service.script.reached("on").await;
+    let box_id = world.box_of(id).await;
+    world.pass_and_look(box_id, 0).await;
+    world.eventually("it is asked", async || world.service.calls(Op::KeepAwake) == 1).await;
+    world.pass_and_look(box_id, 4).await;
+    assert_eq!(world.service.calls(Op::KeepAwake), 1);
+    world.pass_and_look(box_id, 2).await;
+    assert_eq!(world.service.calls(Op::KeepAwake), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn work_that_never_ends_keeps_a_box_awake_for_a_limited_time_while_the_home_machine_is_gone() {
     let mut world = World::asking().await;
     let (box_id, there, later) = world.leaves_an_agent_alone().await;

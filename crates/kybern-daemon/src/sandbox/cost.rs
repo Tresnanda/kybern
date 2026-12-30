@@ -108,6 +108,14 @@ pub fn runs(state: &AppState, one: Counted<'_>, began: Option<DateTime<Utc>>) ->
     Ok(())
 }
 
+/// When a box that is found running began to, by what its service says. Time that is counted already isn't counted again.
+/// `None`: nobody knows.
+pub fn found_began(state: &AppState, box_id: Uuid, running_since: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    let since = running_since?.min(state.sandboxes.now());
+    let counted = state.store.sandbox_running_since(since).ok()?;
+    Some(counted.iter().filter(|row| row.box_id == box_id).filter_map(|row| row.ended_at).fold(since, DateTime::max))
+}
+
 /// The box's row says what it costs an hour, for whoever shows the box.
 fn note_price(state: &AppState, box_id: Uuid) -> Result<()> {
     let Some(price) = state.store.sandbox_running_last_price(box_id)? else { return Ok(()) };

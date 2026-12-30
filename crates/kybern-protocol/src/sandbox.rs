@@ -516,6 +516,10 @@ pub struct BoxActivityResult {
     /// The disk with the box's work folder. Absent from an older box daemon, or when it can't tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<BoxDisk>,
+    /// How long ago a person last did something in the box by another way than Kybern, such as the service's terminal or
+    /// SSH. Absent from an older box daemon, or when nothing shows that somebody was there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visitor_idle_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

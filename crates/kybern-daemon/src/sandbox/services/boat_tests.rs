@@ -290,7 +290,7 @@ async fn a_box_is_made_once_private_labelled_and_without_sign_ins() {
     assert_eq!(sent.len(), 1);
     assert_eq!((&sent[0].body["noEnv"], &sent[0].body["visibility"]), (&json!(true), &json!("private")));
     assert_eq!(sent[0].body["labels"], json!({ BOX_LABEL: spec().id }));
-    assert_eq!(fake.seen("GET /sandboxes")[0].query, format!("limit=200&label={BOX_LABEL}%3D{}", spec().id));
+    assert_eq!(fake.seen("GET /sandboxes")[0].query, format!("limit=200&include=awakeSince&label={BOX_LABEL}%3D{}", spec().id));
 }
 
 #[tokio::test]
@@ -426,4 +426,21 @@ async fn the_accounts_sign_ins_are_read_by_kind_only() {
     assert_eq!(service.agent_sign_ins().await.unwrap(), None);
     assert_eq!(service.agent_sign_ins().await.unwrap(), None, "this key may not see them");
     assert!(service.agent_sign_ins().await.is_err());
+}
+
+#[tokio::test]
+async fn a_box_that_is_up_says_since_when() {
+    let fake = Fake::start().await;
+    let service = BoatKind::at(&fake.base).connect(KEY);
+    let since = "2026-12-30T07:49:02Z";
+    let known = |state: &str, since: Value| {
+        let (status, mut answer) = labelled(state);
+        answer["sandbox"]["awakeSince"] = since;
+        (status, answer)
+    };
+    fake.on(&format!("GET /sandboxes/{ID}"), [known("ready", json!(since)), known("archived", Value::Null), labelled("ready")]);
+    assert_eq!(service.state(ID).await.unwrap().running_since, Some(since.parse().unwrap()));
+    assert_eq!(service.state(ID).await.unwrap().running_since, None);
+    assert_eq!(service.state(ID).await.unwrap().running_since, None);
+    assert_eq!(fake.seen(&format!("GET /sandboxes/{ID}"))[0].query, "include=awakeSince");
 }

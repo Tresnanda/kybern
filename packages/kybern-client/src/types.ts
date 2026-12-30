@@ -770,6 +770,8 @@ export interface BoxJobResult {
 }
 export interface BoxActivityResult {
   threads: { thread_id: ThreadId; terminals: number; previews: number; jobs: number }[];
+  /** How long ago a person did something in the box past Kybern. Absent when nothing shows that somebody did. */
+  visitor_idle_seconds?: number;
 }
 
 // What sandboxes cost. Every amount is an estimate (running time times the hourly price), in millionths of a currency.

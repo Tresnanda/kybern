@@ -21,7 +21,7 @@ use super::service::{BoxInfo, SandboxService, ServiceError, ServiceErrorKind};
 use super::sign_in::at_service;
 use super::sign_in::give::Told;
 use super::stages::logged;
-use super::{BoxHandle, Ready, box_mode, cost, left, lock, names, place, prepare, probe, recover, set_stage, unreachable};
+use super::{BoxHandle, Ready, box_mode, cost, keep, left, lock, names, place, prepare, probe, recover, set_stage, unreachable};
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
 
@@ -154,7 +154,7 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
 }
 
 /// Whether a message or a request waits for the box now.
-fn is_needed(state: &AppState, handle: &BoxHandle) -> bool {
+pub(super) fn is_needed(state: &AppState, handle: &BoxHandle) -> bool {
     handle.waiting.load(Ordering::SeqCst) > 0 || handle.places().iter().any(|place| place::has_waiting(&state.store, place.thread_id))
 }
 
@@ -228,7 +228,13 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
         SandboxBoxState::Gone => return Err(Down::Gone),
         SandboxBoxState::Asleep if !wake => return Err(Down::Asleep),
         // One that was never connected to may still be starting: only an answered `wake` says that it isn't.
-        SandboxBoxState::Awake if row.identity.is_some() => info,
+        SandboxBoxState::Awake if row.identity.is_some() => {
+            if row.state == SandboxBoxState::Asleep {
+                began = cost::found_began(state, row.id, info.running_since);
+                found(state, row.id).map_err(store)?;
+            }
+            info
+        }
         SandboxBoxState::Asleep | SandboxBoxState::Starting | SandboxBoxState::Awake => {
             step(if row.identity.is_some() { SandboxStep::Waking } else { SandboxStep::CreatingBox });
             if info.state == SandboxBoxState::Asleep {
@@ -302,6 +308,7 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
     let permits = Arc::new(Semaphore::new(ANSWERS));
     let calls = Arc::new(Semaphore::new(CALLS));
     state.sandboxes.tell(handle.id, Event::Awake);
+    *lock(&handle.link) = Some(link.clone());
     answers.spawn(recover::clear_left(state.clone(), handle.id, link.clone()));
     let after = loop {
         if handle.ended.load(Ordering::SeqCst) {
@@ -345,6 +352,7 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
         }
     };
     link.close();
+    *lock(&handle.link) = None;
     threads.shutdown().await;
     for place in handle.places() {
         place.ready.send_if_modified(|ready| {
@@ -366,6 +374,18 @@ fn runs(state: &AppState, row: &SandboxBoxRow, info: &BoxInfo, began: Option<Dat
     cost::runs(state, cost::Counted { id: row.id, service: &row.service, project: row.project_id, size }, began)
 }
 
+/// The box runs although it was put to sleep: somebody woke it at its service, and may work in it.
+fn found(state: &AppState, box_id: Uuid) -> anyhow::Result<()> {
+    tracing::info!(target: "kybern::sandbox", %box_id, "a box that was asleep runs; somebody woke it at its service");
+    state.sandboxes.tell(box_id, Event::Found);
+    for place in state.store.sandbox_box_threads(box_id)? {
+        if keep::may_be_touched(&place) {
+            state.sandboxes.tell(box_id, Event::Touched(place.thread_id));
+        }
+    }
+    Ok(())
+}
+
 /// The box runs: note it, and where its threads are.
 fn awake(state: &AppState, row: &SandboxBoxRow, info: &BoxInfo, began: Option<DateTime<Utc>>) -> anyhow::Result<()> {
     let now = state.sandboxes.now();
@@ -385,6 +405,10 @@ fn awake(state: &AppState, row: &SandboxBoxRow, info: &BoxInfo, began: Option<Da
             let Some(sandbox) = thread.sandbox.as_mut() else { return false };
             let before = sandbox.clone();
             sandbox.state = SandboxBoxState::Awake;
+            // Somebody else woke it, and it may take a while to connect.
+            if sandbox.stage == SandboxStage::Asleep {
+                set_stage(sandbox, SandboxStage::Idle);
+            }
             sandbox.checkout = Some(format!("{work_dir}/{}", place.checkout_path));
             *sandbox != before
         })?;
@@ -467,6 +491,8 @@ fn asleep(state: &AppState, handle: &BoxHandle, slept: Slept) {
     let row = state.store.sandbox_box_update(handle.id, |row| {
         if row.service_box_id.is_some() {
             row.state = SandboxBoxState::Asleep;
+            // What a service was asked for ends with the pause.
+            row.awake_until = None;
         }
     });
     if !matches!(row, Ok(row) if row.state == SandboxBoxState::Asleep) {

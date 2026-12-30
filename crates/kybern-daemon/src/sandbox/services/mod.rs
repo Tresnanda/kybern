@@ -123,6 +123,7 @@ fn sign_ins_of(labels: &BTreeMap<String, String>) -> Option<BTreeSet<ProviderKin
 /// A box the service has no trace of.
 fn gone(id: &str, work_dir: &str) -> BoxInfo {
     BoxInfo {
+        running_since: None,
         id: id.into(),
         kybern_id: None,
         name: String::new(),

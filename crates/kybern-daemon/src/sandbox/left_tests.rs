@@ -10,7 +10,7 @@ impl World {
         self.service.list().await.unwrap().into_iter().map(|info| info.id).collect()
     }
 
-    fn row(&self, box_id: Uuid) -> SandboxBoxRow {
+    pub(super) fn row(&self, box_id: Uuid) -> SandboxBoxRow {
         self.home.state.store.sandbox_box(box_id).unwrap().unwrap()
     }
 

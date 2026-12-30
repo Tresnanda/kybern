@@ -181,6 +181,8 @@ pub struct Machine {
     pub spec: Spec,
     pub runtime: Runtime,
     pub last_error: Option<Value>,
+    /// The start of the run it is in. It can stay after the box went to sleep.
+    pub run_started_at: Option<DateTime<Utc>>,
     pub metadata: BTreeMap<String, String>,
 }
 
@@ -828,6 +830,7 @@ fn info(machine: Machine) -> BoxInfo {
         service_sign_ins: sign_ins_of(&machine.metadata),
         id: machine.id,
         name: machine.name,
+        running_since: machine.run_started_at.filter(|_| state == SandboxBoxState::Awake),
         state,
         size: (machine.spec.vcpus > 0).then(|| machine.spec.id()),
         work_dir: WORK_DIR.into(),

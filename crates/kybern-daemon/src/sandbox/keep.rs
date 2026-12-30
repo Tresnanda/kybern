@@ -33,15 +33,17 @@ use super::life::{Action, Activity, BoxLife, Event};
 use super::link::{Link, LinkError};
 use super::save::{AcceptError, Continues, Home, Known, Manifest, PartKind};
 use super::service::ServiceError;
-use super::{Place, Sandboxes, cost, leave_out, left, prepare, refusal, set_stage, worker, working_or_idle};
+use super::{Place, Sandboxes, cost, leave_out, left, lock, patrol, prepare, refusal, set_stage, worker, working_or_idle};
 use crate::orchestrator::sandbox::SandboxRefusal;
 use crate::state::AppState;
 
 /// How often every awake box is looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
-/// What a service is asked for while something runs in a box, and what is left of it when it is asked again.
+/// What a service is asked for while something runs in a box. It is asked again when half of what it grants is over.
 const KEEP_AWAKE: Duration = Duration::from_secs(2 * 60 * 60);
-const RENEW_BELOW: chrono::Duration = chrono::Duration::hours(1);
+/// The same where the box itself says that an agent works ([`super::probe`]). What was asked for goes on when this machine
+/// is off, also after the agent finished, so it is short.
+const KEEP_PROBED_AWAKE: Duration = Duration::from_secs(10 * 60);
 /// How often a box is asked for the outcome of a save or restore. Each time it has some seconds to answer.
 const JOB_ASKS: usize = 90;
 /// No action takes longer. A box that sends its save a byte at a time would otherwise never be looked after again.
@@ -60,9 +62,17 @@ pub enum Note {
 
 enum Finished {
     Did(Uuid, Action, Result<()>),
-    Priced,
+    /// Nothing that the keeper has to know.
+    Aside,
     /// `None`: the box gave no answer, so what was seen last still counts.
-    Saw(Uuid, Option<Vec<(ThreadId, Activity)>>),
+    Saw(Uuid, Option<Seen>),
+}
+
+/// What uses a box now.
+struct Seen {
+    threads: Vec<(ThreadId, Activity)>,
+    /// When a person last did something there past Kybern.
+    visited: Option<DateTime<Utc>>,
 }
 
 struct Keeper {
@@ -186,7 +196,7 @@ impl Keeper {
         match finished {
             // It ended just before it was stopped.
             Finished::Did(box_id, action, _) if self.lives.get(&box_id).and_then(BoxLife::doing) != Some(action) => {}
-            Finished::Priced => {}
+            Finished::Aside => {}
             Finished::Did(box_id, action, Ok(())) => {
                 self.step(box_id, Event::Done);
                 if let Action::Save(thread) = action {
@@ -227,8 +237,20 @@ impl Keeper {
                     cost::seen(&self.state, box_id);
                 }
                 let event = if seen.is_some() { Event::Looked } else { Event::Tick };
-                for (thread, activity) in seen.into_iter().flatten() {
-                    self.step(box_id, Event::Activity(thread, activity));
+                if let Some(seen) = seen {
+                    for (thread, activity) in seen.threads {
+                        self.step(box_id, Event::Activity(thread, activity));
+                    }
+                    if let Some(at) = seen.visited
+                        && self.lives.get(&box_id).is_some_and(|life| life.is_new_visit(at))
+                    {
+                        self.step(box_id, Event::Visited(at));
+                        for place in self.state.store.sandbox_box_threads(box_id).unwrap_or_default() {
+                            if may_be_touched(&place) {
+                                self.step(box_id, Event::Touched(place.thread_id));
+                            }
+                        }
+                    }
                 }
                 self.step(box_id, event);
             }
@@ -246,7 +268,12 @@ impl Keeper {
         // The prices of boxes that run, when a service gave none at first.
         self.running.spawn(async move {
             cost::fill_prices(&state).await;
-            Finished::Priced
+            Finished::Aside
+        });
+        let state = self.state.clone();
+        self.running.spawn(async move {
+            patrol::round(&state).await;
+            Finished::Aside
         });
         for (box_id, awake) in self.lives.iter().map(|(id, life)| (*id, life.is_awake())).collect::<Vec<_>>() {
             if !awake {
@@ -312,6 +339,16 @@ pub(super) fn saved_work(place: &BoxThreadRow) -> Option<Manifest> {
 /// Whether the thread's saved work still has to be put into this box.
 pub(super) fn waits_for_restore(place: &BoxThreadRow) -> bool {
     place.data["restore"] == true
+}
+
+/// Whether the thread's checkout is in the box, as far as this machine did that, so that somebody there can change it.
+pub(super) fn may_be_touched(place: &BoxThreadRow) -> bool {
+    place.data["placed"] == true && !waits_for_restore(place)
+}
+
+/// Whether an agent worked in the box when it was last heard of.
+pub(super) fn in_turn(row: &SandboxBoxRow) -> bool {
+    read(row).is_some_and(|life| life.threads().any(|thread| life.in_turn(thread)))
 }
 
 /// When the agent first worked after what was saved last, if it did.
@@ -579,25 +616,41 @@ async fn upload(link: &Link, from: &Path, to: &str) -> Result<(), LinkError> {
     if response.status().is_success() { Ok(()) } else { Err(lost(response.status().as_str())) }
 }
 
-async fn activity(state: &AppState, box_id: Uuid) -> Option<Vec<(ThreadId, Activity)>> {
+async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
     let thread = state.store.sandbox_box_threads(box_id).ok()?.first()?.thread_id;
-    let seen = link(state, thread).await.ok()?.call_typed::<methods::BoxActivity>(&Empty {}).await.ok()?;
+    let handle = lock(&state.sandboxes.boxes).get(&box_id).cloned()?;
+    // A thread that can't be opened doesn't keep the box on. One with a message that waits does.
+    let link = match handle.link().filter(|_| !worker::is_needed(state, &handle)) {
+        Some(link) => link,
+        None => link(state, thread).await.ok()?,
+    };
+    let seen = link.call_typed::<methods::BoxActivity>(&Empty {}).await.ok()?;
     if let Some(disk) = seen.disk {
         super::disk::seen(state, box_id, disk).await;
     }
-    let seen = seen.threads.into_iter();
-    Some(seen.map(|one| (one.thread_id, Activity { terminals: one.terminals, previews: one.previews, jobs: one.jobs })).collect())
+    let threads = seen.threads.into_iter();
+    let ago = |seconds| i64::try_from(seconds).ok().and_then(chrono::Duration::try_seconds);
+    Some(Seen {
+        visited: seen.visitor_idle_seconds.and_then(ago).and_then(|ago| state.sandboxes.now().checked_sub_signed(ago)),
+        threads: threads
+            .map(|one| (one.thread_id, Activity { terminals: one.terminals, previews: one.previews, jobs: one.jobs }))
+            .collect(),
+    })
 }
 
 /// Something runs in the box: the service must not end it.
 async fn keep_awake(state: &AppState, box_id: Uuid) {
     let Ok(Some(row)) = state.store.sandbox_box(box_id) else { return };
     let (Some(id), Ok(service)) = (&row.service_box_id, state.sandboxes.service(&row.service)) else { return };
-    let now = state.sandboxes.now();
-    if service.capabilities().keep_awake.is_none() || row.awake_until.is_some_and(|until| until - now > RENEW_BELOW) {
+    let can = service.capabilities();
+    let Some(longest) = can.keep_awake else { return };
+    let probed = can.activity_probe.is_some() && row.data["no_probe"] != true;
+    let wanted = if probed { KEEP_PROBED_AWAKE } else { KEEP_AWAKE }.min(longest);
+    let left = row.awake_until.and_then(|until| (until - state.sandboxes.now()).to_std().ok()).unwrap_or_default();
+    if left > wanted / 2 {
         return;
     }
-    match service.keep_awake(id, KEEP_AWAKE).await {
+    match service.keep_awake(id, wanted).await {
         Ok(until) => drop(state.store.sandbox_box_update(box_id, |row| row.awake_until = Some(until))),
         Err(error) => tracing::warn!(target: "kybern::sandbox", %box_id, %error, "could not ask a service to keep a box awake"),
     }
