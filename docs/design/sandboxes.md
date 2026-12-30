@@ -111,6 +111,8 @@ any stage → failed (messages kept)
   `setup_token`.
 - A new message goes on after a failed turn: the box daemon makes the thread idle again when it takes the message.
 - `CommandOutput.cut`, and the error kinds `KeyExpired`, `KeyLimited` and `RateLimited` with a subject each.
+- `BoxInfo.running_since`, and `BoxActivityResult.visitor_idle_seconds`: when a person last did something in the box
+  past Kybern.
 
 ## Store
 
@@ -203,6 +205,33 @@ archived ───> Save(thread) ──> Remove(thread), or Delete with the last
   work stays in the box and is saved later. There is no limit per box.
 - A message that was offered to the box counts as unsaved work (`Event::Given`) until a save that includes its turn.
 
+### A box somebody else woke
+
+People wake a box at its service, a service can fail to pause one, and a prepared box can stay on after a copy. Nobody
+tells Kybern, so `patrol.rs` asks. It makes one `list` call to a service, every 3 minutes while this machine has a box
+there that it isn't connected to, or a prepared one, and every minute while such a box runs. At once after a start and after this
+machine slept. A service that asks to be left alone is, for as long as it says.
+
+**The rule.** A person may be at work in a box that was woken elsewhere, so it is never put to sleep at once, and never left
+on for long:
+
+| What runs | What happens |
+| --- | --- |
+| A thread's box | It is connected to like any other, shown as on and counted. It sleeps when Kybern's own rules say so (nothing of ours for 5 minutes) **and** 15 minutes after the last sign of a person. That it was woken is the first sign. |
+| One that can't be connected to | It sleeps 30 minutes after it was found, or 12 hours (`probe::ALONE`) when an agent worked in it as far as is known. Not while a message waits for it. |
+| A prepared box | It sleeps 30 minutes after it was found, and never while it is copied. Looking into it would take a command, which is use to the service. |
+| Anything else | Nothing. Only a box that this store has under the same id of Kybern's *and* the service's is touched. |
+
+- **Signs of a person** come from the box itself (`visitor.rs`), since no service tells them: a new login (SSH or the
+  service's command line), a command that runs over SSH, and input in a terminal that neither Kybern nor its agents opened.
+  A command or a program that only prints counts for an hour. An open connection is no sign: instabox keeps one open
+  after a command. Someone who only uses the service's desktop is not seen, and has the 15 minutes.
+- **15 minutes, not 5,** because a box that was paused on purpose refuses that person's next command until they resume
+  it. "Sleep now" doesn't wait for anybody.
+- **What they changed** in a thread's checkout is saved before the box sleeps or is deleted (`Event::Touched`), and their
+  visit counts as use for the 14 days.
+- **An older box daemon** doesn't tell of people, so such a box sleeps 15 minutes after it was found.
+
 ### A way out
 
 Every box costs money while it exists, so there is always a way to get rid of it, and nothing automatic loses work.
@@ -245,7 +274,9 @@ A service may cut a box's power at any moment. The fake service always does.
 
 - **A stretch** begins when a box is asked to run and ends when Kybern stopped it. Each look at an awake box moves
   `seen_at`. A box found asleep or gone more than two minutes after that ends there and is `at_least`, because nobody
-  knows when it stopped. One that still runs after this machine was off counts as running all the time. A missing price is
+  knows when it stopped. One that still runs after this machine was off counts as running all the time. One that was
+  woken elsewhere counts from when its service says it began (`BoxInfo::running_since`), never before the end of the last
+  stretch. If the service doesn't say, it counts from when it was seen and is `at_least`. A missing price is
   asked for again at each look, and the amount is "at least" until there is one.
 - **The month** begins in the time zone of the caller, else of the limit, else of this machine. It is the sum over the
   person's machines ("One set of settings").
@@ -325,6 +356,7 @@ The agent goes on, and its events come home later. Whether the box stays awake i
 | Service | What keeps it awake | How long, alone |
 | --- | --- | --- |
 | Asks its boxes (`Capabilities::activity_probe`, instabox) | A probe in the box that asks the box daemon (`probe.rs`) | While an agent works, up to `probe::ALONE`: 12 hours after the home machine was last heard of |
+| The same, once its agent is done | What is left of the last `keep_awake`: at most 10 minutes. Then the service's own idle time (30 minutes) | Up to 40 minutes |
 | Doesn't ask (Boat) | The stop timer the home machine set ahead (`keep_awake`: 2 hours, renewed with 1 left) | 1 to 2 hours, then it stops, also in the middle of a turn |
 
 - **Busy** means: a turn runs, a background job runs, or something is being prepared in the box, such as a save. A thread
@@ -332,6 +364,8 @@ The agent goes on, and its events come home later. Whether the box stays awake i
   are for the service to see.
 - **The box daemon decides**, at `/box/busy`: `{"busy": bool, "seq": <newest event>, "reason": "..."}`. The probe is a small
   shell script that passes this on (needs `curl` in the box). No answer in 3 seconds, or no daemon, is "idle".
+- **A service that asks is only asked for 10 minutes** (`KEEP_PROBED_AWAKE`), again when half of them are over. That time
+  goes on without this machine, also after the agent finished. Without a probe (`no_probe`) it is as much as the service grants.
 - **The start command puts it there** (`--box-probe <folder>`), each time and only when it differs. So every copy and every
   older box gets it, and a prepared box has none. It holds no identity and no secret. The folder needs root: without `sudo`
   the box works as before, `sandbox_boxes.data.no_probe` is set, and the home machine logs it once.
@@ -705,6 +739,8 @@ box mode.
 - `has_no_agents(installer)`: boxes come without agents, and every download gives this script (`None`: it fails). `run`
   starts the box daemon in this process and really runs any other command.
 - `wire(box_id)`: `cut()`, `cut_after(bytes)`, `refuse(true)`, and `tamper(|frame| …)` for a box that lies.
+- `woken_elsewhere(id, since)`: somebody wakes a box at the service. `visited(box_id, seconds_ago)`: what its daemon says of a
+  person there, instead of looking at the machine that runs the tests.
 - `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
   leaves the box awake. Off until a test sets `activity_probe`.
 - `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
@@ -823,7 +859,7 @@ separate commits.
 - **2a, service adapters:** `services/` (`mod.rs`, `instabox.rs`, `boat.rs`, `browser.rs`). Implement `SandboxServiceKind`; own the
   connect and disconnect methods, `sandbox_services` and the `sandbox.service.*` secrets.
 - **2b, save, restore, sleep, delete, push:** `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
-  `push.rs`, `box_push.rs`, `probe.rs`, `orchestrator/sandbox_moves.rs`, `crates/kybern-git/src/work_snapshot.rs` and `file_set.rs`.
+  `push.rs`, `box_push.rs`, `probe.rs`, `patrol.rs`, `visitor.rs`, `orchestrator/sandbox_moves.rs`, `crates/kybern-git/src/work_snapshot.rs` and `file_set.rs`.
   Owns the stages `saving` and `deleted`, the idle and deletion timers and `keep_awake`.
 - **2c, prepared boxes, setup, env files, skills:** `prepare.rs`, `fill.rs`, `install.rs`, `setup.rs`, `skills.rs`,
   `project.rs`, `project_files.rs`, `sizes.rs`. Owns `sandbox_prepared` and `sandbox_projects`, and the steps
