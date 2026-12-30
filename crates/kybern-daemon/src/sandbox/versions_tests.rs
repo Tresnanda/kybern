@@ -3,7 +3,8 @@
 use super::*;
 
 /// Puts the version it is asked for where the agent's real installer puts its program.
-const INSTALLER: &str = r#"mkdir -p "$HOME/.local/bin" && echo "$version (Claude Code)" > "$HOME/.local/bin/claude" && echo "$version" >> "$HOME/installed""#;
+const INSTALLER: &str =
+    r#"mkdir -p "$HOME/.local/bin" && echo "$version (Claude Code)" > "$HOME/.local/bin/claude" && echo "$version" >> "$HOME/installed""#;
 
 impl World {
     /// The boxes' image has an older agent than this machine.
@@ -133,7 +134,8 @@ async fn an_agent_in_a_box_runs_with_this_machines_settings_and_none_of_its_secr
     let mut project = store.project_get(world.project.id).unwrap().unwrap();
     project.brief_in_all_threads = true;
     store.project_update(&project).unwrap();
-    let note = json!({ "scope": "project", "project_id": project.id, "title": "Brief", "body": "Ship it by Friday.", "project_role": "brief" });
+    let note =
+        json!({ "scope": "project", "project_id": project.id, "title": "Brief", "body": "Ship it by Friday.", "project_role": "brief" });
     world.call("notes.create", note).await;
 
     let id = world.thread("say one").await;

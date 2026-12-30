@@ -328,10 +328,20 @@ async fn usable(state: &AppState, agent: ProviderKind, context: &ProbeContext) -
     }
     let Some(driver) = state.drivers.get(agent) else { return Ok(String::new()) };
     let status = driver.probe_with_context(context).await;
-    if status.available { Ok(status.version.unwrap_or_default()) } else { Err(status.unavailable_reason.unwrap_or_else(|| "it isn't installed".into())) }
+    if status.available {
+        Ok(status.version.unwrap_or_default())
+    } else {
+        Err(status.unavailable_reason.unwrap_or_else(|| "it isn't installed".into()))
+    }
 }
 
-async fn run(agent: ProviderKind, how: &str, version: Option<&str>, context: &ProbeContext, state: &AppState) -> Result<Result<(), String>> {
+async fn run(
+    agent: ProviderKind,
+    how: &str,
+    version: Option<&str>,
+    context: &ProbeContext,
+    state: &AppState,
+) -> Result<Result<(), String>> {
     let mut command = tokio::process::Command::new("bash");
     command.args(["-c", &format!("{FETCH}{how}\n")]).envs(&context.env);
     // A service can put sign-ins into a box's environment. An installer has no use for one.

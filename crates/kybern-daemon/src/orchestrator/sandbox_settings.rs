@@ -66,9 +66,7 @@ fn travels(kind: ProviderKind) -> &'static [&'static str] {
             "KYBERN_CLAUDE_TOOL_PLUGIN",
         ],
         ProviderKind::Codex => &["OPENAI_BASE_URL"],
-        ProviderKind::Opencode => {
-            &["OPENCODE_DISABLE_AUTOCOMPACT", "OPENCODE_DISABLE_PRUNE", "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"]
-        }
+        ProviderKind::Opencode => &["OPENCODE_DISABLE_AUTOCOMPACT", "OPENCODE_DISABLE_PRUNE", "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"],
         _ => &[],
     }
 }
