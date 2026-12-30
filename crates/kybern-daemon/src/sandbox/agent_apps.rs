@@ -90,7 +90,7 @@ pub fn list(data: &Value) -> BTreeSet<ProviderKind> {
 const TIME: Duration = Duration::from_secs(15 * 60);
 
 /// Where the installers below put a program, ahead of an older one that came with the box.
-const FOLDERS: [&str; 2] = [".local/bin", ".opencode/bin"];
+const FOLDERS: [&str; 3] = [".local/bin", ".opencode/bin", ".bun/bin"];
 
 /// What the box daemon starts with so that it finds agents that are installed later. Cursor's SDK is kept where a
 /// prepared box keeps the daemon: everything else of Kybern's is removed there.
@@ -120,7 +120,7 @@ fetch() {
 "#;
 
 /// Each agent's own way to install it, without questions and for this user only. Cursor's SDK has code of its own.
-fn installer(agent: ProviderKind) -> Option<&'static str> {
+pub(super) fn installer(agent: ProviderKind) -> Option<&'static str> {
     Some(match agent {
         ProviderKind::ClaudeCode => r#"fetch https://claude.ai/install.sh; bash "$dir/install""#,
         ProviderKind::Codex => r#"fetch https://chatgpt.com/codex/install.sh; CODEX_NON_INTERACTIVE=1 sh "$dir/install""#,
@@ -131,7 +131,13 @@ fn installer(agent: ProviderKind) -> Option<&'static str> {
             r#"command -v npm >/dev/null 2>&1 || { echo "pi installs with npm, which comes with Node.js. This sandbox has no Node.js." >&2; exit 5; }
 npm install --global --prefix "$HOME/.local" --no-audit --no-fund @earendil-works/pi-coding-agent"#
         }
-        _ => return None,
+        // Its own installer: a prebuilt program into `~/.local/bin`, whose signature it checks with openssl. Without
+        // openssl it builds from its package with Bun, which it installs first.
+        ProviderKind::Omp => {
+            r#"fetch https://omp.sh/install
+if command -v openssl >/dev/null 2>&1; then sh "$dir/install" --binary; else sh "$dir/install" --source; fi"#
+        }
+        ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => return None,
     })
 }
 

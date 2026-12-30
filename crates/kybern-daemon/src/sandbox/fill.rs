@@ -78,6 +78,12 @@ pub enum BoxTask {
     },
     /// The setup steps an agent wrote down, as text, or null.
     Proposal {},
+    /// The models the agent's driver lists here, signed in as for `thread`. Answered with a
+    /// [`super::models::BoxModels`].
+    Models {
+        thread: ThreadId,
+        agent: ProviderKind,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -137,6 +143,8 @@ pub struct Answer<T> {
 
 /// Keeps these jobs apart from the ones of a thread's saves.
 const LANE: u128 = 0x5a11_d80c_0f11_70b0;
+/// Keeps a question about models apart from the tasks that make a box ready, which a newer job on their lane would end.
+const MODELS_LANE: u128 = 0x5a11_d80c_0f11_70b1;
 
 /// `box.prepare`.
 pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJobResult, RpcError> {
@@ -144,7 +152,8 @@ pub async fn prepare(state: &AppState, params: BoxPrepareParams) -> Result<BoxJo
         return Err(RpcError::method_not_found("box.prepare"));
     }
     let task: BoxTask = serde_json::from_value(params.task).map_err(|_| RpcError::invalid_params("this box doesn't know the task"))?;
-    let lane = Uuid::from_u128(params.thread_id.unwrap_or_default().as_u128() ^ LANE);
+    let lane = if matches!(task, BoxTask::Models { .. }) { MODELS_LANE } else { LANE };
+    let lane = Uuid::from_u128(params.thread_id.unwrap_or_default().as_u128() ^ lane);
     let owned = state.clone();
     state.box_work.job(lane, params.job, async move { Ok(serde_json::to_value(Answer { answer: run(&owned, task).await? })?) }).await
 }
@@ -189,6 +198,7 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             Value::Null
         }
         BoxTask::Proposal {} => serde_json::to_value(proposal(&work_dir(state)?.join(setup::PROPOSAL)).await)?,
+        BoxTask::Models { thread, agent } => serde_json::to_value(super::models::in_box(state, thread, agent).await?)?,
     })
 }
 

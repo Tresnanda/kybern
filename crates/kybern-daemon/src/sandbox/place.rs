@@ -166,7 +166,7 @@ async fn take_events(state: &AppState, link: &Link, stream: &mut EventStream, co
     }
 }
 
-async fn send_messages(state: &AppState, place: &Place, link: &Link, signed_in: &Told) -> Result<(), LinkError> {
+async fn send_messages(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) -> Result<(), LinkError> {
     // What this connection told the box already.
     let mut told = None;
     let mut sent = std::collections::HashSet::new();
@@ -181,7 +181,7 @@ async fn send_messages(state: &AppState, place: &Place, link: &Link, signed_in: 
 async fn give_messages(
     state: &AppState,
     place: &Place,
-    link: &Link,
+    link: &Arc<Link>,
     signed_in: &Told,
     told: &mut Option<Choice>,
     sent: &mut std::collections::HashSet<MessageId>,

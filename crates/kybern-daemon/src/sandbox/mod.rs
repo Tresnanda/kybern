@@ -32,6 +32,7 @@ mod leave_out;
 pub mod left;
 pub mod life;
 pub mod link;
+pub mod models;
 pub mod names;
 pub mod place;
 mod power_loss;
@@ -194,6 +195,9 @@ type HasSignIn = Box<dyn Fn(ProviderKind, SandboxBoxRow) -> futures::future::Box
 
 type OpenService = Box<dyn Fn(&str) -> Result<Arc<dyn SandboxService>, ServiceError> + Send + Sync>;
 
+#[cfg(test)]
+type TestKinds = Arc<dyn Fn() -> Vec<Box<dyn service::SandboxServiceKind>> + Send + Sync>;
+
 /// The boxes this machine works with, and the services they are at.
 pub struct Sandboxes {
     /// What gets boxes ready for their projects.
@@ -229,6 +233,11 @@ pub struct Sandboxes {
     naming: Mutex<()>,
     /// Held while a failed thread is tried again or moves to this machine: it does one of them.
     pub moving: tokio::sync::Mutex<()>,
+    /// The services whose key is being checked in the background, and whether a new key arrived meanwhile.
+    checking: Mutex<HashMap<String, bool>>,
+    /// The services, as tests have them.
+    #[cfg(test)]
+    kinds: Mutex<Option<TestKinds>>,
     /// Time that tests let pass.
     #[cfg(test)]
     passed: Mutex<chrono::Duration>,
@@ -261,6 +270,9 @@ impl Default for Sandboxes {
             reviving: Mutex::default(),
             naming: Mutex::default(),
             moving: Default::default(),
+            checking: Mutex::default(),
+            #[cfg(test)]
+            kinds: Mutex::default(),
             #[cfg(test)]
             passed: Mutex::default(),
             #[cfg(test)]
@@ -276,6 +288,17 @@ impl Sandboxes {
     pub fn connect_service(&self, service: Arc<dyn SandboxService>) {
         write(&self.services).insert(service.id().to_string(), service);
         self.look_again();
+    }
+
+    /// Check keys with these services in place of the real ones.
+    #[cfg(test)]
+    pub fn use_kinds(&self, kinds: TestKinds) {
+        *lock(&self.kinds) = Some(kinds);
+    }
+
+    #[cfg(test)]
+    pub fn test_kinds(&self) -> Option<Vec<Box<dyn service::SandboxServiceKind>>> {
+        lock(&self.kinds).as_ref().map(|kinds| kinds())
     }
 
     pub fn set_timing(&self, timing: SandboxTiming) {
@@ -313,12 +336,45 @@ impl Sandboxes {
         }
     }
 
-    /// The services with a connected account.
-    pub fn connected(&self, store: &Store) -> anyhow::Result<Vec<String>> {
-        let mut ids: std::collections::BTreeSet<String> =
-            self.services.read().unwrap_or_else(|poisoned| poisoned.into_inner()).keys().cloned().collect();
-        ids.extend(store.sandbox_services()?.into_iter().map(|row| row.service));
-        Ok(ids.into_iter().collect())
+    /// Whether `id` has a connected account: this machine has its key, also one another machine sent and nobody
+    /// checked here yet. The one test every caller uses; what the store knows about the account doesn't count.
+    pub fn is_connected(&self, id: &str) -> bool {
+        self.service(id).is_ok()
+    }
+
+    /// The services with a connected account ([`Self::is_connected`]), in the order clients list them.
+    pub fn connected(&self) -> Vec<String> {
+        self.accounts().iter().map(|service| service.id().to_string()).collect()
+    }
+
+    /// A check of `service`'s key is to start. False when one runs already: that one checks once more when it ends.
+    pub fn start_check(&self, service: &str) -> bool {
+        let mut checking = lock(&self.checking);
+        match checking.get_mut(service) {
+            Some(again) => {
+                *again = true;
+                false
+            }
+            None => {
+                checking.insert(service.to_string(), false);
+                true
+            }
+        }
+    }
+
+    /// A check of `service`'s key ended. True when it is to run once more.
+    pub fn check_again(&self, service: &str) -> bool {
+        let mut checking = lock(&self.checking);
+        match checking.get_mut(service) {
+            Some(again) if *again => {
+                *again = false;
+                true
+            }
+            _ => {
+                checking.remove(service);
+                false
+            }
+        }
     }
 
     /// Whether `agent` could sign in in this box, or in one that would be made for it. The problem says what is missing.
@@ -541,6 +597,7 @@ pub async fn run(state: AppState) {
             sign_in::give::could_sign_in(&AppState { inner }, agent, &row).await
         })
     }));
+    services::connect::check_at_start(&state);
     match state.store.sandbox_boxes() {
         Ok(boxes) => {
             for row in boxes {

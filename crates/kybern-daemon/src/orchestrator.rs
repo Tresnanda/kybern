@@ -745,6 +745,8 @@ struct LiveSession {
     session: Box<dyn AgentSession>,
     /// Whether this process was spawned with the computer-use tools.
     computer_tools: bool,
+    /// Whether this process was told about sandboxes for its agents; `None` where it never could be.
+    sandboxes: Option<bool>,
     /// Last moment the user or the provider touched this session. Idle
     /// release is measured from here.
     last_activity: std::sync::Mutex<SessionActivityTime>,
@@ -3451,6 +3453,7 @@ impl Orchestrator {
         }
         let resend_ended = || resend.as_ref().is_some_and(|entry| !entry.is_pending());
         self.prepare_for_computer(&thread, &message).await;
+        self.prepare_for_sandboxes(&thread).await;
         let (live, session_reused) = match self.ensure_session(&thread).await {
             Ok(live) => live,
             Err(error) => {
@@ -5011,10 +5014,28 @@ impl Orchestrator {
             return;
         }
         self.inner.computer.prewarm();
+        self.release_idle_session_without(thread, |live| live.computer_tools, "computer tools").await;
+    }
+
+    /// A sandbox service was connected after this chat's process started (here or on another machine): close the idle
+    /// process so this turn resumes with sandboxes for its agents, as `@Computer` does for its tools.
+    async fn prepare_for_sandboxes(&self, thread: &Thread) {
+        let spawned_without = {
+            let sessions = self.inner.sessions.lock().await;
+            sessions.get(&thread.id).is_some_and(|live| live.sandboxes == Some(false))
+        };
+        if spawned_without && self.offers_sandboxes(thread) {
+            self.release_idle_session_without(thread, |live| live.sandboxes != Some(false), "sandboxes").await;
+        }
+    }
+
+    /// Close the thread's process unless `has` it already or it is doing something, so the next turn resumes on a new
+    /// one. The thread is already Running for this turn, so only the process's own work counts as busy.
+    async fn release_idle_session_without(&self, thread: &Thread, has: impl Fn(&LiveSession) -> bool, what: &str) {
         let live = {
             let mut sessions = self.inner.sessions.lock().await;
             let Some(live) = sessions.get(&thread.id).cloned() else { return };
-            if live.computer_tools
+            if has(&live)
                 || live.turn.lock().await.is_some()
                 || live.tasks.lock().await.values().any(|task| task.status.is_active())
                 || !live.pending.lock().await.is_empty()
@@ -5027,7 +5048,7 @@ impl Orchestrator {
         live.mark_released();
         self.revoke_native_session(&live);
         if let Err(error) = live.session.close().await {
-            tracing::debug!(%error, thread_id = %thread.id, "closing a session without computer tools failed");
+            tracing::debug!(%error, thread_id = %thread.id, what, "closing a session to give it more tools failed");
         }
         let _ = self.emit(thread.id, None, EventPayload::ProviderSessionReleased { reason: SessionReleaseReason::Manual });
     }
@@ -5128,6 +5149,7 @@ impl Orchestrator {
         } else {
             false
         };
+        let mut sandboxes_offered = None;
         let native_tool_bridge = if thread.provider.kind == ProviderKind::Antigravity && !antigravity_tools {
             let guide = self.agent_guide(&[], &restrictions);
             (guide.is_some() || coordinator_instructions.is_some()).then(|| kybern_drivers::NativeToolBridge {
@@ -5156,6 +5178,7 @@ impl Orchestrator {
                         request_tools::offer_question_ui(&mut tools);
                     }
                     let sandboxes = self.offers_sandboxes(thread);
+                    sandboxes_offered = Some(sandboxes);
                     if sandboxes {
                         sandbox_agents::offer_sandboxes(&mut tools);
                     }
@@ -5302,6 +5325,7 @@ impl Orchestrator {
             session_instance_id,
             session,
             computer_tools,
+            sandboxes: sandboxes_offered,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -7896,6 +7920,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession::default()),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -8306,6 +8331,7 @@ mod tests {
                 session_instance_id: Uuid::now_v7(),
                 session: Box::new(TestSession { closes: closes.clone(), messages: messages.clone(), ..Default::default() }),
                 computer_tools: false,
+                sandboxes: None,
                 last_activity: std::sync::Mutex::new(SessionActivityTime { monotonic: last_activity, wall: SystemTime::now() }),
                 released: AtomicBool::new(false),
                 retained: AtomicBool::new(false),
@@ -8344,6 +8370,7 @@ mod tests {
                 session_instance_id: Uuid::now_v7(),
                 session: Box::new(session),
                 computer_tools: false,
+                sandboxes: None,
                 last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
                 released: AtomicBool::new(false),
                 retained: AtomicBool::new(false),
@@ -9801,6 +9828,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { messages: messages.clone(), steer_fallback: true, ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -9888,6 +9916,7 @@ mod tests {
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { messages: messages.clone(), steer_fallback: true, ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -12383,6 +12412,7 @@ for line in sys.stdin:
             session_instance_id: Uuid::now_v7(),
             session: Box::new(TestSession { stopped_tasks: stopped.clone(), ..Default::default() }),
             computer_tools: false,
+            sandboxes: None,
             last_activity: std::sync::Mutex::new(SessionActivityTime::now()),
             released: AtomicBool::new(false),
             retained: AtomicBool::new(false),

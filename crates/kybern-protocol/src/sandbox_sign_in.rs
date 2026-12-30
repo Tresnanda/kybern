@@ -11,15 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::methods::{Empty, Method};
 use crate::rpc::Problem;
-use crate::{BorrowedLogin, ProjectId, ProviderKind, Scope};
+use crate::{BorrowedLogin, ProjectId, ProviderKind, ProviderModel, Scope};
 
 /// The agents a sandbox can run, in the order they are offered.
-pub const SANDBOX_AGENTS: [ProviderKind; 6] = [
+pub const SANDBOX_AGENTS: [ProviderKind; 7] = [
     ProviderKind::ClaudeCode,
     ProviderKind::Codex,
     ProviderKind::Cursor,
     ProviderKind::Opencode,
     ProviderKind::Pi,
+    ProviderKind::Omp,
     ProviderKind::Antigravity,
 ];
 
@@ -128,6 +129,13 @@ pub struct SandboxSignIn {
     /// Every connected sandbox service that can run this agent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<SandboxServiceSignIn>,
+    /// The models the agent's driver offered in the last sandbox that said, with the sign-in it has now; the same shape
+    /// as `ProviderStatus::models`. Absent until a sandbox reported them: asking never wakes or makes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ProviderModel>>,
+    /// The id in `models` that the agent uses when none is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -101,7 +101,7 @@ impl Orchestrator {
         if !settings.sandboxes.enabled {
             return Ok(Some("Sandboxes are turned off on this machine. The user can turn them on in Settings → Sandboxes.".into()));
         }
-        if self.inner.sandboxes.connected(&self.inner.store)?.is_empty() {
+        if self.inner.sandboxes.connected().is_empty() {
             return Ok(Some("No sandbox service is connected. The user can connect one in Settings → Sandboxes.".into()));
         }
         if project.kind == ProjectKind::Group || (!project.is_git && !project_path_is_git(&project.path)) {
@@ -299,7 +299,7 @@ impl Orchestrator {
             return Ok(Choice::Join(row.into()));
         }
         let limits = self.inner.settings.get().sandboxes.agents;
-        let connected = self.inner.sandboxes.connected(&self.inner.store)?;
+        let connected = self.inner.sandboxes.connected();
         let service = match service {
             Some(service) if connected.contains(&service) => service,
             None if connected.len() == 1 => connected[0].clone(),
@@ -441,7 +441,7 @@ impl Orchestrator {
             _ => "after the user allows it on a card that your first delegation shows",
         };
         let mut offered = Vec::new();
-        for id in self.inner.sandboxes.connected(&self.inner.store)? {
+        for id in self.inner.sandboxes.connected() {
             let answer = tokio::time::timeout(Duration::from_secs(5), self.inner.sandboxes.sizes(&id)).await;
             let sizes = match answer {
                 Ok(Ok(sizes)) => sizes.iter().map(|size| size_view(size, limits.agents.max_cpus)).collect(),
