@@ -5,8 +5,8 @@
 // time, as the same cards answered on the agent's own thread (`transcript/Requests.tsx`). "Needs input" in the agents list
 // and in the tray, and a delegated agent's notification, bring that agent's card up first (`summonAgentRequest`).
 import { useMemo, useSyncExternalStore } from 'react'
-import { PendingRequestBook, surfacedRequests, type PendingEntry, type SurfaceThread, type SurfacedRequest } from '../../../../packages/kybern-client/src/surfacedRequests.ts'
-import type { ApprovalRequest, MachineId, Thread, ThreadEvent, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
+import { alsoAnswered, parentOf, PendingRequestBook, surfacedRequests, threadWaits, type ThreadWait, type PendingEntry, type SurfaceThread, type SurfacedRequest } from '../../../../packages/kybern-client/src/surfacedRequests.ts'
+import type { ApprovalDecision, ApprovalRequest, MachineId, Thread, ThreadEvent, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { machineHub } from '../machines/index.ts'
 import { onLiveEvent } from '../nav/live.ts'
 import { getNav, useNav } from '../nav/store.ts'
@@ -19,7 +19,9 @@ const LIVE = new Set(['online', 'relaying', 'needs-update'])
 const books = new Map<string, PendingRequestBook>()
 /** Threads nobody listed yet (an agent of an agent at startup), read once with `threads.get`. */
 const fetched = new Map<string, Thread>()
-const fetching = new Set<string>()
+const fetching = new Map<string, Promise<boolean>>()
+/** The machines whose whole list was read. */
+const listed = new Set<string>()
 /** The agent whose card goes first, by the thread whose stack shows it. */
 const summoned = new Map<ThreadId, ThreadId>()
 let version = 0
@@ -39,7 +41,7 @@ function apply(machine: string, event: ThreadEvent) {
 }
 
 function load(machine: string, call: () => Promise<{ approvals: ApprovalRequest[] }> | undefined) {
-  void call()?.then(({ approvals }) => { bookOf(machine).reset(approvals); emit() }, () => { /* the next connect reads again */ })
+  void call()?.then(({ approvals }) => { bookOf(machine).reset(approvals); listed.add(machine); emit() }, () => { /* the next connect reads again */ })
 }
 
 // The local daemon on purpose: every machine is followed, each through its own connection.
@@ -54,6 +56,7 @@ export function startSurfacedRequests() {
   owner = client
   books.clear()
   fetched.clear()
+  listed.clear()
   emit()
   const loadLocal = () => load(LOCAL, () => client.call('approvals.list', {}))
   const loaded = new Set<MachineId>()
@@ -71,7 +74,7 @@ export function startSurfacedRequests() {
       loaded.add(id)
       load(id, () => { try { return hub.clientFor(id).call('approvals.list', {}) } catch { loaded.delete(id); return undefined } })
     }
-    for (const id of loaded) if (!live.has(id)) { loaded.delete(id); if (books.delete(id)) emit() }
+    for (const id of loaded) if (!live.has(id)) { loaded.delete(id); listed.delete(id); if (books.delete(id)) emit() }
   }
   stops = [
     client.onStatus((status) => { if (status === 'open') loadLocal() }),
@@ -93,17 +96,21 @@ function knownThread(id: ThreadId, machine?: MachineId): (SurfaceThread & { mach
 }
 
 /** Read a thread nobody listed, so its request can find the thread it works for. */
-function fetchThread(id: ThreadId, machine: string) {
+function fetchThread(id: ThreadId, machine: string): Promise<boolean> {
   const at = key(machine, id)
-  if (fetching.has(at) || fetched.has(at)) return
-  fetching.add(at)
+  if (fetched.has(at)) return Promise.resolve(true)
+  const running = fetching.get(at)
+  if (running) return running
   let client
   try { client = machine ? machineHub().clientFor(machine) : localClient() } catch { client = null }
-  if (!client) { fetching.delete(at); return }
-  void client.call('threads.get', { thread_id: id, transcript_limit: 1, include_tool_output: false }).then(({ thread }) => {
+  if (!client) return Promise.resolve(false)
+  const read = client.call('threads.get', { thread_id: id, transcript_limit: 1, include_tool_output: false }).then(({ thread }) => {
     fetched.set(at, machine ? { ...thread, machineId: machine } as Thread : thread)
     emit()
-  }, () => { /* gone meanwhile */ }).finally(() => fetching.delete(at))
+    return true
+  }, () => false /* gone meanwhile */).finally(() => fetching.delete(at))
+  fetching.set(at, read)
+  return read
 }
 
 function entries(): PendingEntry[] {
@@ -137,7 +144,7 @@ function computeSurfaced(rootId: ThreadId): SurfacedRequest[] {
     let id: string | null | undefined = approval.thread_id
     for (let level = 0; id && level < 8; level++) {
       const thread: SurfaceThread | undefined = lookup(id, machineId)
-      if (!thread) { if (approval.thread_id !== rootId) fetchThread(id, machineId ?? LOCAL); break }
+      if (!thread) { if (approval.thread_id !== rootId) void fetchThread(id, machineId ?? LOCAL); break }
       id = thread.parent_thread_id
     }
   }
@@ -153,21 +160,46 @@ export function useSurfacedRequests(rootId: ThreadId | null): SurfacedRequest[] 
   return useMemo(() => (rootId ? computeSurfaced(rootId) : []), [rootId, at, children, threads])
 }
 
-/** When the agent began to wait on the person: its oldest open request, or null. Its clock stops there. */
-export function useWaitingSince(agentId: ThreadId | undefined): number | null {
-  const at = useSyncExternalStore(subscribe, () => version)
-  return useMemo(() => {
-    if (!agentId) return null
-    let oldest: number | null = null
-    for (const book of books.values()) for (const approval of book.list()) {
-      if (approval.thread_id !== agentId) continue
-      const time = Date.parse(approval.created_at)
-      if (Number.isFinite(time) && (oldest === null || time < oldest)) oldest = time
-    }
-    return oldest
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId, at])
+let waits: { at: number; map: ReadonlyMap<ThreadId, ThreadWait> } | null = null
+const waitOf = (threadId: ThreadId): ThreadWait | null => {
+  if (waits?.at !== version) waits = { at: version, map: threadWaits(entries().map((entry) => entry.approval)) }
+  return waits.map.get(threadId) ?? null
 }
+/** What an agent waits on the person for, and since when (its clock stops there), whichever machine it is on; null while it
+ *  doesn't. The thread lists leave agents out, so this comes from the requests themselves. */
+export function useThreadWait(agentId: ThreadId | undefined): ThreadWait | null {
+  useSyncExternalStore(subscribe, () => version)
+  return agentId ? waitOf(agentId) : null
+}
+
+/** The thread the person started and the agent of it that asks. */
+export interface MainThread { root: Thread & { machineId?: MachineId }; agent: Thread }
+
+/**
+ * The thread an agent's request is answered in. An agent nobody listed yet (one an agent started) is read first, and those above
+ * it, from the machine that asked. Null when the thread is not a delegated agent's, or its main thread is not in the lists.
+ */
+export function mainThreadOf(threadId: ThreadId, machine?: MachineId): MainThread | null | Promise<MainThread | null> {
+  let agent: Thread | undefined
+  let id = threadId, on = machine
+  for (let level = 0; level < 12; level++) {
+    const thread = (knownThread(id, on) ?? knownThread(id)) as (Thread & { machineId?: MachineId }) | undefined
+    if (!thread) return fetchThread(id, on ?? LOCAL).then((found) => (found ? mainThreadOf(threadId, machine) : null))
+    if (!agent) { if (!thread.delegation) return null; agent = thread }
+    const parent = parentOf(thread)
+    if (!parent) return thread !== agent && getState().threads.includes(thread) ? { root: thread, agent } : null
+    if (!thread.parent_thread_id) on = thread.origin?.machine_id === machineHub().localMachineId ? undefined : thread.origin?.machine_id
+    id = parent
+  }
+  return null
+}
+
+/** Whether a request still waits; undefined while its machine's list isn't known. */
+export function requestWaits(id: string, machine?: MachineId): boolean | undefined {
+  const at = machine ?? LOCAL
+  return listed.has(at) ? books.get(at)?.has(id) ?? false : undefined
+}
+export const onRequestsChanged = subscribe
 
 /** The thread and machine of a request shown away from its own thread, for answering it there. */
 export function surfacedApproval(id: string): { threadId: ThreadId; machineId?: MachineId } | undefined {
@@ -177,9 +209,19 @@ export function surfacedApproval(id: string): { threadId: ThreadId; machineId?: 
   }
 }
 
+/** The other requests of the same machine that this answer settles (`alsoAnswered`). */
+export function answeredWith(id: string, decision: ApprovalDecision): string[] {
+  for (const book of books.values()) {
+    const approval = book.get(id)
+    if (approval) return alsoAnswered(approval, decision, book.list()).map((other) => other.id)
+  }
+  return []
+}
+
 /** Tests and fixtures: put requests in the book of the machine the person is at. */
 export function setSurfacedForTest(approvals: readonly ApprovalRequest[], threads: readonly Thread[] = []) {
   bookOf(LOCAL).reset(approvals)
+  listed.add(LOCAL)
   for (const thread of threads) fetched.set(key(LOCAL, thread.id), thread)
   emit()
 }
