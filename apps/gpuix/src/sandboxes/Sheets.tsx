@@ -6,7 +6,7 @@ import { disconnectServiceCopy, sandboxServiceFacts, sandboxServiceName } from '
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { toastProblem } from '../problems/toast.ts'
-import { deleteSandbox, titlesOf } from './actions.ts'
+import { deletePrepared, deleteSandbox, type SandboxThread } from './actions.ts'
 import { runHere } from './recover.ts'
 import { BrowserConnect } from './BrowserConnect.tsx'
 import { SetupDialog } from './Setup.tsx'
@@ -29,7 +29,7 @@ export function SandboxDialogs() {
   </>
 }
 
-const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as { machineId?: string }) : false)
+const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as SandboxThread) : sheet.kind === 'delete_prepared' ? !!sandboxHomeOf(sheet.item) : false)
 
 const keyOf = (sheet: SandboxSheet) => (sheet.kind === 'connect' || sheet.kind === 'disconnect' ? `${sheet.kind}:${sheet.service}` : sheet.kind === 'sign_in' ? `${sheet.kind}:${sheet.agent}` : sheet.kind === 'delete' ? `${sheet.kind}:${sheet.thread.id}:${sheet.ask.body}` : sheet.kind)
 
@@ -40,6 +40,7 @@ function Sheet({ sheet }: { sheet: SandboxSheet }) {
     case 'github_token': return <SandboxSheetFrame testId="sandbox-github"><LimitGithub /></SandboxSheetFrame>
     case 'disconnect': return <DisconnectDialog sheet={sheet} />
     case 'delete': return <Confirm testId="sandbox-delete" {...sheet.ask} onConfirm={() => void deleteSandbox(sheet.thread, sheet.ask.params)} />
+    case 'delete_prepared': return <Confirm testId="sandbox-delete" {...sheet.ask} onConfirm={() => void deletePrepared(sheet.item)} />
     case 'leave_unsaved': return <Confirm testId="sandbox-leave-unsaved" {...sheet.ask} onConfirm={() => void runHere(sheet.thread, true)} />
   }
 }
@@ -66,7 +67,7 @@ function Connect({ service }: { service: string }) {
 
 function DisconnectDialog({ sheet }: { sheet: Extract<SandboxSheet, { kind: 'disconnect' }> }) {
   const name = sandboxServiceName(sheet.service)
-  const copy = disconnectServiceCopy(name, titlesOf(sheet.threads))
+  const copy = disconnectServiceCopy(name, sheet.titles)
   const leave = () => void disconnectService(sheet.service, true).catch((error) => { close(); toastProblem(error, { action: `disconnect ${name}` }) })
   return <Confirm testId="sandbox-disconnect" title={copy.title} body={copy.body} confirm={copy.confirm} onConfirm={leave} />
 }

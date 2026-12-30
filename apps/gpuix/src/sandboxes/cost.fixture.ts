@@ -28,9 +28,20 @@ const all = [
   boxCost('i1', 'instabox', 'web', 1.62, ['done']), boxCost('i2', 'instabox', 'web', 0.94, ['shared-1', 'shared-2']), boxCost('i3', 'instabox', 'web', 0.31, ['asleep-pay']), boxCost('old-1', 'instabox', 'web', 0.12, ['forgotten']), boxCost('old-2', 'instabox', 'web', 0.05, ['forgotten-too']),
   boxCost('b1', 'boat', 'web', 0.58, ['approve']), boxCost('b0', 'boat', 'web', 0.14, [], true), boxCost('b3', 'boat', 'api', 0.41, ['asleep']), boxCost('b4', 'boat', 'web', 0.004, ['asleep-web']),
 ]
-const boxes = KIND === 'nothing' ? [] : KIND === 'one' ? all.filter((box) => box.service === 'boat') : all
+if (process.env.SANDBOX_AGENTS) all.push(boxCost('box-heavy', 'boat', 'web', 3.1, []), boxCost('box-tests', 'instabox', 'web', 0.84, []), boxCost('box-notes', 'boat', 'web', 0.12, []))
+const boxes = process.env.SANDBOX_ALONE ? [boxCost('box-heavy', 'instabox', 'web', 41.66, []), boxCost('b0', 'instabox', 'web', 0.44, [], true)] : KIND === 'nothing' || (process.env.SANDBOX_DEMO !== 'used' && KIND !== 'one') ? [] : KIND === 'one' ? all.filter((box) => box.service === 'boat') : all
 const dollars = (list: SandboxBoxCost[]) => list.reduce((sum, box) => sum + (box.cost.amounts[0]?.micros ?? 0), 0) / 1_000_000
 
+/** What a sandbox cost this month (`sandboxes.list`). */
+export const costOfBox = (box_id: string): SandboxSpend => boxes.find((box) => box.box_id === box_id)?.cost ?? spend(0)
+/** The month so far, some days without any. */
+function days(total: number) {
+  const today = new Date()
+  const weight = (day: number) => ([0, 6].includes(new Date(today.getFullYear(), today.getMonth(), day).getDay()) ? 0 : 2 + ((day * 7) % 9))
+  const all = Array.from({ length: today.getDate() }, (_, i) => i + 1)
+  const sum = all.reduce((n, day) => n + weight(day), 0)
+  return all.filter((day) => weight(day)).map((day) => ({ date: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`, cost: spend((total * weight(day)) / sum) }))
+}
 function status(limit: NonNullable<typeof monthlyLimit>, spent: number): SandboxLimitStatus {
   const left = Math.max(0, limit.micros - spent)
   return { limit, spent_micros: spent, held_micros: 0, left_micros: left, at_least: KIND === 'missing', reached: left === 0, month_start: ago(27 * 1440), month_end: ago(-4 * 1440) }
@@ -43,6 +54,7 @@ function cost(limit: typeof monthlyLimit | null): SandboxesCostResult {
     services: by('service').map(({ id, cost }) => ({ service: id, service_name: id === 'boat' ? 'Boat' : 'instabox', cost })),
     projects: by('project_id').map(({ id, cost }) => ({ project_id: id, project_name: id === 'web' ? 'acme-web' : 'acme-api', cost })),
     sandboxes: [...boxes].sort((a, b) => (b.cost.amounts[0]?.micros ?? 0) - (a.cost.amounts[0]?.micros ?? 0)),
+    ...(boxes.length ? { days: days(dollars(boxes)) } : { days: [] }),
     ...(limit ? { limit: status(limit, dollars(boxes) * 1_000_000) } : {}),
   }
 }

@@ -162,15 +162,6 @@ export class RemoteLive {
     return request
   }
 
-  /** The agents in sandboxes of every machine in reach (`live.ts` `loadSandboxAgents`). */
-  async loadSandboxAgents(): Promise<void> {
-    const { hub, children } = this.deps
-    await Promise.allSettled(hub.connections().filter((connection) => connection.record.machineId !== hub.localMachineId && LIVE.has(connection.status)).map(async ({ record }) => {
-      const { threads } = await hub.clientFor(record.machineId).call('threads.list', { in_sandbox: true })
-      if (!this.disposed) children.put(record.machineId, threads)
-    }))
-  }
-
   /** One lists read per machine after a quiet moment: its activity comes with `threads.list`. */
   private scheduleRead(machineId: MachineId) {
     if (this.disposed) return

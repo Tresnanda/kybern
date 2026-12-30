@@ -15,6 +15,8 @@ import {
 import { useMachineLive } from '../machines/away.ts'
 import { machineHub } from '../machines/index.ts'
 import { getClient, requireClient, requireThreadClient, useApp } from '../state.ts'
+import type { SandboxThread } from './actions.ts'
+import type { KeptSandbox } from './list.ts'
 
 /** What is open over the window. */
 export type SandboxSheet =
@@ -22,8 +24,10 @@ export type SandboxSheet =
   /** `row`: the agent's own row is in sight and shows how it went. */
   | { kind: 'sign_in'; agent: ProviderKind; method?: 'api_key'; row?: true; machineId?: MachineId }
   | { kind: 'github_token' }
-  | { kind: 'disconnect'; service: string; threads: ThreadId[]; prepared: number }
-  | { kind: 'delete'; thread: Thread; ask: DeleteSandboxAsk }
+  /** `titles`: of the threads whose sandboxes are left there; none when only the one kept ready is. */
+  | { kind: 'disconnect'; service: string; titles: string[] }
+  | { kind: 'delete'; thread: SandboxThread; ask: DeleteSandboxAsk }
+  | { kind: 'delete_prepared'; item: KeptSandbox; ask: { title: string; body: string; confirm: string } }
   | { kind: 'leave_unsaved'; thread: Thread; ask: { title: string; body: string; keep: string; confirm: string } }
 
 interface State {

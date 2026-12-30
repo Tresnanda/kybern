@@ -204,14 +204,6 @@ function loadChildren(parentId: ThreadId): Promise<void> {
   return request
 }
 
-/** Every thread that has a sandbox, on every machine: agents aren't listed, but their sandboxes cost money too. */
-export async function loadSandboxAgents(): Promise<void> {
-  const client = getClient()
-  if (!client) return
-  const here = client.call('threads.list', { in_sandbox: true }).then(({ threads }) => { if (getClient() === client) for (const thread of threads) if (isChildThread(thread)) upsertThread(thread) })
-  await Promise.allSettled([here, remote?.loadSandboxAgents()])
-}
-
 /** What the machine the user is at reported; `publishActivity` adds the other machines'. */
 let localActivity: NavState['activity'] = {}
 let localPending: NavState['pending'] = {}

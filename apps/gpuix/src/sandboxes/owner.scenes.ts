@@ -15,10 +15,10 @@ const AWAY = { ...HERE, SANDBOX_OWNER: 'studio' }
 const settings = async ({ a, page }: Tools) => {
   await page('rail-settings')
   await page('settings-tab-sandboxes')
-  await a.getByTestId('sandbox-cost-total').waitFor({ timeoutMs: 15_000 })
+  await a.getByTestId('sandbox-monthly-limit').waitFor({ timeoutMs: 15_000 })
   await a.getByTestId('sandbox-limit-max_children').waitFor()
 }
-const SECTIONS = ['sandbox-service-boat', 'sandbox-service-instabox', 'sandbox-cost-total', 'sandbox-cost-instabox', 'sandbox-cost-boat', 'sandbox-monthly-limit', 'sandbox-agent-claude-code', 'sandbox-agent-codex', 'sandbox-agent-cursor', 'sandbox-github-row', 'sandbox-limit-max_sandboxes']
+const SECTIONS = ['sandbox-service-boat', 'sandbox-service-instabox', 'sandbox-monthly-limit', 'sandbox-agent-claude-code', 'sandbox-agent-codex', 'sandbox-agent-cursor', 'sandbox-github-row', 'sandbox-limit-max_sandboxes']
 
 export const ownerScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
   /** Settings from the machine that keeps the threads and from another: the same words, and no machine's name. */
@@ -77,19 +77,10 @@ export const ownerScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('sandbox-connect').waitFor()
     await shot('owner-mend-sheet')
   }),
-  /** The Sandboxes page has the sandboxes that threads made for their agents. */
-  'agents-page': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AGENTS: 'working' }, async ({ a, page, shot }) => {
-    await page('rail-sandboxes')
-    await a.getByTestId('sandbox-row-agent-cart').waitFor({ timeoutMs: 15_000 })
-    await shot('agents-page')
-  }),
-  /** The same when Studio PC keeps the thread and its agents: they are on the page here, and the sidebar names the service. */
-  'agents-page-away': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AGENTS: 'working', SANDBOX_OWNER: 'studio' }, async ({ a, page, shot }) => {
+  /** Studio PC keeps a thread whose agents work in sandboxes: the sidebar names the service. */
+  'agents-sidebar-away': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AGENTS: 'working', SANDBOX_OWNER: 'studio' }, async ({ shot }) => {
     await Bun.sleep(1_500)
     await shot('agents-sidebar-away')
-    await page('rail-sandboxes')
-    await a.getByTestId('sandbox-row-agent-cart').waitFor({ timeoutMs: 15_000 })
-    await shot('agents-page-away')
   }),
   /** Disconnecting names every thread that has a sandbox there, whichever machine keeps it. */
   'owner-disconnect': (theme) => run(theme, AWAY, async (tools) => {

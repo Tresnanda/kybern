@@ -15,57 +15,29 @@ const USED = { SANDBOX_DEMO: 'used' }
 const settings = async ({ a, page, click }: Tools) => {
   await page('rail-settings')
   await click('settings-tab-sandboxes')
-  await a.getByTestId('sandbox-cost-total').waitFor({ timeoutMs: 15_000 })
+  await a.getByTestId('sandbox-monthly-limit').waitFor({ timeoutMs: 15_000 })
 }
 /** Never a subject, and never the words of another kind of problem. */
 const RAW = /sandbox_|is offline|is signed out|HTTP \d/
 
 export const costScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
-  /** The month by service, one of them opened, and a limit typed in. */
-  cost: (theme) => run(theme, USED, async (tools) => {
-    const { a, click, shot, text, type } = tools
+  /** Settings has the limit only. */
+  'monthly-limit': (theme) => run(theme, USED, async (tools) => {
+    const { a, shot, type } = tools
     await settings(tools)
-    assert.match(await text('sandbox-cost-total'), /About \$4\.17/)
-    await shot('cost')
-    await click('sandbox-cost-instabox')
-    assert.match(await text('sandbox-cost-instabox-open'), /acme-web.*acme-web-4.*coupon-lab.*2 others/s)
-    await shot('cost-open')
+    await shot('monthly-limit')
     await type('sandbox-monthly-limit-field', '$3 a month')
     await a.getByTestId('sandbox-monthly-limit-field').press('enter')
     await a.getByText('Reached. New sandboxes ask first, running ones go on.').waitFor({ timeoutMs: 8000 })
-    await shot('cost-limit-reached')
+    await shot('monthly-limit-reached')
   }),
-  /** One service is the whole amount: its projects follow at once. */
-  'cost-one-service': (theme) => run(theme, { ...USED, SANDBOX_COST: 'one', SANDBOX_LIMIT: '25' }, async (tools) => {
-    await settings(tools)
-    await tools.click('sandbox-cost-web')
-    await tools.shot('cost-one-service')
-  }),
-  'cost-missing': (theme) => run(theme, { ...USED, SANDBOX_COST: 'missing' }, async (tools) => {
-    await settings(tools)
-    assert.match(await tools.text('sandbox-cost-total'), /At least \$4\.17/)
-    await tools.shot('cost-at-least')
-  }),
-  'cost-nothing': (theme) => run(theme, { ...USED, SANDBOX_COST: 'nothing' }, async (tools) => {
-    await settings(tools)
-    await tools.shot('cost-nothing-yet')
-  }),
-  'cost-fails': (theme) => run(theme, { ...USED, SANDBOX_COST: 'fails' }, async ({ a, click, shot, page }) => {
-    await page('rail-settings')
-    await click('settings-tab-sandboxes')
-    await a.getByTestId('sandbox-cost-problem').waitFor({ timeoutMs: 15_000 })
-    await shot('cost-fails')
-  }),
-  /** The Usage page only points to the other bill. */
-  'cost-usage': (theme) => run(theme, USED, async ({ a, click, shot }) => {
+  /** By project, for the page's period, and never in one sum with the agents. */
+  'cost-usage': (theme) => run(theme, USED, async ({ a, click, shot, text }) => {
     await click('rail-usage')
     await a.getByTestId('usage-estimate').waitFor({ timeoutMs: 15_000 })
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -4000)
-    await a.getByTestId('usage-sandboxes').waitFor({ timeoutMs: 15_000 })
-    await shot('usage-link')
-    await click('usage-sandboxes')
-    await a.getByTestId('sandbox-cost-total').waitFor({ timeoutMs: 15_000 })
-    await shot('usage-link-lands')
+    assert.match(await text('usage-sandboxes'), /About \$4\.17.*acme-web.*\$3\.76.*acme-api.*\$0\.41/s)
+    await shot('usage-sandboxes')
   }),
   'card-limit': (theme) => run(theme, { ...USED, SANDBOX_THREAD: 'starting', SANDBOX_CARD: 'limit', SANDBOX_REFUSES: '1' }, async ({ a, click, shot, text }) => {
     await a.getByTestId('approval-panel').waitFor({ timeoutMs: 15_000 })
@@ -160,14 +132,14 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
     const sent = path.join(mkdtempSync(path.join(tmpdir(), 'sandbox-sent-')), 'sent.json')
     return run(theme, { ...USED, SANDBOX_DELETING: 'one', SANDBOX_SENT: sent }, async ({ a, page, click, shot, text, gone }) => {
       await page('rail-sandboxes')
-      await click('sandbox-row-menu-asleep')
+      await click('sandbox-row-menu-b3')
       await click('sandbox-menu-delete')
       assert.match(await text('sandbox-delete'), /Delete acme-api-1 without saving\?.*after 28 December at 14:03 isn’t saved and will be lost\./s)
       await shot('delete-unsaved')
       await click('sandbox-delete-cancel')
       await gone('sandbox-delete')
       assert.equal(existsSync(sent), false, 'Cancel sends nothing')
-      await click('sandbox-row-menu-asleep')
+      await click('sandbox-row-menu-b3')
       await click('sandbox-menu-delete')
       await click('sandbox-delete-confirm')
       await gone('sandbox-delete')
@@ -177,7 +149,7 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
   },
   'delete-never-saved': (theme) => run(theme, { ...USED, SANDBOX_DELETING: 'new' }, async ({ a, page, click, shot }) => {
     await page('rail-sandboxes')
-    await click('sandbox-row-menu-asleep')
+    await click('sandbox-row-menu-b3')
     await click('sandbox-menu-delete')
     await a.getByTestId('sandbox-delete-confirm').waitFor()
     await shot('delete-never-saved')
@@ -185,7 +157,7 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
   /** More would be lost by the time the person says yes: the same question, with the new list. */
   'delete-unsaved-shared': (theme) => run(theme, { ...USED, SANDBOX_DELETING: 'several' }, async ({ a, page, click, shot, text, gone }) => {
     await page('rail-sandboxes')
-    await click('sandbox-row-menu-shared-1')
+    await click('sandbox-row-menu-i2')
     await click('sandbox-menu-delete')
     assert.doesNotMatch(await text('sandbox-delete'), /Write tests/)
     await shot('delete-unsaved-one-of-two')
@@ -214,7 +186,7 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
     await a.getByText('This project still has 6 sandboxes').waitFor({ timeoutMs: 8000 })
     await shot('remove-project-several')
     await a.getByText('Show sandboxes').click()
-    await a.getByTestId('sandbox-row-shared-1').waitFor({ timeoutMs: 8000 })
+    await a.getByTestId('sandbox-row-i2').waitFor({ timeoutMs: 8000 })
   }),
   /** Sandboxes left at a service: disconnected, and connected with another account. */
   'left-behind': (theme) => run(theme, { ...USED, SANDBOX_LEFT: 'off' }, async ({ a, page, click, shot, text }) => {

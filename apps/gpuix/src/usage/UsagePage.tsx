@@ -18,8 +18,7 @@ import { Segmented } from '../kit/Segmented.tsx'
 import { reloadStoredPlans, usageReportSections } from './UsageReport.tsx'
 import { carryPlanCost, carryTarget, knownPlan, readLive, type KnownPlan, type UsagePeriod } from './report.ts'
 import { agentsWithTurns, isLegacySummary, summaryReport } from './summary.ts'
-import { useSandboxes } from '../sandboxes/store.ts'
-import { openSettings } from '../settings/SettingsScreen.tsx'
+import { SandboxCosts, useSandboxCosts } from './SandboxCosts.tsx'
 import { load as loadPreference, save as savePreference } from '../pulls/persist.ts'
 
 const PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']] as const
@@ -31,7 +30,6 @@ export function UsagePage() {
   const connection = useApp(s => s.status)
   const running = useApp(s => s.threads.filter(t => t.status === 'running').length)
   const limits = useNav(s => s.limits)
-  const sandboxesConnected = useSandboxes((s) => s.on && s.services.some((service) => service.connected))
   const refreshing = useNav(s => s.limitsRefreshing.length > 0)
   const [accounts, setAccounts] = useState<AccountSummary[]>([])
   const [accountsListed, setAccountsListed] = useState(false)
@@ -56,6 +54,7 @@ export function UsagePage() {
   const [period, setPeriod] = useState<Period>('30')
   const [group, setGroup] = useState<UsageGroup>('provider')
   const [revision, refresh] = useState(0)
+  const sandboxes = useSandboxCosts(period, revision, connection === 'open')
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [failure, setFailure] = useState<{ scope: string; error: Error } | null>(null)
   const [entryPlayed, setEntryPlayed] = useState(false)
@@ -159,15 +158,8 @@ export function UsagePage() {
   if (view) {
     sections.push(...usageReportSections(view, { salt: statSalt.current, grow: entryMotion && !entryPlayed, instant: keyedPeriod.current, pane: panePlay }, () => changePeriod('all'), knownPlans(accounts, accountLimits, limits)))
   }
-  if (view && sandboxesConnected) sections.push({ key: 'sandboxes', content: <SandboxesElsewhere /> })
-  return <div testId="page-usage" style={{ ...column, flexGrow: 1, minHeight: 0 }}><virtual-list testId="usage-scroll" style={{ flexGrow: 1, minHeight: 0 }} estimatedItemHeight={140}>{sections.map(({ key, content }) => <div key={key} style={{ ...row, width: '100%', justifyContent: 'center', paddingLeft: 40, paddingRight: 40, paddingTop: key === 'toolbar' ? 26 : key.startsWith('row-') ? 0 : key === 'sandboxes' ? 4 : key === 'mix' ? 20 : 28, paddingBottom: key === sections[sections.length - 1]!.key ? 64 : 0 }}><div style={{ ...column, flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: 960 }}>{content}</div></div>)}</virtual-list></div>
-}
-
-/** Sandboxes are another bill, at their services: this page points there and adds nothing up. */
-function SandboxesElsewhere() {
-  return <div style={{ ...row, marginLeft: -8 }}>
-    <Button variant="ghost" size="sm" testId="usage-sandboxes" onClick={() => openSettings({ tab: 'sandboxes', section: 'sandbox-cost' })}>See what sandboxes cost</Button>
-  </div>
+  if (view && sandboxes?.projects.length) sections.push({ key: 'sandboxes', content: <SandboxCosts cost={sandboxes} /> })
+  return <div testId="page-usage" style={{ ...column, flexGrow: 1, minHeight: 0 }}><virtual-list testId="usage-scroll" style={{ flexGrow: 1, minHeight: 0 }} estimatedItemHeight={140}>{sections.map(({ key, content }) => <div key={key} style={{ ...row, width: '100%', justifyContent: 'center', paddingLeft: 40, paddingRight: 40, paddingTop: key === 'toolbar' ? 26 : key.startsWith('row-') ? 0 : key === 'mix' ? 20 : 28, paddingBottom: key === sections[sections.length - 1]!.key ? 64 : 0 }}><div style={{ ...column, flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: 960 }}>{content}</div></div>)}</virtual-list></div>
 }
 
 /**
