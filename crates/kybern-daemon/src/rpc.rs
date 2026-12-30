@@ -1293,7 +1293,7 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
             let instance = crate::provider_accounts::resolve(&provider_settings, cwd.to_str(), p.instance.as_deref());
             provider_settings.env = crate::provider_accounts::environment(&provider_settings, p.provider, &instance).map_err(bad)?;
             let binary = provider_settings.binary.as_ref().map(std::path::PathBuf::from);
-            let skills = match p.provider {
+            let mut skills = match p.provider {
                 ProviderKind::ClaudeCode => {
                     let mut skills = crate::skills::list(cwd, p.provider, &provider_settings.env).await.map_err(internal)?;
                     let context = kybern_drivers::ProbeContext {
@@ -1318,8 +1318,6 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
                 }
                 _ => crate::skills::list(cwd, p.provider, &provider_settings.env).await.map_err(internal)?,
             };
-            // One plugin skill that is also installed standalone, with the same contents, is one row.
-            let mut skills = tokio::task::spawn_blocking(move || crate::skills::merge_plugin_copies(skills)).await.map_err(internal)?;
             if p.include_other_agents {
                 // What the selected agent reads itself is already listed; the rest of the homes are "other agents".
                 let homes = state.skill_homes.resolve().into_iter().filter(|(home, _)| !home.readers().contains(&p.provider)).collect();
@@ -1327,6 +1325,8 @@ async fn dispatch_part_13(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
                 let others = crate::skills::list_homes(homes).await.map_err(internal)?;
                 skills.extend(others.into_iter().filter(|skill| !own.contains(&skill.name.to_ascii_lowercase())));
             }
+            // A plugin's skill that is also installed standalone is one row, the plugin's.
+            let mut skills = tokio::task::spawn_blocking(move || crate::skills::merge_plugin_copies(skills)).await.map_err(internal)?;
             if state.orchestrator.computer().offered_to(p.provider) {
                 skills.insert(0, crate::computer::ComputerUse::mention_skill());
             }
