@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { EdgeScroll } from "../ui/glass";
 import { threadReferencePart } from "../../../../packages/kybern-client/src/threadReferences";
-import { noteMentionPart, taskMentionPart } from "../../../../packages/kybern-client/src/userInput";
+import { noteMentionPart, skillsFor, taskMentionPart } from "../../../../packages/kybern-client/src/userInput";
 import { isChildThread } from "../../../../packages/kybern-client/src/subagents";
 import { uniqueSkills } from "../../../../packages/kybern-client/src/skillSources";
 import {
@@ -136,7 +136,7 @@ export function ComposerSuggestions({
     void rpc("skills.list", { project_id: projectId, provider, instance })
       .then((r) => {
         if (alive) {
-          const catalog = uniqueSkills(r.skills);
+          const catalog = uniqueSkills(skillsFor(r.skills, !!threadId && !!knownThread(threadId)?.sandbox));
           setSkills(catalog.filter((s) => s.enabled));
           onCatalog(catalog);
           setSkillsLoading(false);

@@ -17,12 +17,13 @@ const referencePath = (file: string) => file.startsWith('file://') ? (imageSourc
 const fileThread = (id: string) => getState().threads.find(th => th.id === id) ?? (getState().open.thread?.id === id ? getState().open.thread : undefined) ?? getNav().children[id]
 
 export const threadFilesAreLocal = (id: string) => activeEnvironment().local && !machineOfThreadId(id) && !fileThread(id)?.sandbox
+export const inSandbox = (id: string) => !!fileThread(id)?.sandbox
 export function absoluteThreadFile(id: string, file: string, root: 'thread' | 'project' = 'thread'): string | null {
   file = referencePath(file)
   if (threadFilesAreLocal(id) && file.startsWith('~/')) file = path.join(homedir(), file.slice(2))
   const thread = fileThread(id)
   let cwd = thread ? threadFolder(thread) : undefined
-  if (root === 'project' && thread) {
+  if (root === 'project' && thread && !thread.sandbox) {
     const hub = machineHub(), machine = machineOfThreadId(id) ?? hub.localMachineId
     cwd = hub.view().projects.flatMap(p => p.instances).find(p => p.machineId === machine && p.project.id === ownProjectId(thread))?.project.path
       ?? getState().projects.find(p => p.id === thread.project_id)?.path ?? cwd
@@ -56,6 +57,7 @@ async function downloadFile(id: string, file: string): Promise<string> {
   try { await access(target); const saved = JSON.parse(await readFile(target + '.kybern-etag', 'utf8')); if (saved.identity === identity) etag = saved.etag } catch {}
   const response = await requireThreadClient(id).fetch(`/threads/${encodeURIComponent(id)}/file?path=${encodeURIComponent(file)}`, { headers: etag ? { 'If-None-Match': etag } : {} })
   if (response.status === 304) return target
+  if (sandbox && response.status === 503) throw Error('The sandbox is asleep or can’t be reached. Reply in the thread to wake it, then retry.')
   if (!response.ok || !response.body) throw Error('Unable to download the file. Check that the machine is connected and the file is allowed, then retry.')
   const notice = `download:${id}:${file}`
   const total = Number(response.headers.get('content-length'))
@@ -68,7 +70,7 @@ async function downloadFile(id: string, file: string): Promise<string> {
       const next = await reader.read()
       if (next.done) break
       await output.writeFile(next.value); bytes += next.value.length
-      if (Date.now() - last > 250 && bytes > 1024 * 1024) { last = Date.now(); toast(`Downloading ${path.basename(target)}�${total ? ` ${Math.round(bytes / total * 100)}%` : ''}`, { id: notice, duration: Infinity }) }
+      if (Date.now() - last > 250 && bytes > 1024 * 1024) { last = Date.now(); toast(`Downloading ${path.basename(target)}…${total ? ` ${Math.round(bytes / total * 100)}%` : ''}`, { id: notice, duration: Infinity }) }
     }
     await output.close()
     await rename(partial, target)

@@ -15,7 +15,7 @@ import {
 import type { PreviewServer } from "../state/protocol";
 import { closePreview, openPreview, type PreviewPage } from "../state/previews";
 import { onPreviewRequested, usePreviewRequest } from "../state/previewRequests";
-import { errorText, getState, rpc, useApp } from "../state/runtime";
+import { errorText, getState, knownThread, rpc, useApp } from "../state/runtime";
 import { useLayout } from "../state/layout";
 import { showToast } from "../ui/Toast";
 import { MenuButton, type MenuItem } from "../ui/ActionMenu";
@@ -33,6 +33,7 @@ const serverDetail = (server: PreviewServer) =>
 export function PreviewPane({ threadId, initialTarget }: { threadId: string; initialTarget?: string }) {
   const app = useApp();
   const { colors } = useTheme();
+  const sandbox = !!knownThread(threadId)?.sandbox;
   const [address, setAddress] = useState(initialTarget ?? "");
   const [page, setPage] = useState<PreviewPage | null>(null);
   const [opening, setOpening] = useState(false);
@@ -151,7 +152,7 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
           ) : servers.length ? (
             <>
               <SectionHeader
-                title="Running on your computer"
+                title={sandbox ? "Running in the sandbox" : "Running on your computer"}
                 count={servers.length}
                 action={{ title: "Refresh", onPress: () => void loadServers() }}
                 first
@@ -169,7 +170,7 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
                   />
                 ))}
               </InsetGroup>
-              <SectionFooter>Pages load through your computer, so localhost works from here.</SectionFooter>
+              {!sandbox && <SectionFooter>Pages load through your computer, so localhost works from here.</SectionFooter>}
             </>
           ) : (
             <Empty
@@ -234,7 +235,7 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
                 return false;
               }}
               onNavigationStateChange={(nav) => setTitle(nav.title && !/^https?:/.test(nav.title) ? nav.title : "")}
-              onHttpError={(e) => e.nativeEvent.statusCode >= 500 && setError(`The dev server answered ${e.nativeEvent.statusCode}. Check its terminal on your computer.`)}
+              onHttpError={(e) => e.nativeEvent.statusCode >= 500 && setError(`The dev server answered ${e.nativeEvent.statusCode}. Check its terminal${sandbox ? "" : " on your computer"}.`)}
               onError={(e) => setError(e.nativeEvent.description || "The page could not load. Check that the dev server is still running.")}
               javaScriptEnabled
               domStorageEnabled

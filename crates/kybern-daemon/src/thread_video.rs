@@ -55,6 +55,11 @@ pub(crate) fn find(root: &Path, home: Option<&Path>, reference: &str) -> Result<
     Ok(Video { name, size: meta.len(), mime, path })
 }
 
+/// `mime`, if it is one of a video that Kybern plays: what a sandbox says about its file isn't trusted.
+pub(crate) fn known_mime(mime: &str) -> Option<&'static str> {
+    ["video/mp4", "video/webm", "video/quicktime"].into_iter().find(|known| *known == mime)
+}
+
 /// The media type a video's extension names: the formats the embedded web views play.
 pub(crate) fn video_mime(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -141,7 +146,7 @@ pub async fn serve_player(
 }
 
 fn player(tickets: &PreviewTickets, port: u16, headers: &HeaderMap, ticket: &str, hold: bool) -> Response<Body> {
-    let Some(TicketKind::Video { .. }) = tickets.lookup(ticket).map(|info| info.kind) else {
+    let Some(TicketKind::Video { .. } | TicketKind::BoxVideo { .. }) = tickets.lookup(ticket).map(|info| info.kind) else {
         return plain(StatusCode::NOT_FOUND, EXPIRED);
     };
     // A ticket is a UUID; nothing else reaches the page or its policy.
@@ -173,6 +178,9 @@ fn player(tickets: &PreviewTickets, port: u16, headers: &HeaderMap, ticket: &str
 
 /// `GET /video/{ticket}/media`: the video's bytes, a single byte range or all of it, with its own media type.
 pub async fn serve_media(State(state): State<AppState>, headers: HeaderMap, UrlPath(ticket): UrlPath<String>) -> Response<Body> {
+    if let Some(response) = crate::sandbox::http::video(&state, &ticket, &headers).await {
+        return response;
+    }
     media(&state.previews, &headers, &ticket).await
 }
 

@@ -1,0 +1,192 @@
+{
+  "threads.fork_note": {
+    "why": "The menus leave these items out for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/fork/ForkSheet.tsx",
+      "apps/mobile/app/fork-machine.tsx"
+    ]
+  },
+  "threads.fork_to_machine": {
+    "why": "The menus leave these items out for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/fork/ForkSheet.tsx",
+      "apps/mobile/app/fork-machine.tsx"
+    ]
+  },
+  "threads.move_to_machine": {
+    "why": "The menus leave these items out for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/fork/ForkSheet.tsx",
+      "apps/mobile/app/fork-machine.tsx"
+    ]
+  },
+  "threads.move_abandon": {
+    "why": "A sandbox thread doesn't move to another machine, so the bar isn't there.",
+    "callers": [
+      "apps/gpuix/src/fork/MoveBar.tsx",
+      "apps/mobile/src/features/MoveBanner.tsx"
+    ]
+  },
+  "threads.worktree.inspect": {
+    "why": "The menus and Thread details leave Remove worktree out for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/dialogs/WorktreeCleanup.tsx",
+      "apps/mobile/src/features/ThreadDetails.tsx"
+    ]
+  },
+  "threads.worktree.remove": {
+    "why": "The menus and Thread details leave Remove worktree out for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/dialogs/WorktreeCleanup.tsx",
+      "apps/mobile/src/features/ThreadDetails.tsx"
+    ]
+  },
+  "threads.files.outside": {
+    "why": "Asked before a link opens. Refused, the link opens as it is written, and the sandbox says why it can't.",
+    "callers": [
+      "apps/gpuix/src/transcript/outsideFile.ts"
+    ]
+  },
+  "threads.switch_continue": {
+    "why": "The panel comes from the thread's target, where the computer never says it for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/requests/AccountCards.tsx",
+      "apps/mobile/src/features/ThreadPanels.tsx"
+    ]
+  },
+  "threads.account_wait.continue": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/AccountNotice.tsx",
+      "apps/mobile/src/features/Transcript.tsx"
+    ]
+  },
+  "threads.permissions.apply": {
+    "why": "The panel comes from the thread's target, where the computer never says it for a sandbox thread.",
+    "callers": [
+      "apps/gpuix/src/requests/Activity.tsx",
+      "apps/mobile/src/features/ThreadPanels.tsx"
+    ]
+  },
+  "threads.browser.resolve": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/pageOpen.ts",
+      "apps/mobile/src/features/Transcript.tsx"
+    ]
+  },
+  "threads.browser.callback": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/PageRow.tsx"
+    ]
+  },
+  "browser.handoff": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/pageOpen.ts"
+    ]
+  },
+  "requests.act": {
+    "why": "The card is the computer's own, which answers it. A sandbox can't send one (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/requests/progress.ts",
+      "apps/mobile/src/state/requestProgress.ts"
+    ]
+  },
+  "requests.login.handoff": {
+    "why": "Agents in a sandbox can't ask for a sign-in (sandbox/allow.rs).",
+    "callers": [
+      "apps/gpuix/src/requests/Login.tsx"
+    ]
+  },
+  "integrations.login": {
+    "why": "Sign in is off for a sandbox thread on the desktop, and the phone lists no plugins for one.",
+    "callers": [
+      "apps/gpuix/src/settings/Integrations.tsx",
+      "apps/mobile/src/features/settings/Integrations.tsx"
+    ]
+  },
+  "files.read": {
+    "why": "A sandbox thread's files are read and written with threads.files.*.",
+    "callers": [
+      "apps/gpuix/src/dock/fileBuffers.ts",
+      "apps/mobile/app/file.tsx"
+    ]
+  },
+  "files.write": {
+    "why": "A sandbox thread's files are read and written with threads.files.*.",
+    "callers": [
+      "apps/gpuix/src/dock/fileBuffers.ts",
+      "apps/mobile/app/file.tsx"
+    ]
+  },
+  "github.pr.create_group": {
+    "why": "A project of several repositories has no sandboxes.",
+    "callers": [
+      "apps/gpuix/src/dock/GroupDiff.tsx",
+      "apps/mobile/src/features/Changes.tsx",
+      "apps/mobile/src/features/WorkspaceMenu.tsx"
+    ]
+  },
+  "github.pr.action": {
+    "why": "Only a checkout names a thread, and sandbox threads aren't among those to choose from.",
+    "callers": [
+      "apps/gpuix/src/pulls/useReview.ts",
+      "apps/gpuix/src/transcript/PrCard.tsx",
+      "apps/mobile/app/pr-sheet.tsx",
+      "apps/mobile/src/state/pulls.ts"
+    ]
+  },
+  "threads.visuals.publish": {
+    "why": "No app calls it.",
+    "callers": []
+  },
+  "threads.visuals.preview": {
+    "why": "No app calls it.",
+    "callers": []
+  },
+  "threads.mcp_apps.frame": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/visualDocs.ts"
+    ]
+  },
+  "threads.mcp_apps.tool": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/McpAppCard.tsx"
+    ]
+  },
+  "threads.mcp_apps.call": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/McpAppCard.tsx"
+    ]
+  },
+  "threads.mcp_apps.read": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/McpAppCard.tsx"
+    ]
+  },
+  "threads.mcp_apps.context": {
+    "why": "The row comes from an event that the computer takes from no sandbox (sandbox/home_copy.rs).",
+    "callers": [
+      "apps/gpuix/src/transcript/McpAppCard.tsx"
+    ]
+  },
+  "subagents.send": {
+    "why": "Agents that an agent starts in a sandbox have no thread of their own.",
+    "callers": [
+      "apps/gpuix/src/subagents/Composer.tsx",
+      "apps/mobile/app/thread/[id].tsx"
+    ]
+  },
+  "subagents.send_to_parent": {
+    "why": "Agents that an agent starts in a sandbox have no thread of their own.",
+    "callers": [
+      "apps/gpuix/src/subagents/Composer.tsx"
+    ]
+  }
+}

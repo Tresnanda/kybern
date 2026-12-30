@@ -5122,6 +5122,8 @@ export interface FilesListResult {
 
 export interface FilesReadParams {
   project_id: ProjectId;
+  /** The thread whose file tab asks: refused for one in a sandbox, whose files are only there. */
+  thread_id?: ThreadId;
   path: string;
   max_bytes?: number;
   /** A `version` from an earlier read: an unchanged file returns `unchanged` with no content. */
@@ -5138,6 +5140,8 @@ export interface ThreadFileReadParams {
 /** Replace an existing text file (atomically). `expected_version` makes a newer file on disk a CONFLICT error. */
 export interface FilesWriteParams {
   project_id: ProjectId;
+  /** See `FilesReadParams.thread_id`. */
+  thread_id?: ThreadId;
   path: string;
   content: string;
   expected_version?: string;

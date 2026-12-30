@@ -3421,7 +3421,9 @@ pub async fn run() -> Result<()> {
         }
         Cmd::Write { project, path, from, expected_version } => {
             let content = read_input(&from)?;
-            let r = client.call::<FilesWrite>(FilesWriteParams { project_id: project.parse()?, path, content, expected_version }).await?;
+            let r = client
+                .call::<FilesWrite>(FilesWriteParams { project_id: project.parse()?, thread_id: None, path, content, expected_version })
+                .await?;
             println!("{}  {} bytes", r.version, r.size);
         }
         Cmd::ThreadWrite { thread, path, from, expected_version } => {
@@ -3433,7 +3435,13 @@ pub async fn run() -> Result<()> {
         }
         Cmd::Cat { project, path } => {
             let r = client
-                .call::<FilesRead>(FilesReadParams { project_id: project.parse()?, path, max_bytes: 512 * 1024, if_version: None })
+                .call::<FilesRead>(FilesReadParams {
+                    project_id: project.parse()?,
+                    thread_id: None,
+                    path,
+                    max_bytes: 512 * 1024,
+                    if_version: None,
+                })
                 .await?;
             if r.binary {
                 eprintln!("binary file, {} bytes", r.size);

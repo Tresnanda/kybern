@@ -253,10 +253,10 @@ async fn the_home_machine_refuses_what_it_does_not_offer() {
     assert!(matches!(&told, Told::Failed(why) if why.contains("This turn has ended")));
 }
 
+/// Give the project an origin on GitHub, in a folder of the test, and a `gh` that remembers the pull request it made in
+/// `made`, `made.args` and `made.body`. Returns the origin.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
-    let world = World::kept().await;
+pub(super) fn on_github(world: &World) -> PathBuf {
     let root = world.cluster.dir.path();
     let (origin, app) = (root.join("origin.git"), root.join("app"));
     git(root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
@@ -275,7 +275,15 @@ async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
     );
     kybern_protocol::process::write_executable(&gh, &script).unwrap();
     world.home.state.sandbox_sign_ins.use_gh(&gh);
+    origin
+}
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pull_request_is_opened_at_home_from_the_threads_own_branch() {
+    let world = World::kept().await;
+    let origin = on_github(&world);
+    let root = world.cluster.dir.path();
     let id = at_work(&world, "supervised").await;
     let arguments = json!({ "title": "--web", "body": "What it does" });
     let answer = async {

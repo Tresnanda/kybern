@@ -75,12 +75,18 @@ forwarded! {
     FilesList => AwakeBox,
     FilesSearch => AwakeBox,
     ArtifactRead => AwakeBox,
+    ArtifactPreview => AwakeBox,
+    ThreadVideo => AwakeBox,
+    SecretsTarget => Box,
+    SecretsStore => Box,
     GitStatusMethod => AwakeBox,
     GitCommit => Box,
     ThreadsDiff => AwakeBox,
     ThreadsCompare => AwakeBox,
     ThreadsCommit => AwakeBox,
     ThreadsRevert => Box,
+    // This machine pushes the branch and opens it.
+    PrCreate => Box,
     // Terminals and previews.
     TerminalsCreate => Box,
     TerminalsList => AwakeBox,
@@ -105,8 +111,6 @@ const REFUSED: &[&str] = &[
     "threads.worktree.inspect",
     "threads.worktree.remove",
     "threads.files.outside",
-    "threads.videos.get",
-    "threads.artifacts.preview",
     "threads.switch_continue",
     "threads.account_wait.continue",
     "threads.permissions.apply",
@@ -116,10 +120,10 @@ const REFUSED: &[&str] = &[
     "requests.act",
     "requests.login.handoff",
     "integrations.login",
-    "secrets.target",
-    "secrets.store",
-    // Pull requests need the branch on this machine first (2b).
-    "github.pr.create",
+    // The project's own checkout on this machine. The thread's files are asked for with `threads.files.*`.
+    "files.read",
+    "files.write",
+    // A project of several repositories has no sandboxes.
     "github.pr.create_group",
     "github.pr.action",
     // An agent there shows a page with its tool, which embeds what the page needs. Apps of MCP servers aren't shown.
@@ -326,8 +330,6 @@ const HOME: &[&str] = &[
     "github.actions.dispatch",
     "github.starred",
     "github.star",
-    "files.read",
-    "files.write",
     "files.send",
     "skills.list",
     "skills.inventory",
@@ -508,6 +510,19 @@ async fn forward(
         return follow_terminal(ctx, &link, parse(params)?).await;
     }
     match method {
+        PrCreate::NAME => return crate::rpc::ok(super::pull_request::create(state, &link, thread_id, parse(params)?).await?),
+        ArtifactPreview::NAME => {
+            // The page is shown from this machine, as one of its own is.
+            let file = check(ArtifactRead::NAME, link.call(ArtifactRead::NAME, params).await.map_err(answer_of)?)?;
+            let ticket = crate::artifacts::issue_file(parse(file)?).map_err(crate::rpc::bad)?;
+            return crate::rpc::ok(ArtifactPreviewResult { ticket });
+        }
+        GitStatusMethod::NAME => {
+            let asked = parse(params)?;
+            let status = link.call_typed::<GitStatusMethod>(&asked);
+            let (status, pull_request) = tokio::join!(status, super::pull_request::open_of(state, thread_id));
+            return crate::rpc::ok(GitStatus { pull_request, ..status.map_err(answer_of)? });
+        }
         ThreadsSteer::NAME => {
             let mut message: QueuedMessage = parse(params)?;
             state.orchestrator.ensure_attachments_here(&message.message).map_err(crate::rpc::bad)?;
@@ -539,7 +554,10 @@ async fn forward(
     let asked = params.clone();
     let answer = link.call(method, params).await;
     // The user changed something there themselves, which no turn of an agent saves.
-    if matches!(method, ThreadFileWrite::NAME | GitCommit::NAME | ThreadsRevert::NAME | ThreadsCommit::NAME | TerminalsClose::NAME) {
+    if matches!(
+        method,
+        ThreadFileWrite::NAME | GitCommit::NAME | ThreadsRevert::NAME | ThreadsCommit::NAME | TerminalsClose::NAME | SecretsStore::NAME
+    ) {
         state.sandboxes.tell_box_of(thread_id, Event::Changed(thread_id));
     }
     let result = check(method, answer.map_err(answer_of)?)?;
@@ -589,6 +607,26 @@ fn accept(
             }
             preview.ticket = Some(ticket);
             crate::rpc::ok(preview)
+        }
+        ThreadVideo::NAME => {
+            let mut video: ThreadVideoResult = parse(result)?;
+            let mime = crate::thread_video::known_mime(&video.mime).ok_or_else(unreadable)?;
+            let play = asked.get("play").and_then(Value::as_bool).unwrap_or(false);
+            video.ticket = video.ticket.filter(|_| play);
+            if let Some(ticket) = &video.ticket
+                && !state.previews.adopt(ticket, TicketKind::BoxVideo { mime }, thread_id, Some(ctx.principal.token_id))
+            {
+                return Err(unreadable());
+            }
+            crate::rpc::ok(video)
+        }
+        SecretsStore::NAME => {
+            // The person is told where the key went, so that is what they asked for.
+            let mut stored: SecretsStoreResult = parse(result)?;
+            let SecretsStoreParams { env_key, file, .. } = parse(asked.clone())?;
+            stored.env_key = env_key;
+            stored.file = file.unwrap_or(stored.file);
+            crate::rpc::ok(stored)
         }
         TaskStop::NAME | TaskBackground::NAME => {
             let mut task: RuntimeTask = parse(result)?;
@@ -665,12 +703,12 @@ fn typed<M: Method>(result: Value) -> Result<Value, RpcError> {
     serde_json::to_value(result).map_err(RpcError::internal)
 }
 
-fn unreadable() -> RpcError {
+pub(super) fn unreadable() -> RpcError {
     refusal(&unreachable("the sandbox gave an unreadable answer"))
 }
 
 /// A failed call to a box, for the client that asked.
-fn answer_of(error: LinkError) -> RpcError {
+pub(super) fn answer_of(error: LinkError) -> RpcError {
     match error {
         LinkError::Lost(reason) => refusal(&unreachable(reason)),
         LinkError::Refused(error) => their_error(error),
@@ -711,5 +749,15 @@ mod tests {
         let unknown: Vec<_> = listed.iter().filter(|name| !methods.contains(*name)).collect();
         assert!(unknown.is_empty(), "no such method: {unknown:?}");
         assert_eq!(listed.len(), ROUTES.len(), "a method is listed twice");
+    }
+
+    /// The table names each caller in the apps and what keeps a sandbox thread away from it. The client's tests hold it to
+    /// the apps.
+    #[test]
+    fn the_apps_know_what_is_refused() {
+        let table = include_str!("../../../../packages/kybern-client/tests/sandbox-refused.json");
+        let table: serde_json::Map<String, Value> = serde_json::from_str(table).unwrap();
+        let known: Vec<&str> = table.keys().map(String::as_str).collect();
+        assert_eq!(known, REFUSED, "say in sandbox-refused.json how the apps keep a sandbox thread away from it");
     }
 }

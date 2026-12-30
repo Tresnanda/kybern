@@ -40,6 +40,7 @@ pub mod prepare;
 mod probe;
 pub mod project;
 pub mod project_files;
+pub mod pull_request;
 pub mod push;
 pub mod recover;
 mod runs_programs;

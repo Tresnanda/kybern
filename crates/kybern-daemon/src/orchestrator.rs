@@ -4730,6 +4730,11 @@ impl Orchestrator {
 
     pub async fn generate_pr_text(&self, thread: &Thread, base: &str) -> Result<(String, String)> {
         let diff = crate::github::diff_against_base(std::path::Path::new(&thread.cwd), base).await.unwrap_or_default();
+        self.pr_text_of(thread, &diff).await
+    }
+
+    /// A pull request's title and body, written from `diff`.
+    pub(crate) async fn pr_text_of(&self, thread: &Thread, diff: &str) -> Result<(String, String)> {
         let prompt = format!(
             "Write a pull request title and description for the diff below. Format exactly as:\nTITLE: <under 70 characters>\nBODY:\n<markdown with a short summary and a bullet list of changes>\n\nThread request: {}\n\nDiff:\n{}",
             thread.title,

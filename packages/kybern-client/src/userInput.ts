@@ -145,6 +145,10 @@ export const COMPUTER_MENTION_SKILL = {
   enabled: true,
 } as const
 
+/** The skills a thread can use: a sandbox has no screen of this computer, so `@Computer` isn't one of them there. */
+export const skillsFor = <T extends { path?: string | null }>(skills: readonly T[], sandbox: boolean): readonly T[] =>
+  sandbox ? skills.filter((skill) => skill.path !== COMPUTER_MENTION_PATH) : skills
+
 /** A `{ type: "mention" }` content part: plugins, `@Computer`, and Kybern notes and tasks. */
 export type MentionPart = Extract<ContentPart, { type: "mention" }>
 

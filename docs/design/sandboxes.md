@@ -482,6 +482,14 @@ result type. What a client could use on this machine (terminal ids, preview tick
 `accept`. HTTP routes for files, pictures and previews do the same in `sandbox/http.rs`; a client never learns the box's
 address, and the home machine sets the security headers of what it passes on.
 
+Some answers need both sides, and `forward()` has an arm for each: **Create pull request** (`sandbox/pull_request.rs`)
+commits in the box, pushes by the rule under Pushing and runs `gh` at home; `git.status` gets its pull request from `gh` at
+home; an artifact's page is read in the box and shown from here.
+
+What is refused is offered nowhere. `packages/kybern-client/tests/sandbox-refused.json` says for each refused method which
+files of the apps call it and what keeps a sandbox thread away from it. A test here holds its methods to `REFUSED`, and one
+in the client's tests holds its callers to the apps' code, so a new refusal or a new caller has to be looked at.
+
 ## What a box may send
 
 Three things reach the home machine, each through one gate:
@@ -611,11 +619,12 @@ the thread, under that thread's permission mode (`orchestrator/sandbox_tools.rs`
   A harness brings its sign-in into the box, so an agent may only start those that somebody outside started a thread with
   in this box, or any when the project's `agents` is `allowed` (`agents_for_boxed`).
 - **Pull requests:** `kybern_pull_request_create` pushes the thread's own branch by the rule under Pushing and runs `gh`
-  at home. It asks first unless the thread is in Auto or Full access.
+  at home. It asks first unless the thread is in Auto or Full access. One that the agent opened itself is found after the
+  turn from the commands it ran, and counts only for the project's own repository (`link_sandbox_pull_requests`).
 - **MCP servers** (`mcp_gateway/boxed.rs`). The box gets the names. Each request goes home, where the thread's servers
   are looked up again and the credentials are added. Servers can't ask the agent for anything back, and there is no open
   stream. A box can call them without the user, so a program on the home machine, or an address in its network, is only
-  offered when `McpServer.in_sandboxes` is `true`; servers on the internet are, unless it is `false`. A name is looked
+  offered when `McpServer.in_sandboxes` is `true`, and such a program works in the project's own folder at home; servers on the internet are, unless it is `false`. A name is looked
   up again for each connection of such a server, which only goes to a public address (`internet_client`). Servers of other
   machines aren't offered. New servers appear in the agent's next session.
 - **Antigravity** has no per-session MCP list, so the box daemon adds its one `kybern` entry to the box's `agy` as at home
@@ -632,7 +641,8 @@ box mode.
 - `World::new()` has a home machine with the fake service connected, and a project that is in every box
   (`FakeService::image()` is what a new box has on its disk). `Cluster::alone` needs no loopback aliases, so these tests
   run on macOS too.
-- A message is a script for the agent, one step in each line: `say`, `write`, `picture`, `ask`, `wait <gate>`, `fail`.
+- A message is a script for the agent, one step in each line: `say`, `write`, `picture`, `ask`, `wait <gate>`, `fail`,
+  `runs <command> => <what it prints>`.
 - `fail(op, kind)` for one call to the service, `breaks(op, kind)` for all of them, and `calls(op)`; `falls_asleep`,
   `loses` and `set_capabilities` for what a service does by itself. `hold(op)` keeps a call from ending,
   `lose_answer(op)` does it and says nothing, `miss_deletion` says a box is deleted that isn't, and `stranger(label)`

@@ -6,6 +6,7 @@ import {
   SANDBOX_AGENTS_TOOL,
   type ApprovalRequest,
   type McpServer,
+  type McpServersListResult,
   type SandboxAgentSettings,
   type SandboxAgentsBox,
   type SandboxAgentsCardInput,
@@ -165,3 +166,6 @@ function onTheInternet(url: string): boolean {
 /** Agents in sandboxes may use this server: what was chosen, else yes for one on the internet and no for everything here. */
 export const serverInSandboxes = (server: Pick<McpServer, "in_sandboxes" | "transport">): boolean =>
   server.in_sandboxes ?? (server.transport.type === "http" && onTheInternet(server.transport.url));
+
+/** The servers a sandbox thread's agent can have: the ones of its own computer that may be used from there. Another machine's never reach it. */
+export const serversForSandbox = (list: McpServersListResult): McpServersListResult => ({ ...list, servers: list.servers.filter((entry) => serverInSandboxes(entry.server)), peers: [] });

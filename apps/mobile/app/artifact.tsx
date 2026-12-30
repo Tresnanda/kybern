@@ -9,6 +9,8 @@ import {
   rpc,
   useApp,
 } from "../src/state/runtime";
+import { problemOf } from "../../../packages/kybern-client/src/problem";
+import { SANDBOX_SUBJECTS } from "../../../packages/kybern-client/src/types";
 import { InSandbox } from "../src/features/Sandbox";
 import { Markdown } from "../src/ui/Markdown";
 import { Tap, Icon, ErrorBanner, T } from "../src/ui/primitives";
@@ -26,7 +28,8 @@ export default function ArtifactPreview() {
   const [uri, setUri] = useState("");
   const [error, setError] = useState("");
   const [code, setCode] = useState(false);
-  // A page from a sandbox isn't run from the computer: its source is shown.
+  // An older computer doesn't show a sandbox's page: its source is shown.
+  const [sourceOnly, setSourceOnly] = useState(false);
   const sandbox = !!knownThread(threadId)?.sandbox;
   const markdown = /\.(md|markdown)$/i.test(path ?? "");
   useEffect(() => {
@@ -35,6 +38,7 @@ export default function ArtifactPreview() {
     setSource(null);
     setUri("");
     setError("");
+    setSourceOnly(false);
     void rpc("threads.artifacts.read", { thread_id: threadId, path })
       .then(async (result) => {
         if (result.binary || result.truncated)
@@ -42,12 +46,18 @@ export default function ArtifactPreview() {
             "This file is binary or larger than 1 MB. Open the hosted artifact instead.",
           );
         if (alive) setSource(result.content);
-        if (sandbox) setCode(true);
-        else if (!markdown) {
+        if (!markdown) {
           const result = await rpc("threads.artifacts.preview", {
             thread_id: threadId,
             path,
+          }).catch((e) => {
+            if (problemOf(e)?.subject !== SANDBOX_SUBJECTS.unsupported) throw e;
+            return null;
           });
+          if (!result) {
+            if (alive) setSourceOnly(true);
+            return;
+          }
           const opened = await openMachinePage(`/artifact-preview/${encodeURIComponent(result.ticket)}`, { threadId });
           if (!alive) return opened.close();
           page = opened;
@@ -61,7 +71,7 @@ export default function ArtifactPreview() {
       alive = false;
       page?.close();
     };
-  }, [threadId, path, markdown, sandbox, app.activeId]);
+  }, [threadId, path, markdown, app.activeId]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: title ?? "Artifact" }} />
@@ -75,7 +85,7 @@ export default function ArtifactPreview() {
               {sandbox ? "From the sandbox" : "Local preview"}
             </T>
           </View>
-          {(!sandbox || markdown) && <Tap
+          {!sourceOnly && <Tap
             label={code ? "Show preview" : "View source"}
             selected={code}
             static
@@ -132,9 +142,9 @@ export default function ArtifactPreview() {
               />
             </View>
           )}
-          {(code || markdown) && (
+          {(code || markdown || sourceOnly) && (
             <ScrollView contentContainerStyle={{ padding: 16 }}>
-              {code ? (
+              {code || !markdown ? (
                 <T variant="mono" selectable>
                   {source}
                 </T>

@@ -40,6 +40,24 @@ export const sandboxServiceName = (id: string): string => sandboxServiceFacts(id
 /** The folder a thread works in: in its sandbox when it has one, where `cwd` is no folder at all. */
 export const threadFolder = (thread: Pick<Thread, "cwd" | "sandbox">): string => (thread.sandbox ? thread.sandbox.checkout ?? "" : thread.cwd);
 
+/** Why the sandbox's own files and changes can't be read now; `null` while it is up. */
+export function sandboxClosed(sandbox: Pick<ThreadSandbox, "stage"> | null | undefined): { title: string; detail: string } | null {
+  switch (sandbox?.stage) {
+    case "asleep":
+      return { title: "The sandbox is asleep", detail: "Reply in the thread to wake it." };
+    case "starting":
+      return { title: "The sandbox is starting", detail: "This shows up when it runs." };
+    case "deleted":
+      return { title: "The sandbox is deleted", detail: "Reply in the thread to continue in a new one." };
+    case "saving":
+      return { title: "The sandbox is saving", detail: "This shows up when it runs again." };
+    case "failed":
+      return { title: "The sandbox isn’t running", detail: "Open the thread to see why." };
+    default:
+      return null;
+  }
+}
+
 /** The host name a browser on this computer opens a sandbox's pages under, one per sandbox. Browsers share cookies between all
  *  ports of `127.0.0.1`, so an untrusted page there could read and set those of the person's other local pages. */
 export const sandboxHost = (thread: Pick<Thread, "id" | "sandbox">): string =>

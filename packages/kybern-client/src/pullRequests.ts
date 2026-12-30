@@ -774,12 +774,12 @@ export function emptyPrTitle(filter: PrFilter): string {
 
 // ---- checkout and repair conversations ----
 
-type ThreadLike = Pick<Thread, "id" | "project_id" | "status" | "worktree" | "subagent" | "delegation">;
+type ThreadLike = Pick<Thread, "id" | "project_id" | "status" | "worktree" | "subagent" | "delegation" | "sandbox">;
 
-/** Conversations in this project with their own worktree: where a checkout or repair can run. */
+/** Conversations in this project with their own worktree on the computer: where a checkout or repair can run. */
 export function repairChoices<T extends ThreadLike>(threads: readonly T[], projectId: string): T[] {
   return threads.filter(
-    (t) => t.project_id === projectId && !!t.worktree && t.status !== "archived" && !t.subagent && !t.delegation,
+    (t) => t.project_id === projectId && !!t.worktree && t.status !== "archived" && !t.subagent && !t.delegation && !t.sandbox,
   );
 }
 

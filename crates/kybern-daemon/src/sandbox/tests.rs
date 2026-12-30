@@ -36,6 +36,8 @@ mod crashes;
 mod kept;
 #[path = "left_tests.rs"]
 mod left_behind;
+#[path = "person_tests.rs"]
+mod person;
 #[cfg(unix)]
 #[path = "prepare_tests.rs"]
 mod prepared;

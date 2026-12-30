@@ -10,7 +10,7 @@ import { Dialog, DialogHeader } from '../nav/overlay.tsx'
 import { visualTheme } from '../preview/theme.ts'
 import { visualLink } from '../../../../packages/kybern-client/src/visuals.ts'
 import { artifactView, publishArtifactPrompt, type ArtifactView } from '../../../../packages/kybern-client/src/artifacts.ts'
-import type { ArtifactTool, FilesReadResult, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import { SANDBOX_SUBJECTS, type ArtifactTool, type FilesReadResult, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { callThread, requireThreadClient, threadClient, useThreadLive } from '../state.ts'
 import { launchBrowser, launchPage } from '../preview/browser.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
@@ -18,7 +18,7 @@ import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { TaskWindow, type TaskWindowEntry } from '../tasks/TaskWindow.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { ErrorLine, Section } from './parts.tsx'
-import { asError } from '../../../../packages/kybern-client/src/problem.ts'
+import { asError, problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { Button } from '../kit/Button.tsx'
 import { artifactBrowserCopy, type ArtifactBrowserPhase } from './artifactFallback.ts'
@@ -87,13 +87,14 @@ function useArtifactFile(threadId: string, path: string) {
   const [file, setFile] = useState<FilesReadResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [url, setUrl] = useState<string | null>(null)
+  const [sourceOnly, setSourceOnly] = useState(false)
   const markdown = /\.(md|markdown)$/i.test(path)
   // A preview that failed while the machine was away opens again once it is back; a blip never reloads one that works.
   const live = useThreadLive(threadId)
   const reopen = error ? live : true
   useEffect(() => {
     let alive = true, close = () => {}
-    setFile(null); setError(null); setUrl(null)
+    setFile(null); setError(null); setUrl(null); setSourceOnly(false)
     let client: NonNullable<ReturnType<typeof threadClient>>
     try { client = requireThreadClient(threadId) } catch (e) { setError(asError(e)); return }
     void client.call('threads.artifacts.read', { thread_id: threadId, path: path }).then(async result => {
@@ -102,15 +103,20 @@ function useArtifactFile(threadId: string, path: string) {
       setFile(result)
       // Without a web view no frame will show the page: the ticket is minted when the reader opens it in the browser.
       if (!markdown && webHost.available) {
-        const preview = await client.call('threads.artifacts.preview', { thread_id: threadId, path: path })
-        if (!alive) return
+        const preview = await client.call('threads.artifacts.preview', { thread_id: threadId, path: path }).catch((e: unknown) => {
+          // A daemon before 0.36 shows no page of a sandbox: what the file says is still there to read.
+          if (problemOf(e)?.subject !== SANDBOX_SUBJECTS.unsupported) throw e
+          if (alive) setSourceOnly(true)
+          return null
+        })
+        if (!alive || !preview) return
         const page = await client.openPage(`/artifact-preview/${encodeURIComponent(preview.ticket)}`)
         if (alive) { close = page.close; setUrl(page.url) } else page.close()
       }
     }).catch(e => { if (alive) setError(asError(e)) })
     return () => { alive = false; close() }
   }, [threadId, path, reopen])
-  return { file, error, setError, url, markdown }
+  return { file, error, setError, url, markdown, sourceOnly }
 }
 
 /** Open the artifact's page in the default browser with a fresh preview ticket (single use, 60 s: "open again" asks for another). */
@@ -142,14 +148,14 @@ function ArtifactInBrowser({ threadId, path, title, hidden }: { threadId: string
 export function ArtifactTab({ threadId, path, url: hosted }: { threadId: string; path: string; url?: string }) {
   const t = useTheme()
   const renderer = useGpuixRequired()
-  const { file, error, setError, url, markdown } = useArtifactFile(threadId, path)
-  const [source, setSource] = useState(false)
+  const { file, error, setError, url, markdown, sourceOnly } = useArtifactFile(threadId, path)
+  const [chosen, setSource] = useState(false), source = chosen || sourceOnly
   const [host, setHost] = useState<PublicInstance | null>(null)
   const [height, setHeight] = useState(400)
   useEffect(() => host ? observeElementBounds(renderer, host.id, e => { if (e.rect) setHeight(h => Math.abs(h - e.rect!.height) < 0.5 ? h : e.rect!.height) }) : undefined, [renderer, host])
   return <div testId="artifact-tab" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, gap: 12, padding: 16 }}>
     <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-      <Button size="sm" testId="artifact-source" onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</Button>
+      {!sourceOnly && <Button size="sm" testId="artifact-source" onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</Button>}
       {hosted && <Button size="sm" variant="ghost" onClick={() => openUrl(hosted)}>Open in Claude</Button>}
     </div>
     <div ref={setHost} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
@@ -198,14 +204,14 @@ function ArtifactFrame({ id, url, height, hidden, onFailed }: { id: string; url:
 /** Desktop `ArtifactPreview`: a dialog with Source and Preview, the page in a sandboxed frame, Markdown rendered natively. */
 function ArtifactPreview({ thread, artifact, close }: { thread: Thread; artifact: ArtifactView; close: () => void }) {
   const t = useTheme(), size = useNativeWindowSize()
-  const { file, error, setError, url, markdown } = useArtifactFile(thread.id, artifact.path!)
-  const [source, setSource] = useState(false)
+  const { file, error, setError, url, markdown, sourceOnly } = useArtifactFile(thread.id, artifact.path!)
+  const [chosen, setSource] = useState(false), source = chosen || sourceOnly
   const width = Math.min(1024, Math.max(320, size.width - 64)), height = Math.max(160, Math.min(800, size.height * 0.9) - 170)
   return <Dialog width={width} onClose={close} testId="artifact-file-preview">
     <DialogHeader title={artifact.title} description="Local preview. Open in Claude for live connectors, sharing, and version history." onClose={close} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
       <div style={{ display: 'flex', gap: 8 }}>
-        <Button size="sm" testId="artifact-source" onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</Button>
+        {!sourceOnly && <Button size="sm" testId="artifact-source" onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</Button>}
         {artifact.url && <Button size="sm" variant="ghost" onClick={() => openUrl(artifact.url!)}>Open in Claude</Button>}
       </div>
       {error ? <ProblemLine error={error} action="open the artifact" testId="artifact-problem" />

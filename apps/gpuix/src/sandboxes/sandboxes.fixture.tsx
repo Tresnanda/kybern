@@ -23,6 +23,7 @@ import path from 'node:path'
 import { agentChildren, agentRequests, agentsSummary, agentThreads, answerAgentRequest, LEAD, leadCards, leadTalk, leadThread, stopAgents } from './agents.fixture.ts'
 import { answerLimit, costHandlers, failedProblem, KEY_REFUSED, limitCard, lostWith, monthlyLimit, noticesOf, deleteBox, projectHasBoxes, unsavedWith, leftAt } from './cost.fixture.ts'
 import { AT, connectThere, ENDED, endedTurn, withServices } from './signIns.fixture.ts'
+import { workHandlers } from './work.fixture.ts'
 import { PROTOCOL_VERSION, type ProviderKind, type ProviderStatus, type SandboxConnectFlow, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_CREDENTIALS_DIR']) if (!process.env[key]) throw Error(`Sandboxes fixture requires ${key}`)
@@ -98,7 +99,7 @@ const cards: Record<string, unknown[]> = {
 }
 const talk = (id: string) => (id === LEAD ? leadTalk() : queue[id] ? [] : [
   { role: 'user', id: `${id}-u`, turn_id: `${id}-t`, seq: 1, at: ago(12), message: { parts: [{ type: 'text', text: known(id)?.title ?? 'Hello' }] } },
-  { role: 'assistant', id: `${id}-a`, turn_id: `${id}-t`, seq: 3, at: ago(10), origin: { kind: 'root' }, text: 'Stripe calls the webhook after every charge. The handler checks the signature, stores the event and answers at once; a job then updates the order. I wrote this down in `docs/billing.md`.', complete: true },
+  { role: 'assistant', id: `${id}-a`, turn_id: `${id}-t`, seq: 3, at: ago(10), origin: { kind: 'root' }, text: process.env.SANDBOX_SAYS ?? 'Stripe calls the webhook after every charge. The handler checks the signature, stores the event and answers at once; a job then updates the order. I wrote this down in `docs/billing.md`.', complete: true },
   { role: 'turn_summary', turn_id: `${id}-t`, seq: 5, at: ago(9), stop_reason: 'end_turn', usage: { input_tokens: 1200, output_tokens: 600, cache_read_tokens: 0, cache_write_tokens: 0 }, duration_ms: 96000, terminal_message_id: `${id}-a`, ...(id === ENDED ? endedTurn : {}) },
   ...noticesOf(id),
 ].filter((item) => id !== ENDED || item.role !== 'assistant'))
@@ -118,7 +119,7 @@ if (BUSY) Object.assign(signIns.find((item) => item.agent === 'codex')!, { model
 const settings: Record<string, unknown> = {
   default_provider: 'claude-code', default_permission_mode: 'full-access', worktrees_default: false, generate_titles: true, notifications: false, auto_update_harnesses: false, check_harness_versions: false, auto_update_daemon: false,
   providers: {}, background: { session_idle_minutes: 10, max_idle_sessions: 4, terminal_idle_minutes: 60, daemon_idle_exit_minutes: 0, save_power_on_battery: false }, access: { tailscale: false }, computer_use: { enabled: false, foreground: 'ask', show_cursor: false },
-  orchestration: { max_active_children: 4, lead_max_children: 6, max_depth: 2, lead_autonomy: 'propose_large', lead_workspace: 'shared', lead_push_without_asking: false, rotation_budget_tokens: 200000 }, tell_agents_about_kybern: true, sandboxes: { enabled: true, monthly_limit: monthlyLimit }, mcp_gateway: { enabled: true, servers: {} },
+  orchestration: { max_active_children: 4, lead_max_children: 6, max_depth: 2, lead_autonomy: 'propose_large', lead_workspace: 'shared', lead_push_without_asking: false, rotation_budget_tokens: 200000 }, tell_agents_about_kybern: true, sandboxes: { enabled: true, monthly_limit: monthlyLimit }, mcp_gateway: { enabled: process.env.SANDBOX_GATEWAY !== 'off', servers: {} },
 }
 if (process.env.SANDBOX_AGENT) settings.default_provider = process.env.SANDBOX_AGENT
 const size = (id: string, cpus: number, gb: number, price: number, isDefault = false) => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price, currency: 'USD', ...(isDefault ? { default: true } : {}) })
@@ -190,6 +191,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
         return {}
       },
       ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions.filter((id) => id.startsWith(`${self.id}-`))) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
+      ...workHandlers(p),
       'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting' }) : null } } },
       'sandboxes.agents.get': () => agentsSummary(p.thread_id),
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },

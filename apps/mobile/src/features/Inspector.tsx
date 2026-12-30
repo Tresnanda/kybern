@@ -192,7 +192,9 @@ function Inspector({ threadId }: { threadId: string }) {
               )}
               {tab.key === "preview" && (
                 <View style={{ flex: 1, paddingBottom: insets.bottom }}>
-                  <PreviewPane threadId={threadId} />
+                  <InSandbox thread={thread}>
+                    <PreviewPane threadId={threadId} />
+                  </InSandbox>
                 </View>
               )}
               {tab.key === "notes" && (

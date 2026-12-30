@@ -84,7 +84,8 @@ export function Integrations({ only, machineId }: { only?: 'codex-connectors'; m
       setBusy('')
     }
   }
-  const onThisProject = !!thread && thread.provider.kind === provider && thread.project_id === projectId && (!machineId || thread.machineId === machineId)
+  // The sign-in starts this machine's own agent, which a thread in a sandbox doesn't have.
+  const onThisProject = !!thread && !thread.sandbox && thread.provider.kind === provider && thread.project_id === projectId && (!machineId || thread.machineId === machineId)
   const login = async (item: Integration) => {
     if (!thread || !onThisProject) return
     setBusy(item.id); setError(null)
@@ -148,7 +149,7 @@ export function Integrations({ only, machineId }: { only?: 'codex-connectors'; m
                 {item.connect_url && <Button size="sm" variant="secondary" onClick={() => void openExternal(item.connect_url!).catch((e) => setError(failure(`open ${item.name}`, e)))}>{item.installed ? 'Manage connection' : 'Connect'}</Button>}
                 {item.can_login && <Button testId={`integration-login-${item.id}`} size="sm" variant="secondary" disabled={!connected || !!busy || !onThisProject} onClick={() => void login(item)}>Sign in</Button>}
               </div>
-              {canSignInHere && <Label color={t.textSecondary} size={12} lineHeight={19.5} style={{ marginTop: 8 }}>Open a Claude conversation in this project to sign in.</Label>}
+              {canSignInHere && <Label color={t.textSecondary} size={12} lineHeight={19.5} style={{ marginTop: 8 }}>{thread?.sandbox ? 'Open a Claude thread that runs on this computer to sign in.' : 'Open a Claude conversation in this project to sign in.'}</Label>}
             </div>
           </div>
         })}

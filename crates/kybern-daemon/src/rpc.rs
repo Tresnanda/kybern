@@ -1919,7 +1919,7 @@ fn write_error(e: anyhow::Error) -> RpcError {
 }
 
 /// A `gh` call's failure: `friendly`'s words, with the `Problem` a client recovers by as `data.problem`.
-fn gh_bad(e: anyhow::Error) -> RpcError {
+pub(crate) fn gh_bad(e: anyhow::Error) -> RpcError {
     match crate::github::friendly_problem(e) {
         (message, Some(problem)) => gh_error(message, &problem),
         (message, None) => bad(anyhow::anyhow!(message)),
@@ -1937,7 +1937,7 @@ fn gh_error(message: String, problem: &kybern_protocol::rpc::Problem) -> RpcErro
 }
 
 /// `gh_available` said no.
-fn gh_missing() -> RpcError {
+pub(crate) fn gh_missing() -> RpcError {
     let problem = crate::github::gh_problem(crate::github::GhErrorKind::GhMissing, "gh --version: program not found".into());
     gh_error(crate::github::GH_MISSING.to_string(), &problem)
 }
