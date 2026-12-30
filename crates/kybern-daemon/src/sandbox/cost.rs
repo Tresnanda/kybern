@@ -116,6 +116,21 @@ fn note_price(state: &AppState, box_id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// What the GB a box's disk grew by cost an hour. Within what a plan includes they are free, so this is the most.
+fn disk_micros(state: &AppState, box_id: Uuid, service: &dyn SandboxService) -> i64 {
+    let per_gb = service.capabilities().grow_disk.and_then(|growth| growth.micros_per_gb_hour).unwrap_or(0);
+    let grown = state.store.sandbox_box(box_id).ok().flatten().map_or(0, |row| super::disk::grown_gb(&row));
+    per_gb.saturating_mul(i64::try_from(grown).unwrap_or(i64::MAX))
+}
+
+/// The box's disk is larger from now on: its running time is counted at the new price.
+pub fn disk_grew(state: &AppState, box_id: Uuid) {
+    let Ok(Some(row)) = state.store.sandbox_box(box_id) else { return };
+    stopped(state, box_id);
+    let counted = Counted { id: box_id, service: &row.service, project: row.project_id, size: row.size.clone() };
+    noted(box_id, runs(state, counted, Some(state.sandboxes.now())));
+}
+
 /// The box answered just now.
 pub fn seen(state: &AppState, box_id: Uuid) {
     noted(box_id, state.store.sandbox_running_seen(box_id, state.sandboxes.now()));
@@ -143,7 +158,8 @@ pub async fn fill_prices(state: &AppState) {
     for row in state.store.sandbox_running_unpriced(since).unwrap_or_default() {
         let Ok(service) = state.sandboxes.service(&row.service) else { continue };
         if let Some(price) = price(state, service.as_ref(), row.size.as_deref()).await {
-            let priced = state.store.sandbox_running_price(row.id, price.micros_per_hour, &price.currency);
+            let micros = price.micros_per_hour + disk_micros(state, row.box_id, service.as_ref());
+            let priced = state.store.sandbox_running_price(row.id, micros, &price.currency);
             noted(row.box_id, priced.and_then(|()| note_price(state, row.box_id)));
         }
     }

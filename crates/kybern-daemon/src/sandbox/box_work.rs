@@ -208,7 +208,17 @@ pub fn activity(state: &AppState) -> Result<BoxActivityResult, RpcError> {
             jobs: count(jobs.iter().filter(|task| task.status.is_active()).count()),
         })
     });
-    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()? })
+    Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()?, disk: disk(state) })
+}
+
+/// The disk with the box's work folder, where checkouts and builds are.
+fn disk(state: &AppState) -> Option<BoxDisk> {
+    #[cfg(test)]
+    if let Some(disk) = *state.sandboxes.box_disk.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+        return Some(disk);
+    }
+    let (free_bytes, total_bytes) = crate::storage::disk_space(&state.paths.root)?;
+    Some(BoxDisk { free_bytes, total_bytes })
 }
 
 // ---- the files of a save ----

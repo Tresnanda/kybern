@@ -49,9 +49,12 @@ pub enum BoxTask {
     },
     /// Give a thread its checkout with the user's work in it.
     Place(PlaceTask),
-    /// Make the skill folders hold these. Answered with the versions that are missing.
+    /// Make the skill folders hold these. Answered with the versions that are missing. `bundle` names an upload with
+    /// many small versions in one compressed set ([`skills::BUNDLE_LIMITS`]).
     Skills {
         skills: Vec<SkillEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<String>,
     },
     /// Whether the agent can run here, after installing it if asked to. Answered with a [`super::agent_apps::There`].
     Agent {
@@ -166,11 +169,25 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
             place(state, task).await?;
             Value::Null
         }
-        BoxTask::Skills { skills } => {
-            let (roots, kybern, state) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
-            let upload = move |hash: &str| uploads(&state).join(skill_upload(hash));
-            let missing = tokio::task::spawn_blocking(move || skills::put(&kybern, &roots, &skills, upload)).await??;
-            serde_json::to_value(missing)?
+        BoxTask::Skills { skills, bundle } => {
+            let bundle = bundle.map(|name| upload_path(state, &name)).transpose()?;
+            let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
+            let upload = move |hash: &str| uploads(&owned).join(skill_upload(hash));
+            let placed = tokio::task::spawn_blocking(move || {
+                let unpacked = bundle.as_deref().map(|bundle| skills::unpack_bundle(bundle, &kybern)).transpose();
+                let placed = unpacked
+                    .and_then(|unpacked| skills::put(&kybern, &roots, &skills, unpacked.as_ref().map(skills::Unpacked::path), upload));
+                if let Some(bundle) = bundle {
+                    let _ = std::fs::remove_file(bundle);
+                }
+                placed
+            })
+            .await??;
+            // A harness that reads its skills once starts again at its next turn.
+            if placed.placed > 0 {
+                state.orchestrator.skills_arrived();
+            }
+            serde_json::to_value(placed.missing)?
         }
         BoxTask::Agent { agent, install } => serde_json::to_value(super::agent_apps::provide(state, agent, install).await?)?,
         BoxTask::Plugins { plugins } => serde_json::to_value(install_plugins(state, plugins).await)?,

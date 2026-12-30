@@ -125,8 +125,19 @@ impl Orchestrator {
     }
 
     /// In a box: the agent reads `note` before the thread's first message.
+    /// In a sandbox: skills arrived. A session that started before takes them in at its next turn.
+    pub(crate) fn skills_arrived(&self) {
+        self.inner.skills_arrived.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Add to what the agent is told before its next message. The same note twice is told once.
     pub(crate) fn sandbox_tell(&self, thread_id: ThreadId, note: &str) -> Result<()> {
-        self.inner.store.meta_set(&note_key(thread_id), note)
+        let notes = match self.sandbox_note(thread_id) {
+            Some(before) if before.contains(note) => return Ok(()),
+            Some(before) => format!("{before}\n\n{note}"),
+            None => note.to_string(),
+        };
+        self.inner.store.meta_set(&note_key(thread_id), &notes)
     }
 
     /// The note that waits for the thread's next message.

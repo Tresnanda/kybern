@@ -18,6 +18,7 @@ mod box_push;
 pub mod box_work;
 pub mod calls;
 pub mod cost;
+pub mod disk;
 #[cfg(test)]
 // Some of its helpers are for tests that need Unix.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -235,6 +236,9 @@ pub struct Sandboxes {
     /// Free space on the disk, as tests want it.
     #[cfg(test)]
     pub free: Mutex<Option<u64>>,
+    /// In a box: what it says about its disk, as tests want it.
+    #[cfg(test)]
+    pub box_disk: Mutex<Option<BoxDisk>>,
 }
 
 impl Default for Sandboxes {
@@ -265,6 +269,8 @@ impl Default for Sandboxes {
             passed: Mutex::default(),
             #[cfg(test)]
             free: Mutex::default(),
+            #[cfg(test)]
+            box_disk: Mutex::default(),
         }
     }
 }

@@ -5,8 +5,17 @@
 //! worker ── before_box ──> may anything be copied?          (env files are asked about first, once)
 //!        ── get_box ─────> a copy of the prepared box, or an empty one
 //!        ── install ─────> the box daemon of this version
-//! place  ── before_open ─> project, skills, the thread's agent if it is missing, plugins, the thread's checkout with the user's work, env files
+//! place  ── before_open ─> project, small skills, the thread's agent if it is missing, plugins, the thread's checkout with the user's work, env files
+//!                          (large skills follow behind the agent)
 //!        ── after_open ──> setup steps, or the agent is asked to work them out
+//! ```
+//!
+//! Threads of one box get ready at the same time. What they share takes turns ([`Part`]): the project's repository, the
+//! skill folders, installing an agent, the plugins, and the setup steps, which install system packages and fill shared
+//! caches such as `~/.cargo` and can't safely run twice at once. A thread's own checkout, its env files and the upload of
+//! its work take no turn.
+//!
+//! ```text
 //! run    ───────────────> steps an agent proposed become a card; prepared boxes are made, replaced and removed
 //! ```
 //!
@@ -59,11 +68,16 @@ enum Daemons {
 }
 
 /// What this machine remembers while it gets boxes ready.
+/// One part of filling a box at a time; the rest of the work goes on beside it.
+type Turn = Arc<tokio::sync::Mutex<()>>;
+
 pub struct Preparing {
     daemons: RwLock<Daemons>,
     source: tokio::sync::Mutex<Option<DaemonSource>>,
-    /// One thread at a time fills a box.
-    filling: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    /// What threads of one box take turns for.
+    turns: Mutex<HashMap<(Uuid, Part), Turn>>,
+    /// The boxes whose large skills are being sent, behind their agents.
+    behind: Mutex<HashSet<Uuid>>,
     /// The projects a prepared box is made for, by service.
     building: Mutex<HashSet<(ProjectId, String)>>,
     /// Held shared while a prepared box is copied, so none is deleted then.
@@ -78,7 +92,8 @@ impl Default for Preparing {
         Self {
             daemons: RwLock::default(),
             source: Default::default(),
-            filling: Mutex::default(),
+            turns: Mutex::default(),
+            behind: Mutex::default(),
             building: Mutex::default(),
             copying: Default::default(),
             changes,
@@ -104,9 +119,21 @@ impl Preparing {
         Ok(known.clone())
     }
 
-    fn filling(&self, box_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
-        lock(&self.filling).entry(box_id).or_default().clone()
+    fn turn(&self, box_id: Uuid, part: Part) -> Turn {
+        lock(&self.turns).entry((box_id, part)).or_default().clone()
     }
+}
+
+/// Something in a box that its threads share, and that one changes at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    /// The repository, which every checkout is a worktree of.
+    Project,
+    Skills,
+    Agents,
+    Plugins,
+    /// The setup steps.
+    Setup,
 }
 
 fn internal(error: anyhow::Error) -> Box<Problem> {
@@ -301,11 +328,32 @@ pub(super) fn show(state: &AppState, thread: ThreadId, step: SandboxStep) {
         let Some(sandbox) = thread.sandbox.as_mut() else { return false };
         let before = sandbox.clone();
         set_stage(sandbox, SandboxStage::Starting);
+        if sandbox.step != Some(step) {
+            sandbox.progress = None;
+        }
         sandbox.step = Some(step);
         *sandbox != before
     });
     if let Err(error) = shown {
         tracing::warn!(target: "kybern::sandbox", thread_id = %thread, %error, "could not update a sandbox thread");
+    }
+}
+
+/// How far `step` is, in every thread of the box that shows it: the ones that wait for their turn too.
+fn show_progress(state: &AppState, box_id: Uuid, step: SandboxStep, done: u32, total: u32) {
+    for place in state.store.sandbox_box_threads(box_id).unwrap_or_default() {
+        let shown = state.orchestrator.update_sandbox(place.thread_id, |thread| {
+            let Some(sandbox) =
+                thread.sandbox.as_mut().filter(|sandbox| sandbox.stage == SandboxStage::Starting && sandbox.step == Some(step))
+            else {
+                return false;
+            };
+            let progress = Some(SandboxProgress { done, total });
+            std::mem::replace(&mut sandbox.progress, progress) != progress
+        });
+        if let Err(error) = shown {
+            tracing::warn!(target: "kybern::sandbox", thread_id = %place.thread_id, %error, "could not update a sandbox thread");
+        }
     }
 }
 
@@ -317,16 +365,56 @@ pub async fn before_open(state: &AppState, place: &Place, link: &Arc<Link>) -> R
     };
     let (row, here) = rows().map_err(failed)?;
     if here.data["placed"] == true {
+        // Large skills that an earlier connection didn't finish.
+        if row.data["skills_behind"] == true {
+            bring_behind(state, link, &row, here.thread_id, None);
+        }
         return Ok(true);
     }
     if !may_start(state, &row, &here, services::name(&row.service)).await.map_err(failed)? {
         return Ok(false);
     }
-    show(state, place.thread_id, SandboxStep::CopyingProject);
-    let turn = state.sandboxes.preparing.filling(row.id);
-    let _turn = turn.lock().await;
-    let (row, here) = rows().map_err(failed)?;
     fill(state, link, &row, &here).await.map(|()| true)
+}
+
+/// Send the large skills behind the agent, unless that happens for the box already. Without `behind`, find out first
+/// what is missing.
+fn bring_behind(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, thread: ThreadId, behind: Option<project_files::SkillsBehind>) {
+    let box_id = row.id;
+    if !lock(&state.sandboxes.preparing.behind).insert(box_id) {
+        return;
+    }
+    let (state, link) = (state.clone(), link.clone());
+    tokio::spawn(async move {
+        struct Done(AppState, Uuid);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                lock(&self.0.sandboxes.preparing.behind).remove(&self.1);
+            }
+        }
+        let _done = Done(state.clone(), box_id);
+        let note = |behind: bool| state.store.sandbox_box_update(box_id, |row| row.data["skills_behind"] = behind.into()).map(drop);
+        if let Err(error) = note(true) {
+            tracing::warn!(target: "kybern::sandbox", %box_id, %error, "could not note skills that are still to come");
+        }
+        let target = Target { link, box_id, thread: Some(thread), project_dir: String::new() };
+        let turn = state.sandboxes.preparing.turn(box_id, Part::Skills);
+        let brought = async {
+            let behind = match behind {
+                Some(behind) => Some(behind),
+                None => project_files::give_skills(&state, &target, &turn, &|_, _| {}).await?,
+            };
+            match behind {
+                Some(behind) => behind.bring(&state, &target, &turn).await,
+                None => Ok(()),
+            }
+        };
+        match logged(box_id, "copy the large skills", brought).await {
+            Ok(()) => drop(note(false)),
+            // The next connection to the box goes on.
+            Err(error) => tracing::info!(target: "kybern::sandbox", %box_id, %error, "large skills didn't all reach a box yet"),
+        }
+    });
 }
 
 async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &BoxThreadRow) -> Result<(), LinkError> {
@@ -337,22 +425,48 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
     let target = Target { link: link.clone(), box_id: row.id, thread: Some(here.thread_id), project_dir };
     let start: Start = serde_json::from_value(here.data["start"].clone()).map_err(failed)?;
 
-    let common = logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?;
-    logged(row.id, "copy the skills", project_files::give_skills(state, &target)).await?;
-    let agent = state.store.thread_get(here.thread_id).map_err(failed)?.ok_or_else(|| failed("the thread is gone"))?.provider.kind;
-    let installed = logged(row.id, "find the agent", agent_apps::give(state, &target, agent)).await?;
+    let preparing = &state.sandboxes.preparing;
+    let thread = here.thread_id;
+
+    show(state, thread, SandboxStep::CopyingProject);
+    let common = {
+        let turn = preparing.turn(row.id, Part::Project);
+        let _turn = turn.lock().await;
+        logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?
+    };
+
+    show(state, thread, SandboxStep::CopyingSkills);
+    let progress = |done, total| show_progress(state, row.id, SandboxStep::CopyingSkills, done, total);
+    let turn = preparing.turn(row.id, Part::Skills);
+    let behind = logged(row.id, "copy the skills", project_files::give_skills(state, &target, &turn, &progress)).await?;
+    if let Some(behind) = behind {
+        bring_behind(state, link, row, thread, Some(behind));
+    }
+
+    let agent = state.store.thread_get(thread).map_err(failed)?.ok_or_else(|| failed("the thread is gone"))?.provider.kind;
+    let installed = {
+        let turn = preparing.turn(row.id, Part::Agents);
+        let _turn = turn.lock().await;
+        logged(row.id, "find the agent", agent_apps::give(state, &target, agent)).await?
+    };
     if installed {
         // The next prepared box gets it as well.
         agent_apps::want(&state.store, row.project_id, &row.service, agent).map_err(failed)?;
     }
-    let plugins = project_files::plugins(state).await;
-    let wanted = digest(&plugins);
-    // An agent that was missing has none of its plugins yet.
-    if installed || row.data["plugins"] != wanted {
-        logged(row.id, "install the plugins", project_files::give_plugins(state, &target, plugins)).await?;
-        state.store.sandbox_box_update(row.id, |row| row.data["plugins"] = wanted.into()).map_err(failed)?;
+    {
+        let turn = preparing.turn(row.id, Part::Plugins);
+        let _turn = turn.lock().await;
+        let row = state.store.sandbox_box(row.id).map_err(failed)?.ok_or_else(|| failed("the box is gone"))?;
+        let plugins = project_files::plugins(state).await;
+        let wanted = digest(&plugins);
+        // An agent that was missing has none of its plugins yet.
+        if installed || row.data["plugins"] != wanted {
+            logged(row.id, "install the plugins", project_files::give_plugins(state, &target, plugins)).await?;
+            state.store.sandbox_box_update(row.id, |row| row.data["plugins"] = wanted.into()).map_err(failed)?;
+        }
     }
-    logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common)).await?;
+    let turn = preparing.turn(row.id, Part::Project);
+    logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common, &turn)).await?;
     if let Some(allowed) = project::env_files(&state.store, project.id, &row.service).map_err(failed)? {
         project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
     }
@@ -377,8 +491,6 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
     if here.data["set_up"] == true {
         return Ok(());
     }
-    let turn = state.sandboxes.preparing.filling(row.id);
-    let _turn = turn.lock().await;
     let target = Target {
         link: link.clone(),
         box_id: row.id,
@@ -390,6 +502,9 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
         Some(steps) => {
             if !steps.is_empty() && !is_set_up(state, &row, &here, &setup::hash(steps)).await.map_err(failed)? {
                 show(state, here.thread_id, SandboxStep::SettingUp);
+                // Steps install system packages and fill shared caches: one thread's run at a time.
+                let turn = state.sandboxes.preparing.turn(row.id, Part::Setup);
+                let _turn = turn.lock().await;
                 if let Some(failed_step) = run_setup(state, &target, &here.checkout_path, steps).await? {
                     let (text, problem) = setup::failure(&failed_step, steps);
                     state.orchestrator.sandbox_notice(here.thread_id, text, Some(problem));
@@ -749,7 +864,11 @@ async fn build(
         // As it is committed: nothing of the user's work in progress, which can hold anything.
         let repo = Repo::new(&project.path);
         logged(row.id, "copy the project", project_files::give_project(state, &target, &repo)).await?;
-        logged(row.id, "copy the skills", project_files::give_skills(state, &target)).await?;
+        // Later boxes are copies of this one, so it waits for every skill.
+        let turn = tokio::sync::Mutex::new(());
+        if let Some(behind) = logged(row.id, "copy the skills", project_files::give_skills(state, &target, &turn, &|_, _| {})).await? {
+            logged(row.id, "copy the large skills", behind.bring(state, &target, &turn)).await?;
+        }
         for agent in &agents {
             logged(row.id, "find the agent", agent_apps::give(state, &target, *agent)).await?;
         }

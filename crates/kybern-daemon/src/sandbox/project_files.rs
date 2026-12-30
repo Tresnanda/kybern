@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
+use futures::StreamExt as _;
 use kybern_git::Repo;
 use kybern_git::full_copy::{self, FullCopy};
 use kybern_git::work_snapshot::{self, LeftOutReason};
@@ -29,6 +30,15 @@ use crate::state::AppState;
 
 /// What one request carries.
 const PIECE: usize = if cfg!(test) { 64 * 1024 } else { 8 * 1024 * 1024 };
+/// A skill smaller than this travels in a bundle with others, and the agent waits for it.
+const SMALL_SKILL: u64 = if cfg!(test) { 16 * 1024 } else { 2 * 1024 * 1024 };
+/// What one bundle holds before it is compressed.
+const BUNDLE: u64 = if cfg!(test) { 64 * 1024 } else { 16 * 1024 * 1024 };
+/// Large skills that go up at the same time.
+const LARGE_AT_ONCE: usize = 3;
+/// Keeps the jobs of skills that arrive behind an agent apart from the thread's own ([`super::box_work`] ends an older
+/// job of the same thread).
+const BEHIND: u128 = 0x5b11_5be4_1d00_0000;
 
 /// A box that is being made ready, over an open connection.
 #[derive(Clone)]
@@ -49,9 +59,16 @@ pub fn failed(error: impl std::fmt::Display) -> LinkError {
 impl Target {
     /// Have the box do one task, however long it takes.
     pub async fn ask<T: DeserializeOwned>(&self, state: &AppState, task: BoxTask) -> Result<T, LinkError> {
-        let params = BoxPrepareParams { job: Uuid::now_v7(), thread_id: self.thread, task: serde_json::to_value(task).map_err(failed)? };
+        self.ask_as(state, task, self.thread).await
+    }
+
+    /// The same, as a job of `lane`: the box ends an older job of the same lane when a newer one comes.
+    pub async fn ask_as<T: DeserializeOwned>(&self, state: &AppState, task: BoxTask, lane: Option<ThreadId>) -> Result<T, LinkError> {
+        let params = BoxPrepareParams { job: Uuid::now_v7(), thread_id: lane, task: serde_json::to_value(task).map_err(failed)? };
         loop {
             self.in_use(state);
+            #[cfg(test)]
+            trips::count(self.box_id, 0);
             match self.link.call_typed::<BoxPrepare>(&params).await {
                 Ok(BoxJobResult { done: Some(done) }) => {
                     return serde_json::from_value::<Answer<T>>(done).map(|done| done.answer).map_err(failed);
@@ -75,7 +92,8 @@ impl Target {
         let path = fill::upload_route(name);
         let mut file = tokio::fs::File::open(from).await.map_err(failed)?;
         let size = file.metadata().await.map_err(failed)?.len();
-        let mut there = self.piece(HttpMethod::GET, &path, Vec::new()).await?;
+        // One piece is sent whole again rather than asked about first: a first piece starts the upload over.
+        let mut there = if size as usize <= PIECE { 0 } else { self.piece(HttpMethod::GET, &path, Vec::new()).await? };
         if there > size {
             there = 0;
         }
@@ -97,6 +115,8 @@ impl Target {
     async fn piece(&self, method: HttpMethod, path: &str, bytes: Vec<u8>) -> Result<u64, LinkError> {
         let lost = |why: String| LinkError::Lost(format!("an upload didn't reach the box: {why}"));
         let request = self.link.http(method, path, None).ok_or_else(|| lost("the address can't be used".into()))?;
+        #[cfg(test)]
+        trips::count(self.box_id, bytes.len());
         let answered = async {
             let response = request.body(bytes).send().await?;
             let status = response.status();
@@ -107,6 +127,59 @@ impl Target {
             answered = answered => answered.map_err(|error| lost(error.without_url().to_string()))?,
         };
         text.trim().parse().map_err(|_| lost(format!("the box answered {status}")))
+    }
+}
+
+/// Requests to each box and the bytes they carried, for tests that count round trips.
+#[cfg(test)]
+pub mod trips {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    use uuid::Uuid;
+
+    #[derive(Debug, Default, Clone, Copy)]
+    pub struct Trips {
+        pub requests: usize,
+        pub bytes: usize,
+    }
+
+    static TRIPS: LazyLock<Mutex<HashMap<Uuid, Trips>>> = LazyLock::new(Default::default);
+
+    pub(super) fn count(box_id: Uuid, bytes: usize) {
+        let mut trips = TRIPS.lock().unwrap();
+        let one = trips.entry(box_id).or_default();
+        one.requests += 1;
+        one.bytes += bytes;
+    }
+
+    /// What went to the box so far, and from now on nothing.
+    pub fn take(box_id: Uuid) -> Trips {
+        TRIPS.lock().unwrap().remove(&box_id).unwrap_or_default()
+    }
+}
+
+/// Large skills that wait until a test lets them go, by the home machine's data folder.
+#[cfg(test)]
+pub mod hold {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, LazyLock, Mutex};
+
+    use tokio::sync::Semaphore;
+
+    static HELD: LazyLock<Mutex<HashMap<PathBuf, Arc<Semaphore>>>> = LazyLock::new(Default::default);
+
+    /// From now on each large skill of this home machine waits for a permit of the answer.
+    pub fn large_skills(root: &Path) -> Arc<Semaphore> {
+        HELD.lock().unwrap().entry(root.to_path_buf()).or_insert_with(|| Arc::new(Semaphore::new(0))).clone()
+    }
+
+    pub(super) async fn wait(root: &Path) {
+        let held = HELD.lock().unwrap().get(root).cloned();
+        if let Some(held) = held {
+            held.acquire().await.expect("never closed").forget();
+        }
     }
 }
 
@@ -223,6 +296,7 @@ pub async fn place(
     here: &BoxThreadRow,
     start: &Start,
     common: Vec<String>,
+    turn: &tokio::sync::Mutex<()>,
 ) -> Result<(), LinkError> {
     let branch = here.branch.clone().ok_or_else(|| failed("the thread has no branch"))?;
     let id = Uuid::now_v7();
@@ -254,6 +328,8 @@ pub async fn place(
             upload,
             known: common,
         };
+        // The work comes into the project's repository, which is shared.
+        let _turn = turn.lock().await;
         target.ask::<()>(state, BoxTask::Place(task)).await
     }
     .await;
@@ -315,36 +391,133 @@ async fn read_inside(project: &Path, rel: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Bring the box's skills in step with this machine's.
-pub async fn give_skills(state: &AppState, target: &Target) -> Result<(), LinkError> {
+/// Skills a box still lacks after [`give_skills`]: the large ones, which go up behind the agent.
+pub struct SkillsBehind {
+    ours: Arc<skills::Skills>,
+    large: Vec<String>,
+}
+
+/// Reports how many of the skills that are copied now are in place.
+pub type Progress<'a> = &'a (dyn Fn(u32, u32) + Send + Sync);
+
+/// Bring the box's skills in step with this machine's: the small ones now, a few compressed bundles of them, so that the
+/// agent can start. What is returned goes up behind it ([`SkillsBehind::bring`]). `turn` is held for every change to the
+/// box's skill folders.
+pub async fn give_skills(
+    state: &AppState,
+    target: &Target,
+    turn: &tokio::sync::Mutex<()>,
+    progress: Progress<'_>,
+) -> Result<Option<SkillsBehind>, LinkError> {
     let roots = state.skill_homes.resolve();
     let ours = tokio::task::spawn_blocking(move || Arc::new(skills::at_home(&roots))).await.map_err(failed)?;
     for problem in &ours.problems {
         tracing::info!(target: "kybern::sandbox", problem, "a skill stays on this machine");
     }
-    let wanted = || BoxTask::Skills { skills: ours.entries.clone() };
-    let missing: Vec<String> = target.ask(state, wanted()).await?;
-    if missing.is_empty() {
-        return Ok(());
+    let _turn = turn.lock().await;
+    let missing: Vec<String> = target.ask(state, wanted(&ours, None)).await?;
+    let (small, large): (Vec<String>, Vec<String>) = missing.into_iter().partition(|hash| ours.size(hash) < SMALL_SKILL);
+    let total = u32::try_from(small.len()).unwrap_or(u32::MAX);
+    let mut done = 0;
+    for bundle in bundles(&ours, small) {
+        progress(done, total);
+        let count = u32::try_from(bundle.len()).unwrap_or(u32::MAX);
+        send_bundle(state, target, &ours, bundle, target.thread).await?;
+        done += count;
     }
+    if total > 0 {
+        progress(total, total);
+    }
+    Ok((!large.is_empty()).then_some(SkillsBehind { ours, large }))
+}
+
+impl SkillsBehind {
+    /// Send the large skills, a few at a time; each is in its folder, whole, as soon as it arrived.
+    pub async fn bring(self, state: &AppState, target: &Target, turn: &tokio::sync::Mutex<()>) -> Result<(), LinkError> {
+        let lane = target.thread.map(|thread| Uuid::from_u128(thread.as_u128() ^ BEHIND));
+        let packed = futures::stream::iter(self.large.iter().cloned())
+            .map(|hash| {
+                let ours = self.ours.clone();
+                async move {
+                    #[cfg(test)]
+                    hold::wait(&state.paths.root).await;
+                    upload_bundle(state, target, &ours, vec![hash]).await
+                }
+            })
+            .buffer_unordered(LARGE_AT_ONCE);
+        futures::pin_mut!(packed);
+        while let Some(sent) = packed.next().await {
+            let Some((name, file)) = sent? else { continue };
+            let placed = {
+                let _turn = turn.lock().await;
+                target.ask_as::<Vec<String>>(state, wanted(&self.ours, Some(name)), lane).await
+            };
+            let _ = tokio::fs::remove_file(file).await;
+            placed?;
+        }
+        Ok(())
+    }
+}
+
+fn wanted(ours: &skills::Skills, bundle: Option<String>) -> BoxTask {
+    BoxTask::Skills { skills: ours.entries.clone(), bundle }
+}
+
+/// Small skills in groups of at most [`BUNDLE`] bytes.
+fn bundles(ours: &skills::Skills, small: Vec<String>) -> Vec<Vec<String>> {
+    let mut groups: Vec<(u64, Vec<String>)> = Vec::new();
+    for hash in small {
+        let size = ours.size(&hash);
+        match groups.last_mut() {
+            Some((bytes, group)) if *bytes + size <= BUNDLE => {
+                *bytes += size;
+                group.push(hash);
+            }
+            _ => groups.push((size, vec![hash])),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
+/// Pack and send one bundle, and have the box put what is in it in place.
+async fn send_bundle(
+    state: &AppState,
+    target: &Target,
+    ours: &Arc<skills::Skills>,
+    hashes: Vec<String>,
+    lane: Option<ThreadId>,
+) -> Result<(), LinkError> {
+    let Some((name, file)) = upload_bundle(state, target, ours, hashes).await? else { return Ok(()) };
+    let placed = target.ask_as::<Vec<String>>(state, wanted(ours, Some(name)), lane).await;
+    let _ = tokio::fs::remove_file(file).await;
+    placed.map(drop)
+}
+
+/// Pack these versions into one bundle and send it. Returns its upload's name and the file to remove afterwards; `None`
+/// when a skill changed while it was read: it is in step again at the next thread.
+async fn upload_bundle(
+    state: &AppState,
+    target: &Target,
+    ours: &Arc<skills::Skills>,
+    hashes: Vec<String>,
+) -> Result<Option<(String, PathBuf)>, LinkError> {
     let dir = copies(state);
     tokio::fs::create_dir_all(&dir).await.map_err(failed)?;
-    for hash in &missing {
-        let set = dir.join(format!("{}-{}", target.box_id, Uuid::now_v7()));
-        let (ours, version, out) = (ours.clone(), hash.clone(), set.clone());
-        let packed = tokio::task::spawn_blocking(move || ours.pack(&version, &out)).await.map_err(failed)?;
-        let sent = match packed {
-            Ok(()) => target.upload(state, &set, &fill::skill_upload(hash)).await,
-            // It is in step again at the next thread.
-            Err(error) => {
-                tracing::warn!(target: "kybern::sandbox", %error, "a skill was not sent to a box");
-                Ok(())
-            }
-        };
-        let _ = tokio::fs::remove_file(&set).await;
-        sent?;
+    let id = Uuid::now_v7();
+    let file = dir.join(format!("{}-{id}.skills", target.box_id));
+    let (ours, out) = (ours.clone(), file.clone());
+    let packed = tokio::task::spawn_blocking(move || ours.pack_bundle(&hashes, &out)).await.map_err(failed)?;
+    if let Err(error) = packed {
+        tracing::warn!(target: "kybern::sandbox", %error, "skills were not sent to a box");
+        let _ = tokio::fs::remove_file(&file).await;
+        return Ok(None);
     }
-    target.ask::<Vec<String>>(state, wanted()).await.map(drop)
+    let name = format!("skills-{id}");
+    if let Err(error) = target.upload(state, &file, &name).await {
+        let _ = tokio::fs::remove_file(&file).await;
+        return Err(error);
+    }
+    Ok(Some((name, file)))
 }
 
 /// The plugins of this machine that a box can install for itself.
