@@ -555,10 +555,34 @@ pub async fn follow_turn(client: &Client, subscription_id: SubscriptionId, threa
                 }
                 return Ok(());
             }
+            // A sandbox that fails before the turn starts never sends one: the message waits in the queue.
+            EventPayload::ThreadUpdated { thread } if thread.id == thread_id => {
+                if let Some(words) = sandbox_failure(thread) {
+                    if line_open {
+                        println!();
+                    }
+                    eprintln!("\n  ✗ {words}");
+                    return Ok(());
+                }
+            }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// What stops a thread's sandbox, in the words a client shows, when it has failed.
+pub fn sandbox_failure(thread: &Thread) -> Option<String> {
+    let sandbox = thread.sandbox.as_ref().filter(|sandbox| sandbox.stage == SandboxStage::Failed)?;
+    let words = match &sandbox.problem {
+        Some(Problem { title: Some(title), hint, .. }) => match hint {
+            Some(hint) => format!("{title}. {hint}"),
+            None => title.clone(),
+        },
+        Some(problem) => problem.detail.clone().unwrap_or_else(|| "The sandbox didn't start.".into()),
+        None => "The sandbox didn't start.".into(),
+    };
+    Some(format!("{words} The message waits in the thread's queue."))
 }
 
 /// A question in plain words, whatever block it was asked with: its options by number, or the user's own answer.
