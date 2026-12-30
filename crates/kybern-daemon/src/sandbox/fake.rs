@@ -47,6 +47,8 @@ pub enum Op {
     Run,
     OpenLink,
     GrowDisk,
+    List,
+    KeepAwake,
 }
 
 pub struct FakeService {
@@ -105,6 +107,8 @@ struct FakeBox {
     written: Option<PathBuf>,
     /// Until when the home machine asked the service to leave it awake.
     lease: Option<chrono::DateTime<chrono::Utc>>,
+    /// Since when it runs, if the service is to say it.
+    running_since: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// A box daemon with threads of its own, which end with it as its process would.
@@ -271,6 +275,7 @@ impl FakeService {
             wire: Default::default(),
             written: None,
             lease: None,
+            running_since: None,
         };
         self.boxes.lock().await.insert(id.clone(), one);
         id
@@ -364,6 +369,26 @@ impl FakeService {
         self.rest(one).await;
     }
 
+    /// Somebody wakes the box at the service itself. `since`: when, as the service says it.
+    #[cfg(unix)]
+    pub async fn woken_elsewhere(&self, id: &str, since: Option<chrono::DateTime<chrono::Utc>>) {
+        let mut boxes = self.boxes.lock().await;
+        let one = boxes.get_mut(id).expect("a box");
+        (one.state, one.running_since) = (SandboxBoxState::Awake, since);
+    }
+
+    /// Whether the box with the service's `id` runs.
+    #[cfg(unix)]
+    pub async fn is_on(&self, id: &str) -> bool {
+        self.boxes.lock().await.get(id).expect("a box").state == SandboxBoxState::Awake
+    }
+
+    /// How long ago a person did something in the box, as its daemon says from now on.
+    #[cfg(unix)]
+    pub async fn visited(&self, box_id: Uuid, seconds_ago: Option<u64>) {
+        *self.daemon(box_id).await.expect("a box that runs").sandboxes.visitor.lock().unwrap() = seconds_ago;
+    }
+
     /// The service loses the box, disk and all.
     pub async fn loses(&self, box_id: Uuid) {
         let mut boxes = self.boxes.lock().await;
@@ -412,6 +437,8 @@ impl FakeService {
 
     async fn rest(&self, one: &mut FakeBox) {
         one.state = SandboxBoxState::Asleep;
+        // As a service does with what it was asked for before.
+        (one.lease, one.running_since) = (None, None);
         for (_, (_, open)) in one.links.drain() {
             open.cancel();
         }
@@ -465,6 +492,7 @@ impl FakeService {
             wire: self.wire(spec.id),
             written: None,
             lease: None,
+            running_since: None,
         };
         let info = self.info(&id, &one);
         boxes.insert(id, one);
@@ -481,7 +509,7 @@ impl FakeService {
             size: Some(one.spec.size.clone().unwrap_or_else(|| "small".into())),
             work_dir: one.dir.to_string_lossy().into_owned(),
             service_sign_ins: shown.then(|| one.sign_ins.clone()),
-            running_since: None,
+            running_since: one.running_since.filter(|_| one.state == SandboxBoxState::Awake),
         }
     }
 
@@ -630,6 +658,7 @@ impl SandboxService for FakeService {
     }
 
     async fn list(&self) -> Result<Vec<BoxInfo>> {
+        self.begin(Op::List)?;
         Ok(self.boxes.lock().await.iter().map(|(id, one)| self.info(id, one)).collect())
     }
 
@@ -717,6 +746,7 @@ impl SandboxService for FakeService {
     }
 
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.begin(Op::KeepAwake)?;
         let longest = self.capabilities().keep_awake.ok_or_else(|| ServiceError::new(ServiceErrorKind::Unsupported, "no"))?;
         let until = chrono::Utc::now() + wanted.min(longest);
         self.boxes.lock().await.get_mut(id).ok_or_else(gone)?.lease = Some(until);

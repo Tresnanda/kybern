@@ -121,6 +121,17 @@ impl Preparing {
         let _ = self.changes.send(project);
     }
 
+    /// As while a prepared box is copied.
+    #[cfg(all(test, unix))]
+    pub(super) async fn copied(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.copying.read().await
+    }
+
+    /// Keeps prepared boxes from being copied for as long as it is held. An error when one is being copied now.
+    pub(super) fn alone(&self) -> Result<tokio::sync::RwLockWriteGuard<'_, ()>, tokio::sync::TryLockError> {
+        self.copying.try_write()
+    }
+
     /// Whether a prepared box is being looked after now.
     #[cfg(all(test, unix))]
     pub fn building(&self) -> bool {

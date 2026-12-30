@@ -323,3 +323,45 @@ fn a_box_that_was_given_a_message_may_hold_work_that_was_never_heard_of() {
     assert_eq!(life.unsaved(), [A]);
     assert_eq!(life.step(Event::DeleteNow, at(1)), Some(Action::Save(A)));
 }
+
+#[test]
+fn a_person_in_the_box_keeps_it_on_until_a_quarter_of_an_hour_after_they_left() {
+    let mut life = asleep(idle(&[A]));
+    assert_eq!(life.step(Event::Found, at(60)), None);
+    assert_eq!(life.step(Event::Awake, at(60)), None);
+    assert_eq!(life.step(Event::Looked, at(74)), None, "whoever woke it may still come");
+    // They do.
+    assert!(!life.is_new_visit(at(60)) && life.is_new_visit(at(74)));
+    assert_eq!(life.step(Event::Visited(at(74)), at(74)), None);
+    assert_eq!(life.step(Event::Looked, at(88)), None);
+    assert_eq!(life.step(Event::Looked, at(89)), Some(Action::Sleep));
+}
+
+#[test]
+fn asked_to_sleep_it_does_not_wait_for_a_person_and_kyberns_own_command_is_none() {
+    let mut life = asleep(idle(&[A]));
+    life.step(Event::Awake, at(60));
+    assert!(!life.is_new_visit(at(60) - Duration::seconds(5)) && !life.is_new_visit(at(60) + Duration::seconds(20)));
+    life.step(Event::Visited(at(61)), at(61));
+    assert_eq!(life.step(Event::SleepNow, at(61)), Some(Action::Sleep));
+}
+
+#[test]
+fn what_a_person_may_have_changed_is_saved_before_the_box_sleeps_and_not_sooner() {
+    let mut life = idle(&[A, B]);
+    for thread in [A, B] {
+        assert_eq!(life.step(Event::Touched(thread), at(1)), None);
+    }
+    life.step(Event::Visited(at(1)), at(1));
+    assert_eq!(life.step(Event::Looked, at(15)), None);
+    assert!(life.unsaved().is_empty(), "nothing says that they changed anything");
+    assert_eq!(life.step(Event::Looked, at(16)), Some(Action::Save(A)));
+    assert_eq!(life.step(Event::Done, at(16)), Some(Action::Save(B)));
+    assert_eq!(life.step(Event::Done, at(16)), None);
+    assert_eq!(life.step(Event::Looked, at(16)), Some(Action::Sleep), "once");
+
+    // And before it is deleted.
+    let mut life = idle(&[A]);
+    life.step(Event::Touched(A), at(1));
+    assert_eq!(life.step(Event::DeleteNow, at(2)), Some(Action::Save(A)));
+}

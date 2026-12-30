@@ -36,6 +36,7 @@ pub mod life;
 pub mod link;
 pub mod models;
 pub mod names;
+mod patrol;
 pub mod place;
 mod power_loss;
 pub mod prepare;
@@ -56,10 +57,10 @@ pub mod sign_in;
 pub mod sizes;
 pub mod skills;
 mod stages;
-#[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]
-mod visitor;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]
+mod visitor;
 pub mod worker;
 
 use std::collections::{BTreeMap, HashMap};
@@ -156,11 +157,18 @@ pub struct BoxHandle {
     ended: AtomicBool,
     /// Who asked for the box to sleep, and waits for it.
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
+    /// The connection to it, while there is one. A place has it only once its thread is open in the box.
+    link: Mutex<Option<Arc<Link>>>,
 }
 
 impl BoxHandle {
     pub fn places(&self) -> Vec<Arc<Place>> {
         lock(&self.places).clone()
+    }
+
+    /// The open connection to the box.
+    fn link(&self) -> Option<Arc<Link>> {
+        lock(&self.link).clone().filter(|link| link.is_open())
     }
 
     /// Something needs the box. What failed before is tried again.
@@ -210,6 +218,8 @@ pub struct Sandboxes {
     /// What gets boxes ready for their projects.
     pub preparing: prepare::Preparing,
     pub costs: cost::Costs,
+    /// Finds boxes that run although Kybern put them to sleep.
+    patrol: patrol::Patrol,
     /// What the user's machines tell each other about them.
     pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
@@ -268,6 +278,7 @@ impl Default for Sandboxes {
         Self {
             preparing: Default::default(),
             costs: Default::default(),
+            patrol: Default::default(),
             shared: Default::default(),
             calls: Default::default(),
             timing: RwLock::default(),
@@ -458,6 +469,7 @@ impl Sandboxes {
                 nudge: Notify::new(),
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
+                link: Mutex::default(),
             });
             let _ = self.born.send(handle.clone());
             handle
