@@ -125,6 +125,8 @@ fn installer(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::ClaudeCode => r#"fetch https://claude.ai/install.sh; bash "$dir/install""#,
         ProviderKind::Codex => r#"fetch https://chatgpt.com/codex/install.sh; CODEX_NON_INTERACTIVE=1 sh "$dir/install""#,
         ProviderKind::Opencode => r#"fetch https://opencode.ai/install; bash "$dir/install" --no-modify-path"#,
+        // Into ~/.local/bin; it also adds that folder to the shell's profile, and agy updates itself from then on.
+        ProviderKind::Antigravity => r#"fetch https://antigravity.google/cli/install.sh; bash "$dir/install""#,
         ProviderKind::Pi => {
             r#"command -v npm >/dev/null 2>&1 || { echo "pi installs with npm, which comes with Node.js. This sandbox has no Node.js." >&2; exit 5; }
 npm install --global --prefix "$HOME/.local" --no-audit --no-fund @earendil-works/pi-coding-agent"#
