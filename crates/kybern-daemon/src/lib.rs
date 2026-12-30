@@ -43,6 +43,7 @@ mod native_tools_mcp;
 #[allow(dead_code)]
 mod network;
 mod one_grok_build;
+mod open_files;
 mod orchestrator;
 mod phones;
 mod pi_sessions;
@@ -312,6 +313,7 @@ async fn serve() -> Result<()> {
         None => tracing_subscriber::fmt().with_env_filter(filter()).with_target(true).init(),
     }
 
+    open_files::raise_limit();
     widen_path();
     // Before the state opens: a second daemon would recover the first one's turns.
     if args.login_service && login_service::already_served(&paths.root) {
@@ -475,11 +477,8 @@ async fn serve() -> Result<()> {
         shutdown_state.exposure.close_all().await;
     };
     // The askpass endpoint checks which process holds the connection (`askpass::connection_owned_by`).
-    // TCP_NODELAY: previews, relayed pages and session frames are small, latency-bound writes.
     use axum::serve::ListenerExt as _;
-    let listener = listener.tap_io(|socket| {
-        let _ = socket.set_nodelay(true);
-    });
+    let listener = listener.tap_io(open_files::tune_accepted);
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown).await?;
     queue_worker.abort();
     notes_worker.abort();
