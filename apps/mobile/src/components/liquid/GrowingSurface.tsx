@@ -71,6 +71,7 @@ function Layer({
   onHeight: (height: number) => void;
 }) {
   const opacity = useSharedValue(from);
+  const reduced = useReducedMotion();
   const box = useRef<View>(null);
   // Its size is known as it is mounted: `onLayout` waits for a free moment, and a page that opens has few.
   useLayoutEffect(() => {
@@ -81,7 +82,8 @@ function Layer({
   }, []);
   useLayoutEffect(() => {
     // The old words are gone before the new ones are strong, so they are never read over each other.
-    if (settled) opacity.set(shown ? 1 : 0);
+    // Under Reduce Motion the surface has left what goes, so its words don't stay behind to fade.
+    if (settled || (reduced && !shown)) opacity.set(shown ? 1 : 0);
     else opacity.set(withTiming(shown ? 1 : 0, { duration: shown ? DURATION.enter + 40 : DURATION.exit - 30, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }));
     // Only what is shown starts a fade; coming to rest does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -217,9 +217,17 @@ type Answers = ReturnType<typeof useAnswers>;
 
 const NO: ApprovalDecision = { decision: "deny" };
 
-function EnvQuestion({ input, busy, failure, button }: { input: SandboxEnvCardInput } & Answers) {
+/** What a person ticked, by question: a panel they put away for a moment comes back as they left it. */
+const ticked = new Map<string, readonly string[]>();
+
+function EnvQuestion({ id, input, busy, failure, button }: { id: string; input: SandboxEnvCardInput } & Answers) {
   // Only the files a project normally runs with start ticked; the ticks alone say what is copied.
-  const [files, setFiles] = useState<readonly string[]>(() => defaultEnvFiles(input));
+  const [files, setFiles] = useState<readonly string[]>(() => ticked.get(id) ?? defaultEnvFiles(input));
+  const toggle = (path: string) => {
+    const next = files.includes(path) ? files.filter((file) => file !== path) : [...files, path];
+    ticked.set(id, next);
+    setFiles(next);
+  };
   return (
     <Ask
       service={input.service}
@@ -244,7 +252,7 @@ function EnvQuestion({ input, busy, failure, button }: { input: SandboxEnvCardIn
             title={path}
             checked={files.includes(path)}
             disabled={busy}
-            onToggle={() => setFiles((now) => (now.includes(path) ? now.filter((file) => file !== path) : [...now, path]))}
+            onToggle={() => toggle(path)}
           />
         ))}
       </Well>
@@ -334,7 +342,7 @@ function AgentsQuestion({ input, failure, button }: { input: SandboxAgentsCardIn
 function Question({ approval }: { approval: ApprovalRequest }) {
   const answers = useAnswers(approval);
   const env = sandboxEnvCardInput(approval);
-  if (env) return <EnvQuestion input={env} {...answers} />;
+  if (env) return <EnvQuestion id={approval.id} input={env} {...answers} />;
   const setup = sandboxSetupCardInput(approval);
   // The steps are the project's, for whichever service its thread runs at.
   if (setup) return <SetupQuestion input={setup} service={knownThread(approval.thread_id)?.sandbox?.service ?? ""} {...answers} />;

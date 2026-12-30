@@ -37,7 +37,7 @@ import { ThreadPanels } from "../../src/features/ThreadPanels";
 import { QuestionAway, QuestionWatch, useBlockQuestions, useQuestionAway } from "../../src/features/WaitingQuestion";
 import { replyToQuestion, touchQuestion } from "../../src/kui/questions";
 import { QUESTION_COPY } from "../../../../packages/kybern-client/src/ui/question.ts";
-import { glassEntering, glassExiting } from "../../src/ui/glass/motion";
+import { glassEntering } from "../../src/ui/glass/motion";
 import { useToastClearance } from "../../src/ui/Toast";
 import { SubagentDivider, SubagentEndRow } from "../../src/features/SubagentDividers";
 import { onEditPending, sendWithPending, settlePending, usePendingSends, withPending } from "../../src/state/pendingSends";
@@ -933,12 +933,11 @@ export default function ThreadScreen() {
               )}
             </FooterCard>
           )}
-          {/* The tools and what is queued give way while the panel is up: it stands where they are. */}
+          {/* The tools and what is queued give way while the panel is up: it stands where they are, and grows over them at once. */}
           {!panel && (
             <Animated.View
               pointerEvents="box-none"
               entering={footerSeen.current ? glassEntering({ from: "below", reduced: reducedMotion }) : undefined}
-              exiting={glassExiting({ from: "below", reduced: reducedMotion })}
             >
               <WorkspacePill
                 threadId={id}
