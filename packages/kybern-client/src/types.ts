@@ -1846,7 +1846,7 @@ export interface HtmlSnapshotResult { key: string; width: number; height: number
 /** A web page a command in the agent's session tried to open (`BROWSER`, `xdg-open`, `open`, … run `kybern open-url`).
  *  It waits as a row in the thread on every client until someone opens it there (`openExternal`) or dismisses it;
  *  nothing opens it by itself. `callback` is set when the page returns to a loopback port on the agent's machine. */
-export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machine_id?: MachineId | null; machine_name?: string | null; opener?: string | null; callback?: LoginHandoff | null }
+export interface BrowserOpenRequest { id: Uuid; url: string; host: string; machine_id?: MachineId | null; machine_name?: string | null; opener?: string | null; callback?: LoginHandoff | null; in_sandbox?: boolean }
 export type BrowserOpenOutcome = "opened" | "dismissed";
 export interface BrowserOpenResolution { outcome: BrowserOpenOutcome; opened_on?: string | null; at: DateTime }
 export type TranscriptEntry =
@@ -6749,6 +6749,7 @@ export interface Methods {
   "box.save": [BoxSaveParams, BoxJobResult];
   "box.restore": [BoxRestoreParams, BoxJobResult];
   "box.leave": [{ thread_id: ThreadId }, {}];
+  "box.redirect": [{ thread_id: ThreadId; port: number; path_and_query: string }, LoginCallbackResult];
   "box.activity": [{}, BoxActivityResult];
   "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
   "sandbox.sleep": [{ thread_id: ThreadId }, {}];

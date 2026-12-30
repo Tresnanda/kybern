@@ -295,6 +295,8 @@ pub enum BoxRequestKind {
     Push,
     /// Renew the agent's short-lived sign-in.
     RenewSignIn,
+    /// Show the user a web page that a program there wants to open. Only they open it.
+    OpenPage,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -458,6 +460,16 @@ pub struct BoxJobResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BoxLeaveParams {
     pub thread_id: ThreadId,
+}
+
+/// `box.redirect`: the browser came back from a page that a program in the box had asked to open (`open_page`). The box
+/// hands the request to that program, on its own loopback `port`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxRedirectParams {
+    pub thread_id: ThreadId,
+    pub port: u16,
+    /// The path and query alone.
+    pub path_and_query: String,
 }
 
 /// `box.activity`: what uses each thread's checkout besides turns.

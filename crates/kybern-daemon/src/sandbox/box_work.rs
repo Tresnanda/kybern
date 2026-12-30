@@ -20,7 +20,7 @@ use axum::routing::{get, put};
 use futures::StreamExt as _;
 use kybern_drivers::ProbeContext;
 use kybern_git::{Repo, work_snapshot};
-use kybern_protocol::methods::{Empty, TerminalInfo};
+use kybern_protocol::methods::{Empty, PeerLoginCallbackResult, TerminalInfo};
 use kybern_protocol::*;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt as _;
@@ -185,6 +185,12 @@ pub async fn leave(state: &AppState, params: BoxLeaveParams) -> Result<Empty, Rp
         Repo::new(&project.path).worktree_remove(std::path::Path::new(&thread.cwd), true).await.map_err(RpcError::internal)?;
     }
     Ok(Empty {})
+}
+
+/// `box.redirect`: hand the browser's request to the program that waits for it here.
+pub async fn redirect(params: BoxRedirectParams) -> Result<PeerLoginCallbackResult, RpcError> {
+    let gone = |error: anyhow::Error| RpcError::invalid_params(error.to_string());
+    crate::login_handoff::replay(params.port, &params.path_and_query).await.map_err(gone)
 }
 
 /// `box.activity`.

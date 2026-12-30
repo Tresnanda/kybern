@@ -442,6 +442,7 @@ fn main() {
     method::<BoxSave>(&mut methods);
     method::<BoxRestore>(&mut methods);
     method::<BoxLeave>(&mut methods);
+    method::<BoxRedirect>(&mut methods);
     method::<BoxActivity>(&mut methods);
     method::<SandboxGet>(&mut methods);
     method::<SandboxSleep>(&mut methods);

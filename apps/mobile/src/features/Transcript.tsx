@@ -5,7 +5,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { Linking, Platform, Share, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { GROUP_COPY, outsideChangeText } from "../../../../packages/kybern-client/src/groups";
-import { pageRowDone } from "../../../../packages/kybern-client/src/browserOpen";
+import { pageAsker, pageRowDone } from "../../../../packages/kybern-client/src/browserOpen";
 import { forkNotice, forkNoticeText } from "../../../../packages/kybern-client/src/forkMachine";
 import { accountNotice } from "../../../../packages/kybern-client/src/accountNotices";
 import { sandboxNotice } from "../../../../packages/kybern-client/src/sandboxRecovery";
@@ -148,7 +148,7 @@ function PageRow({ block, threadId }: { block: Extract<Block, { kind: "browser_o
         <Icon name="globe" size={14} color={colors.muted} />
         <Tap label={`Open ${request.host}`} onPress={() => void resolve("opened")} style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
           <T variant="caption" tone="secondary">
-            {`${request.machine_name || "A command"} wants to open `}
+            {`${pageAsker(request, request.machine_name)} wants to open `}
             <T variant="caption" tone="accent" style={{ fontWeight: "500" }}>{request.host}</T>
           </T>
         </Tap>

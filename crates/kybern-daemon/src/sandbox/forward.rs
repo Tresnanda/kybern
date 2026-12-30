@@ -110,9 +110,6 @@ const REFUSED: &[&str] = &[
     "threads.switch_continue",
     "threads.account_wait.continue",
     "threads.permissions.apply",
-    "threads.browser.resolve",
-    "threads.browser.callback",
-    "browser.handoff",
     "requests.act",
     "requests.login.handoff",
     "integrations.login",
@@ -157,6 +154,10 @@ const HOME: &[&str] = &[
     "tasks.list",
     "queue.list",
     "requests.progress",
+    // A page that a program in the box wants to open: the row is here, and so is what checks its way back.
+    "threads.browser.resolve",
+    "threads.browser.callback",
+    "browser.handoff",
     "computer.frame",
     // What belongs to this machine: the thread's title, choices, notes, archive state, and its next message, which
     // waits here for the box.

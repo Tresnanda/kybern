@@ -1172,7 +1172,7 @@ async fn dispatch_part_12(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         HtmlPreview::NAME => {
             let p: HtmlPreviewParams = parse(params)?;
             state.store.thread_get(p.thread_id).map_err(internal)?.ok_or_else(|| RpcError::not_found("thread"))?;
-            ok(crate::visuals::preview(&state.paths, p).await.map_err(bad)?)
+            ok(crate::visuals::preview(&state.paths, state.box_home.is_some(), p).await.map_err(bad)?)
         }
         PreviewOpen::NAME => {
             let p: PreviewOpenParams = parse(params)?;
@@ -1761,6 +1761,7 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         BoxSave::NAME => ok(crate::sandbox::box_work::save(state, parse(params)?).await?),
         BoxRestore::NAME => ok(crate::sandbox::box_work::restore(state, parse(params)?).await?),
         BoxLeave::NAME => ok(crate::sandbox::box_work::leave(state, parse(params)?).await?),
+        BoxRedirect::NAME => ok(crate::sandbox::box_work::redirect(parse(params)?).await?),
         BoxActivity::NAME => ok(crate::sandbox::box_work::activity(state)?),
         SandboxGet::NAME => ok(crate::sandbox::keep::get(state, parse(params)?)?),
         SandboxSleep::NAME => ok(crate::sandbox::keep::sleep(state, parse(params)?)?),

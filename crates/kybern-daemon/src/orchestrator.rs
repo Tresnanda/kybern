@@ -27,7 +27,7 @@ mod accounts;
 mod agent_items;
 mod antigravity_rules;
 mod askpass;
-mod browser_open;
+pub(crate) mod browser_open;
 mod change_report;
 mod child_questions;
 mod claude_sessions;
@@ -5226,15 +5226,17 @@ impl Orchestrator {
         // Every process the session starts carries its thread, so Kybern can find what a thread left running even
         // after it daemonized (`settle`).
         provider_settings.env.insert(crate::settle::THREAD_MARKER.into(), thread.id.to_string());
-        // In a box nobody could answer: the home machine asks only for the tools in its list.
-        let askpass_allowed =
-            from_home.is_none() && (thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess);
-        if askpass_allowed && let Some(env) = self.askpass_env(thread.id, session_instance_id) {
+        let helpers_allowed = thread.provider.kind != ProviderKind::Codex || thread.permission_mode == PermissionMode::FullAccess;
+        // A box needs no password: its user runs `sudo` without one.
+        if helpers_allowed
+            && from_home.is_none()
+            && let Some(env) = self.askpass_env(thread.id, session_instance_id)
+        {
             provider_settings.env.extend(env);
         }
         // A page a command opens waits in the thread for the user (`browser_open.rs`), under the same
         // limit: outside Full access Codex's sandbox can't reach the daemon, and the page stays in its output.
-        if askpass_allowed
+        if helpers_allowed
             && let Some(env) = self.browser_env(thread.id, session_instance_id, provider_settings.env.get("PATH").map(String::as_str))
         {
             provider_settings.env.extend(env);

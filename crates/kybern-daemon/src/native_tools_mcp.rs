@@ -247,6 +247,7 @@ pub(crate) fn box_routes() -> Router<AppState> {
     }
     Router::new()
         .route("/native-tools/mcp", post(handle))
+        .route("/native-tools/browser", post(handle_browser))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .merge(crate::mcp_gateway::relay::routes())
         .layer(axum::middleware::from_fn(only_here))
