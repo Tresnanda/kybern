@@ -300,9 +300,11 @@ impl ApprovalRequest {
             && self.input.pointer("/_meta/codex_approval_kind").and_then(Value::as_str) == Some("mcp_tool_call")
     }
 
-    /// Whether this request waits for an answer (a question, a form, a sign-in, a secret) or for an approval.
+    /// Whether this request waits for an answer (a question, a form, a sign-in, a secret) or for an approval. What a
+    /// sandbox may get, do or cost is an approval: nobody asks anything there that has an answer in words.
     pub fn pending_kind(&self) -> PendingRequestKind {
-        if self.is_user_input() && !self.is_connector_consent() && self.tool_name != PERMISSION_REQUEST_TOOL {
+        let sandbox = matches!(self.tool_name.as_str(), crate::SANDBOX_ENV_TOOL | crate::SANDBOX_SETUP_TOOL | crate::SANDBOX_LIMIT_TOOL);
+        if self.is_user_input() && !sandbox && !self.is_connector_consent() && self.tool_name != PERMISSION_REQUEST_TOOL {
             PendingRequestKind::Question
         } else {
             PendingRequestKind::Approval
@@ -512,6 +514,9 @@ mod tests {
         assert_eq!(request(SECRET_REQUEST_TOOL, json!({})).pending_kind(), PendingRequestKind::Question);
         assert_eq!(request("Bash", json!({"command":"ls"})).pending_kind(), PendingRequestKind::Approval);
         assert_eq!(request(PERMISSION_REQUEST_TOOL, json!({})).pending_kind(), PendingRequestKind::Approval);
+        for sandbox in [crate::SANDBOX_ENV_TOOL, crate::SANDBOX_SETUP_TOOL, crate::SANDBOX_LIMIT_TOOL, crate::SANDBOX_AGENTS_TOOL] {
+            assert_eq!(request(sandbox, json!({})).pending_kind(), PendingRequestKind::Approval, "{sandbox}");
+        }
         let consent = request("mcp_elicitation", json!({"_meta":{"codex_approval_kind":"mcp_tool_call"}}));
         assert_eq!(consent.pending_kind(), PendingRequestKind::Approval);
         for tool in [
