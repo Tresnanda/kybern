@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Toggle } from "../src/ui/Toggle";
 import { getDraft, setDraft, type DraftOptions } from "../src/state/draft";
@@ -37,6 +37,8 @@ import {
 } from "../src/ui/primitives";
 import { useMachineTarget } from "../src/state/machineTarget";
 import { useProviders } from "../src/state/machineProviders";
+import { useSandboxSignIns } from "../src/state/sandboxSignIns";
+import { sandboxProviders } from "../../../packages/kybern-client/src/sandboxAgentChoice";
 import { providerMachine, threadProviderMachine } from "../src/state/providerSource";
 import { radius, useTheme } from "../src/ui/theme";
 import { ModelSheet, type SheetTarget } from "../src/features/ModelSheet";
@@ -100,7 +102,14 @@ export default function Configure() {
   const target = useMachineTarget(threadId ? undefined : project);
   const connection = useThreadConnection(threadId);
   const providerSource = threadId ? threadProviderMachine(connection) : providerMachine(target);
-  const providers = useProviders(providerSource);
+  const machineProviders = useProviders(providerSource);
+  // A thread in a sandbox offers the agents its sandbox runs, none of the computer's accounts (`sandboxAgentChoice.ts`).
+  const signIns = useSandboxSignIns(handoff ? null : thread);
+  const boxed = !!thread?.sandbox && !handoff && signIns.length > 0;
+  const providers = useMemo(
+    () => (boxed ? sandboxProviders(signIns, machineProviders) : machineProviders),
+    [boxed, signIns, machineProviders],
+  );
   const provider = providers.find((p) => p.kind === options.provider);
   const patch = (value: Partial<DraftOptions>) => {
     setOptions((p) => ({ ...p, ...value }));
@@ -303,7 +312,14 @@ export default function Configure() {
             providers={providers}
             machine={providerSource}
             current={{ kind: options.provider, instance: options.instance, model: options.model, effort: options.effort }}
-            lockedReason={threadId && !handoff ? "This thread keeps its agent. Hand it off to use another." : null}
+            sandbox={boxed}
+            lockedReason={
+              threadId && !handoff
+                ? thread?.sandbox
+                  ? "This sandbox keeps its agent."
+                  : "This thread keeps its agent. Hand it off to use another."
+                : null
+            }
             onChoose={(target, m) => chooseTarget(target, m)}
             onCustom={(target, id) => chooseTarget(target, { id, display_name: id, custom: true })}
             onEffort={(effort) => patch({ effort })}

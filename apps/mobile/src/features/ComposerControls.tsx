@@ -3,7 +3,8 @@ import { View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { router } from "expo-router";
 import { setDraft, useDraft } from "../state/draft";
-import { useComposerMachine, useComposerProviders } from "../state/machineProviders";
+import { useComposerMachine } from "../state/machineProviders";
+import { useComposerAgents } from "../state/sandboxSignIns";
 import { accountLabel } from "../state/accountLabel";
 import { limitPace } from "../../../../packages/kybern-client/src/limitPace";
 import { onlyFullAccess, permissionLockNote } from "../../../../packages/kybern-client/src/permissionModes";
@@ -68,7 +69,7 @@ export function ComposerControls({
   const { colors } = useTheme();
   const glass = useGlass();
   const kind = thread?.provider.kind ?? draft.provider;
-  const providers = useComposerProviders(thread);
+  const { providers } = useComposerAgents(thread);
   const provider = providers.find((p) => p.kind === kind);
   const model = thread ? thread.model : draft.model;
   const effort = thread ? thread.effort : draft.effort;
@@ -245,7 +246,7 @@ function useComposerTarget(thread?: Thread | null) {
   const kind = thread?.provider.kind ?? draft.provider;
   const instance = thread?.provider.instance ?? draft.instance ?? "default";
   const ran = !!thread?.provider_session_id;
-  const providers = useComposerProviders(thread);
+  const { providers, sandbox } = useComposerAgents(thread);
   const provider = providers.find((p) => p.kind === kind);
   const model = thread ? thread.model : draft.model;
   const effort = thread ? thread.effort : draft.effort;
@@ -256,10 +257,12 @@ function useComposerTarget(thread?: Thread | null) {
   const [error, setError] = useState("");
   const coordinator = !!thread?.coordinator_project_id;
   const idle = !thread || thread.status === "idle" || thread.status === "failed";
-  // A provider subagent's harness and model belong to its parent.
-  const canSwitchAgent = !thread?.subagent && idle;
+  // A provider subagent's harness and model belong to its parent, and a sandbox keeps the agent it started with.
+  const canSwitchAgent = !thread?.subagent && !thread?.sandbox && idle;
   const lockedReason = thread?.subagent
     ? "A subagent uses its parent's agent and account."
+    : thread?.sandbox
+      ? "This sandbox keeps its agent."
     : canSwitchAgent
       ? null
       : coordinator
@@ -349,7 +352,7 @@ function useComposerTarget(thread?: Thread | null) {
       );
     });
   }
-  return { kind, instance, ran, providers, provider, model, effort, mode, locked, busy, setBusy, error, setError, coordinator, idle, lockedReason, update, choose };
+  return { kind, instance, ran, providers, sandbox, provider, model, effort, mode, locked, busy, setBusy, error, setError, coordinator, idle, lockedReason, update, choose };
 }
 
 /**
@@ -364,6 +367,7 @@ export function ComposerOptions({ thread }: { thread?: Thread | null }) {
     <ModelSheet
       providers={t.providers}
       machine={machine}
+      sandbox={t.sandbox}
       current={{ kind: t.kind, instance: t.instance, model: t.model, effort: t.effort }}
       ran={t.ran}
       busy={t.busy}
