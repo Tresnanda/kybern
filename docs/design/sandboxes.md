@@ -189,7 +189,9 @@ archived ───> Save(thread) ──> Remove(thread), or Delete with the last
   project's checkout and the rest in `<data>/sandbox-saves/<thread>/`, and only then calls the thread saved. What never
   comes along is in `leave_out.rs`.
 - Restoring is per thread: the next message of a thread without a box makes one, puts the work back and resumes the
-  agent. An agent that can't resume starts with the hand-off note, and the thread says so.
+  agent. An agent that can't resume starts with the hand-off note, and the thread says so. Antigravity's conversation is
+  its SQLite database `conversations/<id>.db`, copied with `VACUUM INTO` while `agy` may have it open; in a box that is
+  all `session/load` needs. A binary part like it has its logins masked byte for byte, so it still opens.
 - "Check out branch" makes a new worktree on a new branch. Nothing from a box touches a branch or folder of the user, and no
   hook, filter or submodule from it runs.
 - **Files that start programs** are never taken from a box: settings, hooks, plugins, tools and MCP lists that a harness
@@ -536,8 +538,9 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
   writes them to `<work_dir>/.kybern/setup.json`; they are shown as a card (`kybern_sandbox_setup`) and run nowhere
   before the user answers. A failed step is a notice in the thread, which opens all the same.
 - **Agents** (`agent_apps.rs`): the driver says whether the thread's agent can run in the box. If not, the agent's own
-  installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex
-  and OpenCode, npm for Pi and Cursor's SDK, which need Node.js in the box. A failure stops the thread with
+  installer runs there, for that agent only and before any sign-in is sent: the official scripts for Claude Code, Codex,
+  OpenCode and Antigravity (`agy`, into `~/.local/bin`; it updates itself from then on), npm for Pi and Cursor's SDK,
+  which need Node.js in the box. A failure stops the thread with
   `sandbox_agent_not_installed` and the installer's output; the next message tries again. An agent that had to be
   installed is noted for the project, and its prepared box is made again with it, so copies have it.
 - **Files that setup steps create** are in the thread's checkout like any other. When git doesn't ignore them, they show
@@ -609,6 +612,11 @@ the thread, under that thread's permission mode (`orchestrator/sandbox_tools.rs`
   offered when `McpServer.in_sandboxes` is `true`; servers on the internet are, unless it is `false`. A name is looked
   up again for each connection of such a server, which only goes to a public address (`internet_client`). Servers of other
   machines aren't offered. New servers appear in the agent's next session.
+- **Antigravity** has no per-session MCP list, so the box daemon adds its one `kybern` entry to the box's `agy` as at home
+  (`antigravity_mcp.rs`). It runs `kybern mcp-bridge`, the CLI the box installs beside `kybernd` from the same archive, and
+  the bridge forwards to the box daemon's gateway, which takes the calls home like any other agent's. A box installed
+  before the CLI came along gets it with the next Kybern version; until then Antigravity runs there without Kybern's
+  tools and the thread says so.
 
 ## Testing with the fake service
 
@@ -649,6 +657,7 @@ uses the service's.
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
 | Codex | The ChatGPT account of the home machine | An access token that ends by itself. What renews it stays at home. |
 | Cursor, OpenCode, Pi | An API key | The key |
+| Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 
 - **At home** they are sealed in the secret store. The agents' are shared between the user's own machines; the newest

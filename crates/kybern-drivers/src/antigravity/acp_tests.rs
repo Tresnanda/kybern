@@ -175,13 +175,17 @@ version_file = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "vers
 VERSION = open(version_file).read().strip() if os.path.exists(version_file) else "1.5.14"
 if args[:1] == ["--version"]:
     print(VERSION); sys.exit(0)
+# A global flag before the subcommand, as agy takes it.
+settings = None
+if args[:1] == ["--settings"]:
+    settings, args = args[1], args[2:]
 log_dir = os.environ["FAKE_AGY_LOG"]
 # Like agy: the profile is `--gemini-dir` when given, else `~/.gemini`.
 GEMINI = args[args.index("--gemini-dir") + 1] if "--gemini-dir" in args else os.path.join(os.environ["HOME"], ".gemini")
 if args[:1] == ["models"]:
     print("Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)"); sys.exit(0)
 with open(os.path.join(log_dir, "calls.jsonl"), "a") as f:
-    f.write(json.dumps({"argv": args, "home": os.environ.get("HOME"), "mcp_url": os.environ.get("KYBERN_MCP_URL"), "mcp_auth": os.environ.get("KYBERN_MCP_AUTHORIZATION")}) + "\n")
+    f.write(json.dumps({"argv": args, "settings": settings, "key": os.environ.get("GEMINI_API_KEY"), "home": os.environ.get("HOME"), "mcp_url": os.environ.get("KYBERN_MCP_URL"), "mcp_auth": os.environ.get("KYBERN_MCP_AUTHORIZATION")}) + "\n")
 if args[:1] != ["acp"]:
     sys.stdin.readline()
     print(json.dumps({"event": "init", "conversation_id": "print-1", "init": {"model": "gemini-3.8-flash-low"}}))
@@ -409,7 +413,11 @@ def handle(msg):
             send({"id": mid, "result": {"protocolVersion": 2, "info": {"name": "Antigravity ACP Server", "version": VERSION},
                 "capabilities": {"session": {}}, "authMethods": [{"type": "agent", "methodId": "login", "name": "Sign in"}]}})
             return
-        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": caps, "agentInfo": {"name": "Antigravity ACP Server", "version": VERSION}, "authMethods": []}})
+        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": caps, "agentInfo": {"name": "Antigravity ACP Server", "version": VERSION},
+            "authMethods": [{"id": "oauth-personal", "name": "Continue with Google"}, {"id": "gemini-api-key", "name": "Gemini API key"},
+                            {"id": "agent-platform", "name": "Gemini Enterprise Agent Platform"}]}})
+    elif method == "authenticate":
+        send({"id": mid, "result": {}})
     elif method == "session/new":
         send({"id": mid, "result": {"sessionId": "s-new", "modes": modes(), "configOptions": options()}})
     elif method in ("logout", "auth/logout"):
@@ -597,6 +605,41 @@ mod session {
         assert_eq!(acp.len(), 2, "{acp:?}");
         assert_eq!(fake.sent("session/new").len(), 1, "one long-lived session");
         session.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_login_signs_agy_in_with_the_key_on_acp_and_on_print_mode() {
+        use crate::antigravity::{API_KEY_ENV, KEY_LOGIN_ENV, PRINT_MODE_ENV};
+        let key = [(KEY_LOGIN_ENV, "1"), (API_KEY_ENV, "made-up-key")];
+        // ACP: `authenticate` with the key's method before the session is opened.
+        let fake = Fake::new();
+        let driver = AntigravityDriver::default();
+        let crate::SpawnedSession { session, mut events } = spawn(&driver, fake.config(PermissionMode::Supervised, &key)).await.unwrap();
+        assert_eq!(texts(&send(&*session, &mut events, "hello").await), "new answer");
+        session.close().await.unwrap();
+        let methods: Vec<String> = fake.received().iter().filter_map(|msg| msg["method"].as_str().map(str::to_string)).collect();
+        let at = |method: &str| methods.iter().position(|seen| seen == method);
+        assert!(at("authenticate") < at("session/new") && at("authenticate").is_some(), "{methods:?}");
+        assert_eq!(fake.sent("authenticate"), [json!({"methodId": "gemini-api-key"})]);
+
+        // `-p`: the run's own settings point agy at the Gemini API.
+        let fake = Fake::new();
+        let print: Vec<(&str, &str)> = key.iter().copied().chain([(PRINT_MODE_ENV, "1")]).collect();
+        let crate::SpawnedSession { session, mut events } = spawn(&driver, fake.config(PermissionMode::FullAccess, &print)).await.unwrap();
+        assert_eq!(texts(&send(&*session, &mut events, "hello").await), "from print");
+        let run = fake.calls().into_iter().find(|call| call["argv"].as_array().is_some_and(|argv| argv.contains(&json!("-p=")))).unwrap();
+        assert_eq!(run["settings"], json!(r#"{"modelProvider":"gemini"}"#));
+        assert_eq!(run["key"], "made-up-key");
+
+        // A key in the environment without Kybern's mark changes nothing, as before.
+        for env in [vec![(API_KEY_ENV, "made-up-key")], vec![(KEY_LOGIN_ENV, "1"), (API_KEY_ENV, "")]] {
+            let fake = Fake::new();
+            let crate::SpawnedSession { session, mut events } =
+                spawn(&driver, fake.config(PermissionMode::Supervised, &env)).await.unwrap();
+            send(&*session, &mut events, "hello").await;
+            session.close().await.unwrap();
+            assert!(fake.sent("authenticate").is_empty(), "{env:?}");
+        }
     }
 
     #[tokio::test]

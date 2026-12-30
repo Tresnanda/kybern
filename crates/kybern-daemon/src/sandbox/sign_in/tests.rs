@@ -452,6 +452,23 @@ async fn each_agent_process_in_a_shared_box_gets_only_its_own_sign_in() {
     asks_to_sign_in(&crate::problem::typed(&error).unwrap(), ProviderKind::Cursor);
 }
 
+/// Antigravity's Google login renews itself wherever it is, so a box only ever gets a Gemini API key, which agy is told
+/// to use.
+#[tokio::test]
+async fn antigravity_runs_on_a_key_in_a_box_and_never_on_an_account() {
+    use kybern_drivers::antigravity::{API_KEY_ENV, KEY_LOGIN_ENV};
+    let (logins, _) = in_a_box();
+    let key = SandboxAgentLogin::ApiKey { variable: API_KEY_ENV.into(), key: SecretText("made-up-key".into()) };
+    logins.give(ProviderKind::Antigravity, BoxAgentSignIn::Login { login: key });
+    let mut env = std::collections::BTreeMap::new();
+    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Antigravity, &mut env).await.unwrap(), None);
+    assert_eq!((env[API_KEY_ENV].as_str(), env[KEY_LOGIN_ENV].as_str()), ("made-up-key", "1"));
+    assert!(kybern_drivers::antigravity::key_login(&env));
+
+    assert_eq!(super::methods(ProviderKind::Antigravity), [SandboxSignInMethod::ApiKey]);
+    assert!(!Credential::Account { key: None, instance: "default".into() }.fits(ProviderKind::Antigravity));
+}
+
 #[tokio::test]
 async fn threads_that_share_a_refused_login_ask_for_a_new_one_once() {
     use kybern_drivers::login_lend::{RenewReason, lookup, unregister};
@@ -511,7 +528,7 @@ async fn a_key_is_checked_kept_and_given_without_showing_it() {
     let Some((_cluster, a)) = one().await else { return };
     let answer = |headers: HeaderMap| async move {
         let sent = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
-        if [sent("authorization"), sent("x-api-key")].iter().any(|key| key.ends_with("made-up-good")) {
+        if [sent("authorization"), sent("x-api-key"), sent("x-goog-api-key")].iter().any(|key| key.ends_with("made-up-good")) {
             StatusCode::OK
         } else {
             StatusCode::UNAUTHORIZED
@@ -527,7 +544,11 @@ async fn a_key_is_checked_kept_and_given_without_showing_it() {
     assert!(!serde_json::to_string(&refused).unwrap().contains("made-up-bad"));
     assert_eq!(sign_in(&a, ProviderKind::Cursor).await.status, SandboxSignInStatus::SignedOut);
 
-    for (agent, variable) in [("cursor", "CURSOR_API_KEY"), ("opencode", "OPENROUTER_API_KEY"), ("pi", "ANTHROPIC_API_KEY")] {
+    let refused = call::<SandboxSignInSetKey>(&a, json!({ "agent": "antigravity", "key": "made-up-bad" })).await.unwrap_err();
+    assert_eq!(refused.problem().unwrap().title.as_deref(), Some("That key was refused"), "Google's header is checked too");
+    for (agent, variable) in
+        [("cursor", "CURSOR_API_KEY"), ("opencode", "OPENROUTER_API_KEY"), ("pi", "ANTHROPIC_API_KEY"), ("antigravity", "GEMINI_API_KEY")]
+    {
         let params = json!({ "agent": agent, "variable": variable, "key": " made-up-good\n" });
         let saved = call::<SandboxSignInSetKey>(&a, params).await.unwrap();
         assert_eq!(saved["source"], json!({ "kind": "api_key", "variable": variable }));

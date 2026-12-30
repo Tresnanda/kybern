@@ -67,6 +67,8 @@ const INACTIVITY: Duration = Duration::from_secs(15 * 60);
 pub(crate) struct AgyAcp {
     /// The home whose `.gemini` holds the conversations (the transcript fallback and the error steps).
     home: Option<PathBuf>,
+    /// The session signs in with the Gemini API key in its environment ([`super::key_login`]).
+    key_login: bool,
     /// `kybern mcp-bridge`'s endpoint and credential, for this session's process only.
     bridge_env: Vec<(&'static str, String)>,
     /// Servers agy's profile loads itself ([`super::profile_mcp`]): no session server takes their names.
@@ -122,6 +124,7 @@ const FAILURE_TEXT_BYTES: usize = 16_384;
 impl AgyAcp {
     pub(crate) fn new(
         home: Option<PathBuf>,
+        key_login: bool,
         bridge: Option<&NativeToolBridge>,
         gateway: Option<&McpGatewaySession>,
         cwd: PathBuf,
@@ -143,6 +146,7 @@ impl AgyAcp {
         };
         Ok(Self {
             home,
+            key_login,
             bridge_env,
             profile_mcp,
             scratch: Scratch::new()?,
@@ -383,6 +387,11 @@ impl AcpFlavor for AgyAcp {
 
     fn session_mode(&self, mode: PermissionMode) -> Option<&'static str> {
         self.session_mode_in(mode, None)
+    }
+
+    /// The key, when the session has one: without `authenticate` agy asks for a Google sign-in.
+    fn auth_method(&self) -> Option<&str> {
+        self.key_login.then_some(super::KEY_AUTH_METHOD)
     }
 
     fn session_mode_in(&self, mode: PermissionMode, modes: Option<&SessionModeState>) -> Option<&'static str> {

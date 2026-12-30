@@ -89,6 +89,9 @@ program="$(find "$stage/out" -type f -name kybernd | head -n 1)"
 [ -n "$program" ] || { echo "the archive has no daemon" >&2; exit 4; }
 chmod 755 "$program"
 mv -f "$program" "$dir/kybernd"
+# The command-line tool beside it: Antigravity reaches Kybern's tools through `kybern mcp-bridge`.
+cli="$(find "$stage/out" -type f -name kybern | head -n 1)"
+if [ -n "$cli" ]; then chmod 755 "$cli"; mv -f "$cli" "$dir/kybern"; fi
 printf '%s' "$mark" > "$dir/version"
 "#;
 

@@ -12,6 +12,7 @@
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
 //! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. |
 //! | Cursor, OpenCode, Pi | An API key. |
+//! | Antigravity | A Gemini API key. `agy` takes no short-lived token from outside, and its Google login renews itself in the box: that one never goes there. |
 //!
 //! * **Stored** as one sealed record per agent in the secret store (`sandbox.sign_in.<agent>`), and shared with the
 //!   user's other machines ([`share`]) so any of them can own a sandbox thread.
@@ -210,7 +211,9 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
 fn key_variables(agent: ProviderKind) -> &'static [&'static str] {
     match agent {
         ProviderKind::ClaudeCode => &["ANTHROPIC_API_KEY"],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi => crate::provider_accounts::credential_keys(agent),
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Antigravity => {
+            crate::provider_accounts::credential_keys(agent)
+        }
         _ => &[],
     }
 }
@@ -686,10 +689,11 @@ async fn use_account(state: &AppState, params: SandboxSignInAccountParams) -> Re
     let agent = params.agent;
     ensure_agent(agent)?;
     if agent != ProviderKind::Codex {
-        let hint = if agent == ProviderKind::ClaudeCode {
-            "Sign in for sandboxes instead, so your normal sign-in stays as it is."
-        } else {
-            "Add an API key instead."
+        let hint = match agent {
+            ProviderKind::ClaudeCode => "Sign in for sandboxes instead, so your normal sign-in stays as it is.",
+            // agy takes no short-lived token, and the login that renews itself would be readable by everything in a box.
+            ProviderKind::Antigravity => "A Google login can't be lent to a sandbox safely. Add a Gemini API key instead.",
+            _ => "Add an API key instead.",
         };
         return Err(refused_key(format!("Sandboxes can't use an account of {}", agent.display_name()), hint));
     }
