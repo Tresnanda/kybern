@@ -20,6 +20,7 @@ import type { KeptSandbox } from './list.ts'
 
 /** What is open over the window. */
 export type SandboxSheet =
+  | { kind: 'new' }
   | { kind: 'connect'; service: string }
   /** `row`: the agent's own row is in sight and shows how it went. */
   | { kind: 'sign_in'; agent: ProviderKind; method?: 'api_key'; row?: true; machineId?: MachineId }
@@ -27,7 +28,8 @@ export type SandboxSheet =
   /** `titles`: of the threads whose sandboxes are left there; none when only the one kept ready is. */
   | { kind: 'disconnect'; service: string; titles: string[] }
   | { kind: 'delete'; thread: SandboxThread; ask: DeleteSandboxAsk }
-  | { kind: 'delete_prepared'; item: KeptSandbox; ask: { title: string; body: string; confirm: string } }
+  /** One that no thread is in. */
+  | { kind: 'delete_unused'; item: KeptSandbox; ask: { title: string; body: string; confirm: string } }
   | { kind: 'leave_unsaved'; thread: Thread; ask: { title: string; body: string; keep: string; confirm: string } }
 
 interface State {

@@ -3,7 +3,7 @@
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
 import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
-import type { MachineId, ProjectId, ProviderKind, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 // ---- setup ----
 
@@ -69,11 +69,17 @@ export function preferredSize(offer: SandboxOffer, last: string | undefined): st
 /** What was used last: the service, and the size at each of them. */
 export interface LastSandbox { service?: string | undefined; sizes: Readonly<Record<string, string>> }
 
-/** The new sandbox a chat gets without another choice: at the service used last while it is connected, else at the first. */
-export function defaultSandbox(offers: readonly SandboxOffer[], last: LastSandbox): SandboxTarget | null {
+/** What a chat gets without another choice: the sandbox that was made for its project, else a new one at the service used last
+ *  while it is connected, else at the first. */
+export function defaultSandbox(offers: readonly SandboxOffer[], last: LastSandbox, existing: readonly ExistingSandbox[] = []): SandboxTarget | null {
   const offer = offers.find((item) => item.service === last.service) ?? offers[0]
-  return offer ? newSandbox(offer, last.sizes[offer.service]) : null
+  if (!offer) return null
+  const made = madeAhead(existing, offer.service) ?? existing.find((box) => box.ahead)
+  return made ? joining(made) : newSandbox(offer, last.sizes[offer.service])
 }
+
+const madeAhead = (existing: readonly ExistingSandbox[], service: string) => existing.find((box) => box.ahead && box.service === service)
+const joining = (box: ExistingSandbox): SandboxTarget => ({ service: box.service, boxId: box.boxId, ...(box.home ? { home: box.home } : {}) })
 
 function newSandbox(offer: SandboxOffer, wanted: string | undefined): SandboxTarget {
   const size = preferredSize(offer, wanted)
@@ -93,6 +99,8 @@ export interface ExistingSandbox {
   title?: string
   /** The id of its size; absent when none was asked for. */
   size?: string
+  /** It was made with New sandbox: the project's threads go there without another choice. */
+  ahead?: true
 }
 
 const CAN_JOIN: ReadonlySet<SandboxStage> = new Set(['starting', 'working', 'idle', 'asleep'])
@@ -120,6 +128,21 @@ export function joinableSandboxes<T extends Thread>(threads: readonly T[], proje
     .map(({ box }) => box)
 }
 
+/** `existing` with the sandboxes that were made for the project ahead of its threads, those first: the daemon lists the one a new
+ *  thread joins first. One that `threads` name in another state, such as one being deleted, stays out. */
+export function withAhead(existing: readonly ExistingSandbox[], made: readonly { box: SandboxAhead; home?: MachineId | undefined }[], threads: readonly Pick<Thread, 'sandbox'>[]): ExistingSandbox[] {
+  const named = new Set(threads.map((thread) => thread.sandbox?.box_id))
+  const ahead = made.flatMap(({ box, home }): ExistingSandbox[] => {
+    if (box.deleting || (box.stage !== 'making' && box.stage !== 'ready')) return []
+    const there = existing.find((one) => one.boxId === box.box_id)
+    if (there) return [{ ...there, ahead: true }]
+    if (named.has(box.box_id)) return []
+    return [{ boxId: box.box_id, service: box.service, ...(home ? { home } : {}), name: box.name, state: box.stage === 'making' ? 'Setting up' : box.state === 'asleep' ? 'Asleep' : 'Awake', ...(box.size ? { size: box.size } : {}), ahead: true }]
+  })
+  const ids = new Set(ahead.map((box) => box.boxId))
+  return [...ahead, ...existing.filter((box) => !ids.has(box.boxId))]
+}
+
 function joinState(there: readonly Thread[]): string {
   if (there.some((thread) => thread.sandbox!.stage === 'asleep')) return 'Asleep'
   if (there.some((thread) => thread.sandbox!.stage === 'starting')) return 'Starting'
@@ -130,9 +153,11 @@ function joinState(there: readonly Thread[]): string {
 /** The target as it still stands: a sandbox that is gone or closing becomes a new one, and so does a size nobody offers. */
 export function settledTarget(target: SandboxTarget, offers: readonly SandboxOffer[], existing: readonly ExistingSandbox[], last: LastSandbox): SandboxTarget | null {
   const joined = target.boxId ? existing.find((box) => box.boxId === target.boxId) : undefined
-  if (joined) return { service: target.service, boxId: joined.boxId, ...(joined.home ? { home: joined.home } : {}) }
+  if (joined) return joining(joined)
   const offer = offers.find((item) => item.service === target.service)
-  return offer ? { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.fresh ? { fresh: true } : {}) } : defaultSandbox(offers, last)
+  if (!offer) return defaultSandbox(offers, last, existing)
+  const made = target.fresh ? undefined : madeAhead(existing, target.service)
+  return made ? joining(made) : { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.fresh ? { fresh: true } : {}) }
 }
 
 // ---- agents ----

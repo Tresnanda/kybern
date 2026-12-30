@@ -84,13 +84,15 @@ function computersPlace({ choices, chosen, sandbox }: RunOnInput): RunOnPlace {
   }
 }
 
+export const sizeCells = (size: SandboxSizeInfo, among: readonly SandboxSizeInfo[]): SizeCells => ({ cpus: size.cpus, memoryGb: size.memory_mb / 1024, price: sandboxPrice(size, among) })
+
 function servicePlace(offer: SandboxOffer, { project, sandbox }: RunOnInput): RunOnPlace {
   const { service, sizes } = offer
   const target = sandbox.wanted && sandbox.target?.service === service ? sandbox.target : null
   const newId = (size?: string) => `sandbox-new-${service}${size ? `-${size}` : ''}`
   const rows: RunOnRow[] = sizes.length
     ? sizes.map((size) => ({
-        id: newId(size.id), title: sandboxSpecs(size), size: { cpus: size.cpus, memoryGb: size.memory_mb / 1024, price: sandboxPrice(size, sizes) },
+        id: newId(size.id), title: sandboxSpecs(size), size: sizeCells(size, sizes),
         checked: !!target && !target.boxId && target.size === size.id, action: { do: 'new', service, size: size.id },
       }))
     : [{ id: newId(), title: 'Usual size', checked: !!target && !target.boxId, action: { do: 'new', service } }]

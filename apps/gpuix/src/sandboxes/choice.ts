@@ -7,7 +7,8 @@ import { SANDBOX_GROUPS_FEATURE, type Project, type ProjectId, type ProviderKind
 import { infoOf, primaryId } from '../accounts/store.ts'
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
+import { useAhead } from './ahead.ts'
+import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, withAhead, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
 import { openSandboxSetup, sandboxHomeOf, showSandboxSheet, useSandboxesOn, useSandboxSource, type SandboxHome } from './store.ts'
 
 export interface SandboxChoice {
@@ -46,16 +47,23 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
   const lastSizes = useComposer((d) => d.draft.sandboxSizes)
   const threads = useApp((s) => s.threads)
   const offered = on && eligible && !!projectId && fitsSandbox(project, infoOf(home ?? primaryId())?.features)
+  // Where the project is, under each machine's own id of it.
+  const places = useMemo(() => {
+    if (!offered) return []
+    if (!machines.length) return [{ home, projectId }]
+    return machines.flatMap((machine) => (machine.selectable && machine.state === 'online' && machine.project ? [{ home: machine.isLocal ? undefined : machine.machineId, projectId: machine.project.id }] : []))
+  }, [offered, machines, home, projectId])
+  const made = useAhead(places)
   return useMemo(() => {
     if (!offered) return NO_SANDBOX
     const offers = sandboxOffers(services, sizes)
     // A thread in a sandbox that is there starts on the machine that keeps it, so that one has to be in reach.
     const reach = threads.filter((thread) => { const at = sandboxHomeOf(thread); return !at || machines.some((machine) => machine.machineId === at && machine.selectable && machine.state === 'online') })
-    const existing = joinableSandboxes(reach, projectId, sandboxHomeOf).filter((box) => offers.some((offer) => offer.service === box.service))
+    const existing = withAhead(joinableSandboxes(reach, projectId, sandboxHomeOf), made, threads).filter((box) => offers.some((offer) => offer.service === box.service))
     const last = { service: lastService, sizes: lastSizes ?? {} }
     const wanted = next || !!picked
-    return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last), ...(home ? { home } : {}) }
-  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home, machines])
+    return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last, existing), ...(home ? { home } : {}) }
+  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home, machines, made])
 }
 
 /** Run the project's next chats in `target`, or on a computer again (`null`). */
@@ -70,7 +78,7 @@ export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null
   }, paneId)
 }
 
-/** The page's "New thread": the new chat opens with a sandbox chosen, whichever project it is for. */
+/** After the setup: the new chat has a sandbox chosen, whichever project it is for. */
 export const startInSandbox = () => patchDraft({ sandboxNext: true })
 
 /** What `threads.create` is asked for. */

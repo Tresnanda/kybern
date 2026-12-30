@@ -25,6 +25,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { agentChildren, agentRequests, agentsSummary, agentThreads, answerAgentRequest, LEAD, leadCards, leadTalk, leadThread, stopAgents } from './agents.fixture.ts'
+import { aheadHandlers, listAhead, renameAhead } from './ahead.fixture.ts'
 import { answerLimit, costHandlers, costOfBox, failedProblem, KEY_REFUSED, limitCard, lostWith, monthlyLimit, noticesOf, deleteBox, projectHasBoxes, unsavedWith, leftAt } from './cost.fixture.ts'
 import { AT, connectThere, ENDED, endedTurn, withServices } from './signIns.fixture.ts'
 import { workHandlers } from './work.fixture.ts'
@@ -51,7 +52,7 @@ const services: SandboxServiceInfo[] = [
   { id: 'instabox', name: 'instabox', connects_in_browser: true, connected: used, ...(used ? { account: { label: 'Acme workspace' } } : {}), ...(process.env.SANDBOX_PROBLEM === 'key' ? { problem: KEY_REFUSED } : {}) },
 ]
 connectThere(services)
-if (process.env.SANDBOX_CONNECTED === 'no') for (const service of services) service.connected = false
+if (process.env.SANDBOX_CONNECTED) for (const service of services) service.connected = process.env.SANDBOX_CONNECTED === 'both'
 if (process.env.SANDBOX_LEFT) Object.assign(services[0]!, { connected: process.env.SANDBOX_LEFT === 'other', problem: leftAt })
 const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'OPENCODE_API_KEY']
 const signedIn = DEMO === 'ready' || used
@@ -68,6 +69,7 @@ const members = ['web', 'api'].map((name) => ({ path: name, name, status: 'ok', 
 const projects = [
   { id: 'web', name: 'acme-web', path: '/fixture/acme-web', is_git: !PROJECT, repo: PROJECT ? null : { root_commit: 'a1' }, ...(PROJECT === 'group' ? { kind: 'group', members } : {}), created_at: ago(9000), updated_at: ago(1) },
   { id: 'api', name: 'acme-api', path: '/fixture/acme-api', is_git: true, repo: { root_commit: 'b2' }, created_at: ago(9000), updated_at: ago(40) },
+  ...(process.env.SANDBOX_GROUP_TOO ? [{ id: 'repos', name: 'Acme repos', path: '/fixture/acme', is_git: false, repo: null, kind: 'group', members, created_at: ago(9000), updated_at: ago(60) }] : []),
 ]
 const thread = (id: string, project: string, title: string, minutes: number, patch: Record<string, unknown> = {}) => ({
   id, project_id: project, title, provider: { kind: 'claude-code', instance: 'default' }, permission_mode: 'full-access', status: 'idle', cwd: `/fixture/${id}`, pinned: false,
@@ -100,7 +102,7 @@ function listBoxes() {
   const every = [...threads, ...(threads.includes(leadThread) ? agentThreads() : [])]
   const sized = (service: string, id: string | undefined) => { const one = SIZES[service]?.find((item) => (item as { id: string }).id === id) as { cpus: number; memory_mb: number } | undefined; return one ? { cpus: one.cpus, memory_mb: one.memory_mb } : {} }
   const items = sandboxesOfThreads(every, known).map((item) => ({ ...item, ...sized(item.service, every.find((one) => one.sandbox?.box_id === item.box_id)?.sandbox?.size ?? undefined), project_name: projects.find((one) => one.id === item.project_id)?.name, cost: costOfBox(item.box_id) }))
-  return { sandboxes: [...items, ...(template ? [{ box_id: 'b0', name: 'acme-web-template', service: process.env.SANDBOX_ALONE ? 'instabox' : 'boat', project_id: 'web', project_name: 'acme-web', prepared: true, state: 'asleep', cpus: 4, memory_mb: 8192, used_by: [], cost: costOfBox('b0'), created_at: ago(12_000) }] : [])] }
+  return { sandboxes: [...listAhead(sized), ...items, ...(template ? [{ box_id: 'b0', name: 'acme-web-template', service: process.env.SANDBOX_ALONE ? 'instabox' : 'boat', project_id: 'web', project_name: 'acme-web', prepared: true, state: 'asleep', cpus: 4, memory_mb: 8192, used_by: [], cost: costOfBox('b0'), created_at: ago(12_000) }] : [])] }
 }
 /** The threads in the sandbox of `id` become `patch`. */
 const moveBox = (id: string, patch: Record<string, unknown>) => { const box_id = known(id)?.sandbox?.box_id; for (const item of threads) if (box_id && item.sandbox?.box_id === box_id) item.sandbox = { ...item.sandbox, ...patch } as Thread['sandbox'] }
@@ -157,8 +159,10 @@ const shared = (id: string) => { const every = [...threads, ...agentThreads()], 
 let permission = 'ask'
 /** `SANDBOX_ENV_FILES=1`: the project's env files, answered once (`.env` copied). */
 let envCopied = ['.env']
+/** `SANDBOX_ENV_FILES=ask`: nobody decided about them yet. */
+let envDecided = process.env.SANDBOX_ENV_FILES !== 'ask'
 const envFiles = () => (process.env.SANDBOX_ENV_FILES ? [{ path: '.env', size: 812 }, { path: '.env.production', size: 1204 }, { path: 'apps/web/.env.local', size: 240 }].map((file) => ({ ...file, allowed: envCopied.includes(file.path) })) : [])
-const projectSandboxes = (p: Record<string, any>) => ({ project_id: p.project_id, service: p.service, setup: { state: 'decided', steps: [] }, env_files: envFiles(), env_files_decided: true, agents: permission })
+const projectSandboxes = (p: Record<string, any>) => ({ project_id: p.project_id, service: p.service, setup: { state: 'decided', steps: [] }, env_files: envFiles(), env_files_decided: envDecided, agents: permission })
 const TOOLS: [string, object][] = [['github', { type: 'http', url: 'https://api.githubcopilot.example/mcp' }], ['files', { type: 'stdio', command: 'npx', args: ['-y', '@acme/files-mcp', '~/Documents'] }], ['staging-logs', { type: 'http', url: 'http://10.0.0.12:7700/mcp' }]]
 let flow: SandboxSignInFlow | null = null
 const subscriptions: string[] = []
@@ -217,10 +221,12 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       },
       ...costHandlers(p, () => settings, known, (thread) => { eventSeq++; for (const subscription_id of subscriptions.filter((id) => id.startsWith(`${self.id}-`))) notify('event', { subscription_id, event: { seq: eventSeq, thread_id: thread.id, turn_id: null, at: new Date().toISOString(), kind: 'thread_updated', thread: { ...thread, sandbox: thread.sandbox && { ...thread.sandbox } } } }); notify('threads.changed', {}) }),
       ...workHandlers(p),
+      ...aheadHandlers({ ...p, daemon: self.id }, notify, problem, { asks: () => !envDecided }),
+      'sandboxes.rename': () => { if (!renameAhead(p.box_id, p.name)) for (const item of threads) if (item.sandbox?.box_id === p.box_id) item.sandbox = { ...item.sandbox!, name: p.name } as Thread['sandbox']; notify('sandboxes.changed', {}); return { name: p.name } },
       'threads.create': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify({ ...p, daemon: self.id })); return { thread: { ...thread(p.thread_id, p.project_id, 'New thread', 0), sandbox: p.sandbox ? box(p.sandbox.service, 'starting', 0, null, { state: 'starting', ...(p.sandbox.sign_in ? { sign_in: p.sandbox.sign_in } : {}) }) : null } } },
       'sandboxes.agents.get': () => agentsSummary(p.thread_id),
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },
-      'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) envCopied = p.env_files; return projectSandboxes(p) },
+      'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) { envCopied = p.env_files; envDecided = true } return projectSandboxes(p) },
       'mcp.servers.list': () => ({ enabled: true, machine_name: 'laptop', servers: TOOLS.map(([name, transport]) => ({ name, status: 'connected', server: { transport } })) }),
       'sandboxes.services.list': () => ({ services: !OWNER ? services : self.keeps ? servicesThere() : servicesHere() }), 'sandboxes.sizes': () => { if (process.env.SANDBOX_SIZES === 'none') throw problem(-32010, 'no sizes', { kind: 'offline', subject: 'sandbox_unreachable', title: 'Boat can\'t be reached' }); return { sizes: SIZES[p.service] } },
       'sandboxes.services.connect': () => {
@@ -279,7 +285,8 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
   },
 } })
 
-const server = serve({ id: 'fixture', projects, keeps: !OWNER })
+// `SANDBOX_ONLY_THERE=api`: this computer doesn't have that project, and the others do.
+const server = serve({ id: 'fixture', projects: projects.filter((project) => project.id !== process.env.SANDBOX_ONLY_THERE), keeps: !OWNER })
 const others = [server]
 if (MACHINES.length) {
   const NAMES: Record<string, string> = { studio: 'Studio PC', build: 'Build server', travel: 'Travel laptop', mini: 'Mac mini', rack: 'Rack 2', office: 'Office desktop', lab: 'Lab workstation' }

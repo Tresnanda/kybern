@@ -35,7 +35,7 @@ import { listRowStyle, PickerPanel, RailRowContent, railStyle, SectionHeader, us
 import { LIST_PAD, PANE_WIDTH, PANEL_WIDTH, RAIL_GAP, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 import {
   chosenPlace, digits, itemHeight, onlyRow, paneItems, panelHeight, paneTop, RAIL_INSET, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow,
-  type PlaceGlyph, type RunOnAction, type RunOnInput, type RunOnPlace, type RunOnRow,
+  type PlaceGlyph, type RunOnAction, type RunOnInput, type RunOnPlace, type RunOnRow, type SizeCells,
 } from './runOn.ts'
 import { getData, loadMachineLists } from './store.ts'
 
@@ -328,12 +328,7 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
     >
       {row.glyph && <PlaceIcon glyph={row.glyph} size={14} />}
       {row.size ? (
-        <div style={{ display: 'flex', alignItems: 'center', flexGrow: 1, minWidth: 0 }}>
-          <Amount value={row.size.cpus} digits={cpuDigits} unit={row.size.cpus === 1 ? 'CPU' : 'CPUs'} unitWidth={46} color={t.text} />
-          <Amount value={row.size.memoryGb} digits={memoryDigits} unit="GB" unitWidth={24} color={t.text} />
-          <div style={{ flexGrow: 1 }} />
-          {row.size.price && <Tabular color={t.textSecondary} size={13} lineHeight={18}>{row.size.price}</Tabular>}
-        </div>
+        <SizeLine size={row.size} cpuDigits={cpuDigits} memoryDigits={memoryDigits} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -347,6 +342,17 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
     </div>
   )
 })
+
+/** A size in the columns of its list, and its price at the end. */
+export function SizeLine({ size, cpuDigits, memoryDigits }: { size: SizeCells; cpuDigits: number; memoryDigits: number }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', alignItems: 'center', flexGrow: 1, minWidth: 0 }}>
+    <Amount value={size.cpus} digits={cpuDigits} unit={size.cpus === 1 ? 'CPU' : 'CPUs'} unitWidth={46} color={t.text} />
+    <Amount value={size.memoryGb} digits={memoryDigits} unit="GB" unitWidth={24} color={t.text} />
+    <div style={{ flexGrow: 1 }} />
+    {size.price && <Tabular color={t.textSecondary} size={13} lineHeight={18}>{size.price}</Tabular>}
+  </div>
+}
 
 /** A number on its column's right edge, then its unit. */
 function Amount({ value, digits: count, unit, unitWidth, color }: { value: number; digits: number; unit: string; unitWidth: number; color: string }) {

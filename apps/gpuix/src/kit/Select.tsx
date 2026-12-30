@@ -35,7 +35,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { useEscapeLayer } from './AlertDialog.tsx'
 import { SelectTrigger } from './SelectTrigger.tsx'
 
-export type SelectOption = { value: string; label: string; disabled?: boolean }
+export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string }
 export type SelectEntry = SelectOption | { group: string } | { separator: true }
 const isOption = (e: SelectEntry): e is SelectOption => 'value' in e
 
@@ -214,6 +214,7 @@ export function Select({
         open={open}
         disabled={disabled}
         placeholder={!selected}
+        icon={selected?.icon}
         width="100%"
         input={{
           role: 'combobox', tabIndex: disabled ? -1 : 0,
@@ -324,6 +325,7 @@ export function Select({
                     ...(on ? { backgroundColor: t.buttonSecondaryHover } : {}),
                   }}
                 >
+                  {e.icon && <Icon source={e.icon} size={16} color={t.iconSecondary} style={{ flexShrink: 0, pointerEvents: 'none' }} />}
                   <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{e.label}</Label>
                   <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0, pointerEvents: 'none' }}>
                     {e.value === value && <Icon source={SELECT_CHECK} size={12} color={t.text} />}
