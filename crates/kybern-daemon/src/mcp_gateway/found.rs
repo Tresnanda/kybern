@@ -331,6 +331,7 @@ fn config_files(
             parse: parse_codex_toml,
         },
         ConfigFile {
+            // Grok Build reads this file as well, from when it was Cursor; the editor still writes it.
             agent: "Cursor",
             provider: Some(ProviderKind::Cursor),
             path: dir("CURSOR_CONFIG_DIR", ".cursor").join("mcp.json"),

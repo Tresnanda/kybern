@@ -75,17 +75,9 @@ impl AccountIdentities {
     }
 }
 
-/// Probe with a ready context. Cursor needs its SDK installed first.
+/// Probe with a ready context.
 pub async fn probe_context(kind: ProviderKind, context: &kybern_drivers::ProbeContext) -> Probed {
-    let mut context = context.clone();
-    if kind == ProviderKind::Cursor {
-        // The provider binary setting is reserved for old ACP sessions.
-        context.binary = None;
-        if !kybern_drivers::cursor::installed(&context) {
-            return (AccountStatus::Unknown, None);
-        }
-    }
-    kybern_drivers::account_auth::identity(kind, &context).await
+    kybern_drivers::account_auth::identity(kind, context).await
 }
 
 pub fn digest(env: &std::collections::BTreeMap<String, String>) -> String {

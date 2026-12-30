@@ -445,15 +445,16 @@ fn incompatible_target_permissions_fail_before_transition_mutation() {
     let fixture = Fixture::new();
     let mut thread = fixture.thread(ThreadStatus::Idle);
     let before = thread.clone();
-    let selected = SessionTarget { provider: ProviderInstance::default_for(ProviderKind::Cursor), model: None, effort: None };
+    thread.permission_mode = PermissionMode::Auto;
+    let selected = SessionTarget { provider: ProviderInstance::default_for(ProviderKind::Pi), model: None, effort: None };
     assert!(fixture.orchestrator.admit_target(&mut thread, selected.clone()).is_err());
     assert_eq!(thread.provider, before.provider);
-    assert_eq!(thread.permission_mode, PermissionMode::Supervised);
+    assert_eq!(thread.permission_mode, PermissionMode::Auto);
     assert_eq!(thread.provider_session_id, before.provider_session_id);
     assert!(fixture.store.events_for_thread(thread.id).unwrap().is_empty());
-    thread.permission_mode = PermissionMode::Auto;
+    thread.permission_mode = PermissionMode::Supervised;
     fixture.orchestrator.admit_target(&mut thread, selected).unwrap();
-    assert_eq!(thread.permission_mode, PermissionMode::Auto);
+    assert_eq!(thread.permission_mode, PermissionMode::Supervised);
     assert!(thread.provider_session_id.is_none());
 }
 
@@ -658,7 +659,7 @@ async fn outgoing_app_tool_requests_are_rejected_without_blocking_background_own
 }
 
 #[test]
-fn current_cursor_legacy_binding_loses_compatibility_when_native_configuration_changes() {
+fn a_grok_build_session_is_handed_over_when_its_configuration_changes() {
     let fixture = Fixture::new();
     let mut thread = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::Cursor);
     thread.provider_session_id = Some("legacy-acp-native".into());
@@ -675,9 +676,63 @@ fn current_cursor_legacy_binding_loses_compatibility_when_native_configuration_c
     fixture.orchestrator.inner.settings.set(settings).unwrap();
     assert!(fixture.orchestrator.thread_target(thread.id).unwrap().native_session_id.is_none());
     let target = SessionTarget { provider: thread.provider.clone(), model: thread.model.clone(), effort: thread.effort.clone() };
-    assert!(fixture.orchestrator.admit_target(&mut thread, target).is_err());
-    assert_eq!(thread.provider_session_id.as_deref(), Some("legacy-acp-native"));
+    fixture.orchestrator.admit_target(&mut thread, target).unwrap();
+    assert!(thread.provider_session_id.is_none());
+    assert!(fixture.store.meta_get(&format!("handoff:{}", thread.id)).unwrap().is_some());
     assert_eq!(thread.permission_mode, PermissionMode::Supervised);
+}
+
+/// Cursor's SDK as an earlier Kybern installed it, in the settings of `fixture`.
+fn with_cursor_sdk(fixture: &Fixture) {
+    let sdk = fixture.root.join("sdk");
+    let package = sdk.join("node_modules/@cursor/sdk/package.json");
+    std::fs::create_dir_all(package.parent().unwrap()).unwrap();
+    std::fs::write(package, r#"{"version":"1.4.2"}"#).unwrap();
+    let node = sdk.join(if cfg!(windows) { "node.exe" } else { "node" });
+    kybern_protocol::process::write_executable(&node, "").unwrap();
+    let mut settings = fixture.orchestrator.inner.settings.get();
+    settings.providers.entry(ProviderKind::Cursor).or_default().env.extend([
+        ("KYBERN_CURSOR_SDK_DIR".to_string(), sdk.display().to_string()),
+        ("KYBERN_CURSOR_NODE".to_string(), node.display().to_string()),
+        ("CURSOR_API_KEY".to_string(), "made-up".to_string()),
+    ]);
+    fixture.orchestrator.inner.settings.set(settings).unwrap();
+}
+
+#[test]
+fn a_cursor_conversation_goes_on_in_its_sdk_and_in_grok_build_once_that_is_gone() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(&fixture.root).unwrap();
+    with_cursor_sdk(&fixture);
+    let mut thread = fixture.thread_with_provider(ThreadStatus::Idle, ProviderKind::Cursor);
+    thread.provider_session_id = Some("cursor-sdk:agent".into());
+    thread.permission_mode = PermissionMode::Auto;
+    fixture.store.thread_upsert(&thread).unwrap();
+    let target = SessionTarget { provider: thread.provider.clone(), model: thread.model.clone(), effort: thread.effort.clone() };
+    // What an earlier Kybern noted about the session's environment, before Grok Build's key joined it.
+    let owner = serde_json::to_string(&thread.provider).unwrap();
+    fixture.store.meta_set(&format!("live_owner:{}", thread.id), &owner).unwrap();
+    fixture.store.meta_set(&format!("live_fingerprint:{}", thread.id), "5e1f").unwrap();
+    fixture.orchestrator.admit_target(&mut thread, target.clone()).unwrap();
+    assert_eq!(thread.provider_session_id.as_deref(), Some("cursor-sdk:agent"));
+    let modes = |thread: &Thread| {
+        let allowed = |mode: &PermissionMode| super::accounts::validate_permission(&fixture.orchestrator.inner.drivers, thread, thread, *mode).is_ok();
+        PermissionMode::ALL.into_iter().filter(allowed).collect::<Vec<_>>()
+    };
+    assert_eq!(modes(&thread), [PermissionMode::Auto, PermissionMode::FullAccess]);
+    assert!(fixture.store.events_for_thread(thread.id).unwrap().is_empty());
+
+    std::fs::remove_dir_all(fixture.root.join("sdk/node_modules")).unwrap();
+    fixture.orchestrator.admit_target(&mut thread, target).unwrap();
+    assert_eq!(thread.provider_session_id, None);
+    assert_eq!(modes(&thread), PermissionMode::ALL);
+    assert!(fixture.store.meta_get(&format!("handoff:{}", thread.id)).unwrap().is_some());
+    let events = fixture.store.events_for_thread(thread.id).unwrap();
+    let [EventPayload::SessionTransitioned { native_resume: false, text, .. }] = &events.iter().map(|event| event.payload.clone()).collect::<Vec<_>>()[..]
+    else {
+        panic!("{events:?}")
+    };
+    assert!(text.contains("Cursor is now Grok Build"), "{text}");
 }
 
 #[tokio::test]
@@ -696,7 +751,6 @@ async fn returning_cursor_account_exposes_compatible_legacy_id_and_accepts_its_e
         .await
         .unwrap();
     assert!(fixture.orchestrator.thread_target(thread.id).unwrap().native_session_id.is_none());
-    assert!(fixture.orchestrator.admit_target(&mut thread, work.clone()).is_err());
     thread.permission_mode = PermissionMode::Auto;
     fixture.orchestrator.admit_target(&mut thread, work).unwrap();
     thread.provider_session_id = Some("cursor-sdk:work-native".into());

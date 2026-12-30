@@ -353,8 +353,7 @@ fn cursor(ctx: &Context) -> Vec<MachinePlugin> {
                 item.version = manifest(path)["version"].as_str().map(Into::into);
                 item.enabled = None;
                 item.contents = contents(path);
-                item.problem =
-                    Some("Cached only; Cursor has no supported noninteractive plugin installer. Install in Cursor’s marketplace.".into());
+                item.problem = Some("Cached only. Install it on the target with `grok plugin install`.".into());
                 items.push(item);
             }
         }
@@ -390,7 +389,7 @@ pub(super) fn read(ctx: &Context) -> PluginInventory {
             ProviderKind::Cursor => Ok(cursor(ctx)),
             // Kybern does not read or change the user's Antigravity plugins.
             ProviderKind::Antigravity => Ok(Vec::new()),
-            ProviderKind::GrokBuild | ProviderKind::Acp => Ok(Vec::new()),
+            ProviderKind::Acp => Ok(Vec::new()),
         };
         match items {
             Ok(items) => result.plugins.extend(items),
@@ -400,7 +399,7 @@ pub(super) fn read(ctx: &Context) -> PluginInventory {
             result.plugins.extend(local_extensions(ctx, provider));
         }
     }
-    result.warnings.push("cursor: Cached plugins only; active installation and enabled state are not available from Cursor’s local metadata. Manage them in Cursor.".into());
+    result.warnings.push("cursor: Grok Build shows cached plugins only, not which of them are on. Manage them with `grok plugin`.".into());
     for item in &mut result.plugins {
         if !safe_id(&item.id) {
             // Local extensions can have filenames (including spaces) that are not CLI selectors.

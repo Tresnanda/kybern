@@ -98,8 +98,12 @@ pub(super) struct Finished {
 }
 
 /// Harnesses that start their agent again when background work of its ends, and report that work.
-fn wakes_its_agent(kind: ProviderKind) -> bool {
-    kind == ProviderKind::ClaudeCode
+fn wakes_its_agent(thread: &Thread) -> bool {
+    match thread.provider.kind {
+        ProviderKind::ClaudeCode => true,
+        ProviderKind::Cursor => !super::runs_on_cursor_sdk(thread),
+        _ => false,
+    }
 }
 
 /// Whether the turn ended as the agent wanted it to.
@@ -163,7 +167,7 @@ impl Orchestrator {
             return Ok(None);
         }
         let tasks = self.running_tasks(child).await?;
-        let wakes = wakes_its_agent(child.provider.kind);
+        let wakes = wakes_its_agent(child);
         let (left, waited): (Vec<_>, Vec<_>) = tasks.into_iter().partition(|task| !wakes || task.left_running);
         if ended_well(outcome) {
             if !waited.is_empty() {
@@ -369,7 +373,7 @@ impl Orchestrator {
         if !next.is_some_and(|message| !is_results(&message)) {
             return Ok(false);
         }
-        let waits = wakes_its_agent(child.provider.kind) && self.running_tasks(child).await?.iter().any(|task| !task.left_running);
+        let waits = wakes_its_agent(child) && self.running_tasks(child).await?.iter().any(|task| !task.left_running);
         Ok(!waits)
     }
 
@@ -378,7 +382,7 @@ impl Orchestrator {
     /// Look every now and then whether the background commands of a thread that ended its turn only serve others.
     pub(super) fn watch_for_servers(&self, thread: &Thread) {
         let thread_id = thread.id;
-        if !procs::SUPPORTED || !wakes_its_agent(thread.provider.kind) || thread.sandbox.is_some() {
+        if !procs::SUPPORTED || !wakes_its_agent(thread) || thread.sandbox.is_some() {
             return;
         }
         if !lock(&self.inner.delegation.holds.watched).insert(thread_id) {

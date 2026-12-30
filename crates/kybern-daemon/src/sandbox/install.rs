@@ -159,7 +159,7 @@ for home in "$HOME" "$work"; do
   [ -d "$home" ] && [ -r "$home" ] || continue
   for file in .claude/.credentials.json .codex/auth.json .config/gh/hosts.yml .git-credentials .config/git/credentials .netrc \
     .aws/credentials .config/gcloud/credentials.db .config/gcloud/application_default_credentials.json .azure/accessTokens.json \
-    .kube/config .local/share/opencode/auth.json .local/share/cursor-agent/auth.json .config/cursor/auth.json .cursor/auth.json \
+    .kube/config .local/share/opencode/auth.json .local/share/cursor-agent/auth.json .config/cursor/auth.json .cursor/auth.json .cursor/sdk/auth.json .grok/auth.json \
     .pi/agent/auth.json .omp/agent/auth.json .config/op/config .vault-token .pypirc .pgpass; do
     [ -s "$home/$file" ] && found "login $file"
   done
@@ -172,7 +172,7 @@ for home in "$HOME" "$work"; do
   for file in .gitconfig .config/git/config; do
     [ -f "$home/$file" ] && login_in_git --file "$home/$file" && found "login $file"
   done
-  grep -qsE '(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|CURSOR_API_KEY|GH_TOKEN|GITHUB_TOKEN)=.' \
+  grep -qsE '(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN|OPENAI_API_KEY|CURSOR_API_KEY|XAI_API_KEY|GH_TOKEN|GITHUB_TOKEN)=.' \
     "$home/.profile" "$home/.bashrc" "$home/.bash_profile" "$home/.zshrc" "$home/.zshenv" "$home/.pam_environment" "$home/.env" && found "login shell profile"
 done
 if [ -e "$project/.git" ]; then

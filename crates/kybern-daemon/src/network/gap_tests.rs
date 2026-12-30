@@ -303,7 +303,7 @@ async fn harness_updates_run_on_every_online_member_and_name_the_ones_skipped() 
     // `b`'s own version check found a newer Grok Build; `a` has nothing newer; `d` runs a Kybern from before
     // harness updates could be asked for; `c` goes offline.
     let flagged =
-        HarnessUpdate { update_available: true, latest_version: Some("9.9.9".into()), ..HarnessUpdate::unchecked(ProviderKind::GrokBuild) };
+        HarnessUpdate { update_available: true, latest_version: Some("9.9.9".into()), ..HarnessUpdate::unchecked(ProviderKind::Cursor) };
     b.state.harness_updates.save(&b.state.store, flagged);
     heard_from(&a, &d).await;
     a.state.network.peers.set_presence(&d.id(), presence("0.24.0", &[features::UPDATE_V1]));
@@ -312,12 +312,12 @@ async fn harness_updates_run_on_every_online_member_and_name_the_ones_skipped() 
 
     let result = admin(&a).await.call::<HarnessUpdatesRunAll>(HarnessUpdatesRunAllParams::default()).await.unwrap();
     let reason = |id: &str| result.skipped.iter().find(|skipped| skipped.machine_id == id).map(|skipped| skipped.reason.as_str());
-    assert_eq!(result.started, [HarnessUpdatesStarted { machine_id: b.id(), kinds: vec![ProviderKind::GrokBuild] }], "{result:?}");
+    assert_eq!(result.started, [HarnessUpdatesStarted { machine_id: b.id(), kinds: vec![ProviderKind::Cursor] }], "{result:?}");
     assert_eq!(reason(&a.id()), Some("Every harness is up to date"));
     assert_eq!(reason(&c.id()), Some("Offline"));
     assert!(reason(&d.id()).is_some_and(|reason| reason.contains("0.24.0")), "{result:?}");
     assert_eq!(result.started.len() + result.skipped.len(), 4, "every member is listed once");
     // `b` queued it; the worker there waits for Grok Build to be idle (a test build never runs the real updater).
-    let status = b.state.harness_updates.list().into_iter().find(|record| record.kind == ProviderKind::GrokBuild).unwrap().status;
+    let status = b.state.harness_updates.list().into_iter().find(|record| record.kind == ProviderKind::Cursor).unwrap().status;
     assert_ne!(status, HarnessUpdateStatus::NotChecked);
 }

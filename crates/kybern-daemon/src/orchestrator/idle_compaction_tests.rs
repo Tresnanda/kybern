@@ -70,9 +70,8 @@ fn every_skip_rule_holds() {
     let cases: Vec<(&str, Facts, Skip)> = vec![
         ("when you return", Facts { mode: IdleCompaction::WhenYouReturn, ..facts() }, Skip::Off),
         ("never", Facts { mode: IdleCompaction::Never, ..facts() }, Skip::Off),
-        ("grok build cannot compact", Facts { kind: ProviderKind::GrokBuild, ..facts() }, Skip::Unsupported),
         ("antigravity cannot compact", Facts { kind: ProviderKind::Antigravity, ..facts() }, Skip::Unsupported),
-        ("cursor reports no cache", Facts { kind: ProviderKind::Cursor, ..facts() }, Skip::Unsupported),
+        ("grok build reports no cache", Facts { kind: ProviderKind::Cursor, ..facts() }, Skip::Unsupported),
         ("subagent or coordinator", Facts { excluded: true, ..facts() }, Skip::Excluded),
         ("archived", Facts { status: ThreadStatus::Archived, ..facts() }, Skip::Archived),
         ("a newer turn is running", Facts { status: ThreadStatus::Running, ..facts() }, Skip::Busy),

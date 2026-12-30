@@ -27,7 +27,7 @@ const CACHE_FOR: Duration = Duration::from_secs(60 * 60);
 const CHECK_EVERY_HOURS: i64 = 24;
 /// How long one feed request may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
-/// The largest feed body read; Cursor's install script is the biggest, a few kilobytes.
+/// The largest feed body read.
 const MAX_BODY: usize = 1 << 20;
 
 /// Where the newest version of an installation comes from.
@@ -284,7 +284,6 @@ async fn check_one(state: &AppState, record: &mut HarnessUpdate, custom_binary: 
     };
     match state.harness_updates.latest(kind, &source).await {
         Ok(Some(version)) => record.latest_version = Some(version),
-        // Cursor's install page can change shape; say nothing rather than something wrong.
         Ok(None) => record.latest_version = None,
         // A feed that is down keeps the last answer; the next daily check tries again.
         Err(error) => tracing::debug!(%kind, error = format!("{error:#}"), "harness version feed did not answer"),
@@ -499,10 +498,10 @@ mod tests {
         assert!(!compare(&record), "nothing known");
         let cursor = HarnessUpdate {
             version: Some("2026.10.30-0a1b2c3".into()),
-            latest_version: Some("2026.11.17-f532c45".into()),
+            latest_version: Some("2.0.31".into()),
             ..HarnessUpdate::unchecked(ProviderKind::Cursor)
         };
-        assert!(compare(&cursor));
+        assert!(compare(&cursor), "Cursor's versions were dates");
     }
 
     #[tokio::test]
@@ -564,15 +563,15 @@ mod tests {
         let result = start_local(&state, &[]);
         assert!(result.started.is_empty());
         assert_eq!(result.reason.as_deref(), Some("Every harness is up to date"));
-        let flagged = HarnessUpdate { update_available: true, ..HarnessUpdate::unchecked(ProviderKind::GrokBuild) };
+        let flagged = HarnessUpdate { update_available: true, ..HarnessUpdate::unchecked(ProviderKind::Cursor) };
         state.harness_updates.save(&state.store, flagged);
         let result = start_local(&state, &[]);
-        assert_eq!(result.started, [ProviderKind::GrokBuild]);
-        assert!(state.harness_updates.requested.lock().unwrap().contains(&ProviderKind::GrokBuild));
+        assert_eq!(result.started, [ProviderKind::Cursor]);
+        assert!(state.harness_updates.requested.lock().unwrap().contains(&ProviderKind::Cursor));
         let mut settings = state.settings.get();
         settings.check_harness_versions = false;
         state.settings.set(settings).unwrap();
-        state.harness_updates.save(&state.store, HarnessUpdate::unchecked(ProviderKind::GrokBuild));
+        state.harness_updates.save(&state.store, HarnessUpdate::unchecked(ProviderKind::Cursor));
         assert_eq!(start_local(&state, &[]).reason.as_deref(), Some("Version checks are off on this machine"));
     }
 }

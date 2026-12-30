@@ -633,7 +633,7 @@ fn takes(agent: ProviderKind, credential: &str) -> bool {
                 | "deepseek-api-key"
         ),
         // Boat has no sign-in of its own for these. Oh My Pi doesn't read pi's or OpenCode's.
-        ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::GrokBuild | ProviderKind::Acp => false,
+        ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::Acp => false,
     }
 }
 

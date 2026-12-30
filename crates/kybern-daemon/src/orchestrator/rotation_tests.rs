@@ -877,7 +877,7 @@ async fn cursor_instructions_delivery_follows_the_driver_report_for_checkpointed
     let mut thread = fixture.thread(ThreadStatus::Idle);
     thread.provider = ProviderInstance::default_for(ProviderKind::Cursor);
     thread.permission_mode = PermissionMode::FullAccess;
-    thread.provider_session_id = Some("cursor-sdk:first".into());
+    thread.provider_session_id = Some("first".into());
     fixture.store.thread_upsert(&thread).unwrap();
 
     // 1. Uncheckpointed interrupt: driver reports `Some(false)`, so daemon keeps instructions unconfirmed.
@@ -933,11 +933,11 @@ async fn cursor_instructions_delivery_follows_the_driver_report_for_checkpointed
     assert_eq!(
         recorded,
         vec![
-            (Some("cursor-sdk:first".into()), true),
-            (Some("cursor-sdk:first".into()), true),
-            (Some("cursor-sdk:first".into()), false),
+            (Some("first".into()), true),
+            (Some("first".into()), true),
+            (Some("first".into()), false),
         ],
-        "uncheckpointed Cursor interrupt keeps instructions unconfirmed, checkpointed interrupt confirms them"
+        "uncheckpointed interrupt keeps instructions unconfirmed, checkpointed interrupt confirms them"
     );
 }
 
