@@ -218,7 +218,8 @@ struct Change {
 pub async fn capture(repo: &Repo, rules: &Rules<'_>) -> Result<WorkSnapshot> {
     let (top, git_dir) = tokio::try_join!(repo.toplevel(), repo.git_dir())?;
     let git_dir = if git_dir.is_absolute() { git_dir } else { repo.workdir.join(git_dir) };
-    let repo = Repo { workdir: top, env: repo.env.clone() }.with_env([("GIT_OPTIONAL_LOCKS".to_string(), "0".to_string())]);
+    let repo = Repo { workdir: top, env: repo.env.clone(), leave_out: repo.leave_out }
+        .with_env([("GIT_OPTIONAL_LOCKS".to_string(), "0".to_string())]);
     let scratch = Scratch::new(&git_dir);
     let mut work = WorkSnapshot { head: repo.head().await, branch: current_branch(&repo).await, ..Default::default() };
 
@@ -454,7 +455,7 @@ async fn current_branch(repo: &Repo) -> Option<String> {
 /// and build output are not entered.
 pub async fn ignored_files(repo: &Repo, rules: &Rules<'_>, budget: u64) -> Result<(Vec<SourceFile>, Vec<LeftOut>)> {
     let top = repo.toplevel().await?;
-    let repo = Repo { workdir: top, env: repo.env.clone() };
+    let repo = Repo { workdir: top, env: repo.env.clone(), leave_out: repo.leave_out };
     // `--directory` names a wholly ignored folder once instead of everything in it.
     let listed = repo.git(&["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]).await?;
     let generated = |name: &str| ALWAYS_GENERATED.contains(&name) || rules.generated.iter().any(|entry| entry == name);
@@ -1088,7 +1089,7 @@ pub async fn apply(repo: &Repo, work: &WorkSnapshot, target: Target) -> Result<(
     let top = repo.toplevel().await?;
     let git_dir = repo.git_dir().await?;
     let git_dir = if git_dir.is_absolute() { git_dir } else { repo.workdir.join(git_dir) };
-    let repo = &Repo { workdir: top, env: repo.env.clone() };
+    let repo = &Repo { workdir: top, env: repo.env.clone(), leave_out: repo.leave_out };
     check_contents(repo, work).await?;
     if target == Target::Trusted {
         check_checkout(repo, work).await?;

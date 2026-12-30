@@ -355,9 +355,9 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
         state.store.sandbox_box_update(row.id, |row| row.data["plugins"] = wanted.into()).map_err(failed)?;
     }
     logged(row.id, "copy the user's work", project_files::place(state, &target, &repo, here, &start, common)).await?;
-    if let Some(allowed) = project::env_files(&state.store, project.id, &row.service).map_err(failed)? {
-        project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
-    }
+    // With no env files too: the user's own ignore rules go along.
+    let allowed = project::env_files(&state.store, project.id, &row.service).map_err(failed)?.unwrap_or_default();
+    project_files::give_env_files(state, &target, Path::new(&project.path), &here.checkout_path, &allowed).await?;
     if let Some(notice) = project_files::left_out_notice(&start) {
         state.orchestrator.sandbox_notice(here.thread_id, notice, None);
     }

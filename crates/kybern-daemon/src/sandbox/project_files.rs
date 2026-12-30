@@ -277,7 +277,15 @@ pub fn left_out_notice(start: &Start) -> Option<String> {
 
 // ---- env files, skills and plugins ----
 
-/// Copy the env files the user allowed into a checkout. One that is gone or too large by now is left out.
+/// Whether a file may hold a login, a key or environment values ([`leave_out::is_secret`]): such a file stays out of what a
+/// box commits for Kybern, as it stays out of what is copied or saved.
+pub fn may_hold_a_login(path: &str) -> bool {
+    leave_out::is_secret(path)
+}
+
+/// Copy the env files the user allowed into a checkout. One that is gone or too large by now is left out. Git in the box
+/// ignores them, and what the user's own ignore rules of this machine ignore, before they arrive; with no env files the
+/// rules still go.
 pub async fn give_env_files(
     state: &AppState,
     target: &Target,
@@ -285,23 +293,66 @@ pub async fn give_env_files(
     checkout: &str,
     allowed: &[String],
 ) -> Result<(), LinkError> {
-    if allowed.is_empty() {
-        return Ok(());
-    }
-    // Only what is an env file of the project now: a name in the store alone opens nothing.
-    let there = crate::orchestrator::provision::detect_env_files(project).await;
-    // The checkout is the whole repository, and the project can be a folder in it.
-    let prefix = Repo::new(project).output(&["rev-parse", "--show-prefix"]).await.map_err(failed)?.stdout;
-    let prefix = prefix.trim_end_matches('\n');
     let mut files = Vec::new();
-    for file in there.iter().filter(|file| allowed.contains(&file.path)) {
-        let bytes = read_inside(project, &file.path).await.map_err(failed)?;
-        files.push(EnvFile { path: format!("{prefix}{}", file.path), contents: base64::engine::general_purpose::STANDARD.encode(bytes) });
+    if !allowed.is_empty() {
+        // Only what is an env file of the project now: a name in the store alone opens nothing.
+        let there = crate::orchestrator::provision::detect_env_files(project).await;
+        let prefix = repo_prefix(project).await.map_err(failed)?;
+        for file in there.iter().filter(|file| allowed.contains(&file.path)) {
+            let bytes = read_inside(project, &file.path).await.map_err(failed)?;
+            files.push(EnvFile {
+                path: format!("{prefix}{}", file.path),
+                contents: base64::engine::general_purpose::STANDARD.encode(bytes),
+            });
+        }
     }
-    if files.is_empty() {
+    let ignore = home_ignore_rules(project).await;
+    if files.is_empty() && ignore.is_empty() {
         return Ok(());
     }
-    target.ask(state, BoxTask::EnvFiles { checkout: checkout.into(), files }).await
+    target.ask(state, BoxTask::EnvFiles { checkout: checkout.into(), files, ignore }).await
+}
+
+/// The project's folder in its repository, as `apps/web/`: a checkout in a box is the whole repository.
+pub async fn repo_prefix(project: &Path) -> Result<String> {
+    let out = Repo::new(project).output(&["rev-parse", "--show-prefix"]).await?;
+    Ok(out.stdout.trim_end_matches('\n').to_string())
+}
+
+/// The rules that make git on this machine ignore files beyond the project's own ignore files: the repository's
+/// `info/exclude` and the user's global excludes file (`core.excludesFile`, else `~/.config/git/ignore`).
+pub async fn home_ignore_rules(project: &Path) -> Vec<String> {
+    let repo = Repo::new(project);
+    let mut files = Vec::new();
+    if let Ok(out) = repo.output(&["rev-parse", "--git-path", "info/exclude"]).await
+        && out.success
+    {
+        let named = PathBuf::from(out.stdout.trim_end_matches(['\n', '\r']));
+        files.push(if named.is_relative() { project.join(named) } else { named });
+    }
+    let global = match repo.output(&["config", "--path", "--get", "core.excludesFile"]).await {
+        Ok(out) if out.success && !out.stdout.trim().is_empty() => Some(PathBuf::from(out.stdout.trim_end_matches(['\n', '\r']))),
+        _ => std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".config")))
+            .map(|dir| dir.join("git").join("ignore")),
+    };
+    files.extend(global);
+    let mut lines = Vec::new();
+    for file in files {
+        let Ok(bytes) = read_up_to(&file, 256 * 1024).await else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        lines.extend(fill::ignore_lines(&text).map(str::to_string));
+    }
+    lines.truncate(fill::MAX_IGNORE_LINES);
+    lines
+}
+
+async fn read_up_to(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(path).await?.take(limit).read_to_end(&mut bytes).await?;
+    Ok(bytes)
 }
 
 async fn read_inside(project: &Path, rel: &str) -> Result<Vec<u8>> {

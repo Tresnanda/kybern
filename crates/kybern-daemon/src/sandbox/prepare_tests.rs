@@ -268,6 +268,57 @@ async fn a_projects_env_files_are_asked_once_and_the_question_moves_when_its_thr
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn env_files_in_a_box_are_ignored_by_git_in_every_checkout_and_kept_out_of_checkpoints() {
+    let world = World::fresh().await;
+    world.approve(&[]).await;
+    // As on the machine that found it: the project ignores no env file, only rules that live on this machine do.
+    std::fs::write(world.at_home(".gitignore"), "node_modules/\n").unwrap();
+    git(&world.at_home(""), &["commit", "-qam", "only packages"]);
+    std::fs::write(world.at_home(".git/info/exclude"), "# mine\n.env.boat\n").unwrap();
+    let global = world.cluster.dir.path().join("global-ignore");
+    std::fs::write(&global, "*.notes\n").unwrap();
+    git(&world.at_home(""), &["config", "core.excludesFile", global.to_str().unwrap()]);
+    std::fs::write(world.at_home(".env.boat"), format!("BOAT={SECRET}\n")).unwrap();
+    let allow = json!({ "project_id": world.project.id, "service": fake::ID, "env_files": [".env.boat"] });
+    world.call("sandboxes.project.update", allow).await;
+
+    let first = world.thread("write credentials.json {\"key\":1}\nsay one").await;
+    world.says(first, "one").await;
+    let second = world.thread_in(Some(world.box_of(first).await), "say two").await;
+    world.says(second, "two").await;
+    let (one, two) = (world.checkout(first).await, world.checkout(second).await);
+    assert_ne!(one, two);
+    for folder in [&one, &two] {
+        assert!(read(folder.join(".env.boat")).contains(SECRET));
+        std::fs::write(folder.join("mine.notes"), "x").unwrap();
+        let status = git(folder, &["status", "--porcelain", "--untracked-files=all"]);
+        assert!(!status.contains(".env") && !status.contains("mine.notes"), "{status}");
+        git(folder, &["add", "-A"]);
+        let staged = git(folder, &["diff", "--cached", "--name-only"]);
+        assert!(!staged.contains(".env") && !staged.contains("mine.notes"), "{staged}");
+        git(folder, &["reset", "-q"]);
+    }
+
+    // Kybern's checkpoints there hold neither the env files nor the login the agent wrote, which stays in the checkout.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let checkpoints = loop {
+        let refs = git(&one, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/kybern"]);
+        let after: Vec<String> =
+            refs.lines().filter(|line| line.contains("/after ")).map(|line| line.rsplit(' ').next().unwrap().into()).collect();
+        if after.len() >= 2 {
+            break after;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no checkpoints: {refs}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    for commit in checkpoints {
+        let files = git(&one, &["ls-tree", "-r", "--name-only", &commit]);
+        assert!(!files.contains(".env") && !files.contains("credentials.json"), "{files}");
+    }
+    assert!(one.join("credentials.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_box_that_holds_a_login_is_never_used_as_a_prepared_one() {
     let world = World::fresh().await;
     world.approve(&[("Sign in", &format!("echo 'machine example.com password {SECRET}' > ../../.netrc"))]).await;

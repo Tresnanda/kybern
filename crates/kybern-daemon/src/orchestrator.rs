@@ -4529,11 +4529,18 @@ impl Orchestrator {
         });
     }
 
+    /// The repository a thread's checkpoints are taken in. In a box they leave out untracked logins, keys and env
+    /// files: those are kept on rewind but never in a commit there, where an agent can push what is committed.
+    fn checkpoint_repo(&self, cwd: &str) -> Repo {
+        let repo = Repo::new(cwd);
+        if self.inner.home_line.is_some() { repo.leaving_out(crate::sandbox::project_files::may_hold_a_login) } else { repo }
+    }
+
     async fn checkpoint_locked(&self, thread: &Thread, turn_id: TurnId, which: &str) {
         if group_git::is_group(thread) {
             return self.group_checkpoint_locked(thread, turn_id, which).await;
         }
-        let repo = Repo::new(&thread.cwd);
+        let repo = self.checkpoint_repo(&thread.cwd);
         if !Repo::is_repo(std::path::Path::new(&thread.cwd)).await {
             return;
         }
@@ -4901,7 +4908,7 @@ impl Orchestrator {
             self.group_restore(&thread, &c).await?;
         } else {
             self.ensure_snapshot_of_this_machine(&thread, &c).await?;
-            Repo::new(&thread.cwd).restore(&c.before).await?;
+            self.checkpoint_repo(&thread.cwd).restore(&c.before).await?;
         }
         drop(checkpoint);
         self.emit(thread_id, Some(turn_id), EventPayload::WorkspaceReverted { to_turn_id: turn_id, commit: c.before.clone() })?;

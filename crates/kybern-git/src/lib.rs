@@ -96,6 +96,8 @@ struct SkippedPath {
     path: String,
     /// Size counted up to the limit.
     bytes: u64,
+    /// Left out for what it may hold ([`Repo::leaving_out`]), not for its size.
+    secret: bool,
 }
 
 /// Every local branch tip, the branch checked out here and the remote's
@@ -126,6 +128,8 @@ pub struct Repo {
     /// Extra environment for every git command (tests isolate the user's
     /// global configuration with it).
     env: Vec<(String, String)>,
+    /// Untracked files a snapshot leaves out for what they may hold ([`Repo::leaving_out`]).
+    leave_out: Option<fn(&str) -> bool>,
 }
 
 /// What a git command printed, whatever its exit status.
@@ -215,7 +219,14 @@ fn spawn_error(error: std::io::Error) -> SpawnError {
 
 impl Repo {
     pub fn new(workdir: impl Into<PathBuf>) -> Self {
-        Self { workdir: workdir.into(), env: Vec::new() }
+        Self { workdir: workdir.into(), env: Vec::new(), leave_out: None }
+    }
+
+    /// The same repository, whose snapshots leave out the untracked files `secret` names (logins, keys, env files),
+    /// as they leave out large ones: named in the commit message, and kept by `restore`. Tracked files stay in.
+    pub fn leaving_out(mut self, secret: fn(&str) -> bool) -> Self {
+        self.leave_out = Some(secret);
+        self
     }
 
     /// The same repository with extra environment variables on every command.
@@ -503,7 +514,7 @@ impl Repo {
             }
             if from_snapshot_index {
                 if !prefix.is_empty() {
-                    let top = Repo { workdir: toplevel.to_path_buf(), env: self.env.clone() };
+                    let top = Repo { workdir: toplevel.to_path_buf(), env: self.env.clone(), leave_out: self.leave_out };
                     top.copy_user_entries_outside(prefix, &env).await?;
                 }
                 self.match_tracked_ignored_files(&env).await?;
@@ -526,12 +537,16 @@ impl Repo {
             if !skipped.is_empty() {
                 message.push('\n');
                 for entry in &skipped {
-                    message.push_str(&format!("\n{SKIPPED_TRAILER}{} ({} MB or more, not snapshotted)", entry.path, entry.bytes / MB));
+                    if entry.secret {
+                        message.push_str(&format!("\n{SKIPPED_TRAILER}{} (may hold a login, not snapshotted)", entry.path));
+                    } else {
+                        message.push_str(&format!("\n{SKIPPED_TRAILER}{} ({} MB or more, not snapshotted)", entry.path, entry.bytes / MB));
+                    }
                 }
                 tracing::info!(
                     workdir = %self.workdir.display(),
                     skipped = ?skipped.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(),
-                    "left large untracked paths out of the snapshot"
+                    "left large or secret untracked paths out of the snapshot"
                 );
             }
             let mut args = vec!["commit-tree".to_string(), tree, "-m".into(), message];
@@ -664,18 +679,36 @@ impl Repo {
         let out = self.git(&args).await?;
         let workdir = self.workdir.clone();
         let entries = out.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect::<Vec<_>>();
-        tokio::task::spawn_blocking(move || {
+        let large = tokio::task::spawn_blocking(move || {
             entries
                 .into_iter()
                 .filter_map(|entry| {
                     let path = entry.trim_end_matches('/').to_string();
                     let bytes = size_up_to(&workdir.join(&path), SNAPSHOT_SKIP_BYTES);
-                    (bytes >= SNAPSHOT_SKIP_BYTES).then_some(SkippedPath { path, bytes })
+                    (bytes >= SNAPSHOT_SKIP_BYTES).then_some(SkippedPath { path, bytes, secret: false })
                 })
-                .collect()
+                .collect::<Vec<_>>()
         })
         .await
-        .context("size untracked files")
+        .context("size untracked files")?;
+        let Some(secret) = self.leave_out else { return Ok(large) };
+        // File by file: a secret can sit in an untracked folder that is otherwise work.
+        let mut args = vec!["ls-files", "-z", "-o", "--exclude-standard"];
+        if !excludes.is_empty() {
+            args.extend(["--", "."]);
+            args.extend(excludes.iter().map(String::as_str));
+        }
+        let out = self.git(&args).await?;
+        let mut skipped = large;
+        let inside_large = |path: &str, skipped: &[SkippedPath]| {
+            skipped.iter().any(|entry| path == entry.path || path.strip_prefix(&entry.path).is_some_and(|rest| rest.starts_with('/')))
+        };
+        for path in out.split('\0').filter(|path| !path.is_empty() && secret(path)) {
+            if !inside_large(path, &skipped) {
+                skipped.push(SkippedPath { path: path.to_string(), bytes: 0, secret: true });
+            }
+        }
+        Ok(skipped)
     }
 
     /// Paths a snapshot left out (see `snapshot`), from its commit message.
@@ -1745,6 +1778,30 @@ mod tests {
         assert!(big.join("run/one.mov").exists() && big.join("two.mov").exists());
         assert!(dir.path().join("fresh.mov").exists());
         assert!(!dir.path().join("fresh.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn secret_untracked_files_are_left_out_named_and_kept_on_restore() {
+        let (dir, repo) = init_repo().await;
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        std::fs::write(dir.path().join("tracked.env"), "KEPT=1\n").unwrap();
+        repo.git(&["add", "."]).await.unwrap();
+        repo.git(&["commit", "-q", "-m", "init"]).await.unwrap();
+        let repo = repo.leaving_out(|path| path.ends_with(".env"));
+        std::fs::create_dir_all(dir.path().join("work")).unwrap();
+        std::fs::write(dir.path().join("work/keys.env"), "KEY=secret\n").unwrap();
+        std::fs::write(dir.path().join("work/notes.txt"), "work\n").unwrap();
+        std::fs::write(dir.path().join("tracked.env"), "KEPT=2\n").unwrap();
+        let before = repo.snapshot("before").await.unwrap();
+        let files = repo.git(&["ls-tree", "-r", "--name-only", &before]).await.unwrap();
+        assert_eq!(files.lines().collect::<Vec<_>>(), ["a.txt", "tracked.env", "work/notes.txt"], "a tracked one stays: {files}");
+        assert_eq!(repo.snapshot_skipped(&before).await.unwrap(), ["work/keys.env"]);
+        let message = repo.git(&["log", "-1", "--format=%B", &before]).await.unwrap();
+        assert!(message.contains("Kybern-Skipped: work/keys.env (may hold a login, not snapshotted)"), "{message}");
+
+        std::fs::write(dir.path().join("fresh.txt"), "small").unwrap();
+        repo.restore(&before).await.unwrap();
+        assert!(dir.path().join("work/keys.env").exists() && !dir.path().join("fresh.txt").exists());
     }
 
     #[tokio::test]
