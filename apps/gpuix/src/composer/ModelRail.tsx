@@ -8,10 +8,11 @@ import { Icon } from '../icons.tsx'
 import { useControls } from '../kit/controls.ts'
 import { toneColor } from '../kit/tone.ts'
 import { Tip } from '../nav/overlay.tsx'
+import { SignInMark } from '../sandboxes/ServiceTile.tsx'
 import { ProviderMark, useTheme } from '../ui.tsx'
 import { G } from './glyphs.ts'
 import { RailRowContent, railStyle, useRailRow } from './PickerPanel.tsx'
-import { RAIL_ROW_HEIGHT } from './pickerSizes.ts'
+import { RAIL_ROW_HEIGHT, SIGN_IN_MARK_ROOM } from './pickerSizes.ts'
 
 type AccountTab = Extract<PickerTab, { type: 'account' }>
 
@@ -53,7 +54,7 @@ export function ModelRail({
       testId="model-tabs"
       role="tablist"
       aria-orientation="vertical"
-      style={railStyle(controls.ink, bordered)}
+      style={railStyle(controls.ink, bordered, tabs.some((tab) => tab.type === 'account' && tab.signIn) ? SIGN_IN_MARK_ROOM : 0)}
     >
       {first && row(first, 0)}
       <div style={{ height: 1, marginTop: 4, marginBottom: 4, marginLeft: 6, marginRight: 6, flexShrink: 0, backgroundColor: controls.ink(0.07) }} />
@@ -100,11 +101,12 @@ const RailRow = memo(function RailRow({
       style={{
         ...style,
         // Inside a tooltip's row wrapper the row grows to the rail's width; directly in the column it already stretches.
-        ...(hint ? { flexGrow: 1 } : {}),
+        ...(hint ? { flexGrow: 1, flexShrink: 1 } : {}),
         ...(dimmed ? { opacity: 0.55 } : {}),
       }}
     >
       <RailRowContent color={color} lead={tab.type === 'starred' ? <Icon source={selected ? G.starFilled : G.star} size={14} color={selected ? t.v('--color-accent-yellow') : t.textSecondary} /> : <ProviderMark kind={tab.kind} size={14} />}>{label}</RailRowContent>
+      {tab.type === 'account' && tab.signIn ? <SignInMark service={tab.signIn.service} testId={`model-tab-${tab.key}-mark`} /> : null}
       {tab.type === 'account' && tab.needsSignIn && !tab.notSetUp ? <div testId={`model-tab-${tab.key}-signin`} style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: toneColor(t, 'warning'), pointerEvents: 'none' }} /> : null}
     </div>
   )

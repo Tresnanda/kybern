@@ -1460,6 +1460,17 @@ expression: schema_for!(EventsSubscribeResult)
         "slow_start": {
           "description": "Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes\nlonger: the project's setup steps run in it.",
           "type": "boolean"
+        },
+        "sign_in": {
+          "description": "The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the\nthread in every sandbox it gets. Absent: nobody chose, so it is the one the settings say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxSignInFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1678,6 +1689,21 @@ expression: schema_for!(EventsSubscribeResult)
       "required": [
         "id",
         "label"
+      ]
+    },
+    "SandboxSignInFrom": {
+      "description": "One of the two sign-ins an agent can have in a sandbox. It names the source and never carries anything secret.",
+      "oneOf": [
+        {
+          "description": "The one the user has at the sandbox service.",
+          "type": "string",
+          "const": "service"
+        },
+        {
+          "description": "The one Kybern keeps for sandboxes.",
+          "type": "string",
+          "const": "kybern"
+        }
       ]
     },
     "TranscriptEntry": {

@@ -5,6 +5,7 @@ use kybern_store::{BoxThreadRow, SandboxBoxRow};
 
 use super::*;
 use crate::sandbox::names;
+use crate::sandbox::sign_in::at_service;
 
 fn note_key(thread_id: ThreadId) -> String {
     format!("sandbox_note:{thread_id}")
@@ -21,7 +22,7 @@ impl Orchestrator {
             return Ok(());
         }
         let thread = store.thread_get(thread_id)?.ok_or_else(|| anyhow!("thread not found"))?;
-        anyhow::ensure!(thread.sandbox.is_some(), "the thread has no sandbox");
+        let sign_in = thread.sandbox.as_ref().ok_or_else(|| anyhow!("the thread has no sandbox"))?.sign_in;
         let places = store.sandbox_places_of(thread_id)?;
         let last = places.first().ok_or_else(|| sandbox::SandboxRefusal(crate::sandbox::box_gone()))?;
         let old = store.sandbox_box(last.box_id)?.ok_or_else(|| sandbox::SandboxRefusal(crate::sandbox::box_gone()))?;
@@ -30,6 +31,9 @@ impl Orchestrator {
         let mut row = SandboxBoxRow::new(&old.service, old.project_id, names::for_replacement(store, &old)?, now);
         row.size = old.size.clone();
         row.data["project_dir"] = old.data["project_dir"].clone();
+        if let Some(from) = sign_in {
+            at_service::choose(&mut row, thread.provider.kind, from);
+        }
         // It takes the place of the one that is gone, for the limits on agents too. Its name was the caller's.
         row.agent_created = old.agent_created;
         row.data["price"] = old.data["price"].clone();
@@ -51,6 +55,7 @@ impl Orchestrator {
                 box_id: Some(row.id),
                 name: names::shown(&row.name),
                 size: row.size.clone(),
+                sign_in,
                 ..ThreadSandbox::starting(&row.service, now)
             }));
             true

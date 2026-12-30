@@ -37,8 +37,7 @@ import {
 } from "../src/ui/primitives";
 import { useMachineTarget } from "../src/state/machineTarget";
 import { useProviders } from "../src/state/machineProviders";
-import { useSandboxSignIns } from "../src/state/sandboxSignIns";
-import { sandboxProviders } from "../../../packages/kybern-client/src/sandboxAgentChoice";
+import { useSandboxAgents, useSandboxSignIns } from "../src/state/sandboxSignIns";
 import { providerMachine, threadProviderMachine } from "../src/state/providerSource";
 import { radius, useTheme } from "../src/ui/theme";
 import { ModelSheet, type SheetTarget } from "../src/features/ModelSheet";
@@ -104,12 +103,8 @@ export default function Configure() {
   const providerSource = threadId ? threadProviderMachine(connection) : providerMachine(target);
   const machineProviders = useProviders(providerSource);
   // A thread in a sandbox offers the agents its sandbox runs, none of the computer's accounts (`sandboxAgentChoice.ts`).
-  const signIns = useSandboxSignIns(handoff ? null : thread);
-  const boxed = !!thread?.sandbox && !handoff && signIns.length > 0;
-  const providers = useMemo(
-    () => (boxed ? sandboxProviders(signIns, machineProviders) : machineProviders),
-    [boxed, signIns, machineProviders],
-  );
+  const boxThread = handoff ? null : thread;
+  const { providers, sandbox: boxed, signInRows } = useSandboxAgents(boxThread, useSandboxSignIns(boxThread), machineProviders);
   const provider = providers.find((p) => p.kind === options.provider);
   const patch = (value: Partial<DraftOptions>) => {
     setOptions((p) => ({ ...p, ...value }));
@@ -313,6 +308,7 @@ export default function Configure() {
             machine={providerSource}
             current={{ kind: options.provider, instance: options.instance, model: options.model, effort: options.effort }}
             sandbox={boxed}
+            sandboxSignIns={signInRows}
             lockedReason={
               threadId && !handoff
                 ? thread?.sandbox

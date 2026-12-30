@@ -624,3 +624,182 @@ async fn an_agent_on_kyberns_uses_that_one_also_beside_its_own_at_the_service() 
     world.says(id, "two").await;
     assert_eq!(world.service.sign_ins(world.box_of(id).await).await, Default::default());
 }
+
+// ---- one of two, chosen for a new sandbox ----
+
+impl World {
+    /// A thread in a new sandbox whose agent was started with the sign-in the user chose.
+    async fn chosen(&self, from: SandboxSignInFrom, text: &str) -> ThreadId {
+        let mut params = self.create_params(None);
+        params["sandbox"]["sign_in"] = json!(from);
+        let id = self.call("threads.create", params).await["id"].as_str().unwrap().parse().unwrap();
+        self.send(id, text).await;
+        id
+    }
+
+    async fn choice(&self, id: ThreadId) -> Option<SandboxSignInFrom> {
+        self.sandbox(id).await.sign_in
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_sandbox_uses_the_chosen_sign_in_and_keeps_it() {
+    use SandboxSignInFrom::{Kybern, Service};
+    let mut world = World::new().await;
+    world.service.signs_in([ClaudeCode, Codex], true);
+    let kyberns = world.chosen(Kybern, "say one").await;
+    world.says(kyberns, "one").await;
+    assert_eq!(world.newest_login().await, token("world"), "though the settings would use the service's");
+    let made = world.box_of(kyberns).await;
+    assert_eq!(world.service.sign_ins(made).await, [Codex].into(), "the others have what the settings say");
+    assert_eq!(world.choice(kyberns).await, Some(Kybern));
+
+    world.prefer(ClaudeCode, "kybern").await;
+    let services = world.chosen(Service, "say two").await;
+    world.says(services, "two").await;
+    assert!(world.newest_is_the_services(), "though the settings would use Kybern's");
+    assert_eq!(world.choice(services).await, Some(Service));
+
+    // Another thread that starts now is not concerned.
+    let other = world.thread("say three").await;
+    world.says(other, "three").await;
+    assert_eq!((world.newest_login().await, world.choice(other).await), (token("world"), None));
+
+    // Whatever the settings say later, after a sleep and a restart of the home machine, and for who joins.
+    world.prefer(ClaudeCode, "automatic").await;
+    world.sleeps(kyberns).await;
+    world.sleeps(services).await;
+    world.restart_home().await;
+    world.prefer(ClaudeCode, "kybern").await;
+    world.send(services, "say four").await;
+    world.says(services, "four").await;
+    assert!(world.newest_is_the_services());
+    let joined = world.thread_in(Some(world.box_of(services).await), "say five").await;
+    world.says(joined, "five").await;
+    assert!(world.newest_is_the_services());
+    assert_eq!(world.choice(joined).await, Some(Service));
+
+    world.prefer(ClaudeCode, "automatic").await;
+    world.send(kyberns, "say six").await;
+    world.says(kyberns, "six").await;
+    assert_eq!(world.newest_login().await, token("world"));
+    let joined = world.thread_in(Some(made), "say seven").await;
+    world.says(joined, "seven").await;
+    assert_eq!((world.newest_login().await, world.choice(joined).await), (token("world"), Some(Kybern)));
+    assert!([kyberns, services, joined].iter().all(|id| world.told(*id).is_empty()), "nothing took over");
+
+    let mut params = world.create_params(Some(made));
+    params["sandbox"]["sign_in"] = json!(Service);
+    let refused = world.refused("threads.create", params).await.problem().unwrap();
+    assert_eq!(refused.title.as_deref(), Some("This sandbox already has its sign-in"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_of_two_sign_ins_has_the_models_it_reported() {
+    let world = World::new().await;
+    world.service.signs_in([ClaudeCode], true);
+    world.asks_again().await;
+    let state = &world.home.state;
+    let version = sign_in::version_of(state, ClaudeCode);
+    for (id, at_service) in [("opus", true), ("sonnet", false)] {
+        let said = serde_json::from_value(json!({ "models": [{ "id": id, "display_name": id, "is_default": true }] })).unwrap();
+        super::super::models::keep(state, ClaudeCode, fake::ID, at_service, version, said).unwrap();
+    }
+    let lists = |entry: SandboxSignIn| -> Vec<_> {
+        entry.models_by.into_iter().map(|by| (by.service, by.models[0].id.clone(), by.default_model.unwrap())).collect()
+    };
+    let both = [(None, "sonnet".into(), "sonnet".into()), (Some(fake::ID.into()), "opus".into(), "opus".into())];
+    assert_eq!(lists(world.agent(ClaudeCode).await), both);
+    // With one sign-in there is nothing to tell apart.
+    world.service.signs_in([], true);
+    world.asks_again().await;
+    assert_eq!(lists(world.agent(ClaudeCode).await), []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chosen_sign_in_that_ended_is_not_replaced_unasked() {
+    const REFUSED: &str = "fail Failed to authenticate: OAuth token revoked";
+    let world = World::new().await;
+    world.service.signs_in([ClaudeCode], true);
+    let id = world.chosen(SandboxSignInFrom::Service, "say one").await;
+    world.says(id, "one").await;
+    let ended = world.turn_failed(id, REFUSED).await;
+    assert_eq!(ended.title.unwrap(), format!("Claude Code's sign-in at {} has ended", world.service.name()));
+    assert_eq!(ended.action.unwrap().params.unwrap()["prefer"], "kybern");
+    let ended = world.turn_failed(id, REFUSED).await;
+    assert!(ended.title.is_some() && world.newest_is_the_services());
+    // The button, and from then on it is what they chose.
+    world.prefer(ClaudeCode, "kybern").await;
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    assert_eq!(world.newest_login().await, token("world"));
+    assert_eq!(world.told(id), ["Claude Code now uses the sign-in for sandboxes in Kybern."]);
+    assert_eq!(world.choice(id).await, Some(SandboxSignInFrom::Kybern));
+
+    // The other way round: the service's stays out of it.
+    world.prefer(ClaudeCode, "automatic").await;
+    let id = world.chosen(SandboxSignInFrom::Kybern, "say three").await;
+    world.says(id, "three").await;
+    world.sign_out(ClaudeCode).await;
+    world.send(id, "say four").await;
+    asks_for_sign_in(&world.failed(id).await, "claude-code");
+    keep(&world.home.state, "new", Utc::now() + chrono::Duration::days(9));
+    world.says(id, "four").await;
+    assert_eq!(world.newest_login().await, token("new"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chosen_sign_in_the_service_does_not_have_makes_no_sandbox() {
+    let world = World::new().await;
+    for told in [true, false] {
+        world.prefer(ClaudeCode, "automatic").await;
+        world.service.signs_in([Codex], told);
+        world.asks_again().await;
+        let made = world.service.calls(Op::Create);
+        let id = world.chosen(SandboxSignInFrom::Service, "say one").await;
+        let problem = world.failed(id).await;
+        asks_for_sign_in(&problem, "claude-code");
+        assert_eq!(problem.title.unwrap(), format!("Claude Code's sign-in at {} has ended", world.service.name()));
+        assert_eq!(problem.action.unwrap().params.unwrap()["prefer"], "kybern");
+        assert!(!told || world.service.calls(Op::Create) == made, "only a service that can't say is tried");
+        world.prefer(ClaudeCode, "kybern").await;
+        world.says(id, "one").await;
+        assert_eq!(world.newest_login().await, token("world"));
+        assert_eq!(world.choice(id).await, Some(SandboxSignInFrom::Kybern));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_choice_goes_with_the_thread_into_its_next_sandbox() {
+    let world = World::new().await;
+    tokio::spawn(keep::run(world.home.state.clone()));
+    world.service.signs_in([ClaudeCode], true);
+    let id = world.chosen(SandboxSignInFrom::Kybern, "say one").await;
+    world.says(id, "one").await;
+    let first = world.box_of(id).await;
+    world.call("sandbox.delete", json!({ "thread_id": id, "threads": [id] })).await;
+    let gone = |got: &ThreadsGetResult| got.thread.sandbox.as_ref().unwrap().box_id != Some(first);
+    world.until("the box is deleted", id, gone).await;
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    assert_ne!(world.box_of(id).await, first);
+    assert_eq!(world.newest_login().await, token("world"));
+    assert_eq!(world.choice(id).await, Some(SandboxSignInFrom::Kybern));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chosen_sign_in_that_would_bring_github_waits_for_the_switch() {
+    let world = World::new().await;
+    world.service.signs_in([ClaudeCode], true);
+    world.service_is_all_or_nothing();
+    world.call("sandbox.github.set", json!({ "enabled": false })).await;
+    let id = world.chosen(SandboxSignInFrom::Service, "say one").await;
+    let problem = world.failed(id).await;
+    assert_eq!(problem.title.unwrap(), format!("Claude Code can't use its sign-in at {}", world.service.name()));
+    let hint = problem.hint.unwrap();
+    assert!(hint.contains("Go on with Kybern's sign-in") && hint.contains("turn it on in Settings"), "{hint}");
+    assert_eq!(world.service.calls(Op::Create), 0);
+    world.call("sandbox.github.set", json!({ "enabled": true })).await;
+    world.says(id, "one").await;
+    assert!(world.newest_is_the_services());
+}

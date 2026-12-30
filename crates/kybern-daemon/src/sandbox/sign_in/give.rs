@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::super::link::{Link, LinkError};
 use super::super::service::SandboxService;
-use super::{at_service, for_box, github, other_way, own, parse, renew_for_box};
+use super::{at_service, for_box, github, not_there, other_way, own, parse, renew_for_box, wants_missing};
 use crate::state::AppState;
 
 /// What a box was told over one connection. Its threads share it, as they share the box.
@@ -49,6 +49,11 @@ impl Told {
                 problem = Some(*missing);
                 BoxAgentSignIn::Gone
             });
+            if problem.is_some() && wants_missing(&row, agent) {
+                // What the user does to Kybern's from here on is their answer.
+                at_service::note_ended(state, &row, agent, true).map_err(local)?;
+            }
+            goes_on_with(state, &row, agent, &sign_in).map_err(local)?;
             say_whose(state, thread, &row, &sign_in).map_err(local)?;
             if facts.sign_ins.get(&agent) != Some(&sign_in) {
                 link.call_typed::<BoxSignIn>(&BoxSignInParams { agent, sign_in: sign_in.clone() }).await?;
@@ -79,11 +84,20 @@ pub async fn ask_service(
     service: &dyn SandboxService,
     row: &SandboxBoxRow,
 ) -> Result<(BTreeSet<ProviderKind>, BTreeSet<ProviderKind>), Box<Problem>> {
-    let wanted = at_service::wanted(state, service, row.project_id).await;
+    let wanted = at_service::wanted(state, service, row).await;
     let mut agents = agents_in(state, row.id).unwrap_or_default();
     agents.sort();
     agents.dedup();
     // Others may work in it, whatever is missing for one of them. That one says so itself.
+    if let [agent] = agents[..]
+        && at_service::chosen(row, agent) == Some(SandboxSignInFrom::Service)
+        && !super::kyberns_took_over(state, agent, row).await
+    {
+        if !wanted.contains(&agent) {
+            return Err(chosen_is_missing(state, agent, row, "the service has no sign-in for this agent".into()).await);
+        }
+        return Ok((wanted, BTreeSet::from([agent])));
+    }
     if let [agent] = agents[..]
         && service.capabilities().service_sign_ins.contains(&agent)
         && let Err(missing) = own(state, agent, false).await
@@ -97,9 +111,20 @@ pub async fn ask_service(
 }
 
 /// The service has none of the sign-ins that a new box was `needed` to have.
-pub fn nobody_signed_in(state: &AppState, row: &SandboxBoxRow, needed: &BTreeSet<ProviderKind>, detail: String) -> Box<Problem> {
+pub async fn nobody_signed_in(state: &AppState, row: &SandboxBoxRow, needed: &BTreeSet<ProviderKind>, detail: String) -> Box<Problem> {
     let agent = needed.first().copied().unwrap_or(ProviderKind::ClaudeCode);
+    if at_service::chosen(row, agent) == Some(SandboxSignInFrom::Service) {
+        return chosen_is_missing(state, agent, row, detail).await;
+    }
     Box::new(super::signed_out(agent, detail, other_way(state, agent, row).as_ref()))
+}
+
+/// The user chose the service's sign-in for the box that `row` asks for, and the service has none for `agent` now.
+async fn chosen_is_missing(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow, detail: String) -> Box<Problem> {
+    if let Err(error) = at_service::note_ended(state, row, agent, true) {
+        tracing::warn!(target: "kybern::sandbox", box_id = %row.id, %error, "could not keep that a sign-in at a service is missing");
+    }
+    Box::new(not_there(state, agent, row, detail).await)
 }
 
 /// Whether `agent` will have a sign-in in this box, or in one that is made for it as `row` says.
@@ -127,7 +152,7 @@ async fn could_one_sign_in(
     let Err(missing) = own(state, agent, false).await else { return Ok(()) };
     if there.is_none() {
         *there = Some(match state.sandboxes.service(&row.service) {
-            Ok(service) => at_service::wanted(state, service.as_ref(), row.project_id).await,
+            Ok(service) => at_service::wanted(state, service.as_ref(), row).await,
             Err(_) => BTreeSet::new(),
         });
     }
@@ -152,6 +177,24 @@ pub async fn may_join(state: &AppState, params: &methods::ThreadsCreateParams) -
         return Ok(());
     }
     for_box(state, params.provider.kind, &row).await.map(drop)
+}
+
+/// The user answered the end of the service's sign-in with Kybern's: that is what they chose from now on, for this box and
+/// for the ones its threads get later.
+fn goes_on_with(state: &AppState, row: &SandboxBoxRow, agent: ProviderKind, sign_in: &BoxAgentSignIn) -> anyhow::Result<()> {
+    let now = SandboxSignInFrom::Kybern;
+    if !matches!(sign_in, BoxAgentSignIn::Login { .. }) || at_service::chosen(row, agent).is_none_or(|before| before == now) {
+        return Ok(());
+    }
+    state.store.sandbox_box_update(row.id, |row| at_service::choose(row, agent, now))?;
+    for place in state.store.sandbox_box_threads(row.id)? {
+        state.orchestrator.update_sandbox(place.thread_id, |thread| {
+            let Some(sandbox) = thread.sandbox.as_mut().filter(|_| thread.provider.kind == agent) else { return false };
+            sandbox.sign_in = Some(now);
+            true
+        })?;
+    }
+    Ok(())
 }
 
 /// The thread's next box can sign its agent in another way than the last one did. That is another account and another

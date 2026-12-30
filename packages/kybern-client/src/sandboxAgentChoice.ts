@@ -2,7 +2,8 @@
 // desktop's model picker, its chip and the phone's sheet). In a sandbox only the agents of `sandbox.sign_ins.list` run, each
 // with one sign-in for every sandbox, so the home computer's accounts and installs don't count. Pure: both apps test it.
 import { findModel } from "./models.ts";
-import { PROVIDER_DISPLAY_NAME, type PermissionMode, type ProviderKind, type ProviderModel, type ProviderStatus, type SandboxSignIn } from "./types.ts";
+import { sandboxServiceName } from "./sandboxes.ts";
+import { PROVIDER_DISPLAY_NAME, type PermissionMode, type ProjectId, type ProviderKind, type ProviderModel, type ProviderStatus, type SandboxServiceInfo, type SandboxSettings, type SandboxSignIn, type SandboxSignInFrom, type Thread } from "./types.ts";
 
 /** The account a sandbox thread is sent with: there is no other there. */
 export const SANDBOX_INSTANCE = "default";
@@ -107,6 +108,67 @@ export function sandboxModelChoice({ sandbox, computer, catalog }: {
   if (!model) return {};
   const efforts = model.efforts ?? [];
   return { model: computer.model, ...(computer.effort && (!efforts.length || efforts.includes(computer.effort)) ? { effort: computer.effort } : {}) };
+}
+
+// ---- one of two sign-ins, for one new sandbox ----
+
+/** One row of an agent that has two sign-ins, or the sign-in chosen for a thread. */
+export interface SandboxSignInRow {
+  from: SandboxSignInFrom;
+  selected: boolean;
+  /** The service whose sign-in it is. Absent: Kybern's. */
+  service?: string;
+  /** "instabox" or "Kybern". */
+  name: string;
+}
+export type SandboxSignInRows = Partial<Record<ProviderKind, SandboxSignInRow[]>>;
+
+const rowOf = (from: SandboxSignInFrom, service: string, selected: boolean): SandboxSignInRow =>
+  from === "service" ? { from, selected, service, name: sandboxServiceName(service) } : { from, selected, name: "Kybern" };
+
+/**
+ * The agents a new sandbox at `service` can sign in either way, with the row it would use now: the one chosen for this
+ * thread, else what the settings say. An agent with one sign-in isn't in it, nor one the service only might have.
+ */
+export function sandboxSignInRows({ signIns, service, settings, projectId, chosen }: {
+  signIns: readonly SandboxSignIn[];
+  service: Pick<SandboxServiceInfo, "id" | "sign_ins_bring_others">;
+  /** Of the machine that starts the sandbox. */
+  settings: Pick<SandboxSettings, "github" | "github_projects"> | null | undefined;
+  projectId: ProjectId | null | undefined;
+  chosen?: Partial<Record<ProviderKind, SandboxSignInFrom>> | undefined;
+}): SandboxSignInRows {
+  const github = (projectId ? settings?.github_projects?.[projectId] : undefined) ?? settings?.github;
+  if (service.sign_ins_bring_others && github === false) return {};
+  const both = signIns.filter((entry) => entry.status === "signed_in" && entry.services?.some((there) => there.service === service.id && there.service_has === true));
+  return Object.fromEntries(both.map((entry) => {
+    const from = chosen?.[entry.agent] ?? (entry.prefer === "kybern" ? "kybern" : "service");
+    return [entry.agent, [rowOf("service", service.id, from === "service"), rowOf("kybern", service.id, from === "kybern")]];
+  }));
+}
+
+/** The sign-in that was chosen for a thread's sandbox, which it keeps; none when nobody chose. */
+export function threadSignInRows(thread: Pick<Thread, "provider" | "sandbox"> | null | undefined): SandboxSignInRows {
+  const { sign_in: from, service } = thread?.sandbox ?? {};
+  return from && service ? { [thread!.provider.kind]: [rowOf(from, service, true)] } : {};
+}
+
+/** The sign-ins with the models each agent has through the row it uses. A list that only the other one reported is not its. */
+export function signInsWithModels(signIns: readonly SandboxSignIn[], rows: SandboxSignInRows): SandboxSignIn[] {
+  return signIns.map((entry) => {
+    const row = rows[entry.agent]?.find((item) => item.selected);
+    if (!row || !entry.models_by?.length) return entry;
+    const { models: _last, default_model: _default, ...rest } = entry;
+    const own = modelsWith(entry, row);
+    return own ? { ...rest, models: own.models, ...(own.default_model ? { default_model: own.default_model } : {}) } : rest;
+  });
+}
+const modelsWith = (entry: SandboxSignIn, row: Pick<SandboxSignInRow, "service">) => entry.models_by?.find((list) => (list.service ?? undefined) === row.service);
+
+/** Whether `model` can stay chosen with another of the agent's sign-ins: only a list that lacks it says no. */
+export function modelStays(entry: SandboxSignIn | undefined, row: SandboxSignInRow | undefined, model: string | undefined): boolean {
+  const list = entry && row ? modelsWith(entry, row)?.models : undefined;
+  return !model || !list || !!findModel(list, model);
 }
 
 /** The agent CLIs a thread's terminal offers to open: this computer's installs, which a sandbox doesn't have. */

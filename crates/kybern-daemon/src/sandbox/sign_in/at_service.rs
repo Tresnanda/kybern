@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::super::service::{BoxCommand, BoxInfo, Capabilities, SandboxService, ServiceError, ServiceErrorKind};
 use super::super::{services, worker};
-use super::{github, prefers};
+use super::{github, prefer_in, prefers};
 use crate::state::AppState;
 
 /// How long "the service has none" counts when only a look into a box said so.
@@ -44,6 +44,8 @@ const KNOWN: &str = "sign_ins";
 const IN_BOX: &str = "service_sign_ins";
 /// In the `data` of a box: when an agent's sign-in at the service was refused there, in milliseconds.
 const ENDED: &str = "service_sign_ins_ended";
+/// In the `data` of a box: the sign-in the user chose for an agent when the box was made, by agent.
+const CHOSEN: &str = "sign_in_from";
 
 fn known(store: &Store, service: &str) -> Option<Known> {
     serde_json::from_value(store.sandbox_service(service).ok()??.data.get(KNOWN)?.clone()).ok()
@@ -146,13 +148,13 @@ pub fn held_back(state: &AppState, service: &dyn SandboxService, project: Option
     service.capabilities().sign_ins_bring_others && github::turned_off(state, project)
 }
 
-/// The agents a new box of `project` should be signed in to by its service.
-pub async fn wanted(state: &AppState, service: &dyn SandboxService, project: ProjectId) -> BTreeSet<ProviderKind> {
+/// The agents the new box of `row` should be signed in to by its service.
+pub async fn wanted(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> BTreeSet<ProviderKind> {
     let can = service.capabilities();
-    if held_back(state, service, Some(project)) {
+    if held_back(state, service, Some(row.project_id)) {
         return BTreeSet::new();
     }
-    let automatic: Vec<_> = can.service_sign_ins.iter().copied().filter(|agent| prefers(state, *agent) == Automatic).collect();
+    let automatic: Vec<_> = can.service_sign_ins.iter().copied().filter(|agent| prefer_in(state, *agent, row) == Automatic).collect();
     if automatic.is_empty() {
         return BTreeSet::new();
     }
@@ -168,6 +170,18 @@ pub async fn wanted(state: &AppState, service: &dyn SandboxService, project: Pro
 /// The agents whose sign-in at the service this box has. `None`: nobody looked yet.
 pub fn in_box(row: &SandboxBoxRow) -> Option<BTreeSet<ProviderKind>> {
     serde_json::from_value(row.data.get(IN_BOX)?.clone()).ok()
+}
+
+/// The sign-in the user chose for `agent` in this box. `None`: the settings say it.
+pub fn chosen(row: &SandboxBoxRow, agent: ProviderKind) -> Option<SandboxSignInFrom> {
+    serde_json::from_value(row.data.get(CHOSEN)?.get(agent.as_str())?.clone()).ok()
+}
+
+pub fn choose(row: &mut SandboxBoxRow, agent: ProviderKind, from: SandboxSignInFrom) {
+    if !row.data[CHOSEN].is_object() {
+        row.data[CHOSEN] = serde_json::json!({});
+    }
+    row.data[CHOSEN][agent.as_str()] = serde_json::json!(from);
 }
 
 /// Find out what a new box really has, once, and keep it with the box. Before its daemon starts, so that the daemon and
@@ -197,7 +211,7 @@ pub async fn look(state: &AppState, service: &dyn SandboxService, row: &SandboxB
     };
     // Whether it was asked for some: one made without them says nothing about the service.
     if info.service_sign_ins.as_ref().is_none_or(|there| !there.is_empty()) {
-        let asked = can.into_iter().filter(|agent| there.contains(agent) || prefers(state, *agent) == Automatic).collect();
+        let asked = can.into_iter().filter(|agent| there.contains(agent) || prefer_in(state, *agent, row) == Automatic).collect();
         seen(state, service.id(), &asked, &there);
     }
     let there = serde_json::to_value(&there).unwrap_or_default();

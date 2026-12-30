@@ -718,6 +718,27 @@ that. Kybern's are apart from the user's accounts: making, using or removing one
 Which one is used is decided for each agent (`sandbox.sign_ins.prefer`): `automatic` is the rule above, and `kybern` never
 uses the service's.
 
+### One of two, for one sandbox
+
+Somebody who is signed in to an agent both at the service and in Kybern can choose for a new sandbox
+(`SandboxRequest.sign_in`: `service` or `kybern`, feature `sandbox.sign_in_choice.v1`; `kybern new --sign-in`).
+
+- **The picker has two rows for such an agent**, one per sign-in, told apart by the service's mark and Kybern's, and by
+  words for a screen reader and in the tooltip. The one the settings would use is chosen. Only a row the user picked is
+  sent. It counts for that one new thread and is never remembered. The rules are `sandboxSignInRows`
+  (`packages/kybern-client/src/sandboxAgentChoice.ts`).
+- **Two rows need proof:** Kybern's works, and `service_has` is `true`. instabox tells nothing, so there the second row
+  appears once a sandbox has shown that the account has that agent. Where the GitHub switch keeps the service's sign-ins
+  out, there is one row.
+- **It stays with the box and its threads** (`sandbox_boxes.data.sign_in_from`, by agent, and `ThreadSandbox.sign_in`) and
+  comes before the setting: in later turns, after a sleep, for a thread that joins, and in the box a thread gets when its
+  last one is gone. Joining a box takes no choice; `threads.create` refuses one.
+- **The other never takes over by itself.** When the chosen one ended or the service doesn't have it, the thread says so
+  with the problem below, and no box is made if there is none yet. "Use Kybern's sign-in" is the answer, and from then on
+  Kybern's is what this box and its threads chose.
+- **Agents don't choose.** A thread that `kybern_agent_delegate` starts follows the settings, or the box it joins.
+- **Models** are kept for each sign-in (`SandboxSignIn.models_by`), as two accounts can have different ones.
+
 ### Kybern's own
 
 | What | Comes from | A box gets |

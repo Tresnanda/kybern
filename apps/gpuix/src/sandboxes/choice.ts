@@ -3,7 +3,7 @@
 import { useMemo } from 'react'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import type { MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
-import type { Project, ProjectId, ProviderKind, SandboxRequest, ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
+import type { Project, ProjectId, ProviderKind, SandboxRequest, SandboxSignInFrom, ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
 import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
@@ -69,15 +69,20 @@ export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null
 export const startInSandbox = () => patchDraft({ sandboxNext: true })
 
 /** What `threads.create` is asked for. */
-export const sandboxRequest = ({ service, boxId, size }: SandboxTarget): SandboxRequest => ({ service, ...(boxId ? { box_id: boxId } : size ? { size } : {}) })
+export const sandboxRequest = ({ service, boxId, size }: SandboxTarget, signIn?: SandboxSignInFrom): SandboxRequest => ({
+  service, ...(boxId ? { box_id: boxId } : size ? { size } : {}), ...(signIn ? { sign_in: signIn } : {}),
+})
 /** The new thread's sandbox until the daemon tells of it. */
-export const startingSandbox = (target: SandboxTarget, existing: readonly ExistingSandbox[]): ThreadSandbox => ({
-  ...sandboxRequest(target), ...(target.boxId ? { name: existing.find((box) => box.boxId === target.boxId)?.name ?? null } : {}),
+export const startingSandbox = (target: SandboxTarget, existing: readonly ExistingSandbox[], signIn?: SandboxSignInFrom): ThreadSandbox => ({
+  ...sandboxRequest(target, signIn), ...(target.boxId ? { name: existing.find((box) => box.boxId === target.boxId)?.name ?? null } : {}),
   state: 'starting', stage: 'starting', since: new Date().toISOString(),
 })
 
 /** The chat went to `target`. The next one gets a new sandbox again, not a place in the same one. */
-export const keepNewSandbox = (projectId: ProjectId, target: SandboxTarget, paneId: string) => chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}) }, paneId)
+export function keepNewSandbox(projectId: ProjectId, target: SandboxTarget, paneId: string) {
+  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}) }, paneId)
+  patchDraft({ sandboxSignIns: undefined }, paneId)
+}
 
 /**
  * Whether the message can go now. If something is missing it opens right here and the message stays in the composer: the two

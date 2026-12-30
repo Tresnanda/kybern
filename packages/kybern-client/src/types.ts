@@ -449,6 +449,10 @@ export interface Thread {
 
 /** `DaemonInfo.features`: threads can run in a sandbox (`ThreadsCreateParams.sandbox`) once `Settings.sandboxes.enabled` is on. */
 export const SANDBOXES_FEATURE = "sandboxes.v1";
+/** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
+export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
+/** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
+export type SandboxSignInFrom = "service" | "kybern";
 /** What the sandbox service last said about the box. */
 export type SandboxBoxState = "starting" | "awake" | "asleep" | "gone";
 /** Where a sandbox thread is in its life. Threads that share a box are asleep, starting or failed together. A reply wakes an `asleep` one and starts a `deleted` one again. */
@@ -486,6 +490,8 @@ export interface ThreadSandbox {
   since: DateTime;
   /** Its box was made from nothing, because no copy has the service's own agent sign-ins. So starting it takes longer. */
   slow_start?: boolean;
+  /** The sign-in the person chose for the agent when the sandbox was made. Absent: nobody chose. */
+  sign_in?: SandboxSignInFrom;
 }
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
@@ -494,6 +500,9 @@ export interface SandboxRequest {
   box_id?: string;
   /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
   size?: string;
+  /** Which of the agent's two sign-ins the new box uses, whatever the settings say. Not together with `box_id`. Only for a
+   *  daemon with `SANDBOX_SIGN_IN_CHOICE_FEATURE`. */
+  sign_in?: SandboxSignInFrom;
 }
 /** Whose API key a sandbox service has. */
 export interface SandboxAccount {
@@ -989,6 +998,15 @@ export interface SandboxSignIn {
   /** The models the agent offered in the last sandbox that said, with the sign-in it has now. Absent until a sandbox reported them. */
   models?: ProviderModel[];
   /** The id in `models` that the agent uses when none is chosen. */
+  default_model?: string;
+  /** The same by sign-in, while Kybern and a service each have one. */
+  models_by?: SandboxSignInModels[];
+}
+/** What an agent offered in a sandbox with one of its sign-ins. */
+export interface SandboxSignInModels {
+  /** With the sign-in at this service. Absent: with Kybern's. */
+  service?: string;
+  models: ProviderModel[];
   default_model?: string;
 }
 /** A browser sign-in for sandboxes while it runs, and for a few minutes after. */

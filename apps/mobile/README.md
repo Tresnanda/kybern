@@ -274,7 +274,8 @@ A thread can run in a sandbox at a service (`Thread.sandbox`,
 [docs/design/sandboxes.md](../../docs/design/sandboxes.md)). Setting services up
 and starting a sandbox stay on the desktop. The phone shows where such a thread
 runs, takes replies (a reply wakes it), answers its two cards, and has "Sleep
-now" and "Delete sandbox" in the thread menu. `src/state/sandbox.ts` holds the
+now" and "Delete sandbox" in the thread menu. When its sign-in was chosen on the
+desktop, the model sheet names it under the agent. `src/state/sandbox.ts` holds the
 rules and words (pure, tested), `src/features/Sandbox.tsx` the calls,
 `SandboxCards.tsx` the cards. Agents that work in sandboxes are one line at the
 end of the conversation that started them, and stand by sandbox in the Agents

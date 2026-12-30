@@ -207,7 +207,7 @@ async fn box_named(state: &AppState, service: &dyn SandboxService, row: &Sandbox
                 let (asked, needed) = (std::mem::take(&mut spec.service_sign_ins), std::mem::take(&mut spec.needed_sign_ins));
                 at_service::refused(state, service.id(), &asked, &needed);
                 if !needed.is_empty() {
-                    return Err(NoBox::SignIn(give::nobody_signed_in(state, row, &needed, error.message)));
+                    return Err(NoBox::SignIn(give::nobody_signed_in(state, row, &needed, error.message).await));
                 }
             }
             Err(error) => return Err(error.into()),

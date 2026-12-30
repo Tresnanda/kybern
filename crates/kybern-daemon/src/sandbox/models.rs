@@ -60,12 +60,31 @@ fn key(agent: ProviderKind) -> String {
     format!("sandbox_models:{}", agent.as_str())
 }
 
+/// The last answer with one sign-in: the one at `service`, or Kybern's.
+fn key_by(agent: ProviderKind, service: Option<&str>) -> String {
+    format!("{}:{}", key(agent), service.map_or("kybern".into(), |service| format!("at:{service}")))
+}
+
 // ---- at home ----
 
 /// The models of `agent` from the last box that said, while the sign-in it said them with is the one here. `version`
 /// is that of the agent's record now.
 pub fn known(state: &AppState, agent: ProviderKind, version: i64) -> Option<Known> {
-    let text = state.store.meta_get(&key(agent)).ok()??;
+    read(state, &key(agent), version)
+}
+
+/// What is known for each sign-in of `agent`: Kybern's, and those at `services`.
+pub fn by_sign_in(state: &AppState, agent: ProviderKind, version: i64, services: &[&str]) -> Vec<SandboxSignInModels> {
+    let from = std::iter::once(None).chain(services.iter().copied().map(Some));
+    let known = from.filter_map(|service| {
+        let Known { models, default_model, .. } = read(state, &key_by(agent, service), version)?;
+        Some(SandboxSignInModels { service: service.map(str::to_string), models, default_model })
+    });
+    known.collect()
+}
+
+fn read(state: &AppState, key: &str, version: i64) -> Option<Known> {
+    let text = state.store.meta_get(key).ok()??;
     let known: Known = serde_json::from_str(&text).ok()?;
     let same_sign_in = known.version == version && (!known.service_sign_in || state.sandboxes.is_connected(&known.service));
     same_sign_in.then_some(known)
@@ -76,7 +95,9 @@ pub fn keep(state: &AppState, agent: ProviderKind, service: &str, service_sign_i
     let models = bounded(said.models);
     let default_model = models.iter().find(|model| model.is_default).map(|model| model.id.clone());
     let known = Known { models, default_model, service: service.into(), service_sign_in, version, at: Utc::now() };
-    state.store.meta_set(&key(agent), &serde_json::to_string(&known)?)
+    let text = serde_json::to_string(&known)?;
+    state.store.meta_set(&key_by(agent, service_sign_in.then_some(service)), &text)?;
+    state.store.meta_set(&key(agent), &text)
 }
 
 /// Ask the box for `agent`'s models in the background, now that it has `sign_in`, and keep the answer. A box too old to

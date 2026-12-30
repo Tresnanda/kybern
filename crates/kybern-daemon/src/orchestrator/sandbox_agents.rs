@@ -352,8 +352,10 @@ impl Orchestrator {
     /// Put a new thread into the sandbox that was chosen for it.
     pub(super) fn attach_agent(&self, thread: &mut Thread, project: &Project, place: &AgentPlace) -> Result<()> {
         let request = match &place.choice {
-            Choice::Join(row) => SandboxRequest { service: row.service.clone(), box_id: Some(row.id), size: None },
-            Choice::New { service, size, .. } => SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()) },
+            Choice::Join(row) => SandboxRequest { service: row.service.clone(), box_id: Some(row.id), size: None, sign_in: None },
+            Choice::New { service, size, .. } => {
+                SandboxRequest { service: service.clone(), box_id: None, size: Some(size.id.clone()), sign_in: None }
+            }
         };
         let start = serde_json::to_value(Start::Commit(place.base.clone()))?;
         self.sandbox_attach_with(

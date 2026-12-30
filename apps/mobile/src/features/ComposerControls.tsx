@@ -246,7 +246,7 @@ function useComposerTarget(thread?: Thread | null) {
   const kind = thread?.provider.kind ?? draft.provider;
   const instance = thread?.provider.instance ?? draft.instance ?? "default";
   const ran = !!thread?.provider_session_id;
-  const { providers, sandbox } = useComposerAgents(thread);
+  const { providers, sandbox, signInRows } = useComposerAgents(thread);
   const provider = providers.find((p) => p.kind === kind);
   const model = thread ? thread.model : draft.model;
   const effort = thread ? thread.effort : draft.effort;
@@ -352,7 +352,7 @@ function useComposerTarget(thread?: Thread | null) {
       );
     });
   }
-  return { kind, instance, ran, providers, sandbox, provider, model, effort, mode, locked, busy, setBusy, error, setError, coordinator, idle, lockedReason, update, choose };
+  return { kind, instance, ran, providers, sandbox, signInRows, provider, model, effort, mode, locked, busy, setBusy, error, setError, coordinator, idle, lockedReason, update, choose };
 }
 
 /**
@@ -368,6 +368,7 @@ export function ComposerOptions({ thread }: { thread?: Thread | null }) {
       providers={t.providers}
       machine={machine}
       sandbox={t.sandbox}
+      sandboxSignIns={t.signInRows}
       current={{ kind: t.kind, instance: t.instance, model: t.model, effort: t.effort }}
       ran={t.ran}
       busy={t.busy}

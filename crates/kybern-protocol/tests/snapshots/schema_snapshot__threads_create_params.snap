@@ -763,10 +763,36 @@ expression: schema_for!(ThreadsCreateParams)
             "string",
             "null"
           ]
+        },
+        "sign_in": {
+          "description": "Which of the agent's two sign-ins the new box uses, whatever the settings say; the other one never takes over by\nitself. Absent: the one the settings say. Not together with `box_id`: a box keeps what it has. Needs\n`sandbox.sign_in_choice.v1`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxSignInFrom"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "service"
+      ]
+    },
+    "SandboxSignInFrom": {
+      "description": "One of the two sign-ins an agent can have in a sandbox. It names the source and never carries anything secret.",
+      "oneOf": [
+        {
+          "description": "The one the user has at the sandbox service.",
+          "type": "string",
+          "const": "service"
+        },
+        {
+          "description": "The one Kybern keeps for sandboxes.",
+          "type": "string",
+          "const": "kybern"
+        }
       ]
     }
   }
