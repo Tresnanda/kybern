@@ -72,6 +72,28 @@ impl World {
         got.pending_approvals.iter().find(is_it).cloned().unwrap()
     }
 
+    /// The env files questions open now, of every thread.
+    async fn env_cards(&self) -> Vec<ApprovalRequest> {
+        let listed: ApprovalsListResult = serde_json::from_value(self.call("approvals.list", json!({})).await).unwrap();
+        listed.approvals.into_iter().filter(|card| card.tool_name == SANDBOX_ENV_TOOL).collect()
+    }
+
+    /// Until an env files question other than `besides` is open.
+    async fn env_card_besides(&self, besides: Uuid) -> ApprovalRequest {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            if let Some(card) = self.env_cards().await.into_iter().find(|card| card.id != besides) {
+                return card;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no env files question");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn env_card(&self) -> ApprovalRequest {
+        self.env_card_besides(Uuid::nil()).await
+    }
+
     pub(super) async fn respond(&self, card: &ApprovalRequest, decision: ApprovalDecision) {
         let mut answer = serde_json::to_value(decision).unwrap();
         answer["approval_id"] = json!(card.id);
@@ -201,8 +223,7 @@ async fn declining_the_env_files_starts_without_them() {
     world.approve(&[]).await;
     std::fs::write(world.at_home(".env"), SECRET).unwrap();
     let (one, two) = tokio::join!(world.thread("say one"), world.thread("say two"));
-    let card = world.card(one, SANDBOX_ENV_TOOL).await;
-    world.card(two, SANDBOX_ENV_TOOL).await;
+    let card = world.env_card().await;
     world.respond(&card, ApprovalDecision::Deny { reason: None }).await;
     // One answer is for both.
     world.says(one, "one").await;
@@ -210,6 +231,40 @@ async fn declining_the_env_files_starts_without_them() {
     assert!(!world.checkout(one).await.join(".env").exists() && !world.checkout(two).await.join(".env").exists());
     let facts = world.facts().await;
     assert!(facts.env_files_decided && facts.env_files.iter().all(|file| !file.allowed), "{facts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_projects_env_files_are_asked_once_and_the_question_moves_when_its_thread_goes() {
+    let world = World::fresh().await;
+    world.approve(&[]).await;
+    std::fs::write(world.at_home(".env"), format!("TOKEN={SECRET}\n")).unwrap();
+    std::fs::write(world.at_home(".env.production"), format!("PROD={SECRET}\n")).unwrap();
+    let (one, two, three) = tokio::join!(world.thread("say one"), world.thread("say two"), world.thread("say three"));
+    // Every thread shows that it waits, and there is one question for all of them.
+    for id in [one, two, three] {
+        world.until("it waits for the answer", id, |got| got.thread.status == ThreadStatus::AwaitingApproval).await;
+    }
+    let card = world.env_card().await;
+    assert_eq!(world.env_cards().await.len(), 1);
+    // Only the env file a project normally runs with starts ticked.
+    let files: Vec<SandboxEnvFile> = serde_json::from_value(card.input["env_files"].clone()).unwrap();
+    let ticked: Vec<&str> = files.iter().filter(|file| file.allowed).map(|file| file.path.as_str()).collect();
+    assert_eq!((files.len(), ticked), (2, vec![".env"]));
+
+    // Its thread goes: the question moves to one that still waits.
+    world.call("threads.archive", json!({ "thread_id": card.thread_id })).await;
+    let moved = world.env_card_besides(card.id).await;
+    assert_ne!(moved.thread_id, card.thread_id);
+    assert_eq!((moved.input.clone(), world.env_cards().await.len()), (card.input.clone(), 1));
+
+    // One answer, and every thread that waited goes on.
+    world.respond(&moved, ApprovalDecision::Submit { response: json!({ "env_files": [".env"] }) }).await;
+    for (id, text) in [(one, "one"), (two, "two"), (three, "three")].into_iter().filter(|(id, _)| *id != card.thread_id) {
+        world.says(id, text).await;
+        let folder = world.checkout(id).await;
+        assert!(folder.join(".env").exists() && !folder.join(".env.production").exists());
+    }
+    assert!(world.env_cards().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

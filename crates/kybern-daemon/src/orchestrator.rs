@@ -1644,7 +1644,8 @@ impl Orchestrator {
                 EventPayload::TurnStarted { .. } => e.turn_id,
                 _ => None,
             });
-            for a in self.inner.store.approvals_pending(Some(t.id))? {
+            // This machine's own sandbox cards belong to no session and outlive a restart (`sandbox_cards`).
+            for a in self.inner.store.approvals_pending(Some(t.id))?.into_iter().filter(|a| !sandbox_cards::is_ours(&a.tool_name)) {
                 let decision = ApprovalDecision::Deny { reason: Some("daemon restarted".into()) };
                 self.inner.store.approval_resolve(a.id, &decision)?;
                 self.emit(t.id, Some(a.turn_id), EventPayload::ApprovalResolved { approval_id: a.id, decision, answered_by: None })?;

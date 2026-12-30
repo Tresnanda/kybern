@@ -490,11 +490,12 @@ impl Orchestrator {
 
     /// Its work is saved, then its place in the box goes, and with the last thread the box (`crate::sandbox::keep`).
     pub(super) fn sandbox_archived(&self, thread: &Thread) {
+        // A project's question can be asked on a thread outside any sandbox: the topmost one its agents work for.
+        if let Err(error) = self.sandbox_cards_drop(thread.id, "The thread was archived.") {
+            tracing::warn!(thread_id = %thread.id, %error, "could not close the questions of an archived thread");
+        }
         if thread.sandbox.is_some() {
             self.sandbox_rests(thread.id);
-            if let Err(error) = self.sandbox_cards_drop(thread.id, "The thread was archived.") {
-                tracing::warn!(thread_id = %thread.id, %error, "could not close the questions of an archived thread");
-            }
             // The box forgets the sign-in of an agent that no other thread there uses.
             self.inner.sandboxes.sign_ins_changed();
             self.inner.sandboxes.tell_box_of(thread.id, Event::Archived(thread.id));
