@@ -1,6 +1,7 @@
 // The parts of a request card (Direction B, "Option list"): the header, the wells that show what is being asked, the numbered
 // rows and the hint line. Every request kind, approval or form, is built from these, so they read as one family.
 // Spec and tokens: `.kybern-artifacts/ade-approval-design/` (spec.md, motion.md, src/req.css).
+import { useRequestOwner } from './Owner.tsx'
 import { FencedMarkdown } from '../transcript/markdown.tsx'
 import type { StyleDesc } from '@gpuix/react'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
@@ -77,15 +78,18 @@ export const GLYPHS: Record<CardModel['glyph'], string> = {
 export function CardShell({ testId, onKey, children, stealFocus = true, cmdKeys, onPointerEnter, onPointerLeave, onFocusIn, onPointerDown, onFocusChange, onWidth }: { testId: string; onKey?: (event: { key?: string; modifiers?: { cmd?: boolean; alt?: boolean; ctrl?: boolean; shift?: boolean } }) => boolean | void; children: ReactNode; stealFocus?: boolean; /** ⌘ keys besides ⌘E that reach `onKey` (⌘C copies a sign-in code). */ cmdKeys?: string[]; onPointerEnter?: () => void; onPointerLeave?: () => void; /** A key or click landed in the card (pauses a countdown). */ onFocusIn?: () => void; /** A click landed in or outside the card: a row's focus ring hides until the next key, as `:focus-visible` would. */ onPointerDown?: () => void; /** The root itself gained or lost keyboard focus. */ onFocusChange?: (focused: boolean) => void; /** The card's own width, after the first paint and on every resize. */ onWidth?: (width: number) => void }) {
   const renderer = useGpuixRequired()
   const root = useRef<import('@gpuix/react').PublicInstance | null>(null)
+  // A delegated agent's card in the main thread is never the composer's: it takes no focus and no keys from it.
+  const away = !!useRequestOwner()
   // GPUIX reports no focus event for a programmatic focus: the card says so itself when it takes focus, answers a key, or loses a click.
   const focusChange = useRef(onFocusChange)
   focusChange.current = onFocusChange
   useEffect(() => {
+    if (away) return
     return registerCardFocus(() => { if (root.current) { renderer.focusElement?.(root.current.id); focusChange.current?.(true) } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
-    if (!stealFocus || someoneIsTyping() || !root.current) return
+    if (away || !stealFocus || someoneIsTyping() || !root.current) return
     if (renderer.getFocusedElementId?.() == null) { renderer.focusElement?.(root.current.id); onFocusChange?.(true) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

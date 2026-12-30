@@ -34,6 +34,12 @@ import { ComposerTray, trayVisible } from '../requests/ComposerTray.tsx'
 import { loadQueue, useComposer } from '../composer/store.ts'
 import { useSandboxAgents } from '../sandboxes/agents.ts'
 import { useSandboxQueue } from '../sandboxes/waiting.ts'
+import { useSurfacedRequests } from '../requests/surfaced.ts'
+import { OwnerLine, RequestOwnerScope, type RequestOwner } from '../requests/Owner.tsx'
+import { CardShell, Hints, RequestHeader } from '../requests/Card.tsx'
+import { Button } from '../kit/Button.tsx'
+import { openThread } from '../nav/history.ts'
+import type { SurfacedRequest } from '../../../../packages/kybern-client/src/surfacedRequests.ts'
 import { CoordinatorCard, TidyNotesCard } from '../coordinator/Cards.tsx'
 import { useTidyOffer } from '../coordinator/tidy.ts'
 import { ApprovalCard } from '../requests/ApprovalCard.tsx'
@@ -116,12 +122,16 @@ function RequestStack({ threadId }: { threadId: string }) {
   const held = useCardHold(takes ? arrived.id : null)
   const approval = held ? null : arrived
   useCardHoldEffects(arrived, held)
+  // A delegated agent's request waits here after the thread's own ones, answered on the agent's own thread (`requests/surfaced.ts`).
+  const surfaced = useSurfacedRequests(threadId)
+  const delegated = !approval && !questions[0] && !held ? surfaced[0] ?? null : null
+  const waiting = pending.length + surfaced.length
   const activity = useRequestActivity(threadId)
   const sandboxes = useSandboxAgents(threadId)
   // Subagents, agents in sandboxes, background tasks, helpers and queued follow-ups share one tray (`ComposerTray`) in this surface.
   const tray = { threadId, subagents: activity.strip?.rows ?? EMPTY, tasks: activity.active, helpers: activity.helpers, queued, sandboxes }
   const showTray = trayVisible(tray)
-  const request = !!(approval || questions[0])
+  const request = !!(approval || questions[0] || delegated)
   // The Coordinator's offer to tidy outdated notes: a card above the composer while nothing else waits on the reader.
   const projectId = useApp((s) => s.open.thread?.id === threadId ? s.open.thread.coordinator_project_id : null)
   const [tidy, setTidy] = useTidyOffer(projectId)
@@ -129,18 +139,20 @@ function RequestStack({ threadId }: { threadId: string }) {
   const visible = !!(request || held || activity.visible || showTray || showTidy)
   const closed = !!approval && takesComposer(approval, phase, drawing)
   return (
-    <PanelPresence show={visible}>{pending.length > 1 && <QueueSlivers count={pending.length} />}<StackedPanel closed={closed}>
+    <PanelPresence show={visible}>{waiting > 1 && <QueueSlivers count={waiting} />}<StackedPanel closed={closed}>
       {/* `t-panel-enter`: each request rises into the stack as it arrives. */}
       <ActivityPanels threadId={threadId} data={activity} />
       <PanelPresence show={showTray}><PanelEnter><ComposerTray data={tray} divided={request} /></PanelEnter></PanelPresence>
       <PanelPresence show={showTidy}>{projectId && tidy && <PanelEnter><TidyNotesCard projectId={projectId} offer={tidy} onOffer={setTidy} /></PanelEnter>}</PanelPresence>
       {held && arrived && <PanelEnter key={`hint:${arrived.id}`}><TypingHint approval={arrived} provider={threadProvider(threadId)} /></PanelEnter>}
       {/* A password prompt always rises in, even right after a keyboard answer: a private prompt must be seen arriving. */}
-      {request && <PanelEnter key={approval ? approval.id : questions[0]!.id} always={!!approval && !!promptRequestInput(approval)}>
+      {request && <PanelEnter key={approval ? approval.id : questions[0] ? questions[0].id : delegated!.approval.id} always={!!approval && !!promptRequestInput(approval)}>
         {approval ? (
-          inBlock ? <QuestionStub approval={approval} count={pending.length} /> : <ApprovalRequestCard threadId={threadId} approval={approval} count={pending.length} />
+          inBlock ? <QuestionStub approval={approval} count={waiting} /> : <ApprovalRequestCard threadId={threadId} approval={approval} count={waiting} />
+        ) : questions[0] ? (
+          <AsyncQuestionPanel threadId={threadId} request={questions[0]} count={questions.length} />
         ) : (
-          <AsyncQuestionPanel threadId={threadId} request={questions[0]!} count={questions.length} />
+          <DelegatedRequestCard request={delegated!} count={waiting} />
         )}
       </PanelEnter>}
     </StackedPanel></PanelPresence>
@@ -217,6 +229,25 @@ function QuestionStub({ approval, count }: { approval: ApprovalRequest; count: n
   const provider = useApp((s) => s.open.thread?.provider.kind)
   const hint = questionDeadline(approval) ? <Countdown approval={approval} /> : <Label color={t.textTertiary} size={12} lineHeight={17} truncate>{splitQuestion(approval.summary).title}</Label>
   return <WaitingStub id={approval.id} icon={T.question} title={QUESTION_COPY.waiting(agentName(provider))} hint={hint} count={count} />
+}
+
+/** A delegated agent's request in the thread it works for: whose it is, then its own card. It leaves the composer to the
+ *  person and never takes focus, so someone typing to the main thread keeps typing. */
+function DelegatedRequestCard({ request, count }: { request: SurfacedRequest; count: number }) {
+  const owner = request.owner as RequestOwner
+  const { approval } = request
+  return <RequestOwnerScope.Provider value={owner}>
+    <OwnerLine owner={owner} machineId={request.machineId} />
+    {isVisualAnswerCard(approval) ? <ElsewhereStub approval={approval} owner={owner} machineId={request.machineId} count={count} /> : <ApprovalRequestCard threadId={approval.thread_id} approval={approval} count={count} />}
+  </RequestOwnerScope.Provider>
+}
+
+/** A visual's question is answered under the visual, which is in the agent's thread. */
+function ElsewhereStub({ approval, owner, machineId, count }: { approval: ApprovalRequest; owner: RequestOwner; machineId?: string; count: number }) {
+  return <CardShell testId="delegated-visual-answer">
+    <RequestHeader glyph={T.question} title={splitQuestion(approval.summary).title || 'Choose in the visual'} badge={count > 1 ? `1 of ${count}` : undefined} />
+    <Hints left={null} right={<Button size="sm" variant="primary" testId="delegated-visual-open" onClick={() => openThread(owner.id, machineId ?? owner.machineId)}>Open thread</Button>} />
+  </CardShell>
 }
 
 function ApprovalRequestCard({ threadId, approval, count }: { threadId: ThreadId; approval: ApprovalRequest; count: number }) {

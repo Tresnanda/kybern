@@ -1,6 +1,6 @@
 import { ProviderMark } from '../ui.tsx'
 import { getState, type StateThread } from '../state.ts'
-import { getNav } from '../nav/store.ts'
+import { getNav, useNav } from '../nav/store.ts'
 import { PanelPresence, PanelEnter } from '../requests/Panel.tsx'
 import { HarnessMarks } from '../subagents/HarnessMarks.tsx'
 import { LaunchMember, PinRow } from '../subagents/Launch.tsx'
@@ -47,6 +47,7 @@ import { computerConsent, connectorApproval, isUserInput, notesTasksConsent } fr
 import { shouldRevealLiveText, type Block } from '../../../../packages/kybern-client/src/transcript.ts'
 import { findSubagentFor, subagentCounts, subagentGroupDefaultOpen, subagentGroupTitle, subagentPhase, subagentStatusSegments, subagentThreadPhase, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
 import { delegationState, launchCounts, launchGroupDefaultOpen, launchGroupTitle, launchState } from '../../../../packages/kybern-client/src/delegations.ts'
+import { needInputLabel } from '../../../../packages/kybern-client/src/surfacedRequests.ts'
 import type { ApprovalDecision, ApprovalRequest, JsonValue, RequestAnswerer, RuntimeTask, Thread, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { TOOL_RESULT_CHAR_LIMIT, TOOL_RESULT_LINE_LIMIT } from '../shared/lib/toolResultText.ts'
 import { BoundedMarkdown, TextDetail } from './markdown.tsx'
@@ -842,7 +843,10 @@ const LaunchGroupRow = memo(function LaunchGroupRow({ kind, blocks, ctx }: { kin
     [blocks, ctx, kind],
   )
   const counts = subagentCounts(members.map((m) => m.phase))
-  const segments = subagentStatusSegments(counts)
+  // Delegated agents that wait on the person say so in the header ("3 need input"), not "working".
+  const pending = useNav((s) => s.pending)
+  const asking = kind === 'delegations' ? members.filter((m) => m.phase === 'working' && (m.thread?.status === 'awaiting-approval' || (!!m.threadId && !!pending[m.threadId]?.own))).length : 0
+  const segments = asking ? [{ phase: 'working' as const, text: needInputLabel(asking) }, ...subagentStatusSegments({ ...counts, working: counts.working - asking })] : subagentStatusSegments(counts)
   const defaultOpen = kind === 'subagents' ? subagentGroupDefaultOpen(counts) : launchGroupDefaultOpen(launchCounts(members.map((m) => m.phase)))
   const [chosen, setChosen] = useRowState<boolean | null>(`launch:${blocks[0]!.id}`, null)
   const expanded = chosen ?? defaultOpen
@@ -862,7 +866,7 @@ const LaunchGroupRow = memo(function LaunchGroupRow({ kind, blocks, ctx }: { kin
           </Label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             {segments.map((segment, i) => (
-              <Label key={segment.phase} color={segment.phase === 'failed' ? t.red : muted(t)} size={12} lineHeight={16}>
+              <Label key={`${i}:${segment.phase}`} color={segment.phase === 'failed' ? t.red : muted(t)} size={12} lineHeight={16}>
                 {`${i > 0 ? '· ' : ''}${segment.text}`}
               </Label>
             ))}

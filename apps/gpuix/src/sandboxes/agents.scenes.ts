@@ -65,6 +65,54 @@ export const agentScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('approval-row-2').waitFor({ timeoutMs: 15_000 })
     await shot('card-pull-short')
   }),
+  /** An agent's command, answered in the lead chat: its title above the card, then gone in both places. */
+  'asks-approval': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'approval' }, async ({ a, click, shot, text, gone }) => {
+    await a.getByTestId('request-owner').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('request-owner'), /Add Apple Pay and Google Pay/)
+    await shot('asks-approval')
+    await click('approval-row-1')
+    await gone('request-owner')
+    await shot('asks-answered')
+  }),
+  'asks-question': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'question' }, async ({ a, shot, text }) => {
+    await a.getByTestId('question-panel').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('request-owner'), /Add Apple Pay and Google Pay/)
+    await shot('asks-question')
+  }),
+  /** Three wait: oldest first, "Needs input" on a row brings that one up, and typing stays in the composer. */
+  'asks-three': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'three' }, async ({ a, click, shot, text }) => {
+    await a.getByTestId('request-owner').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('request-owner'), /Add Apple Pay/)
+    await click('launch-group-tool:call-agent-cart')
+    await a.getByTestId('launch-needs-tool:call-agent-perf').waitFor()
+    await shot('asks-three')
+    await click('launch-needs-tool:call-agent-perf')
+    const until = Date.now() + 5000
+    while (!/Measure how fast/.test(await text('request-owner'))) { assert.ok(Date.now() < until, 'the tapped agent comes first'); await Bun.sleep(50) }
+    assert.equal(await a.getByTestId('composer-sandbox').count(), 0, 'the lead chat stays open')
+    await shot('asks-summoned')
+    await click('composer')
+    await a.getByTestId('composer').fill('Keep the old endpoint until the reports move')
+    assert.equal(await a.getByTestId('question-panel').count(), 0, 'the card waits; the composer stays')
+    await shot('asks-typing')
+  }),
+  'asks-env': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'env' }, async ({ a, shot }) => {
+    await a.getByTestId('sandbox-env-approve').waitFor({ timeoutMs: 15_000 })
+    await shot('asks-env')
+  }),
+  'asks-env-none': (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working', SANDBOX_ASKS: 'env-none' }, async ({ a, shot }) => {
+    await a.getByTestId('sandbox-env-decline').waitFor({ timeoutMs: 15_000 })
+    assert.equal(await a.getByTestId('sandbox-env-approve').count(), 0)
+    await shot('asks-env-none')
+  }),
+  /** The project's env files answer, changed later: every file unticked means none. */
+  'env-settings': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_ENV_FILES: '1' }, async ({ a, page, shot }) => {
+    await page('rail-settings')
+    await page('settings-tab-projects')
+    await a.getByTestId('project-sandbox-env').waitFor({ timeoutMs: 15_000 })
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -400)
+    await shot('settings-env-files')
+  }),
   'agents-settings': (theme) => run(theme, { SANDBOX_DEMO: 'used' }, async ({ a, page, click, shot, text }) => {
     await page('rail-settings')
     await page('settings-tab-sandboxes')

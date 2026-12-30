@@ -2,6 +2,7 @@
 // in them), and the setup steps the agent worked out. Closed forms like the project card (`Provision.tsx`), asked once.
 import { useState, type ReactNode } from 'react'
 import type { ApprovalDecision, ApprovalRequest, SandboxEnvCardInput, SandboxSetupCardInput } from '../../../../packages/kybern-client/src/types.ts'
+import { defaultEnvFiles } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { Button } from '../kit/Button.tsx'
 import { N } from '../nav/glyphs.ts'
 import { EnvFileList } from '../provision/parts.tsx'
@@ -30,15 +31,22 @@ const badge = (count: number) => (count > 1 ? `1 of ${count}` : undefined)
 
 export function SandboxEnvPanel({ approval, input, count }: { approval: ApprovalRequest; input: SandboxEnvCardInput; count: number }) {
   const { busy, error, answer } = useAnswer(approval)
-  const [files, setFiles] = useState<string[]>(() => input.env_files.map((file) => file.path))
+  // Only the files a project normally runs with start ticked, whatever an older daemon marked: Return never sends secrets
+  // nobody chose. The ticks alone say what is copied; with none, "Don't copy" is the answer Return gives.
+  const [files, setFiles] = useState<string[]>(() => defaultEnvFiles(input))
+  const none = files.length === 0
   return <CardShell testId="sandbox-env-panel" stealFocus={false}>
     <RequestHeader glyph={N.sandboxes} title={`Copy env files to ${input.service_name}?`} badge={badge(count)} meta={"Agents in the sandbox can read them."} tileMark={<ServiceTile service={input.service} size={20} />} />
     <RequestBody style={{ gap: 12, marginTop: 12 }}>
       <EnvFileList testId="sandbox-env" plan={input} selected={files} onChange={setFiles} disabled={busy} hint={null} />
     </RequestBody>
     <Hints error={error} left={null} right={<Buttons>
-      <Button variant="ghost" size="sm" onKeyboard={keyboardAnswer} testId="sandbox-env-decline" disabled={busy} onClick={() => void answer(null)}>Don’t copy</Button>
-      <Button variant="primary" size="sm" onKeyboard={keyboardAnswer} kbd="↵" testId="sandbox-env-approve" busy={busy} disabled={!files.length} onClick={() => void answer({ env_files: files })}>{files.length === 1 ? 'Copy 1 file' : `Copy ${files.length} files`}</Button>
+      {none
+        ? <Button variant="primary" size="sm" onKeyboard={keyboardAnswer} kbd="↵" testId="sandbox-env-decline" busy={busy} onClick={() => void answer(null)}>Don’t copy</Button>
+        : <>
+          <Button variant="ghost" size="sm" onKeyboard={keyboardAnswer} testId="sandbox-env-decline" disabled={busy} onClick={() => void answer(null)}>Don’t copy</Button>
+          <Button variant="primary" size="sm" onKeyboard={keyboardAnswer} kbd="↵" testId="sandbox-env-approve" busy={busy} onClick={() => void answer({ env_files: files })}>Copy</Button>
+        </>}
     </Buttons>} />
   </CardShell>
 }

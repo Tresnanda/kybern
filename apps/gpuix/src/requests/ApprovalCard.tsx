@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { ApprovalRequest, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { useApp } from '../state.ts'
+import { useRequestOwner } from './Owner.tsx'
 import { ICONS } from '../icons.tsx'
 import { cancelTurn, chooseRow, handleCardKey, sendDecline } from './actions.ts'
 import { CancelLink, CardShell, GLYPHS, HintText, Hints, Kbd, NoteField, OptionList, OptionRow, RequestHeader, WellFor } from './Card.tsx'
@@ -21,8 +22,12 @@ export function folderLabel(cwd: string | undefined): string | undefined {
 }
 
 export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId; approval: ApprovalRequest; count: number }) {
-  const provider = useApp((s) => s.open.thread?.provider.kind)
-  const cwd = useApp((s) => (s.open.thread ? threadFolder(s.open.thread) : undefined))
+  // Shown in the thread a delegated agent works for, the card is the agent's: its harness and its folder.
+  const owner = useRequestOwner()
+  const openProvider = useApp((s) => s.open.thread?.provider.kind)
+  const openCwd = useApp((s) => (s.open.thread ? threadFolder(s.open.thread) : undefined))
+  const provider = owner ? owner.provider?.kind : openProvider
+  const cwd = owner ? threadFolder(owner) : openCwd
   const card = approvalCard(approval, provider)
   const ui = useCardUi(approval.id)
   const [note, setNote] = useState('')

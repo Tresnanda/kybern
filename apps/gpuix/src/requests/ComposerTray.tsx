@@ -32,6 +32,7 @@ import { useApp, type StateThread } from '../state.ts'
 import { Chevron } from '../motion/Chevron.tsx'
 import { Collapse, Rise, SwapOnChange, revealTransform } from '../motion/kit.tsx'
 import { openThread } from '../nav/history.ts'
+import { summonFromRow, summonedByTap, useWaitingSince } from './surfaced.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { Elapsed } from '../subagents/Elapsed.tsx'
 import { SubagentHover } from '../subagents/Hover.tsx'
@@ -208,7 +209,7 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
     ...groups.map((group): Section => ({ key: `sandbox:${group.key}`, leaving: false, sandbox: group, rows: group.agents.map((child, i) => ({ key: child.id, node: (
       <Rise key={child.id} kind="row" play={freshAgents(child.id)}>
         <TreeItem joint="node" last={i === group.agents.length - 1} index={i} count={group.agents.length} anchor={ROW / 2}>
-          <SandboxAgentRow thread={child} />
+          <SandboxAgentRow thread={child} rootId={threadId} />
         </TreeItem>
       </Rise>
     ) })) })),
@@ -424,25 +425,33 @@ const SubagentRow = memo(function SubagentRow({ thread }: { thread: Thread }) {
 })
 
 /** An agent at work in a sandbox. It is stopped on its own page; the header's Stop all is for the whole lot. */
-const SandboxAgentRow = memo(function SandboxAgentRow({ thread }: { thread: Thread }) {
+const SandboxAgentRow = memo(function SandboxAgentRow({ thread, rootId }: { thread: Thread; rootId: string }) {
   const waiting = useNav(s => s.pending[thread.id]?.own)
   const asks = thread.status === 'awaiting-approval' || !!waiting
+  // Waiting on the person is not working: the clock stops when the agent began to wait.
+  const since = useWaitingSince(thread.id)
   const tree = useTreeSlot()
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      <Row testId={`sandbox-agent-${thread.id}`} onOpen={() => openThread(thread.id, (thread as StateThread).machineId)} glyph={asks ? <AttentionDot /> : <ProviderMark kind={thread.provider.kind} size={14} />}
-        trailing={<Clock startedAt={childStartedAt(thread)} endedAt={childEndedAt(thread)} />}>
+      <Row testId={`sandbox-agent-${thread.id}`} onOpen={() => { if (!summonedByTap()) openThread(thread.id, (thread as StateThread).machineId) }} glyph={asks ? <AttentionDot /> : <ProviderMark kind={thread.provider.kind} size={14} />}
+        trailing={<Clock startedAt={childStartedAt(thread)} endedAt={asks ? since ?? Date.parse(thread.updated_at) : childEndedAt(thread)} />}>
         <Title>{thread.title || 'Untitled'}</Title>
-        {asks && <NeedsYou question={waiting === 'question'} />}
+        {asks && <NeedsYou question={waiting === 'question'} agent={thread} rootId={rootId} />}
       </Row>
       {tree.lines}
     </div>
   )
 })
 
-function NeedsYou({ question }: { question: boolean }) {
+/** "Needs input": a tap brings the agent's card up above the composer; the rest of the row opens its thread. */
+function NeedsYou({ question, agent, rootId }: { question: boolean; agent: Thread; rootId: string }) {
   const t = useTheme()
-  return <Meta color={t.variant === 'dark' ? '#fcd34d' : '#d97706'}>{question ? 'Needs input' : 'Needs approval'}</Meta>
+  const word = question ? 'Needs input' : 'Needs approval'
+  const summon = () => summonFromRow(rootId, agent.id)
+  return <div testId={`tray-needs-${agent.id}`} role="button" tabIndex={0} aria-label={`Answer ${agent.title || 'the agent'} here`} onClick={summon} onKeyDown={(event) => { if (event.key === 'enter' || event.key === 'space') summon() }}
+    style={{ display: 'flex', minWidth: 0, flexShrink: 1, borderRadius: 5, paddingLeft: 3, paddingRight: 3, marginLeft: -3, cursor: 'pointer', hover: { backgroundColor: t.buttonSecondaryHover } }}>
+    <Meta color={t.variant === 'dark' ? '#fcd34d' : '#d97706'}>{word}</Meta>
+  </div>
 }
 
 const TaskRow = memo(function TaskRow({ task, threadId }: { task: RuntimeTask; threadId: string }) {
