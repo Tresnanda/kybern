@@ -10,14 +10,13 @@ import { LIST_PAD, RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, ROW_HEIGHT } from '../co
 import { SizeLine } from '../composer/RunOnPicker.tsx'
 import { digits, sizeCells, stepRow } from '../composer/runOn.ts'
 import { getData, patchDraft } from '../composer/store.ts'
-import { useControls } from '../kit/controls.ts'
+import { RADIUS, useControls } from '../kit/controls.ts'
 import { Select } from '../kit/Select.tsx'
 import { useLiveMachines } from '../machines/away.ts'
 import { N } from '../nav/glyphs.ts'
 import { failure, type Failure } from '../problems/Line.tsx'
 import { EnvFileList } from '../provision/parts.tsx'
 import { getFocusedPaneId, requireThreadClient, useApp } from '../state.ts'
-import { RADIUS } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { preferredSize, sandboxOffers, type SandboxOffer } from './model.ts'
 import { likelyProject, sandboxProjects } from './projects.ts'
@@ -79,7 +78,7 @@ export function NewSandbox() {
   }
   return <SheetStep testId="sandbox-new" title="New sandbox" primary={{ label: 'Create', testId: 'sandbox-new-create', busy, disabled: !project || !offer, onClick: () => void create() }}>
     <Select
-      testId="sandbox-new-project" label="Project" size="lg" value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
+      testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
       options={projects.map((item) => ({ value: item.id, label: item.name, icon: item.group ? N.folders : N.folder }))}
     />
     <Sizes

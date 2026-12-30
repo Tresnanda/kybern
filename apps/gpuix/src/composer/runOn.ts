@@ -122,7 +122,7 @@ export function onlyRow(place: RunOnPlace): RunOnRow | undefined {
 }
 
 /** The row `by` steps from `from`, around the ends. */
-export function stepRow(rows: readonly RunOnRow[], from: string, by: 1 | -1): string {
+export function stepRow(rows: readonly Pick<RunOnRow, 'id'>[], from: string, by: 1 | -1): string {
   const at = rows.findIndex((row) => row.id === from)
   return rows[at < 0 ? 0 : (at + by + rows.length) % rows.length]?.id ?? from
 }
