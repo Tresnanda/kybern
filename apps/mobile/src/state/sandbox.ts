@@ -9,7 +9,6 @@ import {
   sandboxSentence,
   sandboxStartingLine,
   sandboxStateWord,
-  sandboxThreadState,
 } from "../../../../packages/kybern-client/src/sandboxes.ts";
 import type { PendingSend } from "../../../../packages/kybern-client/src/pendingSends.ts";
 import { runHereLabel, sandboxFailure, sandboxLostCopy } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
@@ -31,7 +30,7 @@ export function sandboxPlace(sandbox: Pick<ThreadSandbox, "service" | "name" | "
 /** Beside the tile on a thread's row: the step while it starts, else the sandbox and its state. */
 export function sandboxRowText(thread: SandboxThread): string {
   const sandbox = thread.sandbox!;
-  if (sandbox.stage === "starting" && thread.status !== "awaiting-approval") return sandboxThreadState(thread)?.word ?? sandboxPlace(sandbox);
+  if (sandbox.stage === "starting" && thread.status !== "awaiting-approval" && thread.status !== "archived") return "Starting";
   if (sandbox.stage === "failed") return `${sandboxLabel(sandbox)} · Couldn’t start`;
   return sandboxPlace(sandbox);
 }

@@ -1,6 +1,6 @@
 // Threads that run in a sandbox: the words and rules every client shares. What a sandbox service is called and where its
-// key is made, the one live line while a sandbox starts, which group of the Sandboxes page a thread is in, who shares a
-// sandbox, and the two cards the home machine asks with. No client state here; `docs/design/sandboxes.md` has the shape.
+// key is made, the one live line while a sandbox starts, who shares a sandbox, and the two cards the home machine asks with. The
+// Sandboxes page is `sandboxList.ts`. No client state here; `docs/design/sandboxes.md` has the shape.
 import {
   providerDisplayName,
   SANDBOX_ENV_TOOL,
@@ -146,49 +146,7 @@ export const canSleepSandbox = (sandbox: Pick<ThreadSandbox, "stage" | "box_id">
 /** There is a sandbox to delete. */
 export const canDeleteSandbox = (sandbox: Pick<ThreadSandbox, "stage" | "box_id">): boolean => !!sandbox.box_id && sandbox.stage !== "saving" && sandbox.stage !== "deleted";
 
-// ---- the Sandboxes page ----
-
-/** The page's groups, in the order they are shown. */
-export type SandboxGroup = "needs" | "working" | "asleep";
-export const SANDBOX_GROUPS: readonly { id: SandboxGroup; title: string }[] = [
-  { id: "needs", title: "Needs you" },
-  { id: "working", title: "Working" },
-  { id: "asleep", title: "Asleep" },
-];
-
-export interface SandboxThreadState {
-  group: SandboxGroup;
-  /** Why it is there, when the group's title doesn't say it. */
-  word?: string;
-  /** Somebody has to act: before the threads that are only finished. */
-  urgent: boolean;
-}
-
-/** Where a sandbox thread is on the page; `null` when it isn't on it (no sandbox, or none any more). */
-export function sandboxThreadState(thread: Pick<Thread, "status" | "sandbox" | "provider" | "delegation">): SandboxThreadState | null {
-  const sandbox = thread.sandbox;
-  if (!sandbox || thread.status === "archived") return null;
-  if (thread.status === "awaiting-approval") return { group: "needs", word: "Waiting for your answer", urgent: true };
-  switch (sandbox.stage) {
-    case "failed":
-      return { group: "needs", word: "Couldn’t start", urgent: true };
-    case "starting":
-      // No agent runs yet: the line in the thread says which part is under way.
-      return { group: "working", word: "Starting", urgent: false };
-    case "saving":
-      return { group: "working", word: "Saving", urgent: false };
-    case "working":
-      return { group: "working", urgent: false };
-    case "asleep":
-      return { group: "asleep", urgent: false };
-    case "idle":
-      // An agent reports to the thread that started it; only its sandbox is still there.
-      if (thread.delegation) return { group: "working", word: "Awake", urgent: false };
-      return thread.status === "failed" ? { group: "needs", word: "Stopped with a problem", urgent: true } : { group: "needs", word: "Finished", urgent: false };
-    case "deleted":
-      return null;
-  }
-}
+// ---- who shares it ----
 
 /** The threads in the same sandbox as `thread`, without it. */
 export function sharesSandboxWith<T extends Pick<Thread, "id" | "status" | "sandbox">>(thread: Pick<Thread, "id" | "sandbox">, threads: readonly T[]): T[] {
