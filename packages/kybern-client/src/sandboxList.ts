@@ -3,6 +3,7 @@
 // named: `docs/design/sandboxes.md`.
 import { addSandboxSpend } from "./sandboxCost.ts";
 import { sandboxServiceName, sandboxSpecs } from "./sandboxes.ts";
+import { PROVIDER_DISPLAY_NAME } from "./types.ts";
 import type { SandboxBoxCost, SandboxDayCost, SandboxListItem, SandboxListState, SandboxSpend, SandboxUse, Thread, ThreadId } from "./types.ts";
 
 const WORDS: Readonly<Record<SandboxListState, string>> = {
@@ -33,26 +34,26 @@ export function sandboxesInOrder<T extends Pick<SandboxListItem, "box_id" | "sta
   return [...items].sort((a, b) => part(a) - part(b) || b.created_at.localeCompare(a.created_at) || b.box_id.localeCompare(a.box_id));
 }
 
-const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-/** Under a sandbox's name: "16 CPUs, 32 GB · kybern". The project is left out where the name says it: "kybern-1". */
-export function listedPlace(item: Pick<SandboxListItem, "name" | "project_name" | "cpus" | "memory_mb">): string[] {
-  const project = item.project_name;
-  const named = !!project && !!item.name && new RegExp(`^${slug(project)}-(\\d+|template(-\\d+)?)$`).test(item.name);
-  return [item.cpus && item.memory_mb ? sandboxSpecs({ cpus: item.cpus, memory_mb: item.memory_mb }) : null, named ? null : project].filter((part): part is string => !!part);
-}
+/** Under a sandbox's name: "16 CPUs, 32 GB · kybern". */
+export const listedPlace = ({ cpus, memory_mb, project_name }: Pick<SandboxListItem, "project_name" | "cpus" | "memory_mb">): string =>
+  [cpus && memory_mb ? sandboxSpecs({ cpus, memory_mb }) : null, project_name].filter(Boolean).join(" · ");
 
 export const sandboxAgentCount = (count: number): string => `${count} ${count === 1 ? "agent" : "agents"}`;
 
+/** What a screen reader says for a thread in a sandbox. Its harness is only a logo on screen. */
+export const spokenUse = ({ title, provider, agents }: SandboxUse): string =>
+  [title || "Untitled", PROVIDER_DISPLAY_NAME[provider], agents?.length ? sandboxAgentCount(agents.length) : null].filter(Boolean).join(", ");
+
 // ---- an older machine ----
 
-type Lister = Pick<Thread, "id" | "title" | "status" | "project_id" | "parent_thread_id" | "delegation" | "sandbox" | "created_at">;
+type Main = Pick<Thread, "id" | "title" | "provider" | "parent_thread_id" | "delegation">;
+type Lister = Main & Pick<Thread, "status" | "project_id" | "sandbox" | "created_at">;
 
 const DEEPEST = 16;
 
 /** `sandboxes.list` worked out from the threads of a machine without it. `known` finds a thread that has no sandbox itself, such as
  *  the one whose agents work in one. `costs` are the month's sandboxes of `sandboxes.cost`, which names no thread's sandbox. */
-export function sandboxesOfThreads(threads: readonly Lister[], known: (id: ThreadId) => Pick<Thread, "id" | "title" | "parent_thread_id" | "delegation"> | undefined, costs: readonly SandboxBoxCost[] = []): SandboxListItem[] {
+export function sandboxesOfThreads(threads: readonly Lister[], known: (id: ThreadId) => Main | undefined, costs: readonly SandboxBoxCost[] = []): SandboxListItem[] {
   const boxes = new Map<string, Lister[]>();
   for (const thread of threads) {
     const box = thread.sandbox?.box_id;
@@ -86,16 +87,16 @@ function stateOf(threads: readonly Lister[]): SandboxListState {
   return stage("working") ? "working" : "on";
 }
 
-function usedBy(threads: readonly Lister[], find: (id: ThreadId) => Pick<Thread, "id" | "title" | "parent_thread_id" | "delegation"> | undefined): SandboxUse[] {
+function usedBy(threads: readonly Lister[], find: (id: ThreadId) => Main | undefined): SandboxUse[] {
   const used = new Map<ThreadId, SandboxUse>();
   for (const thread of threads) {
-    let main: Pick<Thread, "id" | "title" | "parent_thread_id" | "delegation"> = thread;
+    let main: Main = thread;
     for (let level = 0; level < DEEPEST && main.delegation; level++) {
       const parent = main.parent_thread_id ? find(main.parent_thread_id) : undefined;
       if (!parent) break;
       main = parent;
     }
-    const one = used.get(main.id) ?? { thread_id: main.id, title: main.title, inside: false, agents: [] };
+    const one = used.get(main.id) ?? { thread_id: main.id, title: main.title, provider: main.provider.kind, inside: false, agents: [] };
     if (thread.id === main.id) one.inside = true;
     else one.agents!.push(thread.id);
     used.set(main.id, one);
@@ -145,6 +146,9 @@ export function sandboxAwake(seconds: number): string {
   if (hours >= 10) return `${Math.round(minutes / 60).toLocaleString("en-US")} h`;
   return [hours ? `${hours} h` : null, minutes % 60 ? `${minutes % 60} min` : null].filter(Boolean).join(" ");
 }
+
+/** An amount or a time where there is little room: "<$0.01", "$4.20+" where a part isn't known, "<1 min". */
+export const sandboxShort = (text: string): string => text.replace("less than a minute", "<1 min").replace(/^less than /, "<").replace(/^at least (.*)$/, "$1+");
 
 // ---- deleting ----
 

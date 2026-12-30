@@ -304,7 +304,8 @@ the sandboxes, because threads are in the sidebar.
 
 - **Who uses it** is a thread the person started. An agent is counted under the thread at the top of its chain, and the row
   carries the ids below it only so that a client can name a thread to `sandbox.sleep` and `sandbox.delete`. No client lists an
-  agent by itself.
+  agent by itself. `SandboxUse.provider` is that thread's own harness, whatever its agents run on; the desktop shows it as the
+  sidebar's logo and says it in the row's spoken name.
 - **The state** is all threads of the box together, the first that applies: being deleted, waiting for the person, couldn't
   start, starting, asleep, working, on.
 - **Several machines:** each answers for its own, so a client asks every machine in reach and doesn't say which one answered

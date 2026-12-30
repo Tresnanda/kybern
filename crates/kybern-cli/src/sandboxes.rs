@@ -160,10 +160,11 @@ fn show_sandbox(one: &SandboxListItem) {
     println!("  this month: {}{}", spend(&one.cost), price(one.price_micros_per_hour, one.currency.as_deref()));
     for used in &one.used_by {
         let title = if used.title.is_empty() { "Untitled" } else { &used.title };
+        let harness = used.provider.display_name();
         match used.agents.len() {
-            0 => println!("  {title}"),
-            1 => println!("  {title}, 1 agent"),
-            agents => println!("  {title}, {agents} agents"),
+            0 => println!("  {title}, {harness}"),
+            1 => println!("  {title}, {harness}, 1 agent"),
+            agents => println!("  {title}, {harness}, {agents} agents"),
         }
     }
 }

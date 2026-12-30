@@ -79,8 +79,9 @@ pub async fn run(state: AppState) {
 /// Whether the list says something else because of this thread.
 fn shows_another(shown: &mut HashMap<ThreadId, String>, thread: &Thread) -> bool {
     let Some(sandbox) = &thread.sandbox else { return shown.remove(&thread.id).is_some() };
+    let Thread { status, provider, title, .. } = thread;
     let now =
-        format!("{:?} {:?} {:?} {:?} {:?} {}", sandbox.box_id, sandbox.name, sandbox.state, sandbox.stage, thread.status, thread.title);
+        format!("{:?} {:?} {:?} {:?} {status:?} {:?} {title}", sandbox.box_id, sandbox.name, sandbox.state, sandbox.stage, provider.kind);
     shown.insert(thread.id, now.clone()) != Some(now)
 }
 
@@ -192,7 +193,8 @@ fn used_by(store: &Store, threads: &[Thread]) -> Result<Vec<SandboxUse>> {
     for thread in threads {
         let main = main_thread(store, thread)?;
         let at = used.iter().position(|one| one.thread_id == main.id).unwrap_or_else(|| {
-            used.push(SandboxUse { thread_id: main.id, title: main.title, inside: false, agents: Vec::new() });
+            let (thread_id, provider) = (main.id, main.provider.kind);
+            used.push(SandboxUse { thread_id, title: main.title, provider, inside: false, agents: Vec::new() });
             used.len() - 1
         });
         match thread.id == used[at].thread_id {

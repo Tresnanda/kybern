@@ -450,11 +450,16 @@ async fn a_sandbox_is_used_by_the_users_thread_and_not_by_each_of_its_agents() {
     // And a thread of the user's own beside them.
     let own = world.thread_in(Some(box_id), "say own").await;
     world.says(own, "own").await;
+    // Its agents run on another harness than the thread that started them.
+    let mut lead = world.get(caller.id).await.thread;
+    lead.provider = ProviderInstance::default_for(ProviderKind::Codex);
+    store.thread_upsert(&lead).unwrap();
 
     let list: SandboxesListResult = serde_json::from_value(world.call("sandboxes.list", json!({})).await).unwrap();
     let [sandbox] = list.sandboxes.as_slice() else { panic!("{list:#?}") };
     let [agents, users] = sandbox.used_by.as_slice() else { panic!("{sandbox:#?}") };
     assert_eq!((agents.thread_id, agents.inside, agents.agents.as_slice()), (caller.id, false, &[one.id, two.id, deeper.id][..]));
-    assert_eq!(agents.title, world.get(caller.id).await.thread.title);
+    assert_eq!((agents.title.as_str(), agents.provider), (lead.title.as_str(), ProviderKind::Codex));
+    assert_eq!(users.provider, ProviderKind::ClaudeCode);
     assert_eq!((users.thread_id, users.inside, users.agents.len()), (own, true, 0));
 }

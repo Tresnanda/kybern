@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ProjectId, SandboxSpend, ThreadId};
+use crate::{ProjectId, ProviderKind, SandboxSpend, ThreadId};
 
 /// Notification without content: `sandboxes.list` answers something else now.
 pub const SANDBOXES_CHANGED_NOTIFICATION: &str = "sandboxes.changed";
@@ -82,6 +82,8 @@ pub struct SandboxListItem {
 pub struct SandboxUse {
     pub thread_id: ThreadId,
     pub title: String,
+    /// The harness of this thread. Its agents can have others.
+    pub provider: ProviderKind,
     /// The thread itself runs there. Otherwise only its agents do.
     pub inside: bool,
     /// Its agents there, and theirs.

@@ -887,6 +887,8 @@ export interface SandboxListItem {
 export interface SandboxUse {
   thread_id: ThreadId;
   title: string;
+  /** The harness of this thread. Its agents can have others. */
+  provider: ProviderKind;
   /** The thread itself runs there. Otherwise only its agents do. */
   inside: boolean;
   /** Its agents there, and theirs. */

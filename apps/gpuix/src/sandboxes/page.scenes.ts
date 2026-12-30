@@ -22,7 +22,7 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
     await ready(tools)
     assert.match(await text('sandbox-month-total'), /About \$4\.17/)
     assert.equal(await a.getByTestId('sandbox-row-b2').count(), 1)
-    assert.match(await text('sandbox-row-b1'), /acme-web-1.*4 CPUs, 8 GB · Add coupon codes to the checkout.*Waiting for you/s)
+    assert.match(await text('sandbox-row-b1'), /acme-web-1.*4 CPUs, 8 GB · acme-web.*Waiting for you/s)
     await shot('page-in-use')
     await click('sandbox-row-i2')
     await a.getByTestId('sandbox-use-shared-2').waitFor()

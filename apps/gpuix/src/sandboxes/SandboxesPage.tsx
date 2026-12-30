@@ -82,7 +82,7 @@ function InUse({ sandboxes, cost, problem, costProblem, again }: ReturnType<type
       ? <div key="month" style={{ ...inset, paddingBottom: 24 }}><SandboxMonth cost={cost} /></div>
       : costProblem && !problem && <div key="month" style={{ ...inset, paddingBottom: 24 }}><ProblemLine error={costProblem} action="read what sandboxes cost" retry={again} testId="sandboxes-cost-problem" /></div>}
     {problem && <div key="problem" style={{ ...inset, paddingBottom: 12 }}><ProblemLine error={problem} action="load the sandboxes" retry={again} testId="sandboxes-problem" /></div>}
-    {sandboxes.map((item) => <SandboxRow key={`${item.machineId ?? ''}:${item.box_id}`} item={item} gutter={gutter} />)}
+    {sandboxes.map((item, i) => <SandboxRow key={`${item.machineId ?? ''}:${item.box_id}`} item={item} gutter={gutter} first={i === 0} />)}
     <div key="end" style={{ height: 64 }} />
   </virtual-list>
 }
