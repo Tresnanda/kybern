@@ -2248,6 +2248,17 @@ expression: schema_for!(ThreadEvent)
           "description": "Whether the delegating parent has been handed this outcome (delivered,\nsteered or queued). Cleared when the delegation reaches a terminal state\nand set once its `AgentResultItem` is out, so a restart can re-send an\noutcome that was still waiting in the debounce window. Rows written\nbefore this field existed read as `true`: nothing is re-sent.",
           "type": "boolean",
           "default": true
+        },
+        "waits_on_user": {
+          "description": "For an agent on another machine: what it, or an agent below it, waits on the user for, as that machine last said.\nA local agent's requests are in its own thread.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitsOnUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2397,6 +2408,36 @@ expression: schema_for!(ThreadEvent)
           "type": "string",
           "const": "kept"
         }
+      ]
+    },
+    "WaitsOnUser": {
+      "description": "A request of a delegated agent that waits for the user.",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/PendingRequestKind"
+        },
+        "summary": {
+          "description": "The question, or the request's one-line summary.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "kind",
+        "summary"
+      ]
+    },
+    "PendingRequestKind": {
+      "description": "Whether a waiting request asks the user to answer or to approve.",
+      "type": "string",
+      "enum": [
+        "approval",
+        "question"
       ]
     },
     "ThreadMember": {
@@ -4238,6 +4279,10 @@ expression: schema_for!(ThreadEvent)
         "backgrounded": {
           "type": "boolean",
           "default": false
+        },
+        "left_running": {
+          "description": "A background process that only serves others (a dev server at rest). It isn't work its agent waits for.",
+          "type": "boolean"
         },
         "last_tool_name": {
           "type": [

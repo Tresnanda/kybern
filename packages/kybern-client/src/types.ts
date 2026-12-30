@@ -1085,6 +1085,19 @@ export interface DelegationInfo {
   completed_at?: DateTime | null;
   /** Whether the delegating parent has been handed this outcome. Absent on old rows (treated as true). */
   parent_notified?: boolean;
+  /**
+   * For an agent on another machine (`RemoteChild.info`): what it, or an agent below it, waits on the user for. A local
+   * agent's requests are in its own thread.
+   */
+  waits_on_user?: WaitsOnUser | null;
+}
+
+/** A request of a delegated agent that waits for the user. */
+export interface WaitsOnUser {
+  request_id: Uuid;
+  kind: PendingRequestKind;
+  /** The question, or the request's one-line summary. */
+  summary: string;
 }
 
 export type ThreadMessagePurpose = "task" | "message" | "question" | "reply" | "warning";
@@ -1434,6 +1447,8 @@ export interface RuntimeTask {
   model?: string | null;
   effort?: string | null;
   backgrounded: boolean;
+  /** A background process that only serves others (a dev server at rest): its agent isn't waiting for it. */
+  left_running?: boolean;
   last_tool_name?: string | null;
   usage?: Usage | null;
   /** The task's tokens for its current unit of work (a subagent's latest turn). */
@@ -6193,6 +6208,8 @@ export interface PeerDelegationView {
   diffstat?: DiffStat | null;
   started_at: DateTime;
   completed_at?: DateTime | null;
+  /** What the child, or an agent below it, waits on the user for. */
+  waits_on_user?: WaitsOnUser | null;
   last_seq: number;
 }
 
@@ -6740,7 +6757,7 @@ export interface Methods {
   "outbox.cancel": [{ id: Uuid }, OutboxItem];
   "outbox.enqueue": [{ target: MachineId; operation: OutboxOp }, OutboxItem];
   "peer.delegate": [PeerDelegateParams, PeerDelegateResult];
-  "peer.delegation.get": [{ task_id: Uuid; since_seq?: number | null; wait_ms?: number | null }, PeerDelegationView];
+  "peer.delegation.get": [{ task_id: Uuid; since_seq?: number | null; wait_ms?: number | null; follow_requests?: boolean; known_request?: Uuid | null }, PeerDelegationView];
   "peer.delegation.cancel": [{ task_id: Uuid }, PeerDelegationView];
   "peer.git.bundle": [PeerGitBundleParams, { received: number }];
   "peer.git.import": [PeerGitImportParams, { commit: string; imported_ref: string }];

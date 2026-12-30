@@ -133,3 +133,28 @@ async fn an_answer_to_a_question_that_closed_unanswered_says_closed() {
     let late = t.tool("kybern_answer_question", json!({ "request_id": card.id, "answers": [{ "answers": ["a.txt"] }] })).await.unwrap();
     assert_eq!(late["status"], "closed", "{late}");
 }
+
+#[tokio::test]
+async fn a_wait_ends_when_only_the_user_can_go_on_and_says_so_once() {
+    let t = Delegating::new().await;
+    let result = t.delegate(json!({ "task": "Ship the build", "title": "Shipper" })).await;
+    let child = t.delegation(&result["task_id"]);
+    let agent = t.agent("Ship the build").await;
+    // The request comes while the parent already waits.
+    let (waited, ()) = tokio::join!(
+        t.tool("kybern_agent_wait", json!({ "timeout_ms": 60_000 })),
+        child_asks(&agent, "a1", "Bash", json!({ "command": "rm -rf build" }))
+    );
+    let waited = waited.unwrap();
+    assert_eq!((&waited["wait_timed_out"], &waited["has_pending_question"]), (&json!(false), &serde_json::Value::Null), "{waited}");
+    assert_eq!(waited["waits_on_user"], json!([{ "agent": "Shipper", "kind": "approval", "summary": "Question" }]));
+    assert!(waited["note"].as_str().unwrap().contains("only they can answer"), "{waited}");
+    let again = t.tool("kybern_agent_wait", json!({ "timeout_ms": 1 })).await.unwrap();
+    assert_eq!(again["wait_timed_out"], true, "said once: {again}");
+
+    let agents = async || t.tool("kybern_agent_status", json!({})).await.unwrap()["agents"][0].clone();
+    assert_eq!(agents().await["waits_on_user"], json!({ "kind": "approval", "summary": "Question" }));
+    let card = pending_card(&t, &child, "Bash").await;
+    t.fixture.orchestrator.respond_approval(card.id, ApprovalDecision::AllowOnce).await.unwrap();
+    assert!(agents().await.get("waits_on_user").is_none());
+}

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::child_questions::WaitingRequests;
 use super::sandbox_agents::{AgentPlace, SandboxAsk};
 use super::{LiveSession, Orchestrator, SteerSource, derived_operation_id, truncate_utf8};
 use crate::sandbox::project_files;
@@ -43,9 +44,6 @@ pub(crate) const BLOCKING_TOOLS: [&str; 2] = ["kybern_agent_delegate", "kybern_a
 pub(crate) fn is_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
-
-/// What a wait that ended on a child's question tells the caller.
-const QUESTION_NOTE: &str = "An agent is waiting on a question. Answer it with kybern_answer_question if the answer follows from your task or the user's instructions; otherwise tell the user it is waiting in Kybern.";
 
 /// Child result text kept on the thread (UTF-8 bytes).
 const RESULT_CAP: usize = 16 * 1024;
@@ -1096,6 +1094,7 @@ impl Orchestrator {
             started_at: now,
             completed_at: None,
             parent_notified: true,
+            waits_on_user: None,
         };
         let mut thread = Thread {
             id: child_id,
@@ -1219,12 +1218,12 @@ impl Orchestrator {
         );
         let mut thread = child;
         let mut timed_out = false;
-        let mut questions = Vec::new();
+        let mut waiting = WaitingRequests::default();
         if mode == DelegateMode::Wait && thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
             let task_id = thread.delegation.as_ref().map(|info| info.task_id).expect("checked above");
             let (mut threads, _, waited_out, asked) = self.wait_for_delegations(&[task_id], timeout).await?;
             timed_out = waited_out;
-            questions = asked;
+            waiting = asked;
             if let Some(updated) = threads.pop() {
                 thread = updated;
             }
@@ -1253,10 +1252,8 @@ impl Orchestrator {
         if let Some(error) = &info.error {
             object.insert("error".into(), json!(error));
         }
-        if !questions.is_empty() {
-            object.insert("has_pending_question".into(), json!(true));
-            object.insert("pending_questions".into(), json!(questions));
-            object.insert("note".into(), json!(QUESTION_NOTE));
+        if !waiting.is_empty() {
+            waiting.tell(&mut response);
         } else if timed_out {
             object.insert("wait_timed_out".into(), json!(true));
             object.insert(
@@ -1274,6 +1271,18 @@ impl Orchestrator {
 
     // ---- kybern_agent_status / kybern_agent_wait ----
 
+    /// [`delegation_view`], with what a running agent waits for.
+    fn agent_view(&self, thread: &Thread, result_cap: usize) -> Value {
+        let mut view = delegation_view(thread, result_cap);
+        if !thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running) {
+            return view;
+        }
+        if let Some(request) = self.waits_on_user(thread) {
+            view["waits_on_user"] = json!({ "kind": request.kind, "summary": request.summary });
+        }
+        view
+    }
+
     fn agent_status(&self, caller: &Thread, args: StatusArgs) -> Result<Value> {
         let (remote, local) = match &args.task_ids {
             Some(ids) => {
@@ -1288,7 +1297,7 @@ impl Orchestrator {
             Some(ids) => self.agent_threads(caller, Some(ids))?,
             None => self.agent_threads(caller, None)?,
         };
-        let mut agents: Vec<Value> = threads.iter().map(|thread| delegation_view(thread, STATUS_RESULT_CAP)).collect();
+        let mut agents: Vec<Value> = threads.iter().map(|thread| self.agent_view(thread, STATUS_RESULT_CAP)).collect();
         agents.extend(remote.iter().take(STATUS_LIMIT).map(|child| self.remote_view(child, STATUS_RESULT_CAP)));
         Ok(json!({ "agents": agents }))
     }
@@ -1352,19 +1361,17 @@ impl Orchestrator {
         if task_ids.is_empty() {
             return Ok(json!({ "agents": [], "wait_timed_out": false, "note": "None of your agents is running." }));
         }
-        let (threads, remote, timed_out, questions) = self.wait_for_delegations(&task_ids, timeout).await?;
+        let (threads, remote, timed_out, waiting) = self.wait_for_delegations(&task_ids, timeout).await?;
         self.mark_inline_delivered(&threads.iter().collect::<Vec<_>>());
         self.mark_task_delivered(&remote.iter().collect::<Vec<_>>());
-        let mut agents: Vec<Value> = threads.iter().map(|thread| delegation_view(thread, RESULT_CAP)).collect();
+        let mut agents: Vec<Value> = threads.iter().map(|thread| self.agent_view(thread, RESULT_CAP)).collect();
         agents.extend(remote.iter().map(|child| self.remote_view(child, RESULT_CAP)));
         let mut response = json!({
             "agents": agents,
             "wait_timed_out": timed_out,
         });
-        if !questions.is_empty() {
-            response["has_pending_question"] = json!(true);
-            response["pending_questions"] = json!(questions);
-            response["note"] = json!(QUESTION_NOTE);
+        if !waiting.is_empty() {
+            waiting.tell(&mut response);
         } else if timed_out {
             response["note"] = json!("Some agents are still running. End your turn: Kybern wakes you with their results.");
         }
@@ -1372,13 +1379,13 @@ impl Orchestrator {
     }
 
     /// Block until every listed delegation leaves `running`, one of them (or an agent below it)
-    /// waits on a question the caller may answer, or the timeout. Returns the threads, whether
-    /// the wait timed out, and the waiting questions.
+    /// waits on a question or on the user, or the timeout. Returns the threads, whether the wait
+    /// timed out, and what waits.
     pub(super) async fn wait_for_delegations(
         &self,
         task_ids: &[Uuid],
         timeout: Duration,
-    ) -> Result<(Vec<Thread>, Vec<RemoteChild>, bool, Vec<Value>)> {
+    ) -> Result<(Vec<Thread>, Vec<RemoteChild>, bool, WaitingRequests)> {
         let deadline = tokio::time::Instant::now() + timeout;
         let (remote_known, local_ids) = self.remote_partition(task_ids)?;
         let remote_ids: Vec<Uuid> = remote_known.iter().map(|child| child.task_id).collect();
@@ -1404,11 +1411,11 @@ impl Orchestrator {
                 threads.iter().any(|thread| thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running))
                     || remote.iter().any(|child| !child.state.is_terminal());
             if !running {
-                return Ok((threads, remote, false, Vec::new()));
+                return Ok((threads, remote, false, WaitingRequests::default()));
             }
-            let questions = self.waiting_questions(&threads);
-            if !questions.is_empty() {
-                return Ok((threads, remote, false, questions));
+            let waiting = self.waiting_requests(&threads, &remote);
+            if !waiting.is_empty() {
+                return Ok((threads, remote, false, waiting));
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 // Read once more so a result persisted at the boundary is not reported as a timeout.
@@ -1416,7 +1423,7 @@ impl Orchestrator {
                 let still_running =
                     threads.iter().any(|thread| thread.delegation.as_ref().is_some_and(|info| info.status == DelegationStatus::Running))
                         || remote.iter().any(|child| !child.state.is_terminal());
-                return Ok((threads, remote, still_running, Vec::new()));
+                return Ok((threads, remote, still_running, WaitingRequests::default()));
             }
         }
     }

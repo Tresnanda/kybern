@@ -2249,19 +2249,31 @@ pub(crate) async fn thread_find(state: &AppState, p: ThreadsFindParams) -> Resul
     Ok(ThreadsFindResult { hits: found.hits, truncated: found.truncated, through_seq })
 }
 
-fn pending_request_kinds(store: &kybern_store::Store) -> anyhow::Result<(PendingKinds, PendingKinds)> {
+/// What each thread waits for itself, and what the agents below it wait for.
+pub(crate) fn pending_request_kinds(store: &kybern_store::Store) -> anyhow::Result<(PendingKinds, PendingKinds)> {
     let mut own = PendingKinds::new();
     let mut below = PendingKinds::new();
+    let parent_of = |id| -> anyhow::Result<Option<ThreadId>> {
+        Ok(store.thread_get(id)?.filter(|thread| thread.delegation.is_some()).and_then(|thread| thread.parent_thread_id))
+    };
+    let mut told = Vec::new();
     for approval in store.approvals_pending(None)? {
         let kind = approval.pending_kind();
         own.entry(approval.thread_id).or_insert(kind);
-        let mut cursor = store.thread_get(approval.thread_id)?;
+        told.push((parent_of(approval.thread_id)?, kind));
+    }
+    // What agents on other machines wait for, as those machines said.
+    for child in store.remote_children_active()?.into_iter().filter(|child| !child.state.is_terminal()) {
+        if let Some(request) = child.info.waits_on_user {
+            told.push((Some(child.parent_thread_id), request.kind));
+        }
+    }
+    for (mut next, kind) in told {
         for _ in 0..16 {
-            let Some(thread) = cursor.filter(|thread| thread.delegation.is_some()) else { break };
-            let Some(parent) = thread.parent_thread_id else { break };
+            let Some(parent) = next else { break };
             let entry = below.entry(parent).or_insert(kind);
             *entry = (*entry).max(kind);
-            cursor = store.thread_get(parent)?;
+            next = parent_of(parent)?;
         }
     }
     Ok((own, below))

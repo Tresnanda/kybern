@@ -2668,6 +2668,10 @@ expression: schema_for!(TranscriptEntry)
           "type": "boolean",
           "default": false
         },
+        "left_running": {
+          "description": "A background process that only serves others (a dev server at rest). It isn't work its agent waits for.",
+          "type": "boolean"
+        },
         "last_tool_name": {
           "type": [
             "string",
