@@ -26,6 +26,7 @@ import { likelyProject, sandboxProjects } from './projects.ts'
 import { ServiceTile } from './ServiceTile.tsx'
 import { close, SheetStep } from './sheetParts.tsx'
 import { loadMissingSizes, useSandboxSource } from './store.ts'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
 
 const lastUsed = () => { const { sandboxLast, sandboxSizes } = getData(getFocusedPaneId()).draft; return { service: sandboxLast?.service, sizes: sandboxSizes ?? {} } }
 
@@ -84,7 +85,7 @@ export function NewSandbox() {
   return <SheetStep testId="sandbox-new" title="New sandbox" primary={{ label: 'Create', testId: 'sandbox-new-create', busy, disabled: !project || !offer, onClick: () => void create() }}>
     <Select
       testId="sandbox-new-project" label="Project" placeholder="Add a project first" size="lg" surface="composer" align="start" value={project?.id ?? null} onValueChange={(id) => { setProjectId(id); setProblem(null) }} disabled={busy}
-      options={projects.map((item) => ({ value: item.id, label: item.name, icon: item.group ? N.folders : N.folder }))}
+      options={projects.map((item) => ({ value: item.id, label: item.name, lead: (at) => <ProjectIcon projectId={item.id} group={item.group} {...at} /> }))}
     />
     <Sizes
       offers={offers} service={offer?.service} size={size} disabled={busy} onEnter={() => void create()}

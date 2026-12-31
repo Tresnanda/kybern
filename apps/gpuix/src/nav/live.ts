@@ -31,6 +31,7 @@ import {
 } from '../../../../packages/kybern-client/src/types.ts'
 import { forgetOriginChild, forgetThreadTranscript, getClient, getState, noteOriginChild, onThreadActivity, refreshListActivity, set, subscribe } from '../state.ts'
 import { DEFAULT_FILTER, getNav, setNav, subscribeNav, type NavState } from './store.ts'
+import { followProjectLogos, loadProjectLogos } from '../projects/logos.ts'
 import { followSpaces, loadSpaces } from '../spaces/store.ts'
 import { followWorkspaceProgress } from '../groups/store.ts'
 import { gpuixConfigDir } from '../platform/os.ts'
@@ -412,6 +413,7 @@ export function startLive() {
     }
   }))
   stops.push(followSpaces())
+  stops.push(followProjectLogos())
   stops.push(followWorkspaceProgress())
   stops.push(client.onNotification(USAGE_LIMITS_CHANGED_NOTIFICATION, (params) => applyLimits(params as UsageLimitsResult)))
   stops.push(onThreadActivity(activity => { if (getClient() === client) applyActivity(activity) }))
@@ -419,6 +421,7 @@ export function startLive() {
     void loadProviders().catch(() => { if (getClient() === client) setNav({ providersLoaded: true }) })
     askLimits()
     void loadSpaces()
+    void loadProjectLogos()
     void client.call('daemon.info', {}).then((info) => { if (getClient() === client) setNav({ version: info.version ?? null }) }, () => {})
     // Records that changed while the daemon was away (or before this app started) are read again.
     const { selectedId, selectedMachineId } = getState()

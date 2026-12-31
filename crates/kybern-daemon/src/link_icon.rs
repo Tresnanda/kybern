@@ -294,8 +294,15 @@ fn raster(bytes: &[u8]) -> Option<RgbaImage> {
 
 /// Rasterize SVG with no external or embedded resources: an `<image>` inside it draws nothing.
 pub fn rasterize(svg: &str) -> Option<RgbaImage> {
+    rasterize_at(svg, EDGE, MAX_BYTES)
+}
+
+/// [`rasterize`] with the longest edge at `edge`, from a source of at most `max_bytes`.
+pub fn rasterize_at(svg: &str, edge: u32, max_bytes: usize) -> Option<RgbaImage> {
     use resvg::{tiny_skia, usvg};
-    if svg.len() > MAX_BYTES || svg.matches("<use").count() > MAX_SVG_USES {
+    // An element can carry a namespace prefix: `<svg:use>` clones like `<use>`.
+    let uses = svg.matches("<use").count() + svg.matches(":use").count();
+    if svg.len() > max_bytes || uses > MAX_SVG_USES {
         return None;
     }
     let options = usvg::Options {
@@ -308,9 +315,9 @@ pub fn rasterize(svg: &str) -> Option<RgbaImage> {
     if !(longest.is_finite() && longest > 0.0) {
         return None;
     }
-    let scale = EDGE as f32 / longest;
-    let width = ((size.width() * scale).round() as u32).clamp(1, EDGE);
-    let height = ((size.height() * scale).round() as u32).clamp(1, EDGE);
+    let scale = edge as f32 / longest;
+    let width = ((size.width() * scale).round() as u32).clamp(1, edge);
+    let height = ((size.height() * scale).round() as u32).clamp(1, edge);
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let mut out = RgbaImage::new(width, height);

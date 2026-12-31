@@ -488,7 +488,7 @@ fn an_older_daemon_info_and_project_still_parse_and_the_network_defaults_to_off(
         NetworkSettings { configured: true, enabled: true, port: DEFAULT_PORT, keep_reachable: true, keep_network_data: true }
     );
     assert_eq!(NETWORK_PROTOCOL, 1);
-    assert_eq!(features::ALL.len(), 43);
+    assert_eq!(features::ALL.len(), 44);
 }
 
 #[test]
@@ -579,6 +579,13 @@ fn spaces_sync_contract_is_stable() {
     insta::assert_json_snapshot!("peer_spaces_sync_result", schema_for!(PeerSpacesSyncResult));
     insta::assert_json_snapshot!("peer_space_logo_params", schema_for!(PeerSpaceLogoParams));
     insta::assert_json_snapshot!("peer_space_logo_result", schema_for!(PeerSpaceLogoResult));
+}
+
+#[test]
+fn project_logos_contract_is_stable() {
+    insta::assert_json_snapshot!("projects_logos_result", schema_for!(ProjectsLogosResult));
+    insta::assert_json_snapshot!("projects_logos_find_result", schema_for!(ProjectsLogosFindResult));
+    insta::assert_json_snapshot!("projects_logos_set_params", schema_for!(ProjectsLogosSetParams));
 }
 
 #[test]

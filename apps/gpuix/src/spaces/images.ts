@@ -1,6 +1,6 @@
-// Space logo images: the daemon's derived 128 px PNGs (`GET /assets/{id}`), fetched once and
+// Logo images, of Spaces and projects: the daemon's derived 128 px PNGs (`GET /assets/{id}`), fetched once and
 // kept as `data:` URIs by asset id. Derived assets never change, so there is no invalidation;
-// at most 50 spaces of ~20 KB each. Cleared when the environment changes.
+// a few dozen of ~20 KB each. Cleared when the environment changes.
 import { useEffect, useSyncExternalStore } from 'react'
 import { getClient } from '../state.ts'
 
@@ -31,12 +31,15 @@ async function load(assetId: string) {
   }
 }
 
-/** The logo image as a `data:` URI once it has loaded; null while loading or after a failure (draw initials). */
-export function useSpaceImage(assetId: string | null): string | null {
+/** The logo image as a `data:` URI once it has loaded; null while loading or after a failure (draw what stands in for it). */
+export function useLogoImage(assetId: string | null): string | null {
   useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => version)
   useEffect(() => { if (assetId && !sources.has(assetId) && !failed.has(assetId)) void load(assetId) }, [assetId])
   return assetId ? sources.get(assetId) ?? null : null
 }
+
+/** Have it ready before a row asks. */
+export function preloadLogo(assetId: string) { if (!sources.has(assetId) && !failed.has(assetId)) void load(assetId) }
 
 /** Show a picked file at once, before the daemon has derived it (the editor's preview). */
 export function previewSource(key: string, dataUri: string) { sources.set(key, dataUri); bump() }

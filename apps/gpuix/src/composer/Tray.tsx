@@ -28,6 +28,7 @@ import { loadBranches, patchDraft, useComposer } from './store.ts'
 import { GroupBranchChip, ReposChip } from './GroupTray.tsx'
 import { ProjectList } from '../draft/ProjectList.tsx'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
+import { ProjectIcon, useProjectMark } from '../projects/ProjectIcon.tsx'
 
 export const COMPOSER_RADIUS = 19.2
 
@@ -306,6 +307,7 @@ export function BranchTrayChip({
 /** `ProjectTrayChip` for a task that belongs to no project: choose the one the run starts in. */
 export function ProjectPickChip({ projectId, projects, onPick }: { projectId: ProjectId | null; projects: Project[]; onPick: (id: ProjectId) => void }) {
   const current = projects.find((p) => p.id === projectId)
+  const mark = useProjectMark(current)
   return (
     <PickerMenu
       testId="tray-project"
@@ -314,7 +316,7 @@ export function ProjectPickChip({ projectId, projects, onPick }: { projectId: Pr
       sideOffset={8}
       width={288}
       still
-      trigger={(open) => <PickerChip bare icon={G.folder} open={open} truncate maxWidth={256}>{current?.name ?? 'Choose a project'}</PickerChip>}
+      trigger={(open) => <PickerChip bare {...mark} open={open} truncate maxWidth={256}>{current?.name ?? 'Choose a project'}</PickerChip>}
     >
       <ProjectList testId="tray-project" projects={projects} current={projectId} onPick={onPick} />
     </PickerMenu>

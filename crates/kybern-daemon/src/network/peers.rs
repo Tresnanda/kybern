@@ -907,6 +907,7 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         PeerItemEdit::NAME => super::item_edits::serve(state, &link.machine_id, parse(params)?),
         PeerListSnapshot::NAME => ok(super::list_cache::local(state)?),
         PeerSpacesSync::NAME => ok(super::spaces::serve(state, link, parse(params)?).await?),
+        PeerProjectLogosSync::NAME => ok(super::project_logos::serve(state, link, parse(params)?).await?),
         PeerSpaceLogo::NAME => ok(super::spaces::serve_logo(state, parse(params)?)?),
         PeerOpsSync::NAME => {
             let theirs: PeerOpsSyncParams = parse(params)?;
@@ -1601,6 +1602,7 @@ pub async fn run(state: AppState) {
             super::group_sync::reconcile(&state).await;
             for link in network.peers.links() {
                 super::spaces::sync(&state, &link, false).await;
+                super::project_logos::sync(&state, &link).await;
                 super::preferences::sync(&state, &link).await;
                 super::accounts_sync::sync(&state, &link).await;
                 crate::sandbox::sign_in::share::sync(&state, &link).await;

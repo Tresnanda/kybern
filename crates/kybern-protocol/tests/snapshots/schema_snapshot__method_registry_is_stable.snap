@@ -89,6 +89,10 @@ expression: names
 - spaces.place
 - peer.spaces.sync
 - peer.spaces.logo
+- projects.logos
+- projects.logos.find
+- projects.logos.set
+- peer.project_logos.sync
 - threads.list
 - threads.search
 - threads.read

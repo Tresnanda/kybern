@@ -152,6 +152,8 @@ const SLOW: &[&str] = &[
     "previews.probe",
     "previews.servers.list",
     "projects.scan_repos",
+    // Looks through a project's files.
+    "projects.logos.find",
     "projects.map",
     "machines.info",
     "cursor.status",

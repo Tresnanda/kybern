@@ -41,6 +41,7 @@ pub mod peers;
 pub mod plugin_sync;
 pub mod ports;
 pub mod preferences;
+pub mod project_logos;
 pub mod provision;
 pub mod relay;
 pub mod relay_pages;
@@ -290,6 +291,8 @@ pub struct Network {
     pub join: join::JoinState,
     store: Store,
     pub(crate) spaces_lock: tokio::sync::Mutex<()>,
+    /// Orders reads and writes of the project logo registers (`project_logos.rs`).
+    pub(crate) logos_lock: tokio::sync::Mutex<()>,
     /// Group member sync: its lock and the groups adding repositories right now.
     pub(crate) group_sync: group_sync::Local,
     /// The daemon's token-revocation channel, so tokens revoked by a removal close their sockets.
@@ -381,6 +384,7 @@ impl Network {
             join: Default::default(),
             store: store.clone(),
             spaces_lock: Default::default(),
+            logos_lock: Default::default(),
             group_sync: Default::default(),
             revoked: OnceLock::new(),
             tailscale,
@@ -481,6 +485,7 @@ impl Network {
             features::GROUP_V1.to_string(),
             features::PROVISION_V1.to_string(),
             features::GROUPS_SYNC_V1.to_string(),
+            features::PROJECT_LOGOS_V1.to_string(),
             features::SKILLS_SYNC_V1.to_string(),
             features::PLUGINS_SYNC_V1.to_string(),
             features::REMOVAL_PROOF_V1.to_string(),

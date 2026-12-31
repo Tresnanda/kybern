@@ -52,6 +52,7 @@ mod previews;
 #[allow(dead_code, unused_imports)]
 mod pricing;
 mod problem;
+mod project_logo;
 mod project_map;
 mod provider_accounts;
 mod provider_assets;

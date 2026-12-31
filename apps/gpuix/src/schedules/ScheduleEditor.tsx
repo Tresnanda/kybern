@@ -50,6 +50,8 @@ import { respondApprovalIn } from '../transcript/store.ts'
 import { scheduleProposalAnswer } from '../../../../packages/kybern-client/src/scheduleTools.ts'
 import { draftFor, homeFor, holderMachine, listedProject, moveOffer, projectOn, viewMachine } from './homes.ts'
 import { useAlwaysOn } from './alwaysOn.ts'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
+import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 
 type Kind = ScheduleTiming['kind']
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
@@ -373,7 +375,7 @@ export function ScheduleEditor({ schedule }: { schedule: ListedSchedule | null }
         <CardRow icon={N.laptop} label="Computer" testId="schedule-runs-on">
           <MachinePicker value={draft.machine} projectName={projectName} onChange={chooseMachine} />
         </CardRow>
-        <CardRow icon={N.folder} label="Project" divided>
+        <CardRow lead={<ProjectIcon projectId={draft.project_id} group={isGroupProject(projects.find((p) => p.id === draft.project_id))} size={15} color={t.textSecondary} />} label="Project" divided>
           <ProjectPickChip projectId={draft.project_id || null} projects={projects} onPick={(project_id) => patch({ project_id })} />
         </CardRow>
         <CardRow lead={<ProviderMark kind={draft.provider.kind} size={15} />} label="Agent" divided>

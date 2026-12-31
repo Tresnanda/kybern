@@ -34,6 +34,8 @@ import { bindNativeCarry, createCarryStore } from '../drag/carry.ts'
 import { PaintTranslate } from '../drag/PaintTranslate.tsx'
 import { rowHeight } from './motion.tsx'
 import type { Row } from './model.ts'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
+import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 
 const THRESHOLD = 6
 /** The gap before every project but the first (the header's 12px top padding). */
@@ -422,7 +424,7 @@ function GhostRow({ row }: { row: Row }) {
   const indent = header ? 8 : 12 + (row.kind === 'thread' || row.kind === 'child' ? 20 + row.depth * 20 : 20)
   return (
     <div style={{ pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 8, height: header ? HEADER : (rowHeight(row) ?? 30), flexShrink: 0, paddingLeft: indent, paddingRight: 8 }}>
-      {header && <Icon source={N.folder} size={16} color={t.textSecondary} />}
+      {row.kind === 'project' && <ProjectIcon projectId={row.project.id} group={isGroupProject(row.project)} color={t.textSecondary} />}
       {(row.kind === 'thread' || row.kind === 'child') && <ProviderMark kind={row.thread.provider.kind} size={12} quiet />}
       <Label color={header ? t.text : t.textSecondary} truncate style={{ pointerEvents: 'none' }}>{label}</Label>
     </div>

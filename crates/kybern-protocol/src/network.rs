@@ -29,6 +29,8 @@ pub mod features {
     /// `peer.groups.sync` and `peer.groups.bundle`: group projects keep the same member repositories on every machine,
     /// copied from another machine when this one can't clone them.
     pub const GROUPS_SYNC_V1: &str = "groups.sync.v1";
+    /// `projects.logos*` and `peer.project_logos.sync`: a project's logo, the same on every machine.
+    pub const PROJECT_LOGOS_V1: &str = "projects.logos.v1";
     pub const OFFLINE_LISTS_V1: &str = "network.offline_lists.v1";
     pub const SPACES_SYNC_V1: &str = "spaces.sync.v1";
     pub const NETWORK_V1: &str = "network.v1";
@@ -186,7 +188,7 @@ pub mod features {
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 43] = [
+    pub const ALL: [&str; 44] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -218,6 +220,7 @@ pub mod features {
         GROUP_V1,
         PROVISION_V1,
         GROUPS_SYNC_V1,
+        PROJECT_LOGOS_V1,
         SKILLS_SYNC_V1,
         PLUGINS_SYNC_V1,
         RELAY_PAGE_V1,

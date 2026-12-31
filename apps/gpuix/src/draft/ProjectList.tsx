@@ -3,6 +3,7 @@
 // out until something is typed: the trigger names it already, so the first row is the project before it.
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import { isFreeChatProject, type Project } from '../../../../packages/kybern-client/src/types.ts'
 import { G } from '../composer/glyphs.ts'
 import { useClosePicker } from '../composer/Menu.tsx'
@@ -12,6 +13,7 @@ import { machineHub } from '../machines/index.ts'
 import { N } from '../nav/glyphs.ts'
 import { usesOf } from '../nav/recentProjects.ts'
 import { isEmacsCtrl } from '../platform/keys.ts'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
 import { getState, machinesOfProject } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { matchRank, meansFreeChat, orderByUse, projectHints, searchProjects } from './projectSearch.ts'
@@ -129,7 +131,7 @@ export function ProjectList({ projects, current, onPick, onFree, onAdd, room, te
         <div testId={`${testId}-empty`} style={menuRow(t)}><MenuLead>{null}</MenuLead><Label color={t.textSecondary} truncate>No matching projects</Label></div>
       ) : shown.length > 0 && (
         <div testId={`${testId}-list`} style={{ display: 'flex', flexDirection: 'column', maxHeight: rows * MENU.row + PEEK, overflowY: 'scroll' }}>
-          {shown.map((project) => row(project.id, project.id, <MenuIcon source={G.folder} />, project.name, hints.get(project.id)))}
+          {shown.map((project) => row(project.id, project.id, <ProjectIcon menu projectId={project.id} group={isGroupProject(project)} />, project.name, hints.get(project.id)))}
         </div>
       )}
       {footer > 0 && (shown.length > 0 || empty) && <MenuLine />}

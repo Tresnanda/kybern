@@ -56,6 +56,7 @@ export const SLOW_METHODS: readonly string[] = [
   "previews.probe",
   "previews.servers.list",
   "projects.scan_repos",
+  "projects.logos.find",
   "projects.map",
   "machines.info",
   "cursor.status",

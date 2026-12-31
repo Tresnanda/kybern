@@ -8,6 +8,7 @@ import { WorktreeCleanup } from './WorktreeCleanup.tsx'
 import { ForkSheet } from '../fork/ForkSheet.tsx'
 import { MoveSheet } from '../fork/MoveSheet.tsx'
 import { ProvisionSheet } from '../provision/ProvisionSheet.tsx'
+import { LogoSheet } from '../projects/LogoSheet.tsx'
 
 export function WorkspaceDialogs() {
   const dialog = useDialog()
@@ -15,6 +16,7 @@ export function WorkspaceDialogs() {
   if (dialog?.kind === 'project') return <ProjectPicker key={dialog.group ? 'group' : 'single'} close={close} group={dialog.group} />
   if (dialog?.kind === 'group') return <GroupProject key={dialog.path} path={dialog.path} close={close} />
   if (dialog?.kind === 'repositories') return <Repositories key={dialog.projectId} projectId={dialog.projectId} close={close} />
+  if (dialog?.kind === 'logo') return <LogoSheet key={dialog.projectId} projectId={dialog.projectId} close={close} />
   if (dialog?.kind === 'worktree') return <WorktreeCleanup key={dialog.threadId} threadId={dialog.threadId} machineId={dialog.machineId} close={close} />
   if (dialog?.kind === 'fork') return <ForkSheet key={`${dialog.machineId ?? ''}:${dialog.threadId}`} threadId={dialog.threadId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />
   if (dialog?.kind === 'move') return <MoveSheet key={`move:${dialog.machineId ?? ''}:${dialog.threadId}`} threadId={dialog.threadId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />

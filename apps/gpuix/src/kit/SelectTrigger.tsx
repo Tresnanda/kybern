@@ -2,19 +2,24 @@
 // mark, the *display name* of the value (never a raw id such as `claude-code`) and a visible chevron that turns when open.
 // `kit/Select` and the Settings `Select` both draw it; they own the popup and pass the input handlers in `input`.
 import type { PublicInstance, StyleDesc } from '@gpuix/react'
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Icon } from '../icons.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 
-export function SelectTrigger({ children, mark, icon, size = 'md', open = false, disabled = false, placeholder = false, label, width, minWidth, maxWidth, input, triggerRef, testId, style }: {
+/** Where a value's mark stands: a menu row, or beside the value in this size and colour. */
+export type LeadPlace = { menu: true } | { size: number; color: string }
+
+export function SelectTrigger({ children, mark, icon, lead, size = 'md', open = false, disabled = false, placeholder = false, label, width, minWidth, maxWidth, input, triggerRef, testId, style }: {
   /** The value's display name. */
   children: string
   mark?: string
   /** A glyph in its place. */
   icon?: string | undefined
+  /** A mark that draws itself, in its place. */
+  lead?: ((at: LeadPlace) => ReactNode) | undefined
   size?: ControlSize
   open?: boolean
   disabled?: boolean
@@ -33,6 +38,7 @@ export function SelectTrigger({ children, mark, icon, size = 'md', open = false,
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
+  const glyph = { size: 16, color: disabled ? c.disabled.fg : t.iconSecondary }
   const fg = disabled ? c.disabled.fg : placeholder ? t.textTertiary : c.secondary.fg
   return (
     <div
@@ -52,7 +58,7 @@ export function SelectTrigger({ children, mark, icon, size = 'md', open = false,
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1, pointerEvents: 'none' }}>
         {mark && <ProviderMark kind={mark} size={14} />}
-        {icon && <Icon source={icon} size={16} color={disabled ? c.disabled.fg : t.iconSecondary} style={{ flexShrink: 0 }} />}
+        {lead ? lead(glyph) : icon && <Icon source={icon} {...glyph} style={{ flexShrink: 0 }} />}
         <Label color={fg} size={g.font} lineHeight={g.line} truncate>{children}</Label>
       </div>
       <div style={{ display: 'flex', pointerEvents: 'none' }}>

@@ -189,6 +189,10 @@ fn main() {
     method::<SpacesPlace>(&mut methods);
     method::<PeerSpacesSync>(&mut methods);
     method::<PeerSpaceLogo>(&mut methods);
+    method::<ProjectsLogos>(&mut methods);
+    method::<ProjectsLogosFind>(&mut methods);
+    method::<ProjectsLogosSet>(&mut methods);
+    method::<PeerProjectLogosSync>(&mut methods);
     method::<ThreadsList>(&mut methods);
     method::<ThreadsSearch>(&mut methods);
     method::<ThreadsRead>(&mut methods);

@@ -8,7 +8,7 @@ import { FONT_UI } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { SWATCHES } from './colors.ts'
 import { SPACE_GLYPHS } from './glyphs.ts'
-import { useSpaceImage } from './images.ts'
+import { useLogoImage } from './images.ts'
 
 export type TileSize = 16 | 32 | 44
 
@@ -30,7 +30,7 @@ export function SpaceLogo({ space, size, previewImage }: { space: Pick<Space, 'n
   // A colour this client does not know (a newer daemon's) draws as blue rather than breaking the rail.
   const swatch = SWATCHES[space.color] ?? SWATCHES.blue
   // While the editor previews a picked file, its asset is the raw upload (up to 2 MB): never fetch or cache that.
-  const stored = useSpaceImage(space.logo.kind === 'image' && !previewImage ? space.logo.asset_id : null)
+  const stored = useLogoImage(space.logo.kind === 'image' && !previewImage ? space.logo.asset_id : null)
   const image = previewImage ?? stored
   const initials = spaceInitials(space.name)
   const icon = space.logo.kind === 'icon' ? SPACE_GLYPHS[space.logo.icon] : undefined

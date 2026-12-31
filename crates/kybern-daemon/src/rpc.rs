@@ -99,6 +99,10 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::SANDBOX_GROUPS_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_AHEAD_V1.to_string());
                     features.push(kybern_protocol::features::THREADS_DONE_V1.to_string());
+                    // Logos work without a network too; with one, presence lists them as well.
+                    if !features.iter().any(|f| f == kybern_protocol::features::PROJECT_LOGOS_V1) {
+                        features.push(kybern_protocol::features::PROJECT_LOGOS_V1.to_string());
+                    }
                     features
                 },
             };
@@ -436,6 +440,12 @@ async fn dispatch_part_4(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
             state.orchestrator.publish_projects();
             ok(state.store.project_get(p.project_id).map_err(internal)?.unwrap_or(project))
         }
+        ProjectsLogos::NAME => ok(crate::network::project_logos::list(state).await.map_err(internal)?),
+        ProjectsLogosFind::NAME => {
+            let p: ProjectsLogosFindParams = parse(params)?;
+            ok(crate::network::project_logos::find(state, p.project_id).await?)
+        }
+        ProjectsLogosSet::NAME => ok(crate::network::project_logos::set(state, parse(params)?).await?),
         SpacesPlace::NAME => ok(crate::network::spaces::place(state, parse(params)?).await?),
         SpacesList::NAME => ok(crate::network::spaces::list(state)?),
         SpacesCreate::NAME => {

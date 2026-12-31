@@ -176,6 +176,14 @@ expression: scopes
   - "machine:peer"
 - - peer.spaces.logo
   - "machine:peer"
+- - projects.logos
+  - "orchestration:read"
+- - projects.logos.find
+  - "orchestration:read"
+- - projects.logos.set
+  - "orchestration:operate"
+- - peer.project_logos.sync
+  - "machine:peer"
 - - threads.list
   - "orchestration:read"
 - - threads.search

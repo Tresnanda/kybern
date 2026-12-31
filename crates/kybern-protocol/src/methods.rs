@@ -20,6 +20,7 @@ use crate::move_thread::*;
 use crate::network::*;
 use crate::outbox::*;
 use crate::plugin_sync::*;
+use crate::project_logo::*;
 use crate::provision::*;
 use crate::sandbox::{
     BoxActivityResult, BoxAnswerParams, BoxCommitsParams, BoxCommitsResult, BoxJobResult, BoxLeaveParams, BoxOpenParams, BoxOpenResult,
@@ -1572,6 +1573,14 @@ method!(SpacesReorder, "spaces.reorder", Some(Scope::OrchestrationOperate), Spac
 method!(SpacesPlace, "spaces.place", Some(Scope::OrchestrationOperate), SpacesPlaceParams, SpacesListResult);
 method!(PeerSpacesSync, "peer.spaces.sync", Some(Scope::MachinePeer), PeerSpacesSyncParams, PeerSpacesSyncResult);
 method!(PeerSpaceLogo, "peer.spaces.logo", Some(Scope::MachinePeer), PeerSpaceLogoParams, PeerSpaceLogoResult);
+
+method!(ProjectsLogos, "projects.logos", Some(Scope::OrchestrationRead), Empty, ProjectsLogosResult);
+method!(ProjectsLogosFind, "projects.logos.find", Some(Scope::OrchestrationRead), ProjectsLogosFindParams, ProjectsLogosFindResult);
+method!(ProjectsLogosSet, "projects.logos.set", Some(Scope::OrchestrationOperate), ProjectsLogosSetParams, ProjectsLogosResult);
+method!(PeerProjectLogosSync, "peer.project_logos.sync", Some(Scope::MachinePeer), PeerSpacesSyncParams, PeerSpacesSyncResult);
+
+/// Sent without params after a project's logo changed, here or on another machine.
+pub const PROJECTS_LOGOS_CHANGED_NOTIFICATION: &str = "projects.logos_changed";
 
 pub const SPACES_CHANGED_NOTIFICATION: &str = "spaces.changed";
 
@@ -6782,6 +6791,10 @@ registry!(
     SpacesPlace,
     PeerSpacesSync,
     PeerSpaceLogo,
+    ProjectsLogos,
+    ProjectsLogosFind,
+    ProjectsLogosSet,
+    PeerProjectLogosSync,
     ThreadsList,
     ThreadsSearch,
     ThreadsRead,
