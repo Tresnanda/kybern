@@ -6,18 +6,13 @@ import { useEffect, useState } from 'react'
 import {
   PROVIDER_NAMES,
   bindingLimit,
-  limitLabel,
-  limitLeftLabel,
-  limitPace,
   limitTone,
-  limitUsed,
   limitsStale,
-  resetIn,
   staleCaption,
   staleFix,
   updatedAgo,
 } from '@/lib/providerUsage'
-import type { ProviderKind, ProviderLimits } from '../../../../packages/kybern-client/src/types.ts'
+import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { RAIL } from '../shell/layout.ts'
@@ -34,7 +29,8 @@ import { resolveAction } from '../problems/actions.ts'
 import { showDialog } from '../dialogs/store.ts'
 import { RailUpdateButton } from '../platform/UpdateSurface.tsx'
 import { CardAccounts, useCardRefresh } from '../usage/CardAccounts.tsx'
-import { AccountDot, LimitMeter } from '../usage/AccountMark.tsx'
+import { Limits } from '../usage/Limits.tsx'
+import { AccountDot } from '../usage/AccountMark.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { MENU, menuFill, MenuLead, MenuLine, menuRow, MenuText } from '../kit/menuRow.tsx'
@@ -338,37 +334,6 @@ function UsageCard({ rail, view }: { rail: RailEntry; view: UnifiedView }) {
       <div testId="usage-card-accounts" role="button" tabIndex={0} onClick={() => openSettingsTab('accounts')} style={{ ...menuRow(t), cursor: 'pointer', hover: menuFill(t, { active: true }) }}>
         <MenuText>Manage accounts…</MenuText>
       </div>
-    </>
-  )
-}
-
-/** What is left of each limit: the number, its bar, and when it comes back, said once for limits that come back together. */
-function Limits({ entry, now }: { entry: ProviderLimits; now: number }) {
-  const t = useTheme()
-  const resets = entry.limits.map((limit) => resetIn(limit.resets_at, now))
-  return (
-    <>
-      {entry.limits.map((limit, i) => {
-        const used = limitUsed(limit, now)
-        const pace = limitPace(limit, now)
-        const reset = resets[i] !== resets[i + 1] ? resets[i] : null
-        const label = limitLabel(limit, entry.provider)
-        return (
-          <div key={`${limit.window_minutes ?? ''}-${limit.name}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-              <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{label}</Label>
-              <Label color={t.text} size={13} lineHeight={18} weight={600} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as never}>{limitLeftLabel(limit, now)}</Label>
-            </div>
-            {used !== null && <LimitMeter left={100 - used} pace={pace} label={label} />}
-            {(reset || pace?.short) && (
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{reset ?? ''}</Label>
-                {pace?.short && <Label color={t.warning} size={12} lineHeight={16}>{pace.label}</Label>}
-              </div>
-            )}
-          </div>
-        )
-      })}
     </>
   )
 }

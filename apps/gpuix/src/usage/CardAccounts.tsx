@@ -1,7 +1,7 @@
 // The rail usage card's accounts: every account of the agent on any machine, the one in use open on its limits, the others with
 // what is left of them. A press makes one the default everywhere; an account signed in nowhere offers its sign-in.
 // `nav/NavRail.tsx` mounts it.
-import { MENU, menuFill, menuRow } from '../kit/menuRow.tsx'
+import { MENU, menuFill, MenuLine } from '../kit/menuRow.tsx'
 import { useEffect, type ReactNode } from 'react'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
@@ -13,10 +13,7 @@ import { readMachine, useAccountsEverywhere, type UnifiedView } from '../account
 import { chipsFor, usableMachines } from '../accounts/chips.ts'
 import { makeDefault, signIn } from '../accounts/actions.ts'
 import { planOnMachine } from '../accounts/queue.ts'
-import { isUpdating } from '../../../../packages/kybern-client/src/updateRun.ts'
-import { retryMachineUpdate, useUpdateRun } from '../machines/network.ts'
-import { toastProblem } from '../problems/toast.ts'
-import { leftOf, outdatedMachineLabel, outdatedMachines, type UnifiedAccount } from '../accounts/unified.ts'
+import { leftOf, type UnifiedAccount } from '../accounts/unified.ts'
 
 /** The card's accounts of an agent: those with an identity or a name, and any login that can be used. */
 export function cardAccounts(view: UnifiedView, kind: ProviderKind): UnifiedAccount[] {
@@ -38,26 +35,20 @@ export const machineList = (names: readonly string[], total: number) =>
 
 /** The accounts, and `limits` where they belong: in the account they are of. With one account there is nothing to choose. */
 export function CardAccounts({ kind, limits }: { kind: ProviderKind; limits: ReactNode }) {
-  const t = useTheme()
   const view = useAccountsEverywhere()
   const accounts = cardAccounts(view, kind)
-  const outdated = outdatedMachines(view.machines)
-  const updateRun = useUpdateRun()
   const alone = accounts.length < 2 && accounts.every((account) => usableMachines(account).length > 0)
   const owner = alone ? undefined : accounts.find((account) => account.isDefault && usableMachines(account).length > 0)
+  // The one in use leads, open on its limits; that and its place say which it is, so it has no fill of its own.
+  const others = accounts.filter((account) => account !== owner)
   return <>
     {!owner && <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 4, paddingBottom: 8 }}>{limits}</div>}
-    {!alone && <div testId={`rail-accounts-${kind}`} role="radiogroup" aria-label={`Default ${PROVIDER_NAMES[kind] ?? kind} account`} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      {accounts.map((account) => <CardAccountRow key={account.id} account={account} view={view} limits={account === owner ? limits : undefined} onChoose={() => { if (!account.isDefault) void makeDefault(view, account) }} />)}
+    {!alone && <div testId={`rail-accounts-${kind}`} role="radiogroup" aria-label={`Default ${PROVIDER_NAMES[kind] ?? kind} account`} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      {owner && <CardAccountRow key={owner.id} account={owner} view={view} limits={limits} onChoose={() => {}} />}
+      {owner && others.length > 0 && <MenuLine />}
+      {others.map((account) => <CardAccountRow key={account.id} account={account} view={view} onChoose={() => { if (!account.isDefault) void makeDefault(view, account) }} />)}
     </div>}
-    {outdated.map((machine) => {
-      const row = updateRun[machine.machineId]
-      const updating = !!row && isUpdating(row)
-      return <div key={machine.machineId} testId={`rail-account-outdated-${machine.machineId}`} style={{ ...menuRow(t), minHeight: 36, paddingRight: 6 }}>
-        <Label color={t.textSecondary} size={13} lineHeight={18} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{outdatedMachineLabel(machine.name)}</Label>
-        <Button testId={`rail-account-update-${machine.machineId}`} size="sm" busy={updating} disabled={updating} onClick={() => void retryMachineUpdate(machine.machineId).catch((error) => toastProblem(error, { action: `update ${machine.name}`, machine: machine.name }))}>Update</Button>
-      </div>
-    })}
+
   </>
 }
 
@@ -85,7 +76,7 @@ function CardAccountRow({ account, view, limits, onChoose }: { account: UnifiedA
   if (!usable) return <div testId={`rail-account-${account.id}`} style={box}>{title}</div>
   return <div testId={`rail-account-${account.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
     <div testId={`rail-account-choose-${account.id}`} role="radio" aria-checked={account.isDefault} aria-label={account.name} tabIndex={0} onClick={onChoose} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onChoose() }}
-      style={{ ...box, ...(account.isDefault ? menuFill(t, { selected: true }) : { cursor: 'pointer', hover: menuFill(t, { active: true }) }) }}>
+      style={{ ...box, ...(account.isDefault ? {} : { cursor: 'pointer', hover: menuFill(t, { active: true }) }) }}>
       {title}
       {limits}
     </div>

@@ -37,12 +37,15 @@ import { ThreadNote } from './ThreadNote.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { commitDetail, isGroupThread } from '../../../../packages/kybern-client/src/groups.ts'
 import { GroupEnvironmentRows, groupDirty } from '../dock/GroupDiff.tsx'
-import { openQuietly, osLabels } from '../platform/os.ts'
+import { osLabels } from '../platform/os.ts'
+import { OpenIn } from './OpenIn.tsx'
+import { ThreadAccount } from './Account.tsx'
+import { ThreadAgents } from './Agents.tsx'
 
 // Changes is the plain pencil the dock's Changes view uses (`N.pencil`, Edit03): Edit02's underline put its ink 2.25 px below the
 // label's baseline at 15 px tall, larger than every other glyph in the panel (12–13.7 px).
 const G = { commit: glyph(GitCommitIcon), github: glyph(GithubIcon), changes: N.pencil, copy: glyph(Copy01Icon) }
-const SECTIONS = [['changes', 'Changes'], ['repository', 'Repository'], ['pullRequest', 'Pull request'], ['editor', 'Editor'], ['notes', 'Notes']] as const
+const SECTIONS = [['account', 'Account'], ['changes', 'Changes'], ['repository', 'Repository'], ['pullRequest', 'Pull request'], ['agents', 'Agents'], ['editor', 'Editor'], ['notes', 'Notes']] as const
 type Section = typeof SECTIONS[number][0]
 export function EnvironmentTrigger({ threadId }: { threadId: string }) {
   const keyed = useRef(false)
@@ -174,15 +177,17 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
         style={{ ...menuRow(t), flexGrow: 1, flexShrink: 1, minWidth: 0, ...(openRepository ? { cursor: 'pointer', hover: menuFill(t, { active: true }) } : {}) }}>
         <MenuIcon source={repository ? G.github : group ? N.folders : N.folder} color={t.text} /><MenuText weight={500}>{repository ?? project?.name ?? 'Environment'}</MenuText>
       </div>
+      <OpenIn folder={cwd} here={here && !!cwd} machineId={place.kind === 'machine' ? place.machineId : undefined} />
       <Menu testId="environment-sections" align="end" width={192} trigger={() => <IconButton label="Choose what to show" icon={N.settings} size="sm" glyph={14} quiet />}>{SECTIONS.filter(([key]) => key !== 'repository' || group).map(([key, label]) => <MenuItem key={key} id={key} testId={`environment-section-${key}`} label={label} on={!hidden[key]} keepOpen onSelect={() => { const next = { ...hidden, [key]: !hidden[key] }; setHidden(next); save('kybern.env.hidden', next) }} />)}</Menu>
     </div>
     {error != null && <ProblemRow flush {...problemProps(branchProblem(error), { retry: refresh, projectId: thread?.project_id }, 'environment-problem')} />}
     {git?.is_git && <RowMenu testId="environment-branch" row={<Row decorative icon={N.branch} label={(group ? thread?.worktree?.branch : null) ?? git.branch ?? 'detached'} trailing={<>{(git.ahead || git.behind) ? <MenuTrail>{[git.ahead ? `↑${git.ahead}` : '', git.behind ? `↓${git.behind}` : ''].filter(Boolean).join(' ')}</MenuTrail> : null}{chevron}</>} />}>{git.upstream && <><MenuItem id="upstream" label={`Tracks ${git.upstream}`} disabled onSelect={() => {}} /><MenuSeparator /></>}<MenuItem id="copy" icon={G.copy} label="Copy branch name" onSelect={() => copyText(git.branch ?? '')} /></RowMenu>}
     <RowMenu testId="environment-running" width={240} row={<Row decorative icon={place.kind === 'sandbox' ? N.sandboxes : thread?.worktree ? N.worktree : N.laptop} label={where} trailing={<>{thread?.worktree && place.kind !== 'sandbox' && <MenuTrail>Worktree</MenuTrail>}{chevron}</>} />}>
       {cwd && <><MenuItem id="cwd" label={tildify(cwd, homedir())} disabled onSelect={() => {}} /><MenuSeparator /></>}
-      {here && <MenuItem id="open" icon={N.folder} label={osLabels().openFolder} disabled={!cwd} onSelect={() => openQuietly(cwd)} />}
       <MenuItem id="copy" icon={G.copy} label="Copy path" disabled={!cwd} onSelect={() => copyText(cwd)} />
     </RowMenu>
+    {/* A sandbox signs in on its own, so this machine's account isn't what it uses. */}
+    {!hidden.account && thread && place.kind !== 'sandbox' && <ThreadAccount thread={thread} machineId={place.kind === 'machine' ? place.machineId : undefined} />}
     {!hidden.changes && <Row testId="environment-changes" icon={G.changes} label={files.length ? 'Changes' : 'No changes'} disabled={!files.length} onClick={() => dock('changes')} trailing={files.length > 0 && <><Label color={t.green} size={12} lineHeight={16}>{`+${files.reduce((n, f) => n + f.additions, 0)}`}</Label><Label color={t.red} size={12} lineHeight={16}>{`−${files.reduce((n, f) => n + f.deletions, 0)}`}</Label></>} />}
     {git?.is_git && dirtyFiles > 0 && <div style={{ display: 'flex', paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 6, paddingBottom: 6 }}><Button testId="environment-commit" block icon={G.commit} busy={busy} disabled={busy} onClick={() => void run('commit')}>{group ? `Commit and push ${commitDetail(dirty.files, dirty.repos)}` : `Commit and push ${dirtyFiles} ${dirtyFiles === 1 ? 'file' : 'files'}`}</Button></div>}
     <MenuLine />
@@ -195,6 +200,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
         : <Row key={key} {...props} spinning={busy} />} /></>}
     {!group && !hidden.pullRequest && git?.is_git && (git.pull_request ? <Row testId="environment-pr" icon={N.pullRequest} label={`#${git.pull_request.number} ${git.pull_request.title}`} trailing={git.pull_request.is_draft && <MenuTrail>Draft</MenuTrail>} onClick={() => openTab(threadId, { kind: 'review' })} /> : <Row testId="environment-pr-create" icon={N.pullRequest} spinning={busy} label="Create pull request" disabled={busy || !git.remote_url} onClick={() => void run('pr')} />)}
     {!hidden.editor && <Row testId="environment-editor" icon={N.layoutSidebar} label="Editor view" onClick={() => dock('explorer')} />}
+    {!hidden.agents && thread && <ThreadAgents thread={thread} machineId={machineId ?? undefined} reload={reload} onAll={() => dock('agents')} divider={<MenuLine />} />}
     {!hidden.notes && <><MenuLine /><div testId="environment-notes-toggle" role="button" tabIndex={0} aria-expanded={notesOpen} onClick={toggleNotes} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggleNotes() }} style={{ ...menuRow(t), cursor: 'pointer', hover: menuFill(t, { active: true }) }}><MenuLead><Icon source={notesOpen ? N.chevronDown : N.chevronRight} size={12} color={t.textTertiary} /></MenuLead><MenuText>Notes</MenuText></div>{notesOpen && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2 }}><ThreadNote key={threadId} threadId={threadId} /></div>}</>}
   </>
 }

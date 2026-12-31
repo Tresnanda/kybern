@@ -29,7 +29,7 @@ function useOtherMachine(machineId: string | undefined): string | undefined {
   return row && !row.isLocal ? machineId : undefined
 }
 
-/** A sidebar row's second line: "on fedora", "on this Mac", or the sandbox's service. A sandbox kept by an offline machine says
+/** A sidebar row's second line: "on fedora", "on this Mac", "on instabox" for a sandbox. A sandbox kept by an offline machine says
  *  which, the one place that machine matters. */
 export function PlaceText({ thread, testId }: { thread: Placed; testId?: string }) {
   const t = useTheme()
@@ -37,7 +37,8 @@ export function PlaceText({ thread, testId }: { thread: Placed; testId?: string 
   useMachines()
   const place = placeOf(thread)
   const service = place.kind === 'sandbox' ? place.service : null
-  const words = service && thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline` : placeWords(place, machineName) ?? osLabels().onThisComputer
+  const words = service && thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline`
+    : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
   return (
     <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
       {service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.textTertiary} />}
