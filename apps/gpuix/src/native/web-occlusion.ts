@@ -8,13 +8,15 @@ import { webHost } from './webview.ts'
 export const WebLayer = createContext(0)
 export const useWebLayer = () => useContext(WebLayer)
 let nextLayer = 0
-export function useWebOcclusion(testId?: string, radius = 0, dim = 0, inputOnly = false) {
+const TOP = 1_000_000
+/** `top`: above everything that opens later too, as notices are. */
+export function useWebOcclusion(testId?: string, radius = 0, dim = 0, inputOnly = false, top = false) {
   const renderer = useGpuixRequired()
   const [layer] = useState(() => ++nextLayer)
   const id = testId ?? `web-occlusion-${layer}`
   useLayoutEffect(() => {
-    const stop = observeElementBounds(renderer, { testId: id }, event => webHost.occlusion(layer, event.clippedRect, radius, dim, layer, inputOnly))
+    const stop = observeElementBounds(renderer, { testId: id }, event => webHost.occlusion(layer, event.clippedRect, radius, dim, top ? TOP + layer : layer, inputOnly))
     return () => { stop(); webHost.occlusion(layer, null) }
-  }, [renderer, id, layer, radius, dim, inputOnly])
+  }, [renderer, id, layer, radius, dim, inputOnly, top])
   return { id, layer }
 }

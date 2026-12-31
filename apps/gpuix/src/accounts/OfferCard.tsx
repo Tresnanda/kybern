@@ -18,6 +18,7 @@ import { useFlow } from '../onboarding/flow.ts'
 import { useIntro } from '../machines/intro.ts'
 import { useApp } from '../state.ts'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
+import { WebCover } from '../native/WebCover.tsx'
 import { AccountMarkStack } from '../usage/AccountMark.tsx'
 import { acceptOffer, answerOffer } from './actions.ts'
 import { nextCard, offerCopy, type Offer } from './offers.ts'
@@ -79,13 +80,14 @@ function Cards() {
   const card = offer ?? last
   if (!card) return null
   // The layer takes the card's radius and no blur of its own, as the toasts' layers do: without it the corners paint black.
-  return <anchored position={{ x: size.width - 12, y: 54 }} anchor="topRight" fit="snap" snapMargin={8} deferred priority={4} occlude={show} backdrop={LAYER_BACKING} style={{ borderRadius: RADIUS.xl }}>
-    <Presence show={show} enter={REDUCED_MOTION ? fadeTransform() : { ...enterTransform('panel')!, initial: { opacity: 0, translateY: -8 } }} exit={{ to: { opacity: 0, translateY: -8 }, duration: 0.15 }}>
+  // Below the large picture and video (4): it dims with the rest of the window behind them.
+  return <anchored position={{ x: size.width - 12, y: 54 }} anchor="topRight" fit="snap" snapMargin={8} deferred priority={3} occlude={show} backdrop={LAYER_BACKING} style={{ borderRadius: RADIUS.xl }}>
+    <WebCover radius={RADIUS.xl}><Presence show={show} enter={REDUCED_MOTION ? fadeTransform() : { ...enterTransform('panel')!, initial: { opacity: 0, translateY: -8 } }} exit={{ to: { opacity: 0, translateY: -8 }, duration: 0.15 }}>
       <OfferCard key={card.id} offer={card} view={view}
         onAccept={(answer) => { handle(card); void acceptOffer(view, card, answer) }}
         onLater={() => { handle(card); void answerOffer(card, 'later') }}
         onNever={() => { handle(card); void answerOffer(card, 'never') }} />
-    </Presence>
+    </Presence></WebCover>
   </anchored>
 }
 

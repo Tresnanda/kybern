@@ -22,6 +22,7 @@ import { ink, Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { Button, type ButtonVariant as ControlVariant } from './Button.tsx'
 import { SCALE } from '../motion/tokens.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { WebCover } from '../native/WebCover.tsx'
 import type { BackdropFilter } from '../native/backdrop.ts'
 import { frostBackdrop, frostFill, scrim, useGlass } from '../platform/glass.ts'
 import { GlassEdge } from './GlassEdge.tsx'
@@ -159,6 +160,7 @@ export function ModalLayer({
   const paintTransform = PATCHED_NATIVE
     ? { initial: phase === 'enter' && gen === mounted ? away : (false as const), animate: phase === 'enter' ? here : away, transition: { duration, ease }, generation: gen }
     : undefined
+  const fill = style?.backgroundColor, dim = typeof fill === 'string' && fill.startsWith('rgba(0, 0, 0, ') ? Number(fill.slice(14, -1)) : 0
   return (
     <anchored
       backdrop={PATCHED_NATIVE ? { blur: 0 } : undefined}
@@ -172,7 +174,7 @@ export function ModalLayer({
       priority={priority}
       style={{ ...(radius !== undefined ? { borderRadius: radius } : {}) }}
     >
-      <div
+      <WebCover radius={radius} dim={dim}><div
         testId={testId}
         tabIndex={focus ? 0 : undefined}
         autoFocus={focus}
@@ -184,7 +186,7 @@ export function ModalLayer({
         style={{ ...(phase === 'exit' ? { pointerEvents: 'none' } : {}), ...style }}
       >
         {children}
-      </div>
+      </div></WebCover>
     </anchored>
   )
 }

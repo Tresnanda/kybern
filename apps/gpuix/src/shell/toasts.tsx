@@ -41,6 +41,7 @@ import '../native/backdrop.ts'
 import { onWindowVisibility, isWindowVisible } from '../native/visibility.ts'
 import { EASE } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { WebCover } from '../native/WebCover.tsx'
 import { Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import type { ProblemTone } from '../kit/Problem.tsx'
@@ -355,7 +356,7 @@ function GhostLayer({ layer, leaving = false }: { layer: Layer; leaving?: boolea
   const width = WIDTH * (1 - 0.05 * step)
   return (
     <anchored position={{ x: x - (WIDTH - width) / 2, y: y - PEEK * step }} anchor="bottomRight" fit="snap" snapMargin={8} deferred priority={6 - step} occlude backdrop={BACKING} style={{ borderRadius: 10 }}>
-      <div onMouseEnter={hoverStack(true)} paintTransform={fade} style={{ width, height, borderRadius: 10, borderWidth: 1, borderColor: g.on ? g.frostRim : t.border, backgroundColor: g.on ? g.denseFloat : t.glass.dense }} />
+      <WebCover top radius={10}><div onMouseEnter={hoverStack(true)} paintTransform={fade} style={{ width, height, borderRadius: 10, borderWidth: 1, borderColor: g.on ? g.frostRim : t.border, backgroundColor: g.on ? g.denseFloat : t.glass.dense }} /></WebCover>
     </anchored>
   )
 }
@@ -412,9 +413,9 @@ function ToastLayer({ layer }: { layer: Layer }) {
       occlude
       backdrop={BACKING}
     >
-      <div ref={card} paintTransform={fade} onMouseEnter={hoverStack(true)} onMouseLeave={hoverStack(false)}>
+      <WebCover top radius={10}><div ref={card} paintTransform={fade} onMouseEnter={hoverStack(true)} onMouseLeave={hoverStack(false)}>
         <ToastCard item={item} />
-      </div>
+      </div></WebCover>
     </anchored>
   )
 }
