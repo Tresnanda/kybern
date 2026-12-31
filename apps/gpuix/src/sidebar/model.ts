@@ -56,11 +56,13 @@ export type Row =
       childCount: number
       childrenOpen: boolean
       nested: boolean
+      /** Says where it runs, on a second line. */
+      placed?: boolean
       /** Tree connectors (`flatTree`): the last of its siblings, and a bit per outer level whose stem runs on past it. */
       last?: boolean
       rails?: number
     }
-  | { kind: 'child'; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; last?: boolean; rails?: number }
+  | { kind: 'child'; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Older group's disclosure; its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
@@ -133,6 +135,8 @@ export interface SidebarInput {
   archivedCounts?: Record<string, number>
   /** Copies of a project whose folder is gone on their machine (`machines/merged.ts`). */
   goneCopies?: (projectId: string) => readonly GoneCopy[]
+  /** Where threads run: `several` when the list mixes machines, `of` the same word for the same place, `here` for this machine. */
+  places?: { several: boolean; of(thread: Thread): string }
   now: number
   /** The active space; null when the daemon has no spaces. `name` is set only with two or more spaces. */
   space?: { id: string | null; name: string | null; count: number }
@@ -317,7 +321,19 @@ export function buildRows(input: SidebarInput): Row[] {
       for (const thread of [...free].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, MAX_PROJECT_THREADS))
         rows.push({ kind: 'thread', key: thread.id, thread, depth: 0, childCount: 0, childrenOpen: false, nested: false })
   }
+  if (input.places) placeRows(rows, input.places)
   return withTree(rows)
+}
+
+/** In a list that mixes machines every thread says where it runs, so its rows keep one height; otherwise only one that runs
+ *  elsewhere does. An agent says it only where it left its parent's machine. */
+function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
+  const at = new Map<string, string>()
+  for (const row of rows) if (row.kind === 'thread' || row.kind === 'child') at.set(row.thread.id, places.of(row.thread))
+  for (const row of rows) {
+    if (row.kind === 'thread') row.placed = places.several || at.get(row.thread.id) !== 'here'
+    else if (row.kind === 'child') row.placed = at.get(row.thread.id) !== (at.get(row.thread.parent_thread_id ?? '') ?? 'here')
+  }
 }
 
 /** Connector facts for nested rows; every other row (headers, "Show more", Recents) closes the open levels. */

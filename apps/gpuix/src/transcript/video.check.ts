@@ -2,6 +2,7 @@
 // file. Its own scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4`,
 // `clip.webm` and `turned.mp4` (filmed on a phone held upright: its picture is stored on its side).
 //   VIDEO_FILES=<dir> KYBERND=<kybernd> VISUAL_SCRATCH=<…/gpuix-scratch/video> bun src/transcript/video.check.ts <out> [dark|light]
+// `VIDEO_RELAY=1` brings them as another machine's come.
 // On macOS and Windows `VIDEO_NATIVE=1` plays with the system's player; elsewhere the fixture's stand-in answers for it.
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'

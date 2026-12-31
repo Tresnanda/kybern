@@ -1,4 +1,4 @@
-// The quiet "N repos" badge after a group project's name in the thread panel (L3 sheet 4): 18 tall, a capsule of ink at
+// The quiet count of repositories after a group project's name in the thread panel (L3 sheet 4): 18 tall, a capsule of ink at
 // 6% (8% on a hovered or selected row), 11/500 secondary text. It never truncates; the name does. A member missing on disk
 // adds a warning dot before the count. Hovering it for 500 ms opens a card naming the folder, every member and its
 // branch (the kit hover card: scale 0.98 → 1 from the badge, instant when another card was just open).
@@ -31,7 +31,7 @@ export function RepoBadge({ project, emphasized }: { project: Project; emphasize
       trigger={
         <div testId={`project-badge-${project.id}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 18, paddingLeft: 6, paddingRight: 6, borderRadius: 9, flexShrink: 0, backgroundColor: c.ink(emphasized ? 0.08 : 0.06) }}>
           {missing && <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.warning }} />}
-          <Label color={t.textSecondary} size={11} lineHeight={14} weight={500}>{repoBadge(members.length)}</Label>
+          <Label color={t.textSecondary} size={11} lineHeight={14} weight={500}>{String(members.length)}</Label>
         </div>
       }
     >

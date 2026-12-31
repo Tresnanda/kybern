@@ -30,7 +30,7 @@ import type { GoneCopy } from '../machines/merged.ts'
 // Each row is memoized and owns its hover state, so moving the pointer re-renders
 // one row and a list update re-renders only the rows whose props changed.
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { childState, canStopDelegation } from '../../../../packages/kybern-client/src/delegations.ts'
 import { SUBAGENT_SIDEBAR_HOLD_MS, subagentThreadPhase, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
 import { FREE_CHAT_PROJECT_ID, type Project, type Thread, type ThreadActivityState } from '../../../../packages/kybern-client/src/types.ts'
@@ -45,7 +45,7 @@ import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
 import { PREFETCH_HOVER_MS } from '../../../../packages/kybern-client/src/threadWarmth.ts'
 import { machineHub } from '../machines/index.ts'
-import { PlaceBadge, placeOf } from '../machines/ThreadMachine.tsx'
+import { PlaceText } from '../machines/ThreadMachine.tsx'
 import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
@@ -62,7 +62,7 @@ import { Chevron } from '../motion/Chevron.tsx'
 import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TICK_GAP, TreeLines, type TreeShape } from '../tree/Tree.tsx'
-import { accent, accentActive, INSET, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { accent, accentActive, INSET, PLACED, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -85,7 +85,7 @@ function useWasRevealed(reveal: boolean) {
 
 /** `pr-[4.75rem]`: room for the revealed actions. */
 const ACTIONS_PAD = 76
-/** The project row's trailing room for the New thread button, 4px clear of the title. */
+/** The project row's trailing room for the New thread button, which never leaves: 4px clear of what stands before it. */
 const PROJECT_PAD = 24
 /** Room for an age ("59m", "Dec 12" is cut by the title's ellipsis first). */
 const AGE_PAD = 40
@@ -211,10 +211,22 @@ function useRowTree(input: Parameters<typeof rowTree>[0]) {
   return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor }), [depth, last, rails, open, toggle, anchor])
 }
 
-/** Whose thread it is, in the glyph column. */
-function Mark({ kind }: { kind: string }) {
+/** A row's text: the title's line, and where it runs under it. */
+function Lines({ place, children }: { place: ReactNode; children: ReactNode }) {
+  const line = { display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 } as const
+  if (!place) return <div style={line}>{children}</div>
   return (
-    <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0, pointerEvents: 'none' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
+      <div style={{ ...line, flexGrow: 0, height: 20 }}>{children}</div>
+      <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
+    </div>
+  )
+}
+
+/** Whose thread it is, in the glyph column; on a two-line row beside its title. */
+function Mark({ kind, tall = false }: { kind: string; tall?: boolean }) {
+  return (
+    <div style={{ display: 'flex', width: 16, height: tall ? 20 : 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0, pointerEvents: 'none' }}>
       <ProviderMark kind={kind} size={12} quiet />
     </div>
   )
@@ -464,14 +476,13 @@ export const ProjectHeader = memo(function ProjectHeader({
             )}
             {group && !renaming && <RepoBadge project={project} emphasized={active || hover} />}
             {hasDraft && !renaming && <DraftMarker />}
-            {/* Room for the New thread button. */}
-            <PadTween width={hover ? PROJECT_PAD : 0} cancelGap={8} />
           </div>
           {!open && status && !hover && (
-            <div style={{ display: 'flex', minWidth: 26, justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0 }}>
               <StatusGlyph status={status} activity={activity} />
             </div>
           )}
+          <PadTween width={PROJECT_PAD} cancelGap={8} />
         </div>
         {/* The folder gives way to the disclosure control on hover; both leave with a fade when the pointer does. */}
         <div
@@ -530,6 +541,7 @@ export const ThreadRow = memo(function ThreadRow({
   childCount,
   childrenOpen,
   nested,
+  placed = false,
   last = false,
   rails = 0,
   selected,
@@ -543,6 +555,7 @@ export const ThreadRow = memo(function ThreadRow({
   childCount: number
   childrenOpen: boolean
   nested: boolean
+  placed?: boolean
   last?: boolean
   rails?: number
   selected: boolean
@@ -564,7 +577,7 @@ export const ThreadRow = memo(function ThreadRow({
     return () => clearTimeout(timer)
   }, [hover, thread.id])
   const [title, setTitle] = useState(thread.title)
-  // Where it runs (`PlaceBadge`): a sandbox's service, or the glyph of another machine. Greyed while the machine that keeps it is
+  // Where it runs is the row's second line (`PlaceText`). Greyed while the machine that keeps it is
   // offline (design §5.2), a sandbox thread too: it can't be reached then.
   const remote = thread as StateThread
   const splitRoot = useSplitRoot(), focusedPane = useFocusedPane()
@@ -577,9 +590,10 @@ export const ThreadRow = memo(function ThreadRow({
   const now = useMinute()
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
-  /** What the row's end needs: the actions, a state's glyph, or the age. */
-  // A row that says where it runs keeps the age's room, so those marks stand in one column.
-  const trailing = reveal ? ACTIONS_PAD : (hasGlyph || thread.pinned) && placeOf(remote).kind === 'here' ? 28 : AGE_PAD
+  /** What the title's end needs: the actions, a state's glyph, or the age, which has the second line's end where there is one. */
+  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : placed ? 16 : AGE_PAD
+  const worktree = thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
+  const age = <FadeBack play={wasRevealed}><Label color={placed ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
   const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const commitRename = () => {
     setRenaming(false)
@@ -602,6 +616,7 @@ export const ThreadRow = memo(function ThreadRow({
           }}
           style={{
             ...ROW,
+            ...(placed ? PLACED : {}),
             paddingLeft: THREAD_X + depth * STEP,
             paddingRight: 0,
             overflow: 'hidden',
@@ -611,8 +626,15 @@ export const ThreadRow = memo(function ThreadRow({
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Mark kind={thread.provider.kind} />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
+          <Mark kind={thread.provider.kind} tall={placed} />
+          <Lines place={placed && (
+            <>
+              <PlaceText thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />
+              {worktree}
+              {!reveal && thread.status !== 'running' && age}
+              <PadTween width={reveal ? ACTIONS_PAD - 6 : 2} />
+            </>
+          )}>
             {renaming ? (
               <input
                 autoFocus
@@ -641,11 +663,11 @@ export const ThreadRow = memo(function ThreadRow({
                 {badge}
               </Label>
             )}
-          </div>
-          {thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />}
-          <PlaceBadge thread={remote} sandboxTestId={`sandbox-${thread.id}`} machineTestId={`machine-${thread.id}`} />
+            {placed && <PadTween width={trailing - 14} />}
+          </Lines>
+          {!placed && worktree}
           {/* The trailing padding, less the row's 8px gap: the actions, a state's glyph, or the age. */}
-          <PadTween width={trailing - 8} />
+          {!placed && <PadTween width={trailing - 8} />}
         </div>
         {childCount > 0 && (
           <ChildToggle
@@ -659,13 +681,13 @@ export const ThreadRow = memo(function ThreadRow({
         )}
         {/* The resting glyph and the hover actions share the row's right edge: the glyph fades back in as the actions fade out. The glyph box stays
             mounted so a status change cross-swaps (`StatusGlyph`); it is passive, so the actions above it keep the pointer. */}
-        {!reveal && !hasGlyph && !thread.pinned && (
+        {!placed && !reveal && !hasGlyph && !thread.pinned && (
           <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
-            <FadeBack play={wasRevealed}><Label color={muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
+            {age}
           </div>
         )}
         {!reveal && (
-          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }}>
               <StatusGlyph status={badge ? 'awaiting-approval' : thread.status} activity={activity} unread={unread} pinned={thread.pinned} />
             </FadeBack>
@@ -757,6 +779,7 @@ export const ChildRow = memo(function ChildRow({
   depth,
   childCount,
   childrenOpen,
+  placed = false,
   last = false,
   rails = 0,
   selected,
@@ -766,6 +789,7 @@ export const ChildRow = memo(function ChildRow({
   depth: number
   childCount: number
   childrenOpen: boolean
+  placed?: boolean
   last?: boolean
   rails?: number
   selected: boolean
@@ -777,7 +801,6 @@ export const ChildRow = memo(function ChildRow({
   const { renderer } = useGpuix()
   const rowRef = useRef<PublicInstance | null>(null)
   const info = (thread.subagent ?? thread.delegation)!
-  // Where the child runs, as a top-level thread row says it: a sandbox's service, or another machine's glyph.
   const machineId = (thread as StateThread).machineId
   const delegated = !thread.subagent
   const phase = rowPhase(thread)
@@ -818,15 +841,16 @@ export const ChildRow = memo(function ChildRow({
           onClick={() => { if (!consumeThreadDrag(thread.id)) openThread(thread.id, machineId) }}
           style={{
             ...ROW,
+            ...(placed ? PLACED : {}),
             paddingLeft: THREAD_X + level * STEP,
-            paddingRight: placeOf(thread as StateThread).kind === 'here' ? 28 : AGE_PAD,
+            paddingRight: 28,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Mark kind={thread.provider.kind} />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
+          <Mark kind={thread.provider.kind} tall={placed} />
+          <Lines place={placed && <PlaceText thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
             {/* A little quieter than its parent, so the parent stays dominant. */}
             <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
@@ -835,8 +859,7 @@ export const ChildRow = memo(function ChildRow({
                 {badge}
               </Label>
             )}
-          </div>
-          <PlaceBadge thread={thread as StateThread} sandboxTestId={`sandbox-${thread.id}`} machineTestId={`machine-${thread.id}`} />
+          </Lines>
         </div>
         {childCount > 0 && (
           <ChildToggle
@@ -850,7 +873,7 @@ export const ChildRow = memo(function ChildRow({
         )}
         {/* No glyph while it works: its presence says so, and the parent shows the loader. */}
         {!reveal && !working && (
-          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }} testId={`child-result-${thread.id}`}>
               {phase === 'failed' ? (
                 <Dot color={t.red} />
@@ -862,7 +885,7 @@ export const ChildRow = memo(function ChildRow({
             </FadeBack>
           </div>
         )}
-        <div style={{ position: 'absolute', top: 0, bottom: 0, right: 6, display: 'flex', alignItems: 'center' }}>
+        <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 6, display: 'flex', alignItems: 'center' }}>
           <Reveal show={reveal}>
             <SidebarIconButton icon={N.x} size="sm" glyph={15} label="Dismiss" tooltip="Dismiss" onClick={() => setLeaveAsked(true)} />
           </Reveal>
@@ -886,7 +909,7 @@ export const ChildRow = memo(function ChildRow({
   )
   return leaving ? (
     <div testId={`leaving-${thread.id}`}>
-      <Leave height={30} onDone={() => dismissChild(thread.id)}>
+      <Leave height={placed ? PLACED_ROW : ROW.height} onDone={() => dismissChild(thread.id)}>
         {body}
       </Leave>
     </div>

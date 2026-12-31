@@ -1,6 +1,6 @@
 import { sandboxLabel, threadFolder } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { getNav } from '../nav/store.ts'
-import { imageSource } from '../../../../packages/kybern-client/src/responseImages.ts'
+import { imageSource, videoReference } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -43,6 +43,15 @@ export function showThreadFile(id: string, file: string) {
   else toast('Open the conversation again, then try Show in Kybern Explorer.')
 }
 const pending = new Map<string, Promise<string>>()
+/** A file of a thread on another machine. A reply may show a video from outside the thread's folder, which the file route
+ *  refuses: that one comes from the address it plays from. */
+async function fetchThreadFile(id: string, file: string, headers: Record<string, string>): Promise<Response> {
+  const client = requireThreadClient(id)
+  const response = await client.fetch(`/threads/${encodeURIComponent(id)}/file?path=${encodeURIComponent(file)}`, { headers })
+  if (response.ok || response.status === 304 || videoReference(file)?.kind !== 'local') return response
+  const video = await client.call('threads.videos.get', { thread_id: id, path: file, play: true }).catch(() => null)
+  return video?.ticket ? client.fetch(`/video/${encodeURIComponent(video.ticket)}/media`) : response
+}
 async function downloadFile(id: string, file: string): Promise<string> {
   const machine = machineOfThreadId(id), hub = machineHub()
   // Kept under where it came from: the sandbox it was made in, never the machine that keeps the thread.
@@ -55,7 +64,7 @@ async function downloadFile(id: string, file: string): Promise<string> {
   let etag: string | undefined
   const identity = `${machine}:${id}:${file}`
   try { await access(target); const saved = JSON.parse(await readFile(target + '.kybern-etag', 'utf8')); if (saved.identity === identity) etag = saved.etag } catch {}
-  const response = await requireThreadClient(id).fetch(`/threads/${encodeURIComponent(id)}/file?path=${encodeURIComponent(file)}`, { headers: etag ? { 'If-None-Match': etag } : {} })
+  const response = await fetchThreadFile(id, file, etag ? { 'If-None-Match': etag } : {})
   if (response.status === 304) return target
   if (sandbox && response.status === 503) throw Error('The sandbox is asleep or can’t be reached. Reply in the thread to wake it, then retry.')
   if (!response.ok || !response.body) throw Error('Unable to download the file. Check that the machine is connected and the file is allowed, then retry.')
