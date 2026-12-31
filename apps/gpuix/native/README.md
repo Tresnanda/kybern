@@ -243,13 +243,24 @@ measurements and the resolved width-measurement issue are recorded below.
 
 ## Video in a reply (macOS and Windows)
 
-The web view host also plays videos with the system's own player: `videoCreate` makes an `AVPlayerLayer` (`webview.m`) or a
-`MediaPlayer` surface (`webview-win/src/video.rs`) where a document has its page, and `place`, `hide`, occlusion and
-`destroy` treat it like a document, so it scrolls, clips and goes under menus the same way. It takes no pointer: Kybern
-draws the controls. A video hidden for 0.4 s pauses, so moving it between the reply and the large player must place it anew
-without hiding it (`VisualSlot`'s `passive`). A host has either a page or a video, so code that reads the page must expect
-none. `poster` saves one frame. `src/transcript/video.check.ts` drives it with the real player (`VIDEO_NATIVE=1`).
-Windows Server has no WebM decoder; Windows 10 and 11 come with one.
+The system's own player decodes and plays the sound (`video.m`: `AVPlayer`; `webview-win/src/video.rs`: the media engine), and
+GPUI draws the frames in the scene, so a video scrolls, clips, fades and goes under menus like a photo. Both players live in the
+web view companion and take `videoCreate`, `video` and `destroy` through its command line; they have no place or view of their own.
+
+- `<videosurface doc lib>` (fork, `custom_elements/videosurface.rs`) finds the player by its id through the companion's C
+  functions (`kybern_video_open`, `_serial`, `_frame`, `_close`; Windows also `_adapter`) and paints a `gpui::VideoSurface`.
+- The scene holds the video, not a frame. Each time the window may draw, GPUI asks for the serial; another one presents the
+  same scene again with the new frame. Nothing is laid out or painted and React does not run. A video that is paused, or whose
+  box is clipped away, asks for nothing.
+- That question is also what fetches the next frame, on both systems. Don't replace it with a timer or, on Windows, with
+  `MediaPlayer`'s frame server: its thread keeps a core busy even while paused.
+- macOS frames are the decoder's own buffers (bi-planar YCbCr, wrapped as Metal textures, converted by the matrix they name).
+  Windows frames are BGRA textures shared between the player's device and the window's by a keyed mutex.
+- JavaScript pauses a video that was out of view for 0.4 s (`ThreadVideo.tsx`).
+
+`poster` saves one frame for the thumbnail. `src/transcript/video.check.ts` drives it with the real player (`VIDEO_NATIVE=1`)
+and judges the window as the system shows it. Windows Server has no WebM decoder; Windows 10 and 11 come with one. A Windows PC
+without a graphics card draws the whole window on the processor for every frame.
 
 ## Changing the native module
 

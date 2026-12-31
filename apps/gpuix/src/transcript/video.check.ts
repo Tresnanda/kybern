@@ -112,7 +112,9 @@ try {
     await app.getByTestId('composer').fill('Thanks. Now make it a second shorter, please.')
     await app.getByTestId('composer').press('enter')
     await Bun.sleep(2500)
-    check(picture(await look(app, '14-sent'), chat, 60, 60) < 0.005, 'sending a message takes the picture away with its row')
+    // Beside the next video's thumbnail, which may still be in view and is narrower.
+    const sent = await look(app, '14-sent'), next = await box(1), beside = next.x + next.width + 4
+    check(picture(sent, { ...chat, x: beside, width: chat.x + chat.width - beside }, 60, 60) < 0.005, 'sending a message takes the picture away with its row')
     await scroll(900)
     await until('scrolling back brings it', async () => picture(await look(app, '15-back'), overlap(await box(0), chat)) > 0.9)
     await app.getByTestId('rail-settings').click()
@@ -205,6 +207,9 @@ try {
   console.log('     paused at', await time())
   await app.mouse.click(await expand())
   await app.getByTestId('video-viewer').waitFor({ timeoutMs: 4000 })
+  const filled = [], frame = await app.getByTestId('video-viewer-frame').bounds()
+  for (let i = 0; i < 4; i++) filled.push(picture(await look(app, `large-${i}`), frame))
+  check(Math.min(...filled) > 0.8, `the large player is never black (${filled.map(part => Math.round(part * 100)).join(', ')} % picture)`)
   console.log('     large at', await time())
   await app.getByTestId('video-viewer').press('space')
   console.log('     then', await time())
@@ -212,6 +217,8 @@ try {
   await look(app, '5-large')
   await app.getByTestId('video-viewer').press('escape')
   await until('Escape closes the large player', async () => !await shows('video-viewer'))
+  const returned = picture(await look(app, 'returned'), overlap(await box(0), chat))
+  check(returned > 0.7, `the reply shows it at once (${Math.round(returned * 100)} % picture)`)
   check(await advances() || await seconds() === 12, 'and it carries on in the reply')
   await look(app, '6-back')
   await until('it ends', async () => await seconds() === 12, 14_000)
@@ -233,9 +240,13 @@ try {
   check(turned.height > turned.width, `a video filmed upright stands upright (${turned.width}×${turned.height})`)
   await look(app, '10-upright')
   if (native) {
+    const still = await look(app, '10-upright-still')
     await app.mouse.click(await middle(0))
     await until('and while it plays', advances)
-    await look(app, '11-upright-playing')
+    const plays = await look(app, '11-upright-playing'), at = await box(0)
+    // Its left edge is coloured bands from top to bottom, and only a moving bar crosses them.
+    const bands = Array.from({ length: 12 }, (_, i) => [at.x + 20, at.y + 20 + i * 25] as const).filter(([x, y]) => still.at(x, y).every((v, c) => Math.abs(v - plays.at(x, y)[c]!) <= 24)).length
+    check(bands >= 9, `the same way up as its thumbnail (${bands} of 12 points)`)
   }
   if (native && process.platform === 'win32') {
     await scroll(-420)
