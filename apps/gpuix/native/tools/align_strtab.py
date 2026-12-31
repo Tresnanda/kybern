@@ -4,8 +4,9 @@ Xcode 27's linker (ld-27037) writes libgpuix_native's string table at an offset
 that is not 8-byte aligned; dyld then refuses the library ("mis-aligned
 LINKEDIT string pool"). When the string table is the last LINKEDIT blob before
 the code signature and the padding in between has room, moving it forward to
-the next 8-byte boundary and updating LC_SYMTAB.stroff is enough. The caller
-re-signs the file afterwards (the old signature covered the old bytes).
+the next 8-byte boundary and updating LC_SYMTAB.stroff is enough. An unsigned
+library (x86_64) whose string table ends the file gets longer by the padding
+instead. The caller re-signs the file afterwards (the old signature covered the old bytes).
 
 Refuses (exit 1) anything it does not fully understand instead of guessing.
 
@@ -30,7 +31,7 @@ def main(path: str) -> int:
     symtab_at = None
     stroff = strsize = 0
     sig_off = None
-    linkedit_end = None
+    linkedit_end = linkedit_at = None
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", data, off)
         if cmd == LC_SYMTAB:
@@ -42,7 +43,7 @@ def main(path: str) -> int:
             name = data[off + 8 : off + 24].rstrip(b"\0")
             if name == b"__LINKEDIT":
                 fileoff, filesize = struct.unpack_from("<QQ", data, off + 40)
-                linkedit_end = fileoff + filesize
+                linkedit_end, linkedit_at = fileoff + filesize, off
         off += cmdsize
     if symtab_at is None or linkedit_end is None:
         print("no LC_SYMTAB or __LINKEDIT")
@@ -51,6 +52,13 @@ def main(path: str) -> int:
     if pad == 0:
         print(f"string table already aligned (stroff={stroff})")
         return 0
+    if sig_off is None and stroff + strsize == linkedit_end == len(data):
+        vmsize, _, filesize = struct.unpack_from("<QQQ", data, linkedit_at + 32)
+        data += b"\0" * pad
+        struct.pack_into("<Q", data, linkedit_at + 48, filesize + pad)
+        if filesize + pad > vmsize:
+            struct.pack_into("<Q", data, linkedit_at + 32, vmsize + 0x1000)
+        linkedit_end += pad
     limit = sig_off if sig_off is not None else linkedit_end
     if stroff + strsize > limit or stroff + strsize + pad > limit:
         print(f"no room: strtab ends {stroff + strsize}, +{pad} pad, next blob at {limit}")
