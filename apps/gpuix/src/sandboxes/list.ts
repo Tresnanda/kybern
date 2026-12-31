@@ -60,7 +60,8 @@ function sources(): Source[] {
 const listsThem = (client: KybernClient) => !!client.info?.features?.includes(SANDBOXES_LIST_FEATURE)
 const threadOf = (id: string): Thread | undefined => getState().threads.find((thread) => thread.id === id) ?? getNav().children[id]
 
-async function readOne({ client, machineId }: Source): Promise<KeptSandbox[]> {
+/** One machine's own sandboxes. */
+export async function readOne({ client, machineId }: Source): Promise<KeptSandbox[]> {
   if (!client.info?.features?.includes(SANDBOXES_FEATURE)) return []
   const kept = (items: readonly SandboxListItem[]): KeptSandbox[] => items.map((item) => (machineId ? { ...item, machineId } : item))
   if (listsThem(client)) {
@@ -135,7 +136,7 @@ function follow(): () => void {
 }
 
 /** Runs `read` once at a time; a call during a run waits for one more, which sees everything that happened before it. */
-function inOrder(read: () => Promise<void>): () => Promise<void> {
+export function inOrder(read: () => Promise<void>): () => Promise<void> {
   let running: Promise<void> | null = null
   let next: Promise<void> | null = null
   const run = () => (running = read().finally(() => { running = null }))

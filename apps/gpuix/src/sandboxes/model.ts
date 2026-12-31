@@ -2,8 +2,9 @@
 // be and which of a project's sandboxes a thread can join.
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
 import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
+import { listedName, listedWord, sandboxesInOrder } from '../../../../packages/kybern-client/src/sandboxList.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
-import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 // ---- setup ----
 
@@ -141,6 +142,21 @@ export function withAhead(existing: readonly ExistingSandbox[], made: readonly {
   })
   const ids = new Set(ahead.map((box) => box.boxId))
   return [...ahead, ...existing.filter((box) => !ids.has(box.boxId))]
+}
+
+/** `existing` with the sandboxes that only the machines' own lists have: no thread of `threads` is in one where only agents work, or
+ *  whose threads are too old to be loaded. One that `threads` name in another state stays out, as in `withAhead`. */
+export function withListed(existing: readonly ExistingSandbox[], kept: readonly (Omit<SandboxListItem, 'cost'> & { machineId?: MachineId })[], offers: readonly SandboxOffer[], threads: readonly Pick<Thread, 'sandbox'>[]): ExistingSandbox[] {
+  const known = new Set([...existing.map((box) => box.boxId), ...threads.map((thread) => thread.sandbox?.box_id)])
+  const more = kept.filter((item) => !item.prepared && !item.ahead && item.state !== 'failed' && item.state !== 'deleting' && !known.has(item.box_id))
+  return [...existing, ...sandboxesInOrder(more).map((item): ExistingSandbox => {
+    const size = offers.find((offer) => offer.service === item.service)?.sizes.find((one) => one.cpus === item.cpus && one.memory_mb === item.memory_mb)?.id
+    const title = item.used_by.at(-1)?.title
+    return {
+      boxId: item.box_id, service: item.service, ...(item.machineId ? { home: item.machineId } : {}), name: item.name || title || listedName(item),
+      state: item.state === 'on' ? 'Awake' : listedWord(item), ...(item.name && title ? { title } : {}), ...(size ? { size } : {}),
+    }
+  })]
 }
 
 function joinState(there: readonly Thread[]): string {

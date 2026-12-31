@@ -65,8 +65,15 @@ pub async fn find(client: &Client, project: ProjectId, service: &str, wanted: &s
     if let Some(one) = ahead.iter().find(|one| one.service == service && one.name.to_lowercase() == wanted.to_lowercase()) {
         return Ok(one.box_id);
     }
-    let threads = client.call::<ThreadsList>(ThreadsListParams { project_id: Some(project), ..Default::default() }).await?.threads;
+    let threads = there(client, Some(project)).await?;
     named(&threads, service, wanted)
+}
+
+/// The threads that are in a sandbox now, the ones of agents included: often nobody else works there.
+async fn there(client: &Client, project_id: Option<ProjectId>) -> Result<Vec<Thread>> {
+    let mut threads = client.call::<ThreadsList>(ThreadsListParams { project_id, in_sandbox: true, ..Default::default() }).await?.threads;
+    threads.retain(|thread| thread.sandbox.as_ref().is_some_and(|sandbox| sandbox.stage != SandboxStage::Deleted));
+    Ok(threads)
 }
 
 /// The sandboxes made before a thread needed them. An older daemon has none.
@@ -85,7 +92,7 @@ pub async fn any(client: &Client, wanted: &str) -> Result<Uuid> {
         .filter(|one| one.name.to_lowercase() == wanted.to_lowercase())
         .map(|one| one.box_id)
         .collect();
-    let threads = client.call::<ThreadsList>(ThreadsListParams::default()).await?.threads;
+    let threads = there(client, None).await?;
     called.extend(threads.iter().filter_map(|thread| thread.sandbox.as_deref()).filter_map(|sandbox| {
         sandbox.box_id.filter(|_| sandbox.name.as_ref().is_some_and(|name| name.to_lowercase() == wanted.to_lowercase()))
     }));

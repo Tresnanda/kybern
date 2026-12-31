@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import type { SandboxAhead, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult, withAhead } from './model.ts'
+import type { SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
+import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult, withAhead, withListed } from './model.ts'
 import { withChanged } from './ahead.ts'
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00Z`
@@ -112,6 +112,26 @@ describe('Run on', () => {
     expect(settledTarget({ service: 'boat', boxId: 'gone' }, offers, boxes, { sizes: { boat: 'l' } })).toEqual({ service: 'boat', size: 'l' })
     expect(settledTarget({ service: 'gone', size: 's' }, offers, boxes, none)).toEqual({ service: 'boat', size: 'm' })
     expect(settledTarget({ service: 'boat', size: 'l', fresh: true }, offers, boxes, none)).toEqual({ service: 'boat', size: 'l', fresh: true })
+  })
+
+  const kept = (box_id: string, more: Partial<SandboxListItem> & { machineId?: string } = {}) => ({ box_id, name: `web-${box_id}`, service: 'boat', project_id: 'web', state: 'asleep' as const, used_by: [], created_at: at(1), ...more })
+
+  test('one where only agents work is listed too, with the thread that started them', () => {
+    const lead = { thread_id: 'lead', title: 'Rebuild the checkout', provider: 'claude-code' as const, inside: false, agents: ['a', 'b'] }
+    const boxes = withListed([], [kept('agents', { machineId: 'studio', cpus: 8, memory_mb: 16_384, used_by: [lead] })], offers, [])
+    expect(boxes).toEqual([{ boxId: 'agents', service: 'boat', home: 'studio', name: 'web-agents', state: 'Asleep', title: 'Rebuild the checkout', size: 'l' }])
+    expect(settledTarget({ service: 'boat', boxId: 'agents' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'agents', home: 'studio' })
+    // Only one that was made for the project is taken without a choice.
+    expect(defaultSandbox(offers, none, boxes)).toEqual({ service: 'boat', size: 'm' })
+  })
+
+  test('the machines’ lists add only what can be joined and isn’t there yet', () => {
+    const threads = [thread('a', 'working', 5, { box: 'one', name: 'web-one' }), thread('b', 'failed', 6, { box: 'two' })]
+    const boxes = withListed(joinableSandboxes(threads, 'web'), [
+      kept('template', { prepared: true }), kept('made', { ahead: true }), kept('broken', { state: 'failed' }), kept('leaving', { state: 'deleting' }),
+      kept('one'), kept('two'), kept('old'), kept('on', { state: 'on' }), kept('new', { created_at: at(9) }),
+    ], offers, threads)
+    expect(boxes.map((box) => [box.boxId, box.state])).toEqual([['one', '1 agent working'], ['on', 'Awake'], ['new', 'Asleep'], ['old', 'Asleep']])
   })
 
   test('a sandbox another machine keeps is joined there', () => {
