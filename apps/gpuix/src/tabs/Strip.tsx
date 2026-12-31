@@ -29,7 +29,8 @@ import { useDirtyKeys } from '../dock/fileBuffers.ts'
 import { REMOTE_SCREENS } from '../remote/flag.ts'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { SoundButton } from '../remote/Screen.tsx'
-import { desktopId, hasDesktop } from '../remote/store.ts'
+import { desktopId, hasDesktop, useRemote } from '../remote/store.ts'
+import { nextPhoneTab } from '../remote/open.ts'
 import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { PlacePill } from '../machines/ThreadMachine.tsx'
@@ -57,6 +58,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
   const children = useNav((s) => s.children)
   const threads = useApp((s) => s.threads)
   const notes = useNotes((s) => s.notes)
+  const phones = useRemote().phones
   const tasks = useTasks((s) => s.tasks)
   const previewState = usePreview(threadId ?? '')
   const page = previewState.pageTitle || previewState.entries[previewState.index]?.title
@@ -77,7 +79,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
       case 'preview': return { ...common, label: page || 'Browser', icon: ICONS.browser, tooltip: page ? `Browser · ${page}` : 'Browser' }
       case 'review': return { ...common, label: 'Review', icon: N.pullRequest }
       case 'desktop': return { ...common, label: 'Desktop', icon: REMOTE_ICONS.desktop, action: <SoundButton id={desktopId(thread) ?? ''} /> }
-      case 'phone': return { ...common, label: 'Phone', icon: REMOTE_ICONS.phone }
+      case 'phone': return { ...common, label: phones.find((one) => one.id === tab.id)?.name ?? 'Phone', icon: REMOTE_ICONS.phone }
       case 'pr': return { ...common, label: `#${tab.number}${tab.title ? ` ${tab.title}` : ''}`, icon: N.pullRequest, tooltip: `${tab.repo ? `${tab.repo} · ` : ''}#${tab.number}${tab.title ? ` ${tab.title}` : ''}` }
       case 'note': return { ...common, label: notes.find((n) => n.id === tab.id)?.title || tab.title || 'Note', icon: N.note }
       case 'task': { const task = tasks[tab.id]; return { ...common, label: task ? `${task.key} ${task.title}` : tab.title || 'Task', icon: N.tasks } }
@@ -164,7 +166,7 @@ function AddMenu({ leafId, threadId, size }: { leafId: string; threadId: string;
       <MenuSeparator />
       <MenuItem id="preview" testId="tabs-add-preview" icon={ICONS.browser} label="Browser" shortcut="⌘L" onSelect={() => openTab(threadId, { kind: 'preview' }, { leaf: leafId })} />
       {hasDesktop(thread) && <MenuItem id="desktop" testId="tabs-add-desktop" icon={REMOTE_ICONS.desktop} label="Desktop" onSelect={() => openTab(threadId, { kind: 'desktop' }, { leaf: leafId })} />}
-      {REMOTE_SCREENS && <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, { kind: 'phone' }, { leaf: leafId })} />}
+      {REMOTE_SCREENS && <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, nextPhoneTab(threadId), { leaf: leafId })} />}
       <MenuItem id="changes" testId="tabs-add-changes" icon={DOCK_ICONS.changes} label="All changes" onSelect={() => openTab(threadId, { kind: 'diff' }, { leaf: leafId })} />
       <MenuItem id="pull-request" testId="tabs-add-pr" icon={N.pullRequest} label="Open pull request…" onSelect={() => setPullPicker(true)} />
       <MenuItem id="review" testId="tabs-add-review" icon={N.pullRequest} label="Review" onSelect={() => openTab(threadId, { kind: 'review' }, { leaf: leafId })} />

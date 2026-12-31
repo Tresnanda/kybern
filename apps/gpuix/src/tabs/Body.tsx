@@ -111,7 +111,7 @@ function TabBody({ leafId, threadId, tab, children }: { leafId: string; threadId
     case 'terminal': return <TerminalTab leafId={leafId} threadId={threadId} tab={tab} />
     case 'preview': return <PreviewPane threadId={threadId} />
     case 'desktop': return thread ? <DesktopPane thread={thread} /> : <LoadingLines />
-    case 'phone': return thread ? <PhonePane thread={thread} inTab /> : <LoadingLines />
+    case 'phone': return thread ? <PhonePane key={tabKey(tab)} thread={thread} tab={{ leafId, id: tab.id }} /> : <LoadingLines />
     case 'review': return thread ? <Measured>{(width) => <ReviewPane thread={thread} width={width} />}</Measured> : <LoadingLines />
     case 'pr': return <PrTab projectId={tab.projectId} number={tab.number} repo={tab.repo} viewKey={`${threadId}:${tabKey(tab)}`} />
     case 'note': return <Measured>{(width) => <NoteEditor key={tab.id} id={tab.id} width={width} onClose={() => closeTabAction(leafId, tabKey(tab))} />}</Measured>

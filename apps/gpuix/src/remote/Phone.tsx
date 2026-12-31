@@ -1,41 +1,53 @@
-// A phone beside the chat: an iPhone simulator on one of the person's Macs, or Android in a sandbox. The same view stands in the
-// right sidebar and in a tab. One line names the phone, opens the others and has the control button; the rest is the phone.
+// A phone beside the chat: an iPhone simulator on one of the person's Macs, or Android in a sandbox, an emulator or on a cable. The
+// same view stands in the right sidebar and in a tab, where every phone has a tab of its own. Leaving it never turns the phone off.
+import { useEffect } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
-import { IconButton } from '../kit/IconButton.tsx'
-import { PickerChip } from '../kit/PickerChip.tsx'
+import { closeTab as closePanel, getDock, setDock } from '../dock/store.ts'
 import { ProblemState } from '../kit/Problem.tsx'
-import { machineHub } from '../machines/index.ts'
-import { N } from '../nav/glyphs.ts'
-import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
-import { machineOfThreadId } from '../state.ts'
-import { openTab } from '../tabs/open.ts'
+import { closeTabAction, openTab } from '../tabs/open.ts'
+import { tabKey } from '../tabs/model.ts'
 import { ink, useTheme } from '../ui.tsx'
-import { showSandboxSheet } from '../sandboxes/store.ts'
 import { REMOTE_ICONS } from './icons.ts'
-import { phoneGroups, pictureRect, type Phone, type Size } from './model.ts'
-import { ControlButton, RemotePicture, ScreenState, useRoom } from './Screen.tsx'
-import { desktopId, pickPhone, reconnect, startPhone, stopPhone, usePhone, useRemote, useScreen } from './store.ts'
+import { phoneView, pictureRect, type Phone, type Size } from './model.ts'
+import { phoneHome } from './open.ts'
+import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
+import { PhoneSetup } from './PhoneSetup.tsx'
+import { RemotePicture, ScreenState, useRoom } from './Screen.tsx'
+import { askSetup, floatPhone, keepPhone, pickPhone, reconnect, startPhone, useRemote, useScreen } from './store.ts'
 
 /** Around the phone, which would otherwise touch the line above and the edges of the panel. */
 const MARGIN = 16
 /** A phone's rounded corner, as a share of its width. */
 const CORNER = 0.13
 
-export function PhonePane({ thread, inTab = false }: { thread: Thread; /** It is a tab already: nothing offers to open one. */ inTab?: boolean }) {
+/** The phone left the sidebar: a panel with nothing else in it closes. */
+function leavePanel(threadId: string) {
+  closePanel(threadId, 'phone')
+  if (!getDock(threadId).tabs.length) setDock(threadId, { open: false })
+}
+
+export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the right sidebar. */ tab?: { leafId: string; id?: string } }) {
   const t = useTheme()
-  const here = machineOfThreadId(thread.id) ?? machineHub().localMachineId ?? undefined
-  const phone = usePhone(thread, here)
+  const { phones, hosts, picked, asked } = useRemote()
+  const here = phoneHome(thread)
+  // A tab has its own phone, so what it is asked to set up is its own too.
+  const key = tab ? `${thread.id}:${tab.id ?? ''}` : thread.id
+  const view = phoneView({ phones, hosts, picked: tab?.id ?? picked[key], need: asked[key], here })
+  const shown = view.show === 'phone' ? view.phone.id : undefined
+  useEffect(() => { if (shown && !tab) keepPhone(key, shown) }, [shown, key, !!tab])
   const [ref, room] = useRoom()
-  if (!phone) return <div style={{ display: 'flex', flexGrow: 1, minHeight: 0, position: 'relative' }}><ScreenState testId="phone-none" icon={REMOTE_ICONS.phone} title="No phones" body="iPhones run on a Mac with Xcode, Android in a sandbox." action={{ label: 'New Android sandbox', onClick: () => showSandboxSheet({ kind: 'new', system: 'android' }) }} /></div>
+  const own = (phone: Phone) => { if (tab && phone.id !== tab.id) { openTab(thread.id, { kind: 'phone', id: phone.id }, { leaf: tab.leafId }); closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })) } }
+  const moves: PhoneMoves = {
+    pick: (phone) => { pickPhone(key, phone); own(phone) },
+    ask: (host, need) => askSetup(key, host.id, need),
+    ...(shown ? { float: () => { floatPhone(thread.id, shown); if (tab) closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })); else leavePanel(thread.id) } } : {}),
+    ...(shown && !tab ? { tab: () => { openTab(thread.id, { kind: 'phone', id: shown }); leavePanel(thread.id) } } : {}),
+  }
   return <div testId="phone-pane" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
-    <div testId="phone-bar" style={{ display: 'flex', alignItems: 'center', gap: 4, height: 40, flexShrink: 0, paddingLeft: 8, paddingRight: 8 }}>
-      <PhonePicker thread={thread} phone={phone} here={desktopId(thread) ?? here} />
-      <div style={{ flexGrow: 1 }} />
-      <ControlButton id={phone.id} />
-      <PhoneMenu thread={thread} phone={phone} inTab={inTab} />
-    </div>
+    {/* Nothing to choose from: the one button below is all there is. */}
+    {(phones.length > 0 || view.show === 'need') && <PhoneBar view={view} here={here} moves={moves} />}
     <div ref={ref} style={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-      {room && <PhoneScreen phone={phone} room={room} color={ink(t, 0.12)} />}
+      {view.show !== 'phone' ? <PhoneSetup view={view} /> : room && <PhoneScreen phone={view.phone} room={room} color={ink(t, 0.12)} />}
     </div>
   </div>
 }
@@ -47,35 +59,16 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
   const radius = Math.round(rect.width * CORNER)
   const phase = screen?.phase ?? 'off'
   const shown = phase === 'live' || phase === 'reconnecting' || phase === 'lost'
+  const again = { label: 'Try again', onClick: () => reconnect(phone.id) }
   return <div style={{ position: 'absolute', left: MARGIN + rect.x, top: MARGIN - 8 + rect.y, width: rect.width, height: rect.height, display: 'flex' }}>
     {/* The phone's outline, there before its picture is. */}
     <div style={{ position: 'absolute', left: -1, top: -1, width: rect.width + 2, height: rect.height + 2, borderRadius: radius + 1, borderWidth: 1, borderColor: color, pointerEvents: 'none' }} />
     {shown && screen && <RemotePicture id={phone.id} screen={screen} name={phone.name} room={rect} radius={radius} touch />}
     {phase === 'off' && <ScreenState testId="phone-off" icon={REMOTE_ICONS.phone} title={`${phone.name} is off`} action={{ label: 'Start', onClick: () => startPhone(phone.id) }} />}
-    {(phase === 'starting' || phase === 'connecting') && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={phase === 'starting' ? `Starting ${phone.name}` : 'Connecting'} busy />}
+    {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={`Starting ${phone.name}`} body={phone.fresh ? 'The first start takes longer.' : undefined} busy />}
+    {phase === 'connecting' && <ScreenState testId="phone-connecting" icon={REMOTE_ICONS.phone} title="Connecting" busy />}
     {phase === 'reconnecting' && <ScreenState testId="phone-reconnecting" icon={REMOTE_ICONS.phone} title="Reconnecting" busy />}
-    {phase === 'lost' && <ProblemState testId="phone-lost" tone="neutral" icon="offline" title={`${phone.name} can’t be reached`} body={`Check that ${phone.place.name} is on.`} primary={{ label: 'Try again', onClick: () => reconnect(phone.id) }} detail={screen?.detail} />}
+    {phase === 'blank' && <ProblemState testId="phone-blank" tone="neutral" icon="alert" title="The picture isn’t arriving" body={`${phone.name} is still running.`} primary={again} detail={screen?.detail} />}
+    {phase === 'lost' && <ProblemState testId="phone-lost" tone="neutral" icon="offline" title={`${phone.name} can’t be reached`} body={`Check that ${phone.place.name} is on.`} primary={again} detail={screen?.detail} />}
   </div>
 }
-
-/** The phone's name and where it runs; the menu has the others, by machine. */
-function PhonePicker({ thread, phone, here }: { thread: Thread; phone: Phone; here: string | undefined }) {
-  const groups = phoneGroups(useRemote().phones, here)
-  return <Menu testId="phone-picker" minWidth={248} trigger={(open) => <PickerChip bare square truncate maxWidth={260} open={open} secondary={phone.place.name} label={`${phone.name} on ${phone.place.name}`}>{phone.name}</PickerChip>}>
-    {groups.flatMap((group) => [
-      <MenuLabel key={`${group.id}:label`}>{group.name}</MenuLabel>,
-      ...group.phones.map((one) => <MenuItem key={one.id} id={one.id} testId={`phone-${one.id}`} label={one.name} detail={one.detail} checked={one.id === phone.id} onSelect={() => pickPhone(thread.id, one)} />),
-    ])}
-  </Menu>
-}
-
-function PhoneMenu({ thread, phone, inTab }: { thread: Thread; phone: Phone; inTab: boolean }) {
-  return <Menu align="end" testId="phone-more" minWidth={208} trigger={() => <IconButton icon={N.ellipsis} label="Phone actions" size="sm" />}>
-    <MenuItem id="home" icon={N.home} label="Home" disabled={!phone.on} onSelect={() => {}} />
-    <MenuItem id="rotate" icon={N.refresh} label="Rotate" disabled={!phone.on} onSelect={() => {}} />
-    {!inTab && <><MenuSeparator /><MenuItem id="tab" testId="phone-open-tab" icon={N.splitRight} label="Open beside the chat" onSelect={() => openTab(thread.id, { kind: 'phone' })} /></>}
-    <MenuSeparator />
-    <MenuItem id="stop" icon={N.stop} label="Turn off" disabled={!phone.on} onSelect={() => stopPhone(phone.id)} />
-  </Menu>
-}
-

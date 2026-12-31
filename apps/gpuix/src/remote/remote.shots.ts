@@ -50,6 +50,9 @@ const openPicker = async ({ a, click, wait }: Tools) => {
 }
 const desktop = (state: string, name = `desktop-${state}`): Scene => [{ ...THREAD, REMOTE_DESKTOP: state }, async (tools) => { await openDesktop(tools); await tools.shot(name) }]
 
+/** A machine, or none, without a phone to show. */
+const without = (phones: string, id = `phone-${phones}`, name = id): Scene => [{ ...PHONE, REMOTE_PHONES: phones }, async (tools) => { await openPhone(tools, id); await tools.shot(name) }]
+
 const SCENES: Record<string, Scene> = {
   'desktop-watching': [{ ...THREAD, REMOTE_DESKTOP: 'watching' }, async (tools) => {
     const { a, click, shot, wait } = tools
@@ -92,6 +95,15 @@ const SCENES: Record<string, Scene> = {
     await tools.shot('desktop-narrow')
   }],
   'phone-iphone': [{ ...PHONE, REMOTE_AGENT: 'works' }, async (tools) => { await openPhone(tools); await tools.shot('phone-iphone') }],
+  'phone-free': [{ ...PHONE, REMOTE_AGENT: 'none' }, async (tools) => {
+    await openPhone(tools)
+    await tools.wait('phone-home')
+    await tools.shot('phone-free')
+    await tools.click('phone-more')
+    await tools.wait('phone-float')
+    await away(tools.a)
+    await tools.shot('phone-menu')
+  }],
   'phone-android': [{ ...PHONE, REMOTE_PHONES: 'android' }, async (tools) => { await openPhone(tools); await tools.shot('phone-android') }],
   'phone-list': [PHONE, async (tools) => {
     await openPhone(tools)
@@ -99,21 +111,74 @@ const SCENES: Record<string, Scene> = {
     await tools.wait('phone-iphone-17')
     await away(tools.a)
     await tools.shot('phone-list')
-    await tools.click('phone-iphone-17')
+    await tools.click('phone-iphone-air')
     await tools.wait('phone-starting')
     await away(tools.a)
     await tools.shot('phone-starting')
   }],
-  'phone-off': [{ ...PHONE, REMOTE_PHONES: 'off' }, async (tools) => { await openPhone(tools); await tools.shot('phone-off') }],
-  'phone-none': [{ ...PHONE, REMOTE_PHONES: 'none' }, async (tools) => { await openPhone(tools, 'phone-none'); await tools.shot('phone-none') }],
-  'phone-tab': [{ ...THREAD, REMOTE_AGENT: 'waits' }, async (tools) => {
+  'phone-list-one': [{ ...PHONE, REMOTE_PHONES: 'one' }, async (tools) => {
     await openPhone(tools)
-    await tools.click('phone-more')
-    await tools.click('phone-open-tab')
-    await tools.click('dock-toggle')
-    await tools.wait('tab-phone')
+    await tools.click('phone-picker')
+    await tools.click('phone-add')
+    await tools.wait('phone-add-mac-android')
+    await Bun.sleep(200)
+    await tools.shot('phone-list-one')
+    await tools.click('phone-add-mac-android')
+    await tools.wait('phone-need')
     await away(tools.a)
-    await tools.shot('phone-tab')
+    await tools.shot('phone-need-android')
+    // The phone that is on is one pick away.
+    await tools.click('phone-picker')
+    await tools.click('phone-iphone-17-pro')
+    await tools.wait('remote-picture-iphone-17-pro')
+  }],
+  'phone-off': [{ ...PHONE, REMOTE_PHONES: 'off' }, async (tools) => { await openPhone(tools); await tools.shot('phone-off') }],
+  'phone-blank': [{ ...PHONE, REMOTE_PHONES: 'one', REMOTE_PHONE: 'blank' }, async (tools) => { await openPhone(tools); await tools.shot('phone-blank') }],
+  'phone-none': without('none'),
+  'phone-need-xcode': without('xcode', 'phone-need', 'phone-need-xcode'),
+  'phone-need-ios': without('ios', 'phone-need', 'phone-need-ios'),
+  'phone-need-ios-installing': without('ios-installing', 'phone-need', 'phone-need-ios-installing'),
+  'phone-installing': without('installing'),
+  'phone-failed': without('failed'),
+  'phone-looking': without('looking'),
+  'phone-offline': without('offline'),
+  'phone-tab': [{ ...THREAD, REMOTE_AGENT: 'waits' }, async (tools) => {
+    const { a, click, shot, wait } = tools
+    await openPhone(tools)
+    await click('phone-more')
+    await click('phone-open-tab')
+    await wait('tab-phone:iphone-17-pro')
+    await Bun.sleep(500)
+    assert.equal(await a.getByTestId('phone-pane').count(), 1, 'it left the sidebar')
+    await away(a)
+    await shot('phone-tab')
+    // Another phone from the + menu is another tab, so two stand side by side.
+    await click('tabs-add-main')
+    await click('tabs-add-phone')
+    await wait('tab-phone:pixel')
+    await a.call('keystrokes', { keys: process.platform === 'darwin' ? 'cmd-\\' : 'ctrl-\\' })
+    await away(a)
+    await shot('phone-two')
+  }],
+  'phone-float': [{ ...PHONE, REMOTE_AGENT: 'works' }, async (tools) => {
+    const { a, click, shot, wait } = tools
+    await openPhone(tools)
+    await click('phone-more')
+    await click('phone-float')
+    await wait('phone-mini')
+    await Bun.sleep(500)
+    assert.equal(await a.getByTestId('phone-pane').count(), 0, 'it left the sidebar')
+    await away(a)
+    await shot('phone-float')
+    // A click there doesn't take the phone from the agent.
+    await click('remote-picture-iphone-17-pro')
+    await a.getByTestId('phone-mini').hover()
+    await wait('phone-mini-return')
+    await shot('phone-float-hover')
+    await click('phone-mini-return')
+    await wait('phone-pane')
+    await wait('remote-take-control')
+    assert.equal(await a.getByTestId('phone-mini').count(), 0)
   }],
   'run-on': [{ SANDBOX_DEMO: 'used' }, async (tools) => {
     const { a, click, shot, wait } = tools

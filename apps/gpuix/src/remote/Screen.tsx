@@ -30,13 +30,13 @@ export function useRoom(): [(node: PublicInstance | null) => void, Size | null] 
 }
 
 /** The picture of a screen that is connected, or was: the last one stays, dimmed, while the connection is lost. */
-export function RemotePicture({ id, screen, name, room, radius = 0, touch = false }: { id: string; screen: RemoteScreen; /** What a screen reader calls it. */ name: string; room: Size; radius?: number; /** A phone: fingers, not a pointer. */ touch?: boolean }) {
+export function RemotePicture({ id, screen, name, room, radius = 0, touch = false, watch = false }: { id: string; screen: RemoteScreen; /** What a screen reader calls it. */ name: string; room: Size; radius?: number; /** A phone: fingers, not a pointer. */ touch?: boolean; /** A click doesn't take it from an agent. */ watch?: boolean }) {
   const t = useTheme()
   const c = useControls()
   const Picture = useRemote().pictures[id]
   const live = screen.phase === 'live'
   const rect = pictureRect(room, screen.size)
-  const take = () => { if (controlAction(screen) === 'take') takeControl(id) }
+  const take = () => { if (!watch && controlAction(screen) === 'take') takeControl(id) }
   return <div
     testId={`remote-picture-${id}`} role="image" aria-label={name} tabIndex={0}
     onMouseDown={take}
@@ -45,7 +45,7 @@ export function RemotePicture({ id, screen, name, room, radius = 0, touch = fals
   >
     <div style={{ display: 'flex', width: rect.width, height: rect.height, pointerEvents: 'none' }}>{Picture && <Picture width={rect.width} height={rect.height} screen={screen.size} />}</div>
     {!live && <div style={{ position: 'absolute', left: 0, top: 0, width: rect.width, height: rect.height, backgroundColor: alpha(t.surface, 0.92), pointerEvents: 'none' }} />}
-    {live && screen.pointer && (touch ? !screen.mine && screen.agent && <AgentTouch x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} provider={screen.agent.provider} /> : <RemotePointer x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} agent={screen.mine ? undefined : screen.agent} />)}
+    {live && screen.pointer && (touch ? !screen.mine && screen.agent && <AgentTouch x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} width={rect.width} provider={screen.agent.provider} /> : <RemotePointer x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} agent={screen.mine ? undefined : screen.agent} />)}
   </div>
 }
 
@@ -68,9 +68,12 @@ function AgentMark({ provider, left, top }: { provider: string; left: number; to
 }
 
 /** Where an agent touches a phone: a fingertip, clear enough to read what it presses, and the agent's mark beside it. */
-function AgentTouch({ x, y, provider }: { x: number; y: number; provider: string }) {
-  return <div testId="remote-touch" style={{ position: 'absolute', left: x - 17, top: y - 17, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(16,16,18,0.16)', borderWidth: 1.5, borderColor: 'rgba(16,16,18,0.45)', pointerEvents: 'none' }}>
-    <AgentMark provider={provider} left={22} top={22} />
+function AgentTouch({ x, y, width, provider }: { x: number; y: number; /** The phone's: a small one gets a small fingertip. */ width: number; provider: string }) {
+  const r = Math.round(Math.max(9, Math.min(17, width / 20)))
+  // Near the right edge the mark goes to the left, where it isn't cut off.
+  const mark = x + r + 16 > width ? -16 : 2 * r - 6
+  return <div testId="remote-touch" style={{ position: 'absolute', left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: 'rgba(16,16,18,0.16)', borderWidth: 1.5, borderColor: 'rgba(16,16,18,0.45)', pointerEvents: 'none' }}>
+    <AgentMark provider={provider} left={mark} top={2 * r - 5} />
   </div>
 }
 

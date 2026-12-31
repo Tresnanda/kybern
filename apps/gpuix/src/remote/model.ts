@@ -4,8 +4,9 @@
 export interface Size { width: number; height: number }
 export interface Rect extends Size { x: number; y: number }
 
-/** `live` is the only phase with a moving picture. `reconnecting` and `lost` keep the last one, dimmed. */
-export type Phase = 'off' | 'starting' | 'connecting' | 'live' | 'reconnecting' | 'lost'
+/** `live` is the only phase with a moving picture. `reconnecting` and `lost` keep the last one, dimmed. `blank`: the phone is on and
+ *  answers, but no picture has come. */
+export type Phase = 'off' | 'starting' | 'connecting' | 'live' | 'reconnecting' | 'lost' | 'blank'
 
 export interface RemoteScreen {
   phase: Phase
@@ -69,26 +70,66 @@ export interface Phone {
   /** The machine or sandbox it runs on. */
   place: { id: string; name: string; mac?: boolean; /** A sandbox has one phone, so it is listed by its own name. */ sandbox?: boolean; asleep?: boolean }
   on: boolean
+  /** Never started. Its first start takes longer. */
+  fresh?: boolean
+  /** A phone somebody holds, on a cable: it can't be turned off from here. */
+  real?: boolean
   size: Size
 }
 
-export interface PhoneGroup { id: string; name: string; phones: (Phone & { detail?: string })[] }
+/** What a machine lacks before it can run a phone. Each has one fix. */
+export type Need = 'xcode' | 'ios' | 'android'
+/** A machine that can have phones. Each answers for itself, so one that is slow or away never holds back the others' phones. */
+export interface PhoneHost {
+  id: string
+  name: string
+  mac?: boolean
+  /** `installing`: Kybern's helper goes onto it, the first time only. `failed`: that didn't work. */
+  state: 'ready' | 'looking' | 'installing' | 'failed' | 'offline'
+  needs?: readonly Need[]
+  /** How far a download is, "3.1 of 8.4 GB". */
+  progress?: string
+  detail?: string
+}
 
-/** Every phone by the machine it runs on, the thread's own first, then where one is on; those in sandboxes share the group
- *  "Android". In a group the ones that are on lead. */
-export function phoneGroups(phones: readonly Phone[], here?: string): PhoneGroup[] {
+/** More than one machine or sandbox: only then does a phone say where it runs. */
+export const namesPlaces = (phones: readonly Phone[], hosts: readonly PhoneHost[]): boolean =>
+  new Set([...hosts.map((host) => host.id), ...phones.map((phone) => phone.place.id)]).size > 1
+
+export interface PhoneRow extends Phone { detail?: string }
+/** Without a label its rows speak for themselves. */
+export interface PhoneGroup { id: string; label?: string; phones: PhoneRow[] }
+
+/** The phones that are on, then the rest by machine: the thread's own first, the Android sandboxes last. Phones that were never
+ *  started are listed too, after the ones in use. */
+export function phoneGroups(phones: readonly Phone[], hosts: readonly PhoneHost[], here?: string): PhoneGroup[] {
+  const names = namesPlaces(phones, hosts)
+  const title = (phone: Phone) => {
+    if (phone.place.sandbox) return phone.place.name
+    const twin = phones.some((other) => other.id !== phone.id && other.place.id === phone.place.id && other.name === phone.name)
+    return twin ? `${phone.name}, ${phone.version}` : phone.name
+  }
+  const on = phones.filter((phone) => phone.on)
   const groups = new Map<string, PhoneGroup & { rank: number }>()
   for (const phone of phones) {
-    const { sandbox } = phone.place
-    const id = sandbox ? 'sandboxes' : phone.place.id
-    const group = groups.get(id) ?? { id, name: sandbox ? 'Android' : phone.place.name, phones: [], rank: 2 }
-    if (phone.place.id === here) group.rank = 0
-    const twin = phones.some((other) => other.id !== phone.id && other.place.id === id && other.name === phone.name)
-    if (phone.on && group.rank) group.rank = 1
-    group.phones.push({ ...phone, name: sandbox ? phone.place.name : twin ? `${phone.name}, ${phone.version}` : phone.name, ...(phone.on ? { detail: 'On' } : phone.place.asleep ? { detail: 'Asleep' } : {}) })
+    if (phone.on) continue
+    const { sandbox } = phone.place, id = sandbox ? 'sandboxes' : phone.place.id
+    const group = groups.get(id) ?? { id, ...(sandbox ? { label: 'Android sandboxes' } : names ? { label: phone.place.name } : {}), phones: [], rank: sandbox ? 2 : phone.place.id === here ? 0 : 1 }
+    group.phones.push({ ...phone, name: title(phone), ...(phone.place.asleep ? { detail: 'Asleep' } : {}) })
     groups.set(id, group)
   }
-  return [...groups.values()].sort((a, b) => a.rank - b.rank).map(({ rank: _rank, ...group }) => ({ ...group, phones: group.phones.sort((a, b) => Number(b.on) - Number(a.on)) }))
+  const rest = [...groups.values()].sort((a, b) => a.rank - b.rank)
+    .map(({ rank: _rank, ...group }) => ({ ...group, phones: group.phones.sort((a, b) => Number(!!a.fresh) - Number(!!b.fresh)) }))
+  const running = on.map((phone) => ({ ...phone, name: title(phone), ...(names ? { detail: phone.place.sandbox ? phone.version : phone.place.name } : {}) }))
+  return [...(running.length ? [{ id: 'running', label: 'Running', phones: running }] : []), ...rest]
+}
+
+/** The machines that have no phones to show yet: they stand at the end of the list, so nothing above moves when one answers. */
+export const waitingHosts = (hosts: readonly PhoneHost[]): readonly PhoneHost[] => hosts.filter((host) => host.state !== 'ready')
+
+/** What can be added, by machine. */
+export function phoneNeeds(hosts: readonly PhoneHost[]): { host: PhoneHost; need: Need }[] {
+  return hosts.flatMap((host) => (host.state === 'ready' ? (host.needs ?? []).map((need) => ({ host, need })) : []))
 }
 
 /** The phone that opens without a choice: the one that is on where the thread runs, else on a Mac, else anywhere. One that is off
@@ -96,4 +137,50 @@ export function phoneGroups(phones: readonly Phone[], here?: string): PhoneGroup
 export function firstPhone(phones: readonly Phone[], here?: string): Phone | undefined {
   const on = phones.filter((phone) => phone.on)
   return on.find((phone) => phone.place.id === here) ?? on.find((phone) => phone.place.mac) ?? on[0] ?? phones.find((phone) => phone.place.id === here) ?? phones[0]
+}
+
+export type PhoneView =
+  | { show: 'phone'; phone: Phone }
+  /** Something is missing on a machine. */
+  | { show: 'need'; host: PhoneHost; need: Need }
+  | { show: 'installing' | 'failed' | 'offline'; host: PhoneHost }
+  | { show: 'looking' | 'none' }
+
+/** What the panel shows: what was picked, else a phone, else the nearest reason there is none. */
+export function phoneView({ phones, hosts, picked, need, here }: { phones: readonly Phone[]; hosts: readonly PhoneHost[]; picked?: string; need?: { host: string; need: Need }; here?: string }): PhoneView {
+  const asked = need && hosts.find((host) => host.id === need.host)
+  if (asked && asked.needs?.includes(need.need)) return { show: 'need', host: asked, need: need.need }
+  const phone = phones.find((one) => one.id === picked) ?? firstPhone(phones, here)
+  if (phone) return { show: 'phone', phone }
+  const near = [...hosts].sort((a, b) => Number(b.id === here) - Number(a.id === here))
+  for (const state of ['installing', 'failed'] as const) { const host = near.find((one) => one.state === state); if (host) return { show: state, host } }
+  if (near.some((host) => host.state === 'looking')) return { show: 'looking' }
+  // A Mac is one step from an iPhone. Without one, an Android sandbox is the shortest way, and `none` offers it.
+  const mac = phoneNeeds(near).find((one) => one.need !== 'android')
+  if (mac) return { show: 'need', ...mac }
+  const away = near.find((host) => host.mac && host.state === 'offline')
+  return away ? { show: 'offline', host: away } : { show: 'none' }
+}
+
+// ---- the phone itself ----
+
+export type PhoneButton = 'home' | 'back' | 'recents' | 'rotate' | 'screenshot' | 'notify'
+export const TEXT_SIZES = ['Small', 'Default', 'Large', 'Extra large'] as const
+export const PLACES = ['San Francisco', 'New York', 'London', 'Stockholm', 'Tokyo'] as const
+export const PERMISSIONS = ['Camera', 'Microphone', 'Photos', 'Location', 'Contacts', 'Notifications'] as const
+export interface PhoneSettings {
+  dark?: boolean
+  text?: (typeof TEXT_SIZES)[number]
+  contrast?: boolean
+  stillness?: boolean
+  place?: (typeof PLACES)[number]
+  /** The app in front, and what it may use. */
+  app?: { name: string; may: readonly (typeof PERMISSIONS)[number][] }
+}
+
+/** A floating phone keeps the phone's own shape. `height` is what the person dragged it to. */
+export function floatSize(screen: Size, height: number, bounds?: Size): Size {
+  const most = bounds ? Math.min(bounds.height * 0.6, (bounds.width * 0.5 * screen.height) / screen.width) : Infinity
+  const tall = Math.round(Math.max(240, Math.min(height, most)))
+  return { width: Math.round((tall * screen.width) / screen.height), height: tall }
 }

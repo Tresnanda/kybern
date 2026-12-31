@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { controlAction, firstPhone, phoneGroups, pictureRect, takesInput, wantedSize, type Phone, type RemoteScreen } from './model.ts'
+import { controlAction, firstPhone, floatSize, phoneGroups, phoneView, pictureRect, takesInput, waitingHosts, wantedSize, type Phone, type PhoneHost, type RemoteScreen } from './model.ts'
 
 const agent = { provider: 'claude-code', name: 'Claude Code' }
 const screen = (patch: Partial<RemoteScreen>): RemoteScreen => ({ phase: 'live', size: { width: 1280, height: 800 }, mine: false, ...patch })
@@ -38,10 +38,46 @@ describe('phones', () => {
     expect(firstPhone([phone('c', mac), phone('d', box)], 'box')?.id).toBe('d')
     expect(firstPhone([])).toBeUndefined()
   })
-  test('the groups lead with the thread’s place, and phones of one name say their version', () => {
-    const groups = phoneGroups([phone('x', mac, { name: 'iPhone 17' }), phone('y', mac, { name: 'iPhone 17', version: 'iOS 26.4', on: true }), phone('z', box)], 'box')
-    expect(groups.map((group) => group.id)).toEqual(['sandboxes', 'mac'])
-    expect(groups[0]!.phones.map((one) => one.name)).toEqual(['acme-web-5'])
-    expect(groups[1]!.phones.map((one) => [one.name, one.detail])).toEqual([['iPhone 17, iOS 26.4', 'On'], ['iPhone 17, iOS 27.1', undefined]])
+  test('the ones that are on lead, then each machine, the thread’s first and the sandboxes last', () => {
+    const hosts: PhoneHost[] = [{ id: 'studio', name: 'Mac Studio', mac: true, state: 'ready' }, { id: 'mac', name: 'MacBook Pro', mac: true, state: 'ready' }]
+    const studio = { id: 'studio', name: 'Mac Studio', mac: true }
+    const groups = phoneGroups([phone('s', studio), phone('new', mac, { fresh: true }), phone('x', mac, { name: 'iPhone 17' }), phone('y', mac, { name: 'iPhone 17', version: 'iOS 26.4', on: true }), phone('z', box)], hosts, 'mac')
+    expect(groups.map((group) => group.label)).toEqual(['Running', 'MacBook Pro', 'Mac Studio', 'Android sandboxes'])
+    expect(groups[0]!.phones.map((one) => [one.name, one.detail])).toEqual([['iPhone 17, iOS 26.4', 'MacBook Pro']])
+    expect(groups[1]!.phones.map((one) => one.name)).toEqual(['iPhone 17, iOS 27.1', 'new'])
+    expect(groups[3]!.phones.map((one) => one.name)).toEqual(['acme-web-5'])
   })
+  test('a single machine is never named', () => {
+    const groups = phoneGroups([phone('a', mac, { on: true }), phone('b', mac)], [{ ...mac, state: 'ready' }])
+    expect(groups.map((group) => [group.label, group.phones[0]!.detail])).toEqual([['Running', undefined], [undefined, undefined]])
+  })
+})
+
+describe('what the phone panel shows', () => {
+  const ready: PhoneHost = { ...mac, state: 'ready' }
+  const show = (hosts: PhoneHost[], phones: Phone[] = []) => phoneView({ phones, hosts }).show
+  test('a slow or absent machine never hides the phones of the others', () => {
+    const hosts: PhoneHost[] = [ready, { id: 's', name: 'S', state: 'looking' }, { id: 'o', name: 'O', state: 'offline' }]
+    expect(show(hosts, [phone('a', mac)])).toBe('phone')
+    expect(waitingHosts(hosts).map((host) => host.id)).toEqual(['s', 'o'])
+  })
+  test('without a phone it says the nearest reason', () => {
+    expect(show([])).toBe('none')
+    expect(show([{ ...mac, state: 'looking' }])).toBe('looking')
+    expect(show([{ ...mac, state: 'installing' }])).toBe('installing')
+    expect(show([{ ...ready, needs: ['android', 'ios'] }])).toBe('need')
+    expect(show([{ ...mac, state: 'offline' }])).toBe('offline')
+    // A computer that can't run iPhones is sent to a sandbox, which needs nothing installed.
+    expect(show([{ id: 'pc', name: 'PC', state: 'ready', needs: ['android'] }])).toBe('none')
+  })
+  test('a setup that was asked for goes away once it is done', () => {
+    const asked = { phones: [phone('a', mac)], need: { host: 'mac', need: 'android' as const } }
+    expect(phoneView({ ...asked, hosts: [{ ...ready, needs: ['android'] }] }).show).toBe('need')
+    expect(phoneView({ ...asked, hosts: [ready] }).show).toBe('phone')
+  })
+})
+
+test('a floating phone keeps its shape in a small window', () => {
+  const size = floatSize({ width: 400, height: 800 }, 900, { width: 700, height: 800 })
+  expect(size).toEqual({ width: 240, height: 480 })
 })

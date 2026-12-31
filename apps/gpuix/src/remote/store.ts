@@ -3,7 +3,7 @@
 import { useSyncExternalStore, type ComponentType } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { REMOTE_SCREENS } from './flag.ts'
-import { firstPhone, type Phone, type RemoteScreen, type Size } from './model.ts'
+import type { Need, Phone, PhoneButton, PhoneHost, PhoneSettings, RemoteScreen, Size } from './model.ts'
 
 /** Draws the newest frame of a screen in a box of this size: a still picture now, the video once there is a stream. */
 export type Picture = ComponentType<{ width: number; height: number; screen: Size }>
@@ -11,10 +11,15 @@ export type Picture = ComponentType<{ width: number; height: number; screen: Siz
 export interface RemoteState {
   desktops: Readonly<Record<string, RemoteScreen>>
   phones: readonly Phone[]
+  hosts: readonly PhoneHost[]
   /** The screens of the phones that are on. */
   phoneScreens: Readonly<Record<string, RemoteScreen>>
-  /** The phone a thread shows, once the person picked one. */
+  phoneSettings: Readonly<Record<string, PhoneSettings>>
+  /** The phone in a thread's panel, once the person picked one, or the setup they asked for instead. */
   picked: Readonly<Record<string, string>>
+  asked: Readonly<Record<string, { host: string; need: Need } | undefined>>
+  /** The phone that floats over the chat, and the thread it goes back to. */
+  floating: { threadId: string; phoneId: string } | null
   pictures: Readonly<Record<string, Picture>>
 }
 
@@ -23,12 +28,16 @@ export interface RemoteSource {
   wake(id: string): void
   start(phoneId: string): void
   stop(phoneId: string): void
+  press(phoneId: string, button: PhoneButton): void
+  set(phoneId: string, settings: PhoneSettings): void
+  /** The one fix for what a machine lacks, or another try at its helper. */
+  fix(hostId: string, need?: Need): void
   reconnect(id: string): void
   /** Give a desktop another resolution. */
   resize(id: string, size: Size): void
 }
 
-let state: RemoteState = { desktops: {}, phones: [], phoneScreens: {}, picked: {}, pictures: {} }
+let state: RemoteState = { desktops: {}, phones: [], hosts: [], phoneScreens: {}, phoneSettings: {}, picked: {}, asked: {}, floating: null, pictures: {} }
 let source: RemoteSource | null = null
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
@@ -49,11 +58,6 @@ export const desktopId = boxOf
 
 export const useScreen = (id: string | null): RemoteScreen | undefined => { const remote = useRemote(); return id ? remote.desktops[id] ?? remote.phoneScreens[id] : undefined }
 
-export function usePhone(thread: Pick<Thread, 'id' | 'sandbox'>, machineId: string | undefined): Phone | undefined {
-  const { phones, picked } = useRemote()
-  return phones.find((phone) => phone.id === picked[thread.id]) ?? firstPhone(phones, boxOf(thread) ?? machineId)
-}
-
 function change(id: string, patch: Partial<RemoteScreen>) {
   const key = state.desktops[id] ? 'desktops' : 'phoneScreens'
   const screen = state[key][id]
@@ -67,9 +71,22 @@ export const wake = (id: string) => source?.wake(id)
 export const reconnect = (id: string) => source?.reconnect(id)
 export const startPhone = (id: string) => source?.start(id)
 export const stopPhone = (id: string) => source?.stop(id)
+export const pressPhone = (id: string, button: PhoneButton) => source?.press(id, button)
+export const setPhone = (id: string, settings: PhoneSettings) => source?.set(id, settings)
+export const fixHost = (id: string, need?: Need) => source?.fix(id, need)
 
 /** Shows `phone` in the thread's panel. Picking one that is off starts it. */
 export function pickPhone(threadId: string, phone: Phone) {
-  setRemote({ picked: { ...state.picked, [threadId]: phone.id } })
+  keepPhone(threadId, phone.id)
   if (!phone.on) startPhone(phone.id)
 }
+/** The panel stays with a phone it has shown, whatever a slower machine still brings. */
+export function keepPhone(threadId: string, phoneId: string) {
+  if (state.picked[threadId] === phoneId && !state.asked[threadId]) return
+  setRemote({ picked: { ...state.picked, [threadId]: phoneId }, asked: { ...state.asked, [threadId]: undefined } })
+}
+export const askSetup = (threadId: string, host: string, need: Need) => setRemote({ asked: { ...state.asked, [threadId]: { host, need } } })
+
+/** While it floats a phone is there to be watched, so an agent gets it back. */
+export function floatPhone(threadId: string, phoneId: string) { handBack(phoneId); setRemote({ floating: { threadId, phoneId } }) }
+export const landPhone = () => setRemote({ floating: null })

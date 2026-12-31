@@ -25,9 +25,10 @@ export type Tab =
   | { kind: 'artifact'; path: string; title?: string; url?: string }
   | { kind: 'mermaid'; code: string; title?: string }
   | { kind: 'image'; source: string; label?: string }
-  /** The screen of the thread's sandbox, and the phone beside the thread (`remote/`). */
+  /** The screen of the thread's sandbox (`remote/`). */
   | { kind: 'desktop' }
-  | { kind: 'phone' }
+  /** One tab for each phone. Without an `id` there is none yet, and the tab says what to do. */
+  | { kind: 'phone'; id?: string }
   /** A pinned child thread (native subagent, delegated agent or helper). */
   | { kind: 'thread'; id: string; title?: string }
 
@@ -75,7 +76,8 @@ export function normalizeTab(tab: Tab, cwd?: string | null): Tab {
 /** One string per openable thing: reopening it focuses the existing tab. */
 export function tabKey(tab: Tab): string {
   switch (tab.kind) {
-    case 'chat': case 'preview': case 'review': case 'desktop': case 'phone': return tab.kind
+    case 'chat': case 'preview': case 'review': case 'desktop': return tab.kind
+    case 'phone': return tab.id ? `phone:${tab.id}` : 'phone'
     case 'file': return `file:${tab.root}:${tab.path}`
     case 'diff': return `diff:${tab.range ? `${tab.range.base ?? ''}..${tab.range.head}:` : ''}${tab.path ?? '*'}`
     case 'terminal': return `terminal:${tab.id}`
@@ -279,7 +281,7 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   preview: () => true,
   review: () => true,
   desktop: () => REMOTE_SCREENS,
-  phone: () => REMOTE_SCREENS,
+  phone: (t) => REMOTE_SCREENS && (t.id === undefined || typeof t.id === 'string'),
   file: (t) => typeof t.path === 'string' && (t.root === 'project' || t.root === 'thread') && (t.line === undefined || Number.isInteger(t.line)),
   diff: (t) => (t.path === undefined || typeof t.path === 'string') && (t.range === undefined || validRange(t.range)),
   terminal: (t) => typeof t.id === 'string' && (t.machineId === undefined || typeof t.machineId === 'string'),
