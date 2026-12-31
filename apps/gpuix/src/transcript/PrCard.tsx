@@ -15,7 +15,8 @@ import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { glyph, Icon } from '../icons.tsx'
 import { popTransform } from '../kit/Pop.tsx'
 import { Skeleton } from '../kit/Skeleton.tsx'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { getNav } from '../nav/store.ts'
 import { raisedRim, useGlass } from '../platform/glass.ts'
 import { onWindowVisibility } from '../native/visibility.ts'
@@ -215,7 +216,7 @@ function MergeDialog({ detail, target, method, close, onMerged }: { detail: PrDe
       onMerged()
     } catch (e) { setError(problemLine(e, { action: 'merge the pull request' })); setBusy(false) }
   }
-  return <Dialog instant={getNav().keyboardNav} testId="pr-card-confirm" onClose={() => { if (!busy) close() }}>
+  return <Dialog busy={busy} instant={getNav().keyboardNav} testId="pr-card-confirm" onClose={() => { if (!busy) close() }}>
     <DialogHeader title="Merge pull request?" description={`${METHOD_WORDS[method ?? 'squash']} #${pr.number} at the reviewed head into ${pr.base}. The branch stays available.`} onClose={() => { if (!busy) close() }} />
     {error && <div style={{ padding: 16 }}><Label color={t.red}>{error}</Label></div>}
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 16 }}>

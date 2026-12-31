@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectsBrowseResult } from '../../../../packages/kybern-client/src/types.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { RADIUS } from '../kit/controls.ts'

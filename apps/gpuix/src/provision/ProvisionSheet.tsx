@@ -15,7 +15,7 @@ import { useControls } from '../kit/controls.ts'
 import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine } from '../machines/index.ts'
-import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
+import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { EnvFileList, FolderField, ProgressBar, targetClient, useProvisionPlan } from './parts.tsx'
 import { useMachineLive } from '../machines/away.ts'
@@ -26,7 +26,7 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   const t = useTheme()
   const c = useControls()
   const Frame = inline
-    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 560, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
+    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number; busy?: boolean }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 560, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
     : Dialog
   const [sourceId, setSourceId] = useState<string | null>(null)
   const context = useMemo(() => provisionContextOf(projectId, machineId, sourceId), [projectId, machineId, sourceId])
@@ -89,7 +89,7 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
     </Frame>
   }
 
-  return <Frame onClose={dismiss} width={560} testId="provision-sheet">
+  return <Frame onClose={dismiss} busy={busy} width={560} testId="provision-sheet">
     <DialogHeader title={title} description={COPY.sheetDescription(target?.machineName ?? 'The machine', source?.machineName ?? 'this machine')} onClose={dismiss} />
     <DialogBody footer scroll>
       {!context || !source ? <Hint>{context ? `No machine that has ${project} is online to send it.` : 'This project is not on any machine of your network.'}</Hint> : <>

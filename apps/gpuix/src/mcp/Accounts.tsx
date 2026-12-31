@@ -4,7 +4,7 @@
 // name; projects and threads pick the account in their tool settings.
 import { useRef, useState } from 'react'
 import { MCP_FIRST_ACCOUNT, type McpAccount, type McpServerEntry, type McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { Field } from '../environments/kit.tsx'
+import { Field } from '../kit/Dialog.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { Avatar } from '../kit/Avatar.tsx'
 import { Button } from '../kit/Button.tsx'

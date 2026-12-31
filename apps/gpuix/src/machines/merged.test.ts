@@ -5,7 +5,7 @@ import type { MergedView } from '../../../../packages/kybern-client/src/machines
 import { FREE_CHAT_PROJECT_ID, type Project, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { setSpacePlacements, spaceProject } from '../../../../packages/kybern-client/src/spacePlacements.ts'
 beforeEach(() => setSpacePlacements([]))
-import { ListMerger, ownProjectOf } from './merged.ts'
+import { ListMerger, ownProjectOf, continuationOf, withoutMovedCopies, type StateThread } from './merged.ts'
 import { underParents } from '../nav/remoteChildren.ts'
 
 const project = (id: string, name: string, root: string | null, extra: Partial<Project> = {}): Project => ({ id, name, path: `/w/${name}`, is_git: true, brief_in_all_threads: false, repo: root ? { root_commit: root } : null, space_id: 's-mac', created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', ...extra }) as Project
@@ -161,4 +161,19 @@ test('a group whose folder is gone on the other machine stays in its row, and th
   const healthy = [project('g-vps', 'group', null, { kind: 'group', repos, members: members('ok') } as Partial<Project>)]
   const fine = new ListMerger().merge({ view: view({ projects: localProjects, threads: [] }, { projects: healthy, threads: [] }), localProjects, spaceOfForeign: space })
   expect(fine.goneOf.size).toBe(0)
+})
+
+test('a thread that moved is listed once, where it is now', () => {
+  const old = { id: 'a', moved: { state: 'departed', peer: 'fedora', peer_thread_id: 'b', operation_id: 'o' } } as unknown as StateThread
+  const leaving = { id: 'c', moved: { state: 'departing', peer: 'fedora', operation_id: 'o' } } as unknown as StateThread
+  const now = { id: 'b', machineId: 'fedora' } as unknown as StateThread
+  const all = [old, leaving, now]
+  expect(withoutMovedCopies(all, () => true).map((thread) => thread.id)).toEqual(['c', 'b'])
+  expect(withoutMovedCopies(all, () => true)).toBe(withoutMovedCopies(all, () => true))
+  // The machine left the network: the copy is all there is.
+  expect(withoutMovedCopies(all, () => false)).toBe(withoutMovedCopies(all, () => false))
+  expect(withoutMovedCopies(all, () => false)).toHaveLength(3)
+  expect(continuationOf(old, all, 'mac')).toBe(now)
+  expect(continuationOf(old, [{ ...now, machineId: 'satya' }], 'mac')).toBeNull()
+  expect(continuationOf(leaving, all, 'mac')).toBeNull()
 })

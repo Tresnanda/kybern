@@ -132,6 +132,12 @@ const parentPath = (p: string) => (p.lastIndexOf('/') === -1 ? '' : p.slice(0, p
 /** The chips a draft's text carries (mentioned files, picked skills, thread and item references). */
 export type DraftReferences = { mentioned: Set<string>; picked: Map<string, SkillInfo>; threads: ComposerThreadReference[]; mentions: ComposerMentionReference[] }
 const referenceDrafts = new Map<string, DraftReferences>()
+export function carryReferences(from: string, to: string) {
+  const references = referenceDrafts.get(from)
+  if (!references) return
+  referenceDrafts.delete(from)
+  referenceDrafts.set(to, references)
+}
 
 export function useCompletion({
   draftKey,

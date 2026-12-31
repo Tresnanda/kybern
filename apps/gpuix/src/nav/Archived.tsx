@@ -16,7 +16,8 @@ import { requireProjectClient, useApp } from '../state.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { unarchiveThread } from './actions.ts'
 import { openThread } from './history.ts'
-import { Dialog, DialogHeader, muted } from './overlay.tsx'
+import { Dialog, muted } from './overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { setNav, useNav } from './store.ts'
 
 export function ArchivedDialog() {

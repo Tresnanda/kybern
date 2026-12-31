@@ -10,7 +10,8 @@ import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { revealTransform, SwapOnChange } from '../motion/kit.tsx'
 import { handOff } from './actions.ts'
 import { N } from './glyphs.ts'
-import { Dialog, DialogHeader, muted } from './overlay.tsx'
+import { Dialog, muted } from './overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { setNav, useNav } from './store.ts'
 
 /** The target row's trailing slot: the arrow fades in with a 4px slide on hover and out over 100 ms (`t-reveal`); the loader swaps in for it when the hand-off starts (`IconSwap`). */

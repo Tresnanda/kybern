@@ -87,7 +87,8 @@ import { glyphOfMachine, useMachines } from './machines/index.ts'
 import { readClipboardFrom, sendClipboardTo } from './machines/clipboard.ts'
 import { MachineBadge } from './sidebar/MachineBadge.tsx'
 import { PlaceLine } from './machines/ThreadMachine.tsx'
-import { useCompletion, type AttachmentView } from './composer/Completion.tsx'
+import { stayForMessage } from './fork/waiting.ts'
+import { carryReferences, useCompletion, type AttachmentView } from './composer/Completion.tsx'
 import { findSecret, scanInsert, type SecretMatch } from './composer/secretCatcher.ts'
 import { isSummonedCard } from './shell/waitingLine.ts'
 import { SecretDetected, SecretNameForm, type SecretWorkspace, type StoredSecret } from './composer/SecretCatch.tsx'
@@ -262,7 +263,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
       onSend={(message, delivery) => {
         // A message typed while a visual or a question's block waits for an answer answers it in words.
         const waiting = pendingVisualAnswer(threadId), asked = pendingBlockQuestion(threadId)
-        return (waiting && replyToVisual(waiting, message)) || (asked && replyToQuestion(asked, message)) || sendToThread(threadId, message, delivery)
+        return (waiting && replyToVisual(waiting, message)) || (asked && replyToQuestion(asked, message)) || stayForMessage(threadId, thread.machineId)?.then(() => sendToThread(threadId, message, delivery)) || sendToThread(threadId, message, delivery)
       }}
       sendDisabled={waitingChat}
       sendDisabledReason={waitingChat ? `Waiting for ${machineName(thread.machineId)}. You can send again once it has the chat.` : undefined}
@@ -668,6 +669,17 @@ function uncataloguedName(id: string): string {
   const claude = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?$/)
   if (!claude) return model
   return `Claude ${claude[1]![0]!.toUpperCase()}${claude[1]!.slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`
+}
+
+const threadDraftKey = (paneId: string, threadId: string) => `${paneId}:thread:${threadId}`
+/** What was typed goes with a thread that moved to another machine; its files upload again there (`uploadAgain`). */
+export function carryDraft(paneId: string, from: string, to: string) {
+  const [old, next] = [threadDraftKey(paneId, from), threadDraftKey(paneId, to)]
+  const draft = drafts.get(old)
+  if (!draft || drafts.get(next)) return
+  carryReferences(old, next)
+  drafts.keep(next, draft.text, draft.attachments.map((a) => ({ ...a, machine: from })))
+  drafts.drop(old, true)
 }
 
 /** Text and attachments kept per thread or project while the composer is away (`composer/drafts.ts`). */

@@ -5,6 +5,8 @@ import { N } from '../nav/glyphs.ts'
 import { ContextMenu, MenuItem, MenuLabel } from '../nav/overlay.tsx'
 import { getNav, setNav, useNav } from '../nav/store.ts'
 import { useCurrentSpaceId } from '../spaces/current.ts'
+import { hasMachine } from '../machines/index.ts'
+import { withoutMovedCopies } from '../machines/merged.ts'
 import { useApp } from '../state.ts'
 import type { Theme } from '../theme.ts'
 import { useTheme } from '../ui.tsx'
@@ -20,7 +22,7 @@ const KIND_DOT: Record<AttentionKind, (t: Theme) => string> = {
 /** At the end of the title bar over the sidebar, whose list it filters to the threads that need attention; right-click to dismiss. */
 export function NotificationBell() {
   const t = useTheme()
-  const allThreads = useApp((s) => s.threads)
+  const allThreads = useApp((s) => withoutMovedCopies(s.threads, hasMachine))
   const everyProject = useApp((s) => s.projects)
   const spaceId = useCurrentSpaceId()
   // The bell covers the active space; the rail's space tiles cover the others.

@@ -9,7 +9,7 @@ import { Swap } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { EASE } from '../motion/tokens.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
-import { Label, LOGO_SVG, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, LOGO_SVG, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import type { Theme } from '../theme.ts'
 import { useLoopRunning } from '../native/loop-visibility.ts'
 import { justClosed } from './AgentPopover.tsx'
@@ -131,7 +131,7 @@ function Tile({ agent, x, y, hub, quick, open, onClick, loopOn }: {
             )}
             {(state === 'ready' || working || state === 'update') && (
               state === 'ready'
-                ? <div paintTransform={PATCHED_NATIVE ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.5, ease: bez(EASE.out) } } : undefined} style={{ position: 'absolute', left: -5, top: -5, right: -5, bottom: -5, borderRadius: 27, borderWidth: 1.5, borderColor: t.green, pointerEvents: 'none' }} />
+                ? <div paintTransform={PATCHED_NATIVE ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.5, ease: bez(EASE.out) } } : undefined} style={{ position: 'absolute', left: -5, top: -5, right: -5, bottom: -5, borderRadius: 27, borderWidth: 1.5, borderColor: ink(t, 0.28), pointerEvents: 'none' }} />
                 : <BreathingRing color={ringColor} running={working && loopOn} />
             )}
             {state === 'installing' && (
@@ -261,7 +261,7 @@ function ReadyCount({ ready, color }: { ready: number; color: string }) {
 }
 const RollInline = ({ value, color }: { value: number; color: string }) => <Roll value={value} size={12} lineHeight={16} color={color} weight={500} />
 
-/** One DEFAULT badge that moves between tiles instead of one per tile (SPEC §3c). */
+/** One Default badge that moves between tiles instead of one per tile (SPEC §3c). */
 function DefaultBadge({ x, y }: { x: number; y: number }) {
   const t = useTheme()
   const first = useRef(true)
@@ -274,8 +274,8 @@ function DefaultBadge({ x, y }: { x: number; y: number }) {
       transition={REDUCED_MOTION ? { duration: 0 } : { type: 'spring', duration: 0.6, bounce: 0 }}
       style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
     >
-      <div paintTransform={appear ? riseTransform({ duration: 0.42, y: 4, scale: 0.85 }) : undefined} style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: t.green }}>
-        <Label color="#ffffff" size={10.5} lineHeight={14} weight={700} style={{ whiteSpace: 'nowrap' }}>DEFAULT</Label>
+      <div paintTransform={appear ? riseTransform({ duration: 0.42, y: 4, scale: 0.85 }) : undefined} style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: t.text }}>
+        <Label color={t.surface} size={11} lineHeight={14} weight={600} style={{ whiteSpace: 'nowrap' }}>Default</Label>
       </div>
     </PaintTranslate>
   )

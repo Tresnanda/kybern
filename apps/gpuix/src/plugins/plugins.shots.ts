@@ -35,7 +35,7 @@ for (const theme of themes) {
       else await app.getByTestId('plugin-copy-sheet').waitFor({timeoutMs: 15000})
       if (mode === 'page-different') await click('plugins-filter-different')
       if (mode === 'page-missing') await click('plugins-filter-missing')
-      if (mode === 'result') { await click('plugin-to-vps'); await click('plugin-replace'); await click('plugin-copy-confirm'); await app.getByTestId('plugin-copy-results').waitFor({timeoutMs:15000}) }
+      if (mode === 'result') { await click('plugin-to-vps'); await click('plugin-copy-confirm'); await app.getByTestId('plugin-copy-results').waitFor({timeoutMs:15000}) }
       await settle(700)
       await app.screenshot({ path: `${out}/${mode}-${theme}.png` })
       console.log('shot', mode, theme)

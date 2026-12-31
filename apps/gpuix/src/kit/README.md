@@ -116,6 +116,11 @@ does not close it, →, Enter and Space open it and light the first item, ← / 
 
 ## Dialogs and sheets (`AlertDialog.tsx`, `Sheet.tsx`)
 
+Every sheet and dialog is `nav/overlay.tsx`'s `Dialog` with the parts of `Dialog.tsx` inside: `DialogHeader` (title, one optional
+line, the X), `DialogBody` (`footer` when buttons follow, `scroll` when it can outgrow the window), `DialogFooter`, and between them
+`Field`, `Hint`, `ErrorText`, `Disclosure`. `busy` on the `Dialog` keeps Escape, the X and a press outside from closing it while its work
+runs. Machines to choose from, one or several, are `machines/MachineChoices.tsx`. Don't draw another header, footer or machine tile.
+
 `AlertDialog` (props `open`/`defaultOpen`/`onOpenChange`, `width` 512, `testId`) with `AlertDialogHeader`, `AlertDialogTitle`,
 `AlertDialogDescription`, `AlertDialogFooter` (`variant: 'default' | 'bare'`), `AlertDialogClose` (`variant` outline, `onClick`, `block` to share the footer's width).
 `Sheet` (`side` right/left/top/bottom, `variant`, `showCloseButton`, `dismissible`, `width` 448) with `SheetHeader`, `SheetTitle`,

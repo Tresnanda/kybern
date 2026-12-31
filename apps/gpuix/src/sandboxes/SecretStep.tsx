@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { SANDBOX_SUBJECTS } from '../../../../packages/kybern-client/src/types.ts'
-import { Field } from '../environments/kit.tsx'
+import { Field } from '../kit/Dialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { failure, type Failure } from '../problems/Line.tsx'

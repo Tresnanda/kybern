@@ -156,6 +156,28 @@ export class ListMerger {
   }
 }
 
+type MovingThread = Pick<StateThread, 'id' | 'moved' | 'machineId'>
+/** The listed thread that carries on one that moved to another machine. */
+export function continuationOf<T extends MovingThread>(thread: Pick<StateThread, 'moved'>, threads: readonly T[], local: MachineId | undefined): T | null {
+  const moved = thread.moved
+  if (moved?.state !== 'departed' || !moved.peer_thread_id) return null
+  return threads.find((item) => item.id === moved.peer_thread_id && (item.machineId ?? local) === moved.peer) ?? null
+}
+
+const shownThreads = new WeakMap<readonly MovingThread[], { peers: string; shown: readonly MovingThread[] }>()
+/** The threads a list shows: one that moved is listed once, where it is now. Its old copy stays away while that machine is in
+ *  the network, also once the thread was archived there; without the machine the copy is all there is. */
+export function withoutMovedCopies<T extends MovingThread>(threads: T[], hasMachine: (machineId: MachineId) => boolean): T[] {
+  const departed = threads.filter((thread) => thread.moved?.state === 'departed')
+  if (!departed.length) return threads
+  const peers = departed.map((thread) => (hasMachine(thread.moved!.peer) ? '1' : '0')).join('')
+  const old = shownThreads.get(threads)
+  if (old?.peers === peers) return old.shown as T[]
+  const shown = threads.filter((thread) => thread.moved?.state !== 'departed' || !hasMachine(thread.moved.peer))
+  shownThreads.set(threads, { peers, shown })
+  return shown
+}
+
 /** Pinned first, then newest: the order the sidebar lists threads in. */
 export const byPinnedThenNewest = (a: Thread, b: Thread) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at)
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { WorktreeInspectResult } from '../../../../packages/kybern-client/src/types.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
@@ -41,7 +42,7 @@ export function WorktreeCleanup({ threadId, machineId, close }: { threadId: stri
   // A title that already ends a sentence ("…ok.", a truncated "…") takes no second full stop.
   const title = thread?.title ?? 'This thread'
   const lead = /[.!?…]$/.test(title) ? title : `${title}.`
-  return <Dialog onClose={dismiss} width={512} testId="worktree-cleanup"><DialogHeader title={inspection?.exists === false ? 'Worktree removed' : 'Remove this worktree?'} description={`${lead} Keep this conversation and saved source. Continuing recreates its worktree.`} onClose={dismiss} />
+  return <Dialog busy={busy} onClose={dismiss} width={512} testId="worktree-cleanup"><DialogHeader title={inspection?.exists === false ? 'Worktree removed' : 'Remove this worktree?'} description={`${lead} Keep this conversation and saved source. Continuing recreates its worktree.`} onClose={dismiss} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft:16, paddingRight:16, paddingTop:12, paddingBottom:12 }}>
       {error && <WorktreeProblem error={error} retry={failed.current === 'remove' ? () => void remove() : () => setReload((n) => n + 1)} action={failed.current === 'remove' ? 'remove the worktree' : 'check the worktree'} />}
       {!inspection && !error && <Label color={t.textSecondary} size={14}>Checking worktree owners and source…</Label>}

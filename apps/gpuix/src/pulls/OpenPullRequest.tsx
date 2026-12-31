@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getState, useApp } from '../state.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Label, useTheme } from '../ui.tsx'

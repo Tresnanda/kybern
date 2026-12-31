@@ -39,6 +39,8 @@ import { canMoveNavHistory, goBack, goForward, goPage, isNavEntryValid, newThrea
 import { Dialog, muted } from './overlay.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
 import { isEmacsCtrl, SHORTCUT, shortcutCaps } from '../platform/keys.ts'
+import { hasMachine } from '../machines/index.ts'
+import { withoutMovedCopies } from '../machines/merged.ts'
 import { getNav, setNav, useNav } from './store.ts'
 
 interface Item {
@@ -60,7 +62,7 @@ function PaletteDialog() {
   const t = useTheme()
   const { renderer } = useGpuix()
   const notes = useNotes((s) => s.notes)
-  const listed = useApp((s) => s.threads)
+  const listed = useApp((s) => withoutMovedCopies(s.threads, hasMachine))
   // Agents other machines run for a thread here are not in the list but can be found and opened by title.
   const childrenNav = useNav((s) => s.children)
   const threads = useMemo(() => {

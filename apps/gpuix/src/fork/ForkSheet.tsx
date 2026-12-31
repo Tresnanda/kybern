@@ -1,13 +1,11 @@
 // "Fork to another machine…" (design §7.1): pick a machine that has the project, read and edit the hand-off note, and
 // fork. The daemon snapshots the work to a branch, sends it to the machine and starts a thread there; the source thread
 // gets a notice when it arrives (`transcript/rows.tsx`). Both threads stay live. An offline machine receives the fork
-// when it is back, through the outbox. In `move` mode ("Continue on another machine…", design §7.2) the same sheet moves
-// the thread instead: the work and the conversation go there and this thread becomes read-only with a link.
+// when it is back, through the outbox.
 import { problemSentence } from '../problems/sentence.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { forkParams, forkQueuedText, forkSheetDefaults, type ForkInstance } from '../../../../packages/kybern-client/src/forkMachine.ts'
-import { moveParams, moveQueuedText } from '../../../../packages/kybern-client/src/continueOn.ts'
+import { forkParams, forkQueuedText, forkSheetDefaults } from '../../../../packages/kybern-client/src/forkMachine.ts'
 import { agentLine, defaultAgent, machineChoiceDetail, noAgentWarning, targetModel, type KindedChoice } from '../../../../packages/kybern-client/src/machineAgents.ts'
 import { findModel, modelQualifier, triggerTraits } from '../../../../packages/kybern-client/src/models.ts'
 import type { ProviderKind, ProviderModel } from '../../../../packages/kybern-client/src/types.ts'
@@ -24,30 +22,14 @@ import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { TextArea } from '../kit/TextArea.tsx'
-import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
+import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { forkTargetsOf } from './targets.ts'
-import { provisionContextOf } from '../provision/targets.ts'
-import { FolderField, useProvisionPlan } from '../provision/parts.tsx'
-import { defaultPath, displayPath, expandPath, partialGroupDetail, pathAccepted } from '../../../../packages/kybern-client/src/provision.ts'
-import { ownProjectOf } from '../machines/merged.ts'
-import { threadClient } from '../state.ts'
+import { ProvisionLine, useSheetTargets, useTargetFolder } from './targetParts.tsx'
 
-/** A machine of the sheet: one that has the project, or one it will be added to first. */
-type SheetTarget = ForkInstance & { missing?: boolean }
-
-export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threadId: string; machineId?: string; close: () => void; mode?: 'fork' | 'move' }) {
-  const move = mode === 'move'
+export function ForkSheet({ threadId, machineId, close }: { threadId: string; machineId?: string; close: () => void }) {
   const t = useTheme()
   const thread = useApp((s) => s.threads.find((item) => item.id === threadId && item.machineId === machineId))
-  // Machines without the project are offered too: the daemon adds it there first, then forks or moves.
-  const targets = useMemo<SheetTarget[]>(() => {
-    if (!thread) return []
-    const having = forkTargetsOf(thread)
-    const context = thread.subagent ? null : provisionContextOf(ownProjectOf(thread), thread.machineId)
-    const missing = (context?.targets ?? []).filter((item) => !item.has).map((item) => ({ machineId: item.machineId, machineName: item.machineName, projectId: '', online: item.online, missing: true }))
-    return [...having.filter((item) => !missing.some((other) => other.machineId === item.machineId)), ...missing]
-  }, [thread])
+  const targets = useSheetTargets(thread)
   const [state, setState] = useState(() => forkSheetDefaults(targets, ''))
   const [generated, setGenerated] = useState<string | null>(null)
   const [noteError, setNoteError] = useState('')
@@ -85,16 +67,7 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
     return () => { clearInterval(timer); clearTimeout(stop) }
   }, [generated, renderer])
   const target = targets.find((item) => item.machineId === state.machine) ?? targets[0]
-  // A machine without the project: where it goes there (proposed by that machine, changeable) travels with the fork.
-  const [sourceClient] = useState(() => { try { return threadClient(threadId, machineId) } catch { return null } })
-  const [addPath, setAddPath] = useState<string | null>(null)
-  const [changing, setChanging] = useState(false)
-  const { plan: addPlan, check: addCheck, checking: addChecking } = useProvisionPlan(sourceClient, thread ? ownProjectOf(thread) : '', target?.missing ? target.machineId : null, addPath)
-  useEffect(() => { setAddPath(null); setChanging(false) }, [target?.machineId])
-  useEffect(() => { if (addPlan && addPath === null) setAddPath(defaultPath(addPlan)) }, [addPlan, addPath])
-  const addReady = !target?.missing || (!!addPlan && !addPlan.blocked && !addChecking && pathAccepted(addCheck) && (addPath !== null || !addPlan.target.online))
-  const provision = target?.missing ? { provision: { ...(addPath ? { path: expandPath(addPath, addPlan?.target_home, addPlan?.target.os) } : {}) } } : {}
-  const addShown = addPlan && addPath ? displayPath(addPath, addPlan.target_home, addPlan.target.os) : null
+  const folder = useTargetFolder(thread, target)
   // The new thread starts a turn at once, so it needs an agent that can sign in there: the thread's own when it can, else one that is.
   const agents = useMachineAgents(target?.machineId)
   const [picked, setPicked] = useState<{ machine: string; kind: ProviderKind } | null>(null)
@@ -117,24 +90,19 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
     return Promise.resolve(true)
   }
   const fork = async () => {
-    if (!target || generated === null || blocked || !addReady) return
+    if (!target || generated === null || blocked || !folder.ready) return
     setBusy(true); setError('')
     try {
-      if (move) {
-        const result = await callThread(threadId, 'threads.move_to_machine', { ...moveParams(threadId, target, state, generated, null, agent, choice), ...provision }, machineId)
-        toast.success(moveQueuedText(result.target_name, target.online), { description: target.online ? 'This thread becomes read-only with a link once it arrives.' : 'It waits in the outbox; nothing is locked meanwhile.' })
-      } else {
-        const result = await callThread(threadId, 'threads.fork_to_machine', { ...forkParams(threadId, target, state, generated, null, agent, choice), ...provision }, machineId)
-        toast.success(forkQueuedText(result.target_name, target.online), { description: target.online ? 'A notice in this thread links to the new one when it arrives.' : 'It waits in the outbox.' })
-      }
+      const result = await callThread(threadId, 'threads.fork_to_machine', { ...forkParams(threadId, target, state, generated, null, agent, choice), ...folder.params }, machineId)
+      toast.success(forkQueuedText(result.target_name, target.online), { description: target.online ? 'A notice in this thread links to the new one when it arrives.' : 'It waits in the outbox.' })
       close()
     } catch (e) { setError(problemSentence(e, { action: 'fork the thread' })); setBusy(false) }
   }
   const dismiss = () => { if (!busy) close() }
   const signedOut = agents?.find((item) => item.kind === agent && item.available && item.signedIn === false)
   const installed = agents?.filter((item) => item.available) ?? []
-  return <Dialog onClose={dismiss} width={560} testId={move ? 'move-sheet' : 'fork-sheet'}>
-    <DialogHeader title={move ? 'Continue on another machine' : 'Fork to another machine'} description={move ? 'Moves the thread and its uncommitted work. This one becomes read-only.' : 'Starts a copy there with a hand-off note. Both threads keep going.'} onClose={dismiss} />
+  return <Dialog busy={busy} onClose={dismiss} width={560} testId="fork-sheet">
+    <DialogHeader title="Fork to another machine" description="Starts a copy there with a hand-off note. Both threads keep going." onClose={dismiss} />
     <DialogBody footer scroll>
       {targets.length === 0
         ? <Hint>No other machine is in your network yet.</Hint>
@@ -142,14 +110,7 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
           {targets.map((item) => <MachineChoice key={item.machineId} testId={`fork-machine-${item.machineId}`} machineId={item.machineId} name={item.machineName} online={item.online} checked={target?.machineId === item.machineId} disabled={busy}
             detail={!item.online ? machineChoiceDetail(false, null) : item.missing ? 'Without this project' : undefined} onSelect={() => setState({ ...state, machine: item.machineId })} />)}
         </MachineChoices></Field>}
-      {target?.missing && <div testId="fork-provision" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {addPlan?.blocked ? <ErrorText testId="fork-provision-blocked">{addPlan.blocked}</ErrorText> : changing && addPlan
-          ? <Field label={`Folder on ${target.machineName}`}><FolderField testId="fork-provision-folder" plan={addPlan} path={addPath ?? ''} onPath={setAddPath} check={addCheck} checking={addChecking} disabled={busy} /></Field>
-          : <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <div style={{ display: 'flex', flexShrink: 1, flexGrow: 1, minWidth: 0 }}><Hint>{addPlan ? `${partialGroupDetail(addPlan) ? "The missing repos are added first" : `${target.machineName} gets the project first${addShown ? `, in ${addShown}` : ''}`}${addPlan.env_files.length ? `, with ${addPlan.env_files.length === 1 ? 'its env file' : `its ${addPlan.env_files.length} env files`}` : ''}; then the ${move ? 'thread moves' : 'fork starts'} there.` : `Asking ${target.machineName} where it keeps projects…`}</Hint></div>
-            {addPlan && addPlan.target.online && <Button size="sm" variant="ghost" testId="fork-provision-change" style={{ flexShrink: 0 }} disabled={busy} onClick={() => setChanging(true)}>Change folder…</Button>}
-          </div>}
-      </div>}
+      {target?.missing && <ProvisionLine target={target} folder={folder} busy={busy} then="the fork starts there" />}
       {/* Only the agents installed there; a signed-out Claude, Codex or Grok Build says so (omp, OpenCode and pi have no sign-in). */}
       {target && installed.length > 0 && <Field label="Agent"><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -173,18 +134,18 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
         <TextArea ref={noteField} onFocus={() => { noteTouched.current = true }} key={generated === null ? 'writing' : 'written'} testId="fork-note" label="Hand-off note" value={generated === null ? '' : state.note} placeholder={generated === null ? 'Writing the hand-off note…' : 'What the other machine needs to pick this up'} disabled={generated === null || busy} minRows={6} maxRows={12} onChange={(note) => setState((current) => ({ ...current, note }))} />
         {noteError && <ErrorText testId="fork-note-error">{noteError}</ErrorText>}
       </Field>
-      {!move && <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
         <Checkbox testId="fork-push-origin" aria-label="Also push to origin" checked={state.pushOrigin} disabled={busy} onCheckedChange={(pushOrigin) => setState((current) => ({ ...current, pushOrigin }))} style={{ marginTop: 3 }} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 1, minWidth: 0 }}>
           <Label color={t.text} size={14} lineHeight={22}>Also push to origin</Label>
           <Hint>Off by default, because the repository may be public. The work reaches the other machine either way.</Hint>
         </div>
-      </div>}
+      </div>
       {error && <ErrorText testId="fork-error">{error}</ErrorText>}
     </DialogBody>
     <DialogFooter>
       <Button size="lg" variant="secondary" disabled={busy} onClick={dismiss}>Cancel</Button>
-      <Button size="lg" variant="primary" testId={move ? 'move-confirm' : 'fork-confirm'} busy={busy} disabled={!target || generated === null || blocked || !addReady} onClick={() => void fork()}>{target ? `${move ? 'Continue on' : 'Fork to'} ${target.machineName}` : move ? 'Continue there' : 'Fork'}</Button>
+      <Button size="lg" variant="primary" testId="fork-confirm" busy={busy} disabled={!target || generated === null || blocked || !folder.ready} onClick={() => void fork()}>{target ? `Fork to ${target.machineName}` : 'Fork'}</Button>
     </DialogFooter>
   </Dialog>
 }

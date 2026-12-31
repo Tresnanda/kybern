@@ -38,6 +38,7 @@ import { T } from './transcript/glyphs.ts'
 import { alpha, CODE, muted } from './transcript/kit.tsx'
 import { over } from './theme.ts'
 import { AnswerImages, DateSeparator, Turn, TurnFooter, turnTimestamp } from './transcript/Turn.tsx'
+import { moveLineOf, withCarriedTurns } from './transcript/moved.ts'
 import { RotationRow } from './transcript/Rotation.tsx'
 import { SessionClearedRow, SettingsChangedRow } from './transcript/SessionMarkers.tsx'
 import { IdleCompactionRow } from './transcript/IdleCompaction.tsx'
@@ -96,7 +97,8 @@ export function Transcript() {
   const threadRunning = useApp((s) => s.open.thread?.status === 'running' || s.open.thread?.status === 'awaiting-approval')
   const earlierError = useEarlierError()
   const groupTurns = useMemo(() => createTurnGrouper(), [threadId])
-  const turns = useMemo(() => groupTurns(blocks), [blocks, groupTurns])
+  const moved = thread?.origin?.kind.kind === 'move'
+  const turns = useMemo(() => withCarriedTurns(groupTurns(blocks), moved), [blocks, groupTurns, moved])
   const rowStateScope = useMemo(() => new Map<string, unknown>(), [threadId])
   const list = useRef<PublicInstance>(null)
   const restoreFocus = useCallback((elementId: number) => {
@@ -149,7 +151,7 @@ export function Transcript() {
   }, [renderer, surfaceNode, topNode, bottomNode, threadId, loaded, turns.length, hasEarlier])
   // One rail mark per user prompt, with the desktop's preview text (`lib/transcriptNavigation.ts`).
   const buildNavigation = useMemo(() => createTranscriptNavigation(), [threadId])
-  const navigationItems = useMemo(() => buildNavigation(turns as never), [buildNavigation, turns])
+  const navigationItems = useMemo(() => buildNavigation((moved ? turns.filter(turn => !moveLineOf(turn)) : turns) as never), [buildNavigation, turns, moved])
   const railItems = useMemo<RailItem[]>(() => navigationItems.map(item => ({ id: item.id, label: item.label, description: item.description })), [navigationItems])
   const [codeState, setCodeState] = useState<Record<string, CodeState>>({})
   const [activeId, setActiveId] = useState<string | null>(null)

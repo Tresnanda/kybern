@@ -8,7 +8,8 @@ import { agoPhrase } from '@/views/pullRequests/prFormat'
 import { assessPullRequest, groupChecks, type CheckGroup } from '../../../../packages/kybern-client/src/pullRequests.ts'
 import type { Project } from '../../../../packages/kybern-client/src/types.ts'
 import { useApp } from '../state.ts'
-import { Menu, MenuItem, MenuSeparator, Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator, Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { popoverStyle, PopupLayer } from '../composer/Menu.tsx'
 import { getNav } from '../nav/store.ts'
 import { ensureLoaded, useComposer } from '../composer/store.ts'
@@ -157,7 +158,7 @@ function ConfirmDialog({ confirmation, number, base, linkedTitle, linkedId, revi
     : `Check out #${number} in ${linkedTitle ?? 'the linked conversation'}. Running work, dirty files and open terminals block checkout.`
   const label = r.kind === 'merge' ? anyway ? 'Merge anyway' : 'Merge pull request' : r.kind === 'close' ? 'Close pull request' : 'Check out pull request'
   const submit = () => { void review.submit(r.kind, confirmation.head, r.kind === 'checkout' ? linkedId : undefined, r.kind === 'merge' ? { merge_method: r.method, ...(r.admin ? { admin: true } : {}) } : {}).then(ok => { if (ok) onDone(r) }) }
-  return <Dialog instant={getNav().keyboardNav} testId="pr-confirm" onClose={() => { if (!review.busy) close() }}><DialogHeader title={title} description={description} onClose={() => { if (!review.busy) close() }} />{review.actionError && <div style={{ padding: 16 }}><Label color={t.red}>{`${actionFailure(review.actionError)} Your draft is kept.`}</Label></div>}<div style={{ ...row, justifyContent: 'flex-end', gap: 8, padding: 16 }}><Button size="lg" disabled={review.busy} onClick={close}>Cancel</Button><Button size="lg" variant={anyway || r.kind === 'close' ? 'destructive' : 'primary'} testId="pr-confirm-submit" disabled={review.busy} onClick={submit}>{review.busy ? 'Working…' : label}</Button></div></Dialog>
+  return <Dialog busy={review.busy} instant={getNav().keyboardNav} testId="pr-confirm" onClose={() => { if (!review.busy) close() }}><DialogHeader title={title} description={description} onClose={() => { if (!review.busy) close() }} />{review.actionError && <div style={{ padding: 16 }}><Label color={t.red}>{`${actionFailure(review.actionError)} Your draft is kept.`}</Label></div>}<div style={{ ...row, justifyContent: 'flex-end', gap: 8, padding: 16 }}><Button size="lg" disabled={review.busy} onClick={close}>Cancel</Button><Button size="lg" variant={anyway || r.kind === 'close' ? 'destructive' : 'primary'} testId="pr-confirm-submit" disabled={review.busy} onClick={submit}>{review.busy ? 'Working…' : label}</Button></div></Dialog>
 }
 
 function ReviewPopover({ review, close, onChanged }: { review: Review; close: () => void; onChanged: () => void }) {

@@ -37,7 +37,8 @@ import { startSandboxes } from './sandboxes/store.ts'
 import { startPreview } from './shell/preview.ts'
 import { useTasksFeed } from './tasks/store.ts'
 import { NativeSubagentComposer } from './subagents/Composer.tsx'
-import { MoveBar } from './fork/MoveBar.tsx'
+import { MoveBar, MoveWaiting } from './fork/MoveBar.tsx'
+import { useFollowMove } from './fork/follow.ts'
 import { SubagentBar, SubagentPageMotion } from './subagents/Page.tsx'
 import { Composer } from './Composer.tsx'
 import { PreviewIntegration } from './preview/Preview.tsx'
@@ -398,6 +399,7 @@ function ThreadPage({ selectedId }: { selectedId: string }) {
   const gutter = usePaneCompact() ? 20 : GUTTER
   const measureComposerOverlay = useMeasureComposerOverlay(1)
   const thread = useApp((s) => s.open.thread)
+  useFollowMove(selectedId)
   const blocking = useBlockingRequest()
   // A hidden window releases its transcript (`platform/surface.ts`).
   const released = useTranscriptReleased()
@@ -424,6 +426,7 @@ function ThreadPage({ selectedId }: { selectedId: string }) {
               <SettledWork thread={thread} {...((thread as { machineId?: string }).machineId ? { machineId: (thread as { machineId?: string }).machineId! } : {})} />
             </ErrorBoundary>
           )}
+          {!blocking && thread && !thread.subagent && !thread.inbound && thread.status !== 'archived' && <MoveWaiting key={thread.id} thread={thread} {...((thread as { machineId?: string }).machineId ? { machineId: (thread as { machineId?: string }).machineId! } : {})} />}
           {!blocking && (
             <ErrorBoundary label="the composer" compact>
               {thread?.status === 'archived' && !thread.subagent && !thread.inbound ? <ArchivedBar thread={thread} {...((thread as { machineId?: string }).machineId ? { machineId: (thread as { machineId?: string }).machineId! } : {})} /> : thread?.inbound ? <InboundBar thread={thread} /> : thread?.moved ? <MoveBar thread={thread} {...((thread as { machineId?: string }).machineId ? { machineId: (thread as { machineId?: string }).machineId! } : {})} /> : thread?.subagent ? thread.provider.kind === 'claude-code' ? <NativeSubagentComposer key={thread.id} thread={thread} /> : <SubagentBar thread={thread} /> : <Composer thread={thread ?? listed} placeholderEnter={motion.placeholderEnter} />}

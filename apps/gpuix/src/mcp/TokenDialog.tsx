@@ -1,10 +1,10 @@
 // Adding GitHub from the catalog: its MCP server registers no apps, so it takes a token the person makes on GitHub. The token
 // is saved as a secret `Authorization` header: the daemon's secret store keeps it, agents never see it.
 import { useState } from 'react'
-import { DialogBody, DialogFooter, Field, Hint } from '../environments/kit.tsx'
+import { DialogHeader, DialogBody, DialogFooter, Field, Hint } from '../kit/Dialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
 import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
 import { openExternal } from '../settings/external.ts'
 import { useSettingsModal } from '../settings/controls.tsx'

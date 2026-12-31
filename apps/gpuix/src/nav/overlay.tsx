@@ -936,6 +936,7 @@ export function Dialog({
   pinTop,
   radius,
   sheet = false,
+  busy = false,
   finalFocus,
 }: {
   onClose: () => void
@@ -950,6 +951,8 @@ export function Dialog({
   /** Backdrop opacity (black). */
   /** Arrive like a sheet (from 98% in 350 ms) instead of a dialog (from 96% in 250 ms). */
   sheet?: boolean
+  /** Its work is under way: Escape, a press outside and the X do nothing until it ends. */
+  busy?: boolean
   /** Override restoration, e.g. focus the opener while preserving its list anchor. */
   finalFocus?: () => void
 }) {
@@ -975,7 +978,10 @@ export function Dialog({
   closeNow.current = onClose
   const after = useRef<(() => void) | null>(null)
   /** A pointer close: play the exit, then `after` or `onClose` (the card's `onLeft`). */
+  const working = useRef(busy)
+  working.current = busy
   const closeWithExit = useCallback((then?: () => void) => {
+    if (working.current) return
     after.current = then ?? null
     if (still) (then ?? closeNow.current)()
     else setLeaving(true)
@@ -1018,7 +1024,7 @@ export function Dialog({
           if (!kitOverlayOpen()) closeWithExit()
         }}
         onKeyDown={(e) => {
-          if (e.key === 'escape' && !kitOverlayOpen()) closeNow.current()
+          if (e.key === 'escape' && !working.current && !kitOverlayOpen()) closeNow.current()
         }}
         style={{
           display: 'flex',
@@ -1039,40 +1045,3 @@ export function Dialog({
   )
 }
 
-/** `DialogHeader` + `DialogTitle` + `DialogDescription`, with the ghost close button. */
-export function DialogHeader({ title, description, onClose }: { title: string; description?: string; onClose: () => void }) {
-  const t = useTheme()
-  // The X plays the dialog's exit when it can (a pointer press); `onClose` runs when the exit ends.
-  const exit = useDialogClose()
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 48, paddingTop: 16, paddingBottom: 8, position: 'relative' }}>
-      <Label color={t.text} size={18} weight={600} lineHeight={22}>
-        {title}
-      </Label>
-      {description && (
-        <Label color={muted(t, 1)} size={14} lineHeight={19}>
-          {description}
-        </Label>
-      )}
-      <div
-        testId="dialog-close"
-        onClick={() => (exit ? exit(onClose) : onClose())}
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: 32,
-          height: 32,
-          borderRadius: 10,
-          cursor: 'pointer',
-          hover: { backgroundColor: t.buttonSecondaryHover },
-        }}
-      >
-        <Icon source={N.x} size={16} color={t.iconSecondary} />
-      </div>
-    </div>
-  )
-}

@@ -5,18 +5,17 @@ import { problemSentence } from '../problems/sentence.ts'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { OUTBOX_CHANGED_NOTIFICATION, SKILL_HOMES, type OutboxItem, type SkillHome, type SkillNetworkEntry, type SkillsCopyResult, type SkillsNetworkView } from '../../../../packages/kybern-client/src/types.ts'
 import {
-  copyButtonLabel, copyOutcomeText, copyRequest, copyTargets, defaultSource, readersText, SKILL_HOME_DETAILS, skippedOf, sourceHomes, sourcesOf, type CopyTargetModel,
+  copyButtonLabel, copyOutcomeText, copyRequest, copyTargets, defaultSource, readersText, SKILL_HOME_DETAILS, skippedOf, sourceHomes, sourcesOf,
 } from '../../../../packages/kybern-client/src/skillSync.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { Button } from '../kit/Button.tsx'
-import { Card } from '../kit/Card.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
-import { PickerChip } from '../kit/PickerChip.tsx'
+import { Select } from '../kit/Select.tsx'
 import { RADIUS, useControls } from '../kit/controls.ts'
-import { toneColor } from '../kit/tone.ts'
+import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine } from '../machines/index.ts'
-import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
+import { DialogBody, DialogFooter, DialogHeader, Disclosure, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { copySkill, skillsClient } from './store.ts'
@@ -26,7 +25,7 @@ export function CopySkillSheet({ view, entry, close, inline = false }: { view: S
   const t = useTheme()
   const c = useControls()
   const Frame = inline
-    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 560, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
+    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number; busy?: boolean }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 440, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
     : Dialog
   const sources = sourcesOf(view, entry)
   const [sourceId, setSourceId] = useState(() => defaultSource(view, entry)?.id ?? null)
@@ -44,6 +43,7 @@ export function CopySkillSheet({ view, entry, close, inline = false }: { view: S
   const extra = folders.filter((home) => !origin.includes(home))
   const skipped = source ? skippedOf(entry, source.id) : []
   const [busy, setBusy] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<SkillsCopyResult | null>(null)
   const title = entry.display_name || entry.name
@@ -62,41 +62,34 @@ export function CopySkillSheet({ view, entry, close, inline = false }: { view: S
     } catch (e) { setError(problemSentence(e, { action: 'copy the skills' })) } finally { setBusy(false) }
   }
 
-  if (result) return <Frame onClose={close} width={560} testId="skill-copy-sheet">
-    <DialogHeader title={`Copying ${title}`} description={result.targets.some((target) => target.state === 'queued') ? 'You can close this. A machine that is offline gets it when it returns.' : 'Nothing else changed on any machine.'} onClose={close} />
-    <DialogBody footer>
-      <div testId="skill-copy-result" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {result.targets.map((target) => <OutcomeRow key={target.machine_id} outcome={target} />)}
+  if (result) return <Frame onClose={close} width={440} testId="skill-copy-sheet">
+    <DialogHeader title={`Copying ${title}`} description={result.targets.some((target) => target.state === 'queued') ? 'You can close this. A machine that is offline gets it when it returns.' : undefined} onClose={close} />
+    <DialogBody footer scroll>
+      <div testId="skill-copy-result" style={{ display: 'flex', flexDirection: 'column' }}>
+        <MachineChoices label="Results">{result.targets.map((target) => <OutcomeRow key={target.machine_id} outcome={target} />)}</MachineChoices>
       </div>
       {(result.skipped?.length ?? 0) > 0 && <Hint>{`Left out: ${result.skipped!.join(', ')}`}</Hint>}
     </DialogBody>
     <DialogFooter><Button size="lg" variant="primary" testId="skill-copy-done" onClick={close}>Done</Button></DialogFooter>
   </Frame>
 
-  return <Frame onClose={dismiss} width={560} testId="skill-copy-sheet">
-    <DialogHeader title={`Copy ${title}`} description={entry.description || 'Choose where it goes. Nothing is copied until you do.'} onClose={dismiss} />
+  return <Frame onClose={dismiss} busy={busy} width={440} testId="skill-copy-sheet">
+    <DialogHeader title={`Copy ${title}`} onClose={dismiss} />
     <DialogBody footer scroll>
       {!source ? <Hint>No machine that has this skill is online to send it.</Hint> : <>
-        {sources.length > 1 && <Field label="From"><div role="radiogroup" aria-label="From" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {sources.map((machine) => <PickerChip key={machine.id} testId={`skill-from-${machine.id}`} chevron={false} selected={machine.id === source.id} disabled={busy} label={`From ${machine.name}`} onClick={() => setSourceId(machine.id)}>{machine.is_self ? `${machine.name} (this computer)` : machine.name}</PickerChip>)}
-        </div></Field>}
-        {targets.length > 0 && <Field label="To"><div aria-label="To" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {targets.map((target) => <TargetTile key={target.machine.id} target={target} checked={chosen.has(target.machine.id)} disabled={busy || !target.selectable} onToggle={(on) => toggle(target.machine.id, on)} />)}
-        </div></Field>}
-        <Field label="Folders">
-          <FolderList selected={folders} origin={origin} disabled={busy} onChange={setHomes} />
-          <Label color={t.textSecondary} size={12.5} lineHeight={18}>{extra.length ? `Also adds it to ${extra.map((home) => SKILL_HOME_DETAILS[home].path).join(' and ')} on ${source.name}.` : `The folders it’s in on ${source.name}. Add ~/.agents/skills to make it available to most agents.`}</Label>
-        </Field>
-        {replacing.length > 0 && <Card testId="skill-copy-replace">
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-            <div style={{ width: 6, height: 6, borderRadius: 3, marginTop: 7, flexShrink: 0, backgroundColor: toneColor(t, 'warning') }} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 1, minWidth: 0 }}>
-              <Label color={t.text} size={13} lineHeight={19} weight={500}>{`Replaces the version on ${replacing.map((target) => target.machine.name).join(' and ')}`}</Label>
-              <Label color={t.textSecondary} size={13} lineHeight={19}>The copy there moves to Kybern’s data folder on that machine, so you can get it back.</Label>
-            </div>
-          </div>
-        </Card>}
-        {skipped.length > 0 && <Hint>{`Left out of the copy: ${skipped.join(', ')}`}</Hint>}
+        {sources.length > 1 && <Field label="From"><Select testId="skill-from" label="From" value={source.id} disabled={busy} options={sources.map((machine) => ({ value: machine.id, label: machine.name }))} onValueChange={setSourceId} /></Field>}
+        {targets.length > 0 && <Field label="To"><MachineChoices label="To" multiple>
+          {targets.map((target) => <MachineChoice key={target.machine.id} multiple testId={`skill-to-${target.machine.id}`} machineId={target.machine.id} name={target.machine.name} online={target.state !== 'offline' && target.selectable}
+            checked={chosen.has(target.machine.id)} disabled={busy} selectable={target.selectable} detail={target.state === 'missing' ? undefined : target.detail} onSelect={() => toggle(target.machine.id, !chosen.has(target.machine.id))} />)}
+        </MachineChoices></Field>}
+        {/* It goes where it is on the source; other folders are there for the few who want them. */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <Disclosure testId="skill-copy-choose-folders" label={`Folders: ${folders.map((home) => SKILL_HOME_DETAILS[home].path).join(', ') || 'none'}`} open={choosing} toggle={() => setChoosing(!choosing)} />
+          {choosing && <FolderList selected={folders} disabled={busy} onChange={setHomes} />}
+          {extra.length > 0 && <Hint>{`Also adds it to ${extra.map((home) => SKILL_HOME_DETAILS[home].path).join(' and ')} on ${source.name}.`}</Hint>}
+        </div>
+        {replacing.length > 0 && <div testId="skill-copy-replace"><Hint>{`The version on ${replacing.map((target) => target.machine.name).join(' and ')} moves to Kybern’s data folder there, so you can get it back.`}</Hint></div>}
+        {skipped.length > 0 && <Hint>{`Left out: ${skipped.join(', ')}`}</Hint>}
         {error && <ErrorText testId="skill-copy-error">{error}</ErrorText>}
       </>}
     </DialogBody>
@@ -107,33 +100,8 @@ export function CopySkillSheet({ view, entry, close, inline = false }: { view: S
   </Frame>
 }
 
-/** A machine as a half-width tile, like the fork and provisioning sheets': badge, name, what it holds, and a box. */
-function TargetTile({ target, checked, disabled, onToggle }: { target: CopyTargetModel; checked: boolean; disabled: boolean; onToggle: (on: boolean) => void }) {
-  const t = useTheme()
-  const c = useControls()
-  const live = target.state !== 'offline' && target.selectable
-  const tone = target.state === 'different' ? toneColor(t, 'warning') : t.textSecondary
-  return <div
-    testId={`skill-to-${target.machine.id}`} role="checkbox" aria-checked={checked} aria-label={target.machine.name} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
-    onClick={disabled ? undefined : () => onToggle(!checked)}
-    onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onToggle(!checked) }}
-    style={{
-      display: 'flex', alignItems: 'center', gap: 10, flexBasis: 0, flexGrow: 1, minWidth: 236, paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 10, borderRadius: RADIUS.lg,
-      borderWidth: 1, borderColor: checked ? c.focus : c.ink(0.08), backgroundColor: checked ? c.optionSelected : 'rgba(0, 0, 0, 0)', cursor: disabled ? 'default' : 'pointer', opacity: target.selectable ? 1 : 0.6,
-      ...(disabled ? {} : { hover: { backgroundColor: checked ? c.optionSelected : c.ink(0.04) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
-    }}
-  >
-    <div style={{ display: 'flex', opacity: live ? 1 : 0.55 }}><MachineBadge glyph={glyphOfMachine(target.machine.id)} size={20} /></div>
-    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{target.machine.name}</Label>
-      <Label color={tone} size={12} lineHeight={16} truncate>{target.detail}</Label>
-    </div>
-    {target.selectable && <div style={{ display: 'flex', pointerEvents: 'none' }}><Checkbox checked={checked} disabled={disabled} aria-label={target.machine.name} /></div>}
-  </div>
-}
-
 /** The seven harness folders with a box each: the path, who reads it. */
-function FolderList({ selected, origin, disabled, onChange }: { selected: readonly SkillHome[]; origin: readonly SkillHome[]; disabled: boolean; onChange: (homes: SkillHome[]) => void }) {
+function FolderList({ selected, disabled, onChange }: { selected: readonly SkillHome[]; disabled: boolean; onChange: (homes: SkillHome[]) => void }) {
   const t = useTheme()
   const c = useControls()
   const toggle = (home: SkillHome, on: boolean) => onChange(SKILL_HOMES.filter((item) => (item === home ? on : selected.includes(item))))
@@ -145,7 +113,6 @@ function FolderList({ selected, origin, disabled, onChange }: { selected: readon
         <Checkbox testId={`skill-home-${home}`} aria-label={detail.path} checked={on} disabled={disabled} onCheckedChange={(next) => toggle(home, next)} />
         <Label color={t.text} size={13} lineHeight={18} font={FONT_MONO} style={{ flexShrink: 0 }}>{detail.path}</Label>
         <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{readersText(home)}</Label>
-        {origin.includes(home) && <Label color={t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>Has it</Label>}
       </div>
     })}
   </div>
@@ -162,15 +129,9 @@ function OutcomeRow({ outcome }: { outcome: SkillsCopyResult['targets'][number] 
   }, [outcome.outbox_id])
   const failed = outcome.state === 'failed' || outcome.state === 'unsupported' || item?.state === 'failed' || item?.state === 'expired'
   const text = item?.state === 'delivered' ? 'Copied' : item && failed ? item.last_error ?? 'Not copied' : copyOutcomeText(outcome)
-  const tone = failed ? t.red : item?.state === 'delivered' || outcome.state === 'done' ? t.green : t.textTertiary
-  return <div testId={`skill-outcome-${outcome.machine_id}`} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+  return <div testId={`skill-outcome-${outcome.machine_id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 12 }}>
     <MachineBadge glyph={glyphOfMachine(outcome.machine_id)} size={20} />
-    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{outcome.name}</Label>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <div style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: tone }} />
-        <Label color={failed ? t.red : t.textSecondary} size={12.5} lineHeight={18}>{text}</Label>
-      </div>
-    </div>
+    <Label color={t.text} size={14} lineHeight={20} weight={500} style={{ flexShrink: 0 }}>{outcome.name}</Label>
+    <Label color={failed ? t.red : t.textSecondary} size={13} lineHeight={18} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, textAlign: 'right' }}>{text}</Label>
   </div>
 }
