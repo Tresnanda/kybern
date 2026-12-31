@@ -37,6 +37,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { REDUCED_MOTION } from '../ui.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import { WebLayer, useWebOcclusion } from '../native/web-occlusion.ts'
+import { useCoversPage } from '../shell/pageCover.ts'
 
 export const PICKER_RADIUS = MENU.radius
 export const OPTION_RADIUS = MENU.rowRadius
@@ -144,6 +145,8 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
    * 0.97 scale. Paint-only like every materializing popup; the scrim's fill goes in `style` (a `backing` would not fade).
    */
   appear?: 'dialog' | 'sheet' | 'scrim'
+  /** False for a popup that belongs to what is under it (the @ list): files can still be dropped on the page. */
+  coversPage?: boolean
 }>(function PopupLayer(
   {
     side = 'bottom',
@@ -164,6 +167,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     leaving = false,
     onLeft,
     appear,
+    coversPage = kind !== 'tooltip',
     material = 'popup',
     backdrop: explicitBackdrop,
     style,
@@ -182,6 +186,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
   const radiusPx = typeof (style as StyleDesc | undefined)?.borderRadius === 'number' ? (style as StyleDesc).borderRadius as number : 16
   const menuBackdrop = kind === 'tooltip' ? undefined : frostBackdrop(g, 'menus', radiusPx)
   const blurred = glass && !!menuBackdrop
+  useCoversPage(coversPage && !leaving)
   const webLayer = useWebOcclusion(undefined, typeof style?.borderRadius === 'number' ? style.borderRadius : 0, backing?.startsWith('rgba(0, 0, 0, ') ? Number(backing.slice(14, -1)) : 0)
   // Decided on mount: a later change must not restart or drop the tween.
   // 'arrive' = paint-only materialize; 'layout' = the `fade` layers' <anchored motion>; 'none' = no motion (`still`, stock addon).

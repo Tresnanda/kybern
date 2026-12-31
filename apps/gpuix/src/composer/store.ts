@@ -5,13 +5,15 @@ import { load, save } from '../shell/persist.ts'
 import { addPending, pendingFor, removePending, updatePending, type PendingSend } from './pending.ts'
 import { asSendFailure, sendFailure } from './failure.ts'
 import { newChats } from './newChats.ts'
+import { bytesSource, openSource, type UploadSource } from './uploadSource.ts'
+import { uploadHeaders } from '../../../../packages/kybern-client/src/uploadHeaders.ts'
 import { queueSend, reportHeld, watchOutbox } from './outbox.ts'
 import type { NewChatCreate, QueuedCreate } from '../../../../packages/kybern-client/src/newChat.ts'
 import { ATTACHMENT_LIMIT_BYTES, attachmentBytes, queuedCreate, type MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
 import { HELD_CREATE_PREFIX } from '../../../../packages/kybern-client/src/pendingSends.ts'
 import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { OfflineError } from '../../../../packages/kybern-client/src/machines.ts'
-import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
+import { ConnectionClosedError, type KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 // Composer data and actions: the agent catalog, settings and accounts, the open
 // thread's next-message target, queued follow-ups, and the home screen's draft
 // choices. Every RPC here is the one the desktop uses (`state/rpc.ts`,
@@ -663,36 +665,41 @@ export interface UploadedAsset {
   size: number
 }
 
-/** `uploadFile`: POST the bytes to the daemon's `/assets`. */
-export async function uploadPath(path: string, threadId?: ThreadId, machineId?: MachineId): Promise<UploadedAsset> {
-  const file = Bun.file(path)
-  // A Windows path uses `\`; on other systems a backslash is part of the file's name.
-  const name = path.split(process.platform === 'win32' ? /[\\/]/ : '/').pop() || 'file'
-  return uploadBytes(name, file.type || 'application/octet-stream', await file.arrayBuffer(), threadId, machineId)
-}
-
-/** An attachment uploaded again, to the machine a draft moved to (#432): a pasted image from its data URI, a file from its path. */
-export async function uploadAgain(attachment: { name: string; media_type: string; path: string }, threadId?: ThreadId, machineId?: MachineId): Promise<UploadedAsset> {
-  const pasted = /^data:[^,]*;base64,/.exec(attachment.path)
-  const bytes = pasted ? Buffer.from(attachment.path.slice(pasted[0].length), 'base64') : await Bun.file(attachment.path).arrayBuffer()
-  return uploadBytes(attachment.name, attachment.media_type, bytes, threadId, machineId)
-}
-
-/** Clipboard images use the same upload contract as files, without a temporary file. */
-export async function uploadBytes(name: string, mediaType: string, bytes: ArrayBuffer | Uint8Array, threadId?: ThreadId, machineId?: MachineId): Promise<UploadedAsset> {
+/** Sends a file to the daemon's `/assets`, piece by piece, so a big one is neither held in memory nor blind: `onProgress` hears
+ *  how much is out. `signal` cancels it, and the daemon then keeps nothing. */
+export async function sendUpload(source: UploadSource, { threadId, machineId }: { threadId?: ThreadId; machineId?: MachineId } = {}, options: { signal?: AbortSignal; onProgress?: (sent: number) => void } = {}): Promise<UploadedAsset> {
+  let sent = 0
+  async function* body() {
+    for await (const piece of source.stream()) {
+      yield piece
+      sent += piece.length
+      options.onProgress?.(sent)
+    }
+  }
+  const headers = uploadHeaders(source.name, source.mediaType)
   const response = await assetsOwner(threadId, machineId).fetch('/assets', {
     method: 'POST',
-    headers: {
-      origin: 'tauri://localhost',
-      'content-type': mediaType,
-      'x-kybern-filename': name,
-    },
-    body: bytes as BodyInit,
+    headers: { origin: 'tauri://localhost', ...headers, 'content-length': String(source.size) },
+    body: (source.size ? body() : new Uint8Array()) as unknown as BodyInit,
+    ...(options.signal ? { signal: options.signal } : {}),
   })
-  if (!response.ok) {
-    const detail = (await response.text()).trim()
-    throw new Error(detail || `Upload failed (${response.status})`)
-  }
-  return (await response.json()) as UploadedAsset
+  // A daemon never answers this itself: the one that relays couldn't reach the machine the file is for.
+  if (response.status === 502 || response.status === 504) throw new ConnectionClosedError((await response.text()).trim())
+  if (!response.ok) throw new Error('The file didn’t arrive. Try again.', { cause: `${response.status} ${(await response.text()).trim()}` })
+  const asset = (await response.json()) as UploadedAsset
+  // A daemon that only knows the plain name: the message still carries the file's own.
+  return asset.name === headers['x-kybern-filename'] ? { ...asset, name: source.name } : asset
 }
 
+/** `sendUpload` of a file on this computer. */
+export const uploadPath = async (path: string, threadId?: ThreadId, machineId?: MachineId) => sendUpload(await openSource(path), { threadId, machineId })
+
+/** An attachment uploaded again, to the machine a draft moved to (#432): a pasted image from its data URI, a file from its path. */
+export const uploadAgain = async (attachment: { name: string; media_type: string; path: string }, threadId?: ThreadId, machineId?: MachineId, onProgress?: (part: number) => void) => {
+  const source = await openSource(attachment.path, attachment.name, attachment.media_type)
+  return sendUpload(source, { threadId, machineId }, { onProgress: (sent) => onProgress?.(source.size ? sent / source.size : 1) })
+}
+
+/** Bytes in memory (a clipboard image, a picture of an element) as an upload. */
+export const uploadBytes = async (name: string, mediaType: string, bytes: ArrayBuffer | Uint8Array, threadId?: ThreadId, machineId?: MachineId) =>
+  sendUpload(bytesSource(name, mediaType, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)), { threadId, machineId })

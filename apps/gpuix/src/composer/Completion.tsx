@@ -751,6 +751,7 @@ function CompletionList({
   return (
     // The shared popup layer, so the list frosts like every menu on glass (ADE-71). It takes no focus: the composer keeps typing.
     <PopupLayer
+      coversPage={false}
       kind="menu"
       side="top"
       align="start"

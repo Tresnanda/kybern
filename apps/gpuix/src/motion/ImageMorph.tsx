@@ -33,6 +33,7 @@ import { imageSize } from '../transcript/images.tsx'
 import { useTranscriptRowLease } from '../transcript/Window.tsx'
 import { Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { useWebOcclusion } from '../native/web-occlusion.ts'
+import { useCoversPage } from '../shell/pageCover.ts'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { limits } from './zoom.ts'
 import { useZoomController, useZoomSnapshot, ZoomHud, ZoomSurface } from './ZoomSurface.tsx'
@@ -188,6 +189,7 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
   const morph = PATCHED_NATIVE && !!from && !REDUCED_MOTION && !long
   const fadeIn = PATCHED_NATIVE && !!from && (REDUCED_MOTION || long)
   const web = useWebOcclusion(undefined, 0, 0.6)
+  useCoversPage()
   const root = useRef<PublicInstance | null>(null)
   const focus = useRef(finalFocus)
   focus.current = finalFocus

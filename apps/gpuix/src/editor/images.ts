@@ -3,6 +3,7 @@
 // by every editor that shows it (`setRichEditorImage`). Adding an image uploads
 // the file to that daemon first, like the desktop's `noteImage.ts`.
 import { fileURLToPath } from 'node:url'
+import { uploadHeaders } from '../../../../packages/kybern-client/src/uploadHeaders.ts'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 
 /** Where a document's images live: the client of the daemon that keeps it (`fetch` holds its address and token). */
@@ -72,7 +73,7 @@ export async function uploadEditorImages(home: ImageHome, paths: string[]): Prom
     const type = file.type.startsWith('image/') ? file.type : 'image/png'
     if (file.size > MAX_BYTES) throw Error('Choose an image smaller than 12 MB.')
     const name = path.split('/').pop() ?? 'Image'
-    const response = await client.fetch('/assets', { method: 'POST', headers: { 'content-type': type, 'x-kybern-filename': encodeURIComponent(name) }, body: await file.arrayBuffer() })
+    const response = await client.fetch('/assets', { method: 'POST', headers: uploadHeaders(name, type), body: await file.arrayBuffer() })
     if (!response.ok) throw Error(`Upload failed (${response.status})`)
     const asset = await response.json() as { id: string }
     // Pasted images arrive as temporary files; their name says nothing.

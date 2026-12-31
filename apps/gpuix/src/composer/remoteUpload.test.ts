@@ -9,10 +9,12 @@ import { MachineClientProxy } from '../../../../packages/kybern-client/src/machi
 // address". The app holds that machine's `MachineClientProxy`, whose endpoint has no address; the upload must go
 // through the connection's own route (here a relay through a member) instead.
 const seen: { path: string; auth: string | null; relay: string | null; name: string | null; type: string | null; body: number[] }[] = []
+let away = false
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request) {
+    if (away) return new Response('this machine has no open session to that machine', { status: 502 })
     seen.push({
       path: new URL(request.url).pathname,
       auth: request.headers.get('authorization'),
@@ -36,6 +38,7 @@ proxy.attach(kybernClientFactory(() => ({ close() {}, send() {} }) as never)({
 const realMachines = { ...await import('../machines/index.ts') }
 mock.module('../machines/index.ts', () => ({ ...realMachines, clientFor: () => proxy }))
 const { uploadAgain, uploadBytes, uploadPath } = await import('./store.ts')
+const { uploadFailure } = await import('./uploads.ts')
 const dir = mkdtempSync(path.join(tmpdir(), 'kybern-remote-upload-'))
 afterAll(() => { mock.module('../machines/index.ts', () => realMachines); server.stop(true); rmSync(dir, { recursive: true, force: true }) })
 
@@ -65,4 +68,12 @@ test('a draft that moves to another machine uploads its pasted image there again
 test('an upload to a machine that went offline says so', async () => {
   proxy.attach(undefined)
   await expect(uploadBytes('paste.png', 'image/png', new Uint8Array([1]), 'thread-1' as never, 'instabox')).rejects.toThrow('instabox is offline. Try again when it reconnects.')
+})
+
+test('a relay that cannot reach the machine means it is offline, not that the file is bad', async () => {
+  away = true
+  try {
+    const error = await uploadBytes('paste.png', 'image/png', new Uint8Array([1]), 'thread-1' as never, 'instabox').catch((e: unknown) => e)
+    expect(uploadFailure(error, 'paste.png', 'fedora')).toStartWith('fedora is offline')
+  } finally { away = false }
 })

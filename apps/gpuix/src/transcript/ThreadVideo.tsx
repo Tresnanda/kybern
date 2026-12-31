@@ -27,6 +27,7 @@ import { useControls } from '../kit/controls.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { BAR, GAP, lightboxRect, PREVIEW_RADIUS, SCRIM } from '../motion/ImageMorph.tsx'
 import { useWebOcclusion, WebLayer } from '../native/web-occlusion.ts'
+import { useCoversPage } from '../shell/pageCover.ts'
 import { VideoSurface } from '../native/VideoSurface.tsx'
 import { useChatHidden } from '../tabs/hidden.ts'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
@@ -247,6 +248,7 @@ function LargeVideo({ player, poster, label, press, reveal, open, onClose }: { p
   // The bar sits under the picture, where a video's controls are.
   const top = at.y - BAR - GAP, bar = Math.max(at.width, Math.min(420, window.width - 48))
   const web = useWebOcclusion(undefined, 0, 0.6)
+  useCoversPage()
   const root = useRef<PublicInstance | null>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose

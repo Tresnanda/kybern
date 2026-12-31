@@ -6,7 +6,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import type { TerminalInfo, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { subagentThreadPhase } from '../../../../packages/kybern-client/src/subagents.ts'
-import { closePaneState, createPane, PaneProvider, selectPaneThread, requireThreadClient, useApp, useThreadLive } from '../state.ts'
+import { closePaneState, createPane, focusPane, PaneProvider, selectPaneThread, requireThreadClient, useApp, useThreadLive } from '../state.ts'
 import { getGroup, updateGroup, useGroup } from '../split/store.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { ErrorBoundary } from '../shell/ErrorBoundary.tsx'
@@ -37,9 +37,20 @@ import { useThreadImage } from '../transcript/ThreadImage.tsx'
 import { imageSource } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { ZoomPane } from '../motion/ZoomSurface.tsx'
 import { activeTab, CHAT, tabKey, type Tab } from './model.ts'
-import { closeTabAction, keepTab, openTab, registerHostedPane } from './open.ts'
+import { closeTabAction, keepTab, openTab, registerHostedPane, selectTab } from './open.ts'
 import { useThreadRecord } from './Strip.tsx'
 import { ChatHidden, DocumentKeys, type DocumentKey } from './hidden.ts'
+import { DropPane } from '../composer/DropPane.tsx'
+
+/**
+ * Document tabs a file can be dropped on: it goes to the thread's chat, which comes to the front. The others have editors that
+ * take files themselves (a note, a task), a composer of their own (a child thread), a shell, or a page, which is a native view
+ * the drag goes to instead.
+ */
+const TAKES_FILES: ReadonlySet<Tab['kind']> = new Set(['file', 'diff', 'review', 'pr', 'image', 'mermaid'])
+
+/** A thread with a composer; the bars that stand in for one (`ThreadPage` in `App.tsx`) take no files. */
+const canWriteTo = (thread: Thread | null) => !!thread && !thread.subagent && !thread.inbound && !thread.moved && thread.status !== 'archived'
 
 /**
  * A leaf's content: `children` is its conversation page. A document tab is drawn over it; the chat stays mounted underneath
@@ -55,7 +66,8 @@ export function GroupContent({ leafId, children }: { leafId: string; children: R
   if (!doc && !chatShown) setChatShown(true)
   const key = tabKey(tab)
   const preview = group.preview === key
-  return <>
+  const thread = useThreadRecord(doc ? group.threadId : null)
+  return <DropPane threadId={selected} off={doc && !TAKES_FILES.has(tab.kind)} opensChat={doc && !chatShown && canWriteTo(thread)} onTake={() => (doc ? selectTab(leafId, CHAT) : focusPane(leafId))}>
     {(chatShown || !doc) && (
       <div testId={doc ? `chat-hidden-${leafId}` : undefined} style={doc
         ? { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', opacity: 0, pointerEvents: 'none' }
@@ -70,7 +82,7 @@ export function GroupContent({ leafId, children }: { leafId: string; children: R
         </ErrorBoundary>
       </DocumentHost>
     )}
-  </>
+  </DropPane>
 }
 
 /** A document tab's box. It takes keyboard focus when it opens, so typing never lands in the hidden chat's composer. A preview
@@ -208,7 +220,7 @@ function ChildThreadTab({ leafId, childId, children }: { leafId: string; childId
   return <PaneProvider id={paneId}>
     <div testId={`child-tab-${childId}`} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>
       <ChildBar childId={childId} />
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>{children}</div>
+      <DropPane threadId={childId}>{children}</DropPane>
     </div>
   </PaneProvider>
 }
