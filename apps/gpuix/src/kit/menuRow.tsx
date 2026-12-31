@@ -30,7 +30,7 @@ export function menuRow(t: Theme, { active = false, disabled = false, tall = fal
 
 /** The kit's glyphs are drawn for 16px and up. Beside regular 14px text in a menu their stroke is lighter, like the text's own. */
 const light = new Map<string, string>()
-const lighter = (source: string) => {
+export const lighter = (source: string) => {
   let out = light.get(source)
   if (!out) light.set(source, out = source.replace(/stroke-width="2(?:\.25)?"/g, 'stroke-width="1.85"'))
   return out
