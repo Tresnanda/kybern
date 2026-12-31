@@ -29,9 +29,10 @@ export function rowHeight(row: Row): number | null {
     case 'create-coordinator':
     case 'more':
     case 'no-threads':
-    case 'older':
     case 'archived':
       return 30
+    case 'older':
+      return row.count === undefined ? 30 : 42
     case 'project':
       return row.first ? 30 : 38
     case 'recents':

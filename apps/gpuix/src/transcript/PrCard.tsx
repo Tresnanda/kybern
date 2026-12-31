@@ -1,10 +1,10 @@
 // A pull request the turn created or pushed to (`pull_request_linked`, #297 §6), drawn under the turn like the edited-files card:
-// a state tile (GitHub's glyph in the state's colour), the title and number, then one line of facts that reads at a glance (the
-// checks as a segmented bar, the review as a glyph, the diff size and the branch), and the pull request page's main actions. The pull request is read
+// GitHub's glyph in the state's colour, the title, then one quiet line of what decides whether it can merge (the checks, the
+// review, the size). The card itself opens the pull request, so Merge is its one button. The pull request is read
 // with `github.pr.detail` from the project that owns its repository, once per card mount, and kept per pull request so a
 // remounted row (virtual list, reload) draws at once. It reads again when a row mounts or the window shows after a minute,
 // on Try again, and after a merge.
-import { GitBranchIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkSquare02Icon } from '@hugeicons/core-free-icons'
+import { GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkSquare02Icon } from '@hugeicons/core-free-icons'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { assessPullRequest, checksBrief, checksDotLabel, PR_STATE_WORDS, resolvePrStateKind, type PrStateKind } from '../../../../packages/kybern-client/src/pullRequests.ts'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
@@ -30,13 +30,12 @@ import { openPullTab } from '../pulls/openTab.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
 import type { PrTarget } from '../pulls/tabTargets.ts'
 import { usePaneAccess, useApp } from '../state.ts'
-import { FONT_MONO, over, type Theme } from '../theme.ts'
+import { over, type Theme } from '../theme.ts'
 import { openTabFromPane } from '../tabs/open.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { alpha, fg, muted, TEXT } from './kit.tsx'
 
 const EXTERNAL = glyph(LinkSquare02Icon)
-const BRANCH = glyph(GitBranchIcon)
 const STATE_GLYPHS: Record<PrStateKind, string> = { open: glyph(GitPullRequestIcon), draft: glyph(GitPullRequestDraftIcon), conflicts: G.conflict, merged: glyph(GitMergeIcon), closed: glyph(GitPullRequestClosedIcon) }
 /** A card shows what it read up to this long ago before it reads again. */
 const FRESH_MS = 60_000
@@ -98,32 +97,34 @@ function useStateChanges(kind: PrStateKind | null): number {
   return changes.current
 }
 
-/** The leading tile: the state's glyph on its own tint. It pops once when the state changes while the card is shown (a merge). */
-function StateTile({ kind }: { kind: PrStateKind | null }) {
+/** The state's glyph. It pops once when the state changes while the card is shown (a merge). */
+function StateGlyph({ kind }: { kind: PrStateKind | null }) {
   const t = useTheme()
   const pops = useStateChanges(kind)
   const pop = pops ? popTransform() : undefined
   const paint = pop ? { ...pop, generation: pops } : { initial: false as const, animate: { scale: 1, opacity: 1 }, transition: { duration: 0 }, generation: 0 }
-  const color = kind ? stateColor(t, kind) : t.textTertiary
-  return <div testId="pr-card-state" paintTransform={paint} style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: kind ? alpha(color, t.variant === 'dark' ? 0.16 : 0.12) : ink(t, 0.06) }}>
-    <Icon source={STATE_GLYPHS[kind ?? 'open']} size={17} color={color} />
+  return <div testId="pr-card-state" paintTransform={paint} style={{ width: 14, height: TEXT.lineHeight, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <Icon source={STATE_GLYPHS[kind ?? 'open']} size={14} color={kind ? stateColor(t, kind) : t.textTertiary} />
   </div>
 }
 
-const BUCKET_ORDER = ['failed', 'pending', 'passed', 'skipped'] as const
+/** One fact: a glyph in its colour and two or three quiet words. */
+function Fact({ testId, glyph, color, label, children }: { testId: string; glyph: string; color: string; label?: string; children: string }) {
+  const t = useTheme()
+  return <div testId={testId} aria-label={label} style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+    <Icon source={glyph} size={12} color={color} />
+    <Label color={t.textSecondary} size={12} lineHeight={16}>{children}</Label>
+  </div>
+}
 
-/** The checks as a short segmented bar (one segment per bucket, sized by its count) and two or three words. Nothing when none ran. */
+/** The checks in two or three words. Nothing when none ran. */
 function Checks({ summary }: { summary: PrChecksSummary | undefined }) {
   const t = useTheme()
   const brief = checksBrief(summary)
   if (!summary || !brief) return null
-  const colors = { failed: t.red, pending: t.warning, passed: t.green, skipped: ink(t, 0.22) }
-  return <div testId="pr-card-checks" aria-label={checksDotLabel(summary)} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-    <div style={{ display: 'flex', width: 30, height: 4, gap: 1.5 }}>
-      {BUCKET_ORDER.filter(b => summary[b] > 0).map(b => <div key={b} style={{ flexGrow: summary[b], flexBasis: 0, height: 4, borderRadius: 2, backgroundColor: colors[b] }} />)}
-    </div>
-    <Label color={brief.outcome === 'failed' ? t.red : brief.outcome === 'pending' ? t.warning : t.textSecondary} size={12} lineHeight={16} weight={brief.outcome === 'failed' ? 500 : 400}>{brief.label}</Label>
-  </div>
+  const look = { failed: [G.xCircle, t.red], pending: [G.running, t.warning], passed: [G.checkCircle, t.green], skipped: [G.skip, t.textTertiary] } as const
+  const [glyph, color] = look[brief.outcome]
+  return <Fact testId="pr-card-checks" glyph={glyph} color={color} label={checksDotLabel(summary)}>{brief.label}</Fact>
 }
 
 const REVIEW = {
@@ -137,19 +138,7 @@ function Review({ decision }: { decision: string | undefined }) {
   const review = REVIEW[(decision ?? '').toUpperCase() as keyof typeof REVIEW]
   if (!review) return null
   const color = review.tone === 'green' ? t.green : review.tone === 'red' ? t.red : t.textTertiary
-  return <div testId="pr-card-review" style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-    <Icon source={review.glyph} size={13} color={color} />
-    <Label color={t.textSecondary} size={12} lineHeight={16}>{review.word}</Label>
-  </div>
-}
-
-/** `head → base` with the branch glyph, quiet and the first thing to give way. */
-function Branches({ head, base }: { head: string; base: string }) {
-  const t = useTheme()
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
-    <Icon source={BRANCH} size={12} color={t.textTertiary} />
-    <Label color={t.textTertiary} size={11.5} lineHeight={16} font={FONT_MONO} truncate style={{ flexShrink: 1, minWidth: 0 }}>{`${head} → ${base}`}</Label>
-  </div>
+  return <Fact testId="pr-card-review" glyph={review.glyph} color={color}>{review.word}</Fact>
 }
 
 export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) {
@@ -168,32 +157,35 @@ export const PrCard = memo(function PrCard({ link }: { link: PullRequestLink }) 
   const radius = 10.4
   const title = pr?.title ?? `${link.owner}/${link.repo}`
   const loading = !pr && !entry?.error
+  const [hover, setHover] = useState(false)
+  const open = () => {
+    if (!target) openUrl(link.url)
+    else if (!openTabFromPane(pane.id, { kind: 'pr', ...target })) openPullTab(target)
+  }
+  const band = g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface)
   return (
     <div testId="pr-card" style={{ position: 'relative', display: 'flex', flexDirection: 'column', marginTop: 8, marginBottom: 4, borderRadius: radius, overflow: 'hidden', borderWidth: 1, borderColor: raisedRim(g, border), backgroundColor: g.on ? g.raised : undefined }}>
       <GlassEdge radius={radius} color={g.highlight} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 8, paddingTop: 9, paddingBottom: 9, backgroundColor: g.on ? g.band : over(alpha(t.codeSurface, 0.4), t.surface) }}>
-        <StateTile kind={kind} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <Label color={fg(t, 0.94)} lineHeight={TEXT.lineHeight} weight={600} truncate style={{ flexShrink: 1, minWidth: 0 }}>{title}</Label>
-            <Label color={muted(t)} lineHeight={TEXT.lineHeight} style={{ flexShrink: 0 }}>{`#${link.number}`}</Label>
-          </div>
-          {pr && kind && (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingRight: 12, backgroundColor: band }}>
+        <div testId="pr-card-open" role="button" tabIndex={0} aria-label={`Open pull request ${link.number}, ${title}`} onClick={open}
+          onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') open() }} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+          style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexGrow: 1, flexShrink: 1, minWidth: 0, paddingLeft: 12, paddingTop: 6, paddingBottom: 6, cursor: 'pointer' }}>
+          <StateGlyph kind={kind} />
+          <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            <Label color={fg(t, hover ? 1 : 0.92)} lineHeight={TEXT.lineHeight} truncate>{title}</Label>
             <div testId="pr-card-facts" style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, height: 16 }}>
-              <Label color={stateColor(t, kind)} size={12} lineHeight={16} weight={500} style={{ flexShrink: 0 }}>{PR_STATE_WORDS[kind]}</Label>
-              {pr.state === 'OPEN' && <Checks summary={pr.checks_summary} />}
-              {pr.state === 'OPEN' && !pr.is_draft && <Review decision={pr.review_decision} />}
-              <DiffStat additions={pr.additions} deletions={pr.deletions} />
-              <Branches head={pr.head} base={pr.base} />
+              <Label color={t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{`#${link.number}`}</Label>
+              {/* The glyph says open; every other state is news. */}
+              {kind && kind !== 'open' && <Label color={stateColor(t, kind)} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{PR_STATE_WORDS[kind]}</Label>}
+              {pr?.state === 'OPEN' && <Checks summary={pr.checks_summary} />}
+              {pr?.state === 'OPEN' && !pr.is_draft && <Review decision={pr.review_decision} />}
+              {pr && <DiffStat additions={pr.additions} deletions={pr.deletions} />}
+              {loading && <Skeleton width={140} height={10} radius={5} still />}
             </div>
-          )}
-          {loading && <Skeleton width={180} height={10} radius={5} still style={{ marginTop: 3, marginBottom: 3 }} />}
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {canMerge && <Button testId="pr-card-merge" size="sm" variant="primary" onClick={() => setConfirming(true)}>{assessment!.primary.label}</Button>}
-          {target && <Button testId="pr-card-open" size="sm" onClick={() => { if (!openTabFromPane(pane.id, { kind: 'pr', ...target })) openPullTab(target) }}>Open</Button>}
-          <IconButton testId="pr-card-github" label="Open on GitHub" icon={EXTERNAL} size="sm" onClick={() => openUrl(link.url)} />
-        </div>
+        {canMerge && <Button testId="pr-card-merge" size="sm" onClick={() => setConfirming(true)}>Merge</Button>}
+        <IconButton testId="pr-card-github" label="Open on GitHub" icon={EXTERNAL} size="sm" onClick={() => openUrl(link.url)} />
       </div>
       {entry?.error && !detail && <div style={{ padding: 8, borderTopWidth: 1, borderColor: raisedRim(g, border) }}><ProblemLine testId="pr-card-problem" error={entry.error} action="load this pull request" retry={refresh} projectId={target?.projectId} /></div>}
       {confirming && detail && target && <MergeDialog detail={detail} target={target} method={assessment?.primary.method} close={() => setConfirming(false)} onMerged={() => { setConfirming(false); refresh() }} />}

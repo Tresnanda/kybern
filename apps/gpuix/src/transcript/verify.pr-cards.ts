@@ -32,11 +32,11 @@ try {
   text += '\n' + await painted()
   assert.match(text, /Preserve reading position while streaming/)
   for (const words of [/6 passed/, /Approved/, /Address review on the reading-position fix/, /Merged/, /2 failing/, /Needs review/, /Install GitHub CLI/,
-    /Draft/, /3 running/, /Changes requested/, /Closed/, /Has conflicts/, /fix\/reading-position → main/, /\+240/]) assert.match(text, words)
+    /Draft/, /3 running/, /Changes requested/, /Closed/, /Has conflicts/, /\+240/]) assert.match(text, words)
   assert.doesNotMatch(text, /program not found|RpcCallError/, 'the raw error stays behind Show details')
   assert.doesNotMatch(text, /No checks reported/, 'a pull request without checks says nothing about them')
   assert.equal(await a.getByTestId('pr-card').count(), 9, 'one card per linked pull request')
-  assert.equal(await a.getByTestId('pr-card-checks').count(), 4, 'only open pull requests with checks draw the checks bar')
+  assert.equal(await a.getByTestId('pr-card-checks').count(), 4, 'only open pull requests with checks say how they went')
   assert.equal(await a.getByTestId('pr-card-merge').count(), 1, 'only the ready pull request offers Merge')
 
   const details = fixture.calls.filter(m => m === 'github.pr.detail').length

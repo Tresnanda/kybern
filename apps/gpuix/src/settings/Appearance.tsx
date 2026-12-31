@@ -27,6 +27,7 @@ import { BLUR_STRENGTH, DESKTOP_MATERIAL, WINDOW_MATERIAL_DESCRIPTION } from '..
 import { previewWindowMaterial, setAppearance, setWindowMaterial, useAppearance } from './appearance.ts'
 import { UI_ZOOM_STEPS, availableSteps, formatZoom, setUiZoom, useUiZoom } from '../shell/uiZoom.ts'
 import { GroupTitle, RowDetail, RowTitle } from './type.tsx'
+import { setBoringSidebar, useBoringSidebar } from '../sidebar/boring.ts'
 
 const WINDOW_OPTIONS = [{ value: 'solid', label: 'Solid' }, { value: 'translucent', label: 'Translucent' }] as const
 /** Windows 11: the system backdrop instead of a blur radius (Windows sets the strength); Acrylic keeps a numeric blur in the prefs. */
@@ -163,7 +164,15 @@ function InterfaceSize() {
       <Slider testId="settings-ui-zoom" aria-label="Interface size" ariaValueText={`${Math.round(UI_ZOOM_STEPS[shown] * 100)} percent`} value={index} min={0} max={UI_ZOOM_STEPS.length - 1} limit={largest} detents
         valueLabel={formatZoom(UI_ZOOM_STEPS[shown])} onChange={setLive} onCommit={(next) => { setLive(null); setUiZoom(UI_ZOOM_STEPS[next]) }} />
     </Row>
+    <BoringSidebarRow />
   </Section>
+}
+
+function BoringSidebarRow() {
+  const on = useBoringSidebar()
+  return <Row title="Boring sidebar" description="One line per thread. No logos, machines or agents.">
+    <Switch aria-label="Boring sidebar" testId="settings-boring-sidebar" checked={on} onCheckedChange={setBoringSidebar} />
+  </Row>
 }
 
 export function Appearance() {

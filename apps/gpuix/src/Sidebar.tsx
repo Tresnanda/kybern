@@ -10,7 +10,8 @@ import { SidebarWindow, type SidebarWindowEntry } from './sidebar/Window.tsx'
 import { getNav, setNav, useNav } from './nav/store.ts'
 import { filterByMachine } from './sidebar/MachineFilter.tsx'
 import { SidebarNav } from './sidebar/Nav.tsx'
-import { buildRows, type Row } from './sidebar/model.ts'
+import { buildRows, type Row, type SidebarInput } from './sidebar/model.ts'
+import { buildBoringRows, openRow, SHELF, useBoringSidebar } from './sidebar/boring.ts'
 import { BlockRow, inProjectBlock, setReorderContext } from './sidebar/reorder.tsx'
 import { DisclosureGroup, diffRows, liveGroups, markDisclosure, withGroups, rowHeight, type Group } from './sidebar/motion.tsx'
 import { Rise } from './motion/kit.tsx'
@@ -24,6 +25,7 @@ import {
   NoThreadsRow,
   GoneCopyRow,
   OlderRow,
+  OlderShelf,
   ArchivedRow,
   ProjectHeader,
   RecentsHeader,
@@ -36,7 +38,7 @@ import { placeOf } from './machines/ThreadMachine.tsx'
 import type { ThreadPlace } from '../../../packages/kybern-client/src/threadPlace.ts'
 import { hasMachine, machineHub, useMachines } from './machines/index.ts'
 import { withoutMovedCopies } from './machines/merged.ts'
-import { useCurrentSpace } from './spaces/current.ts'
+import { inCurrentSpace, useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
 import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
 
@@ -75,10 +77,13 @@ export function Sidebar() {
   const omitted = useApp((s) => s.omitted)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
+  const boring = useBoringSidebar()
+  // The boring sidebar's folders say what the threads they hide want; the other one reads this in each row.
+  const pending = useNav((s) => (boring ? s.pending : undefined))
   const onHome = page === 'home'
   const rows = useMemo(
-    () =>
-      buildRows({
+    () => {
+      const input: SidebarInput = {
         projects,
         threads,
         selectedId: onHome ? selectedId : null,
@@ -87,14 +92,16 @@ export function Sidebar() {
         showAll,
         omitted,
         expanded,
-        nav: { children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen },
+        nav: { children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, ...(pending ? { pending } : {}) },
         archivedCounts,
         goneCopies: goneCopiesOf,
         places: { several: machines.length > 1 && !machineFilter, of: (thread) => placeKey(placeOf(thread as StateThread)) },
         now: Date.now(),
         space: { id: space?.id ?? null, name: space && spaceCount >= 2 ? space.name : null, count: spaceCount },
-      }),
-    [space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
+      }
+      return boring ? buildBoringRows(input) : buildRows(input)
+    },
+    [boring, pending, space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
   )
   const toggleChildren = useCallback((id: string, open: boolean) => {
     markDisclosure()
@@ -108,18 +115,20 @@ export function Sidebar() {
     setNav({ olderOpen: open })
   }, [])
   const loadOlder = useCallback((id: string) => {
-    void loadMoreThreads(id).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
+    // The boring sidebar's shelf is every project's: each loads its next ones.
+    const ids = id === SHELF ? Object.keys(getState().omitted).filter((project) => inCurrentSpace(project)) : [id]
+    for (const project of ids) void loadMoreThreads(project).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
   }, [])
   const toggleMore = useCallback((id: string) => {
     markDisclosure()
     // Rows the bounded list left out load first; the project then stays open.
-    if ((getState().omitted[id] ?? 0) > 0) {
+    if (!boring && (getState().omitted[id] ?? 0) > 0) {
       setShowAll((v) => ({ ...v, [id]: true }))
       void loadMoreThreads(id).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
       return
     }
     setShowAll((v) => ({ ...v, [id]: !v[id] }))
-  }, [])
+  }, [boring])
   const freeDraftSelected = onHome && !selectedId && !draft.projectId
   // The thread rows on screen get their first page fetched ahead (at most 6, two at a time; `state.ts`).
   const threadRows = useRef(new Map<string, StateThread>())
@@ -147,7 +156,7 @@ export function Sidebar() {
   const [listNode, setListNode] = useState<PublicInstance | null>(null)
   const [boxNode, setBoxNode] = useState<PublicInstance | null>(null)
   setReorderContext(rows, listNode, boxNode)
-  const ctx = { selectedId: onHome ? selectedId : null, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
+  const ctx = { selectedId: !onHome ? null : boring ? openRow(selectedId, children) : selectedId, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
   // `sidebar-surface-enter`: the actions and the list rise 4px into place when the panel appears (not at launch, not from the keyboard).
   const [enter] = useState(surfaceEnters)
 
@@ -230,6 +239,7 @@ function renderRow(
           hasDraft={row.hasDraft}
           canMoveUp={row.canMoveUp}
           canMoveDown={row.canMoveDown}
+          plain={row.plain}
         />
       )
     case 'create-coordinator':
@@ -246,6 +256,7 @@ function renderRow(
           childrenOpen={row.childrenOpen}
           nested={row.nested}
           placed={row.placed}
+          plain={row.plain}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}
@@ -271,9 +282,9 @@ function renderRow(
         />
       )
     case 'more':
-      return <MoreRow key={row.key} projectId={row.projectId} count={row.count} showAll={row.showAll} older={row.older} onToggle={row.older ? ctx.loadOlder : ctx.toggleMore} />
+      return <MoreRow key={row.key} projectId={row.projectId} count={row.count} showAll={row.showAll} older={row.older} plain={row.plain} onToggle={row.older ? ctx.loadOlder : ctx.toggleMore} />
     case 'older':
-      return <OlderRow key={row.key} projectId={row.projectId} open={row.open} onToggle={ctx.toggleOlder} />
+      return row.count !== undefined ? <OlderShelf key={row.key} id={row.projectId} open={row.open} count={row.count} onToggle={ctx.toggleOlder} /> : <OlderRow key={row.key} projectId={row.projectId} open={row.open} onToggle={ctx.toggleOlder} />
     case 'archived':
       return <ArchivedRow key={row.key} projectId={row.projectId} />
     case 'no-threads':

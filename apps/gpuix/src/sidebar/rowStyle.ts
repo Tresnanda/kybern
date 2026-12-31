@@ -9,6 +9,8 @@ export const INSET = { paddingLeft: 8, paddingRight: 8 } as const
 export const THREAD_X = 28
 /** Where a thread's title starts: its 16px mark and an 8px gap further in. Rows about a project's threads share the edge. */
 export const THREAD_LABEL = THREAD_X + 24
+/** Where a boring sidebar's title starts: under its folder's name, there being no mark. */
+export const PLAIN_X = 32
 /** A 30px row with an 8px radius. */
 export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, flexShrink: 0, paddingLeft: 8, paddingRight: 8, borderRadius: 8, cursor: 'pointer' } as const
 /** A thread's row with where it runs under the title. The title's line stays where a 30px row has it, so marks, arrows and
