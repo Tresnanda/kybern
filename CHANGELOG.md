@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.36.0-dev.6
+
+<!-- kybern-release-title: Settings you can scan, and all your threads in one list -->
+<!-- kybern-release-summary: The settings pages are simpler, the sidebar says where each thread runs, and a switch puts every project's threads in one list. -->
+
+- **Simpler settings.** Every page has fewer groups and less text, and the names stand out from the details.
+- **All threads in one list.** Turn on **Show threads in one list** in Settings → Appearance to see every project's threads together: pinned first, then the newest. Each one names its project and the machine it runs on. Threads at work and older ones wait at the bottom.
+- **See where a thread runs.** When you use several machines or sandboxes, each thread in the sidebar says which one it's on. Threads have more room between them, and an agent's line starts at the arrow that opens it.
+- **More in the environment panel.** It shows the account in use and how much of it is left, and each agent with its pull request. **Open in** opens the folder in your editor, also when it's on another machine.
+- **A calmer pull request card.** The title comes first, with checks, review and changes on one line under it. Click the card to open the pull request.
+- **Usage starts with your statistics.** Account limits come next, and what your subscription is worth is one line.
+- **Fixed:** videos from a thread on another machine play again, a skill keeps its color in an open thread, and the preview of your latest message opens beside its bar.
+
 ## 0.36.0-dev.5
 
 <!-- kybern-release-title: A calmer desktop, and videos in the reply -->
