@@ -68,9 +68,9 @@ and macOS, Windows cargo check, release checks, and gpuix); a dev tag
 (`vX.Y.Z-dev.N`) needs only that run's success. Pull requests and ordinary main
 pushes skip the macOS test legs, so only a full run qualifies a stable tag.
 A push that changes `[workspace.package].version` to a stable version runs the full suite
-automatically, and so does the nightly run. For a release candidate without a
+automatically. For a release candidate without a
 version change, run `gh workflow run ci.yml --ref main` while `main` points at
-that candidate and wait for it to pass before tagging. A manual or nightly run
+that candidate and wait for it to pass before tagging. A manual run
 qualifies only for its exact commit on `main`; a later commit's checks never
 qualify an older tag.
 The gate waits for an in-progress run and blocks
@@ -95,13 +95,12 @@ root `Cargo.toml` or `Cargo.lock` change that only moves the workspace version
 counts as no change, so a version-bump PR runs only the jobs its other files
 need, and the full suite runs once, on the bump's push to `main`. Main compares both
 ends of the whole push, including deleted and renamed files. Version bumps on
-main, manual and nightly runs, and changes to CI selection/setup run the full
+main, manual runs, and changes to CI selection/setup run the full
 suite with the macOS tests; unavailable or incomplete change lists run every
 job except the macOS tests. A new push to a pull request cancels its running
 checks; `main` runs are never cancelled. A job that already passed for exactly
 the same code (the same git tree) is skipped, except in manual runs and the
-full run of a version bump; the release gate then accepts the earlier full run
-of that commit. Draft pull requests skip the Rust jobs. The `CI` job is red if any
+full run of a stable version bump. Draft pull requests skip the Rust jobs. The `CI` job is red if any
 job failed and green when the skipped ones were not needed, so it is the one
 check a branch protection rule has to require.
 

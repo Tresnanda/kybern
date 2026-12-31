@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // `full` adds the macOS test legs, which pull requests and ordinary main pushes skip (macOS still runs
-// clippy there): the nightly schedule, manual runs, stable version bumps (the release gate,
+// clippy there): manual runs, stable version bumps (the release gate,
 // scripts/check-release-ci.mjs, requires them) and changes to CI itself run them.
 // `engine` rebuilds the desktop's block engine with a 190 MB toolchain, so it runs only when the module or what it is
 // built from changed (or when the changes are unknown), never for its own sake on a full run.
@@ -66,7 +66,7 @@ function versionOnly(file, event, repository, run) {
 }
 
 export function selectJobs(eventName, event, repository, run = command) {
-  if (eventName === 'workflow_dispatch' || eventName === 'schedule') return { ...everything }
+  if (eventName === 'workflow_dispatch') return { ...everything }
   try {
     if (eventName === 'pull_request') {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(event.number) || event.number < 1) {
@@ -138,13 +138,12 @@ export function passedJobs(tree, repository, run = command) {
 }
 
 // What is left to run. A manual run always runs everything, and so does a push that needs the full suite: the release
-// gate wants every job of a stable version in main's own run. The nightly run is all or nothing.
+// gate wants every job of a stable version in main's own run.
 export function withoutPassed(eventName, jobs, passed) {
   if (eventName === 'workflow_dispatch' || (eventName === 'push' && jobs.full)) return jobs
   const left = Object.fromEntries(Object.entries(jobs).map(([group, needed]) => [group, needed && !passed[group]]))
   // The macOS tests are legs of the Rust jobs.
   if (left.full) left.rust = true
-  if (eventName === 'schedule') return Object.values(left).some(Boolean) ? jobs : left
   return left.rust ? { ...left, full: jobs.full } : left
 }
 

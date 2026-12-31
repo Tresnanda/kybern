@@ -91,14 +91,13 @@ test('a pull request that only bumps the version runs no test jobs; main runs th
   assert.deepEqual(selectJobs('pull_request', { number: 9 }, 'owner/repo', () => JSON.stringify([[{ filename: 'Cargo.toml' }]])), { ...none, rust: true, release: true })
 })
 
-test('unknown or incomplete comparisons fall back to every job, and only manual and nightly runs add the macOS tests', () => {
+test('unknown or incomplete comparisons fall back to every job, and only manual runs add the macOS tests', () => {
   const fail = () => { throw new Error('unavailable') }
   assert.deepEqual(selectJobs('pull_request', { number: 7 }, 'owner/repo', fail), all)
   assert.deepEqual(selectJobs('pull_request', { number: 7 }, 'owner/repo', () => JSON.stringify([Array.from({ length: 3000 }, () => ({ filename: 'README.md' }))])), all)
   assert.deepEqual(selectJobs('push', { ref: 'refs/heads/main', before: '0'.repeat(40), after: 'a'.repeat(40) }, '', fail), all)
   assert.deepEqual(selectJobs('push', { ref: 'refs/heads/main', before: 'b'.repeat(40), after: 'a'.repeat(40) }, '', fail), all)
   assert.deepEqual(selectJobs('workflow_dispatch', {}, '', fail), everything)
-  assert.deepEqual(selectJobs('schedule', {}, '', fail), everything)
 })
 
 test('main compares the entire push, fetches a shallow base, and runs full checks for a release version', t => {
@@ -180,9 +179,7 @@ test('what passed is not run again, but manual runs and full pushes always run',
   assert.deepEqual(withoutPassed('push', { ...rust, gpuix: true }, rust), { ...none, gpuix: true })
   assert.deepEqual(withoutPassed('push', everything, everything), everything)
   assert.deepEqual(withoutPassed('workflow_dispatch', everything, everything), everything)
-  // Without the macOS tests the nightly run runs whole.
-  assert.deepEqual(withoutPassed('schedule', everything, { ...everything, full: false }), everything)
-  assert.deepEqual(withoutPassed('schedule', everything, everything), none)
+  assert.deepEqual(withoutPassed('pull_request', everything, everything), none)
   // The macOS tests are legs of the Rust jobs, so those run again with them.
   assert.deepEqual(withoutPassed('pull_request', everything, all), { ...none, rust: true, full: true })
 })

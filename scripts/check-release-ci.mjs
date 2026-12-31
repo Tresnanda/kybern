@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 
 // Every job of ci.yml that a release candidate must pass. Ordinary main pushes
-// are filtered and skip the macOS tests; stable version bumps, manual and
-// nightly runs execute all jobs. A skipped job cannot qualify a commit for
+// are filtered and skip the macOS tests; stable version bumps and
+// manual runs execute all jobs. A skipped job cannot qualify a commit for
 // release. The `changes` and `CI` bookkeeping jobs are not listed; the run's
 // own conclusion already covers them.
 export const requiredJobs = [
@@ -22,19 +22,12 @@ export const isDevTag = (tag) => /^v\d+\.\d+\.\d+-dev\.\d+$/.test(tag ?? '')
 export const qualifies = (tag, jobs) => isDevTag(tag) || verifyJobs(jobs)
 
 export function assessCI(runs, sha) {
-  // PR checks may test a merge ref. Require this exact commit from main (a push, a manual run, or the nightly run).
-  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch', 'schedule'].includes(run.event) && run.head_branch === 'main')
+  // PR checks may test a merge ref. Require this exact commit from main (a push, a manual run).
+  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === 'main')
     .sort((a, b) => b.run_number - a.run_number || b.run_attempt - a.run_attempt)[0]
   if (!run) return { state: 'waiting', reason: 'No main CI run exists for the release commit yet.' }
   if (run.status !== 'completed') return { state: 'waiting', reason: `CI is ${run.status}.`, run }
   return { state: run.conclusion === 'success' ? 'success' : 'failed', reason: `CI concluded ${run.conclusion}.`, run }
-}
-
-// The runs that may hold the full suite, newest first. The nightly run skips what already passed, so on a commit that
-// had its full run it is the latest one and has none of the jobs.
-export function successfulRuns(runs, sha) {
-  return runs.filter(run => run.conclusion === 'success' && assessCI([run], sha).state === 'success')
-    .sort((a, b) => b.run_number - a.run_number)
 }
 
 export function verifyJobs(jobs) {
@@ -51,8 +44,7 @@ async function main() {
   if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid release commit or repository.')
   const deadline = Date.now() + 90 * 60_000
   for (;;) {
-    const runs = api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=100`).workflow_runs
-    const result = assessCI(runs, sha)
+    const result = assessCI(api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=100`).workflow_runs, sha)
     console.log(`${sha}: ${result.reason}${result.run ? ` ${result.run.html_url}` : ''}`)
     if (result.state === 'failed') throw new Error('Release blocked: exact-commit CI did not pass.')
     if (result.state === 'success') {
@@ -60,9 +52,8 @@ async function main() {
         console.log(`Dev release gate passed for ${tag}: main's latest CI for this commit succeeded.`)
         return
       }
-      const full = successfulRuns(runs, sha).some(run =>
-        qualifies(tag, api(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs))
-      if (!full) throw new Error('Release blocked: required CI jobs are missing, skipped, or unsuccessful. Run CI manually on main at the release commit (gh workflow run ci.yml --ref main), wait for it to pass, then retry the release gate.')
+      const jobs = api(`repos/${repo}/actions/runs/${result.run.id}/attempts/${result.run.run_attempt}/jobs?per_page=100`).jobs
+      if (!qualifies(tag, jobs)) throw new Error('Release blocked: required CI jobs are missing, skipped, or unsuccessful. Run CI manually on main at the release commit (gh workflow run ci.yml --ref main), wait for it to pass, then retry the release gate.')
       console.log('Release CI gate passed.')
       return
     }
