@@ -1,12 +1,11 @@
 // What a settled thread left running (#297): processes and ports its agent or terminals started, with Stop all and a
-// Stop per process. Shown above the archived strip, and above the composer once an idle thread settles. Read once
+// Stop per process. Shown above the archived strip, and above the composer of one in Done. Read once
 // when the thread settles or is opened, never polled.
 import { useEffect, useState } from 'react'
 import type { MachineId, Thread, ThreadCleanup, ThreadProcess } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { Icon } from '../icons.tsx'
 import { S } from '../settings/glyphs.ts'
-import { useSettings } from '../settings/store.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { threadClient, threadClientOrNull, useThreadLive } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
@@ -27,10 +26,9 @@ export function settledHeadline(processes: readonly ThreadProcess[]): string {
 export function SettledWork({ thread, machineId }: { thread: Thread; machineId?: MachineId }) {
   const [cleanup, setCleanup] = useState<ThreadCleanup | null>(null)
   const [busy, setBusy] = useState<'all' | number | null>(null)
-  const { settings } = useSettings()
   const live = useThreadLive(thread.id, machineId)
-  // Only a thread that can be settled is asked: archived, or in a project that settles idle threads.
-  const settles = thread.status === 'archived' || (settings?.thread_cleanup?.[thread.project_id]?.settle_after ?? 'never') !== 'never'
+  // Only a settled thread is asked: archived, or in Done.
+  const settles = thread.status === 'archived' || !!thread.older_at
   useEffect(() => {
     const client = threadClientOrNull(thread.id, machineId)
     if (!client || !settles) { setCleanup(null); return }

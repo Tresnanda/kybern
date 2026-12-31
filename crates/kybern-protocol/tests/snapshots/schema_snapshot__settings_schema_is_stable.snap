@@ -1054,13 +1054,8 @@ expression: schema_for!(Settings)
       "description": "A project's cleanup when its threads settle. Everything is off by default.",
       "type": "object",
       "properties": {
-        "settle_after": {
-          "description": "When an idle thread settles.",
-          "$ref": "#/$defs/SettleAfter",
-          "default": "never"
-        },
         "stop_on_settle": {
-          "description": "Stop the processes and ports a thread started once it settles.",
+          "description": "Stop the processes and ports a thread started once it settles: archived, or in Older (Done on the desktop).",
           "type": "boolean",
           "default": false
         },
@@ -1077,24 +1072,6 @@ expression: schema_for!(Settings)
           }
         }
       }
-    },
-    "SettleAfter": {
-      "description": "When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is\nnot, since agents often leave a dev server running on purpose.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "thirty_minutes",
-            "two_hours",
-            "one_day"
-          ]
-        },
-        {
-          "description": "Only archiving settles a thread.",
-          "type": "string",
-          "const": "never"
-        }
-      ]
     },
     "McpGatewaySettings": {
       "description": "The gateway's settings on one machine. Not shared between machines (D5).",

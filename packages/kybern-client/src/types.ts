@@ -3966,16 +3966,12 @@ export interface AccessSettings {
 /** `stable` gets a version once it has shipped on `dev`; `dev` gets every `vX.Y.Z-dev.N` prerelease first. Never a downgrade. */
 export type UpdateTrack = "stable" | "dev";
 
-/** When an idle thread settles. Archiving always settles one; the end of a turn never does. */
-export type SettleAfter = "never" | "thirty_minutes" | "two_hours" | "one_day";
-
 /** The folders "Clean build output" looks for when a project names none. */
 export const DEFAULT_BUILD_OUTPUT_FOLDERS = ["target", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "dist", "build", "DerivedData", ".build"] as const;
 
 /** A project's cleanup when its threads settle (`Settings.thread_cleanup`). Everything is off by default. */
 export interface ThreadCleanupSettings {
-  settle_after?: SettleAfter;
-  /** Stop the processes and ports a thread started once it settles. */
+  /** Stop the processes and ports a thread started once it settles: archived, or in Done. */
   stop_on_settle?: boolean;
   /** Remove a thread's worktree build output when it is archived. */
   clean_on_archive?: boolean;

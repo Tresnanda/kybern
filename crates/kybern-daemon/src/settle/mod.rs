@@ -1,7 +1,8 @@
 //! Cleaning up after a thread settles (issue #297, item 3).
 //!
-//! A thread settles when it is archived, or when it has had no turn for longer than its project's `settle_after`
-//! (off by default). The end of a turn never settles one: agents often leave a dev server running on purpose.
+//! A thread settles when it is archived, or when it goes to Older, which the desktop calls Done: a person marked it
+//! done, or it was inactive for the `older_after` setting's time. The agents that worked for it settle with it. The end
+//! of a turn never settles a thread: agents often leave a dev server running on purpose.
 //!
 //! - `cleanup.thread` lists the processes and ports a settled (or any) thread started (`procs`), and
 //!   `cleanup.thread.stop` stops them, all or one with what runs below it. With the project's `stop_on_settle` the
@@ -10,8 +11,8 @@
 //!   blocking pool) and `cleanup.worktree.clean` removes its build output (`build_output`), by hand or on archive
 //!   with the project's `clean_on_archive`.
 //!
-//! Idle settling reads its clock from the store (the latest turn), and the sweep records each thread it cleaned up
-//! with the turn time it settled at, so a restart neither forgets a due cleanup nor repeats a done one.
+//! The sweep records each thread it cleaned up with the time it settled at, so a restart neither forgets a due cleanup
+//! nor repeats one, and it waits [`STOP_GRACE`] after a thread went to Done, so an undo finds everything still running.
 
 pub mod build_output;
 pub mod procs;
@@ -38,33 +39,28 @@ pub use procs::THREAD_MARKER;
 /// How long a worktree's measured size is answered from the cache.
 const USAGE_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// Why `thread` counts as settled now, if it does.
-pub fn settled_reason(
-    status: ThreadStatus,
-    active_at: DateTime<Utc>,
-    waiting: bool,
-    busy: bool,
-    settings: &ThreadCleanupSettings,
-    now: DateTime<Utc>,
-) -> Option<SettledReason> {
+/// How long a thread is in Done before what it started is stopped.
+const STOP_GRACE: chrono::Duration = chrono::Duration::minutes(1);
+
+/// Why a thread counts as settled now, if it does. `row` is its settle row, when it is in Done.
+fn settled_reason(status: ThreadStatus, row: Option<&SettleRow>, busy: bool) -> Option<SettledReason> {
     if status == ThreadStatus::Archived {
         return Some(SettledReason::Archived);
     }
-    let after = settings.settle_after.duration()?;
-    (matches!(status, ThreadStatus::Idle | ThreadStatus::Failed) && !waiting && !busy && now.signed_duration_since(active_at) >= after)
-        .then_some(SettledReason::Idle)
+    let row = row?;
+    (matches!(row.status, ThreadStatus::Idle | ThreadStatus::Failed) && !row.waiting && !busy).then_some(SettledReason::Idle)
 }
 
 fn stopped_key(thread_id: ThreadId) -> String {
     format!("settle_stopped:{thread_id}")
 }
 
-/// Whether the sweep still owes this idle-settled thread its cleanup: it settled, and not at the turn time it was
-/// last cleaned up at (a new turn and a new settle owe another).
-fn idle_cleanup_due(row: &SettleRow, busy: bool, settings: &ThreadCleanupSettings, done_at: Option<&str>, now: DateTime<Utc>) -> bool {
-    settings.stop_on_settle
-        && settled_reason(row.status, row.active_at, row.waiting, busy, settings, now) == Some(SettledReason::Idle)
-        && done_at != Some(row.active_at.to_rfc3339().as_str())
+/// Whether the sweep still owes this thread its cleanup: it settled, and not at the time it was last cleaned up at (a
+/// new turn and a new settle owe another).
+fn stop_due(row: &SettleRow, busy: bool, last: Option<&str>, now: DateTime<Utc>) -> bool {
+    settled_reason(row.status, Some(row), busy).is_some()
+        && now.signed_duration_since(row.settled_at) >= STOP_GRACE
+        && last != Some(row.settled_at.to_rfc3339().as_str())
 }
 
 // ---- processes ----
@@ -119,15 +115,11 @@ async fn settled_now(state: &AppState, thread: &Thread) -> Result<Option<Settled
     if thread.status == ThreadStatus::Archived {
         return Ok(Some(SettledReason::Archived));
     }
-    let settings = state.settings.get().cleanup_for(&thread.project_id.to_string());
-    if settings.settle_after.duration().is_none() {
-        return Ok(None);
-    }
     let Some(row) = state.store.settle_candidates(&[thread.project_id])?.into_iter().find(|row| row.thread_id == thread.id) else {
         return Ok(None);
     };
     let busy = state.orchestrator.thread_busy(thread.id).await;
-    Ok(settled_reason(row.status, row.active_at, row.waiting, busy, &settings, Utc::now()))
+    Ok(settled_reason(row.status, Some(&row), busy))
 }
 
 /// `cleanup.thread`: what a thread started that still runs.
@@ -186,7 +178,7 @@ pub async fn stop_thread(state: &AppState, thread_id: ThreadId, pids: &[u32]) ->
 // ---- the sweep ----
 
 /// One pass, from the maintenance sweep: clean up after threads archived since the last pass, and after threads that
-/// settled by being idle.
+/// went to Done.
 pub async fn sweep(state: &AppState) {
     // Shared MCP servers nobody has used for a while (design mcp-gateway §7).
     state.native_tools.mcp().pool.sweep_idle().await;
@@ -203,12 +195,8 @@ pub async fn sweep(state: &AppState) {
             clean_thread_worktree(&thread, &cleanup).await;
         }
     }
-    let projects: Vec<ProjectId> = settings
-        .thread_cleanup
-        .iter()
-        .filter(|(_, cleanup)| cleanup.stop_on_settle && cleanup.settle_after.duration().is_some())
-        .filter_map(|(id, _)| id.parse().ok())
-        .collect();
+    let projects: Vec<ProjectId> =
+        settings.thread_cleanup.iter().filter(|(_, cleanup)| cleanup.stop_on_settle).filter_map(|(id, _)| id.parse().ok()).collect();
     let rows = match state.store.settle_candidates(&projects) {
         Ok(rows) => rows,
         Err(error) => {
@@ -218,10 +206,9 @@ pub async fn sweep(state: &AppState) {
     };
     let now = Utc::now();
     for row in rows {
-        let cleanup = settings.cleanup_for(&row.project_id.to_string());
-        let done_at = state.store.meta_get(&stopped_key(row.thread_id)).ok().flatten();
+        let last = state.store.meta_get(&stopped_key(row.thread_id)).ok().flatten();
         // Cheap checks first; whether the session is busy only matters for a thread that is otherwise due.
-        if !idle_cleanup_due(&row, false, &cleanup, done_at.as_deref(), now) || state.orchestrator.thread_busy(row.thread_id).await {
+        if !stop_due(&row, false, last.as_deref(), now) || state.orchestrator.thread_busy(row.thread_id).await {
             continue;
         }
         match stop_thread(state, row.thread_id, &[]).await {
@@ -229,7 +216,7 @@ pub async fn sweep(state: &AppState) {
                 if !result.stopped.is_empty() {
                     tracing::info!(thread_id = %row.thread_id, count = result.stopped.len(), "stopped what a settled thread started");
                 }
-                if let Err(error) = state.store.meta_set(&stopped_key(row.thread_id), &row.active_at.to_rfc3339()) {
+                if let Err(error) = state.store.meta_set(&stopped_key(row.thread_id), &row.settled_at.to_rfc3339()) {
                     tracing::warn!(%error, "could not record a settled thread's cleanup");
                 }
             }
@@ -309,8 +296,6 @@ pub async fn worktrees(state: &AppState, project_id: ProjectId) -> Result<Cleanu
     let repos = project_repos(&project);
     let found = tokio::task::spawn_blocking(move || repos.iter().flat_map(|repo| linked_worktrees(repo)).collect::<Vec<_>>()).await?;
     let threads = state.store.threads_list(Some(project_id), true)?;
-    let now = Utc::now();
-    let cleanup = state.settings.get().cleanup_for(&project_id.to_string());
     let rows: HashMap<ThreadId, SettleRow> =
         state.store.settle_candidates(&[project_id])?.into_iter().map(|row| (row.thread_id, row)).collect();
     let mut out = Vec::new();
@@ -321,10 +306,7 @@ pub async fn worktrees(state: &AppState, project_id: ProjectId) -> Result<Cleanu
                 path == root || path.parent() == Some(root)
             })
         });
-        let settled = owner.and_then(|thread| match rows.get(&thread.id) {
-            Some(row) => settled_reason(row.status, row.active_at, row.waiting, false, &cleanup, now),
-            None => settled_reason(thread.status, thread.updated_at, false, false, &cleanup, now),
-        });
+        let settled = owner.and_then(|thread| settled_reason(thread.status, rows.get(&thread.id), false));
         out.push(CleanupWorktree {
             path: path.display().to_string(),
             branch,
@@ -417,16 +399,12 @@ pub async fn clean(state: &AppState, path: &str) -> Result<CleanupWorktreeCleanR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kybern_protocol::{ProviderInstance, SettleAfter};
+    use kybern_protocol::ProviderInstance;
     use kybern_store::Store;
     use uuid::Uuid;
 
-    fn settings(after: SettleAfter, stop: bool) -> ThreadCleanupSettings {
-        ThreadCleanupSettings { settle_after: after, stop_on_settle: stop, ..Default::default() }
-    }
-
-    /// A store file with one project and one idle thread whose last activity was `idle_for` ago.
-    fn store_with_idle_thread(path: &Path, idle_for: chrono::Duration) -> (ProjectId, ThreadId) {
+    /// A store file with one project and one idle thread.
+    fn store_with_idle_thread(path: &Path) -> (ProjectId, ThreadId) {
         let store = Store::open(path).unwrap();
         let now = Utc::now();
         let project = Project {
@@ -462,7 +440,7 @@ mod tests {
             cwd: project.path.clone(),
             provider_session_id: None,
             pinned: false,
-            created_at: now - idle_for,
+            created_at: now,
             updated_at: now,
             last_seq: 0,
             parent_thread_id: None,
@@ -484,46 +462,51 @@ mod tests {
     }
 
     #[test]
-    fn the_idle_settle_clock_follows_the_setting_and_survives_a_restart() {
+    fn a_done_thread_is_cleaned_up_once_after_the_grace_with_its_agents_and_across_a_restart() {
         let dir = std::env::temp_dir().join(format!("kybern-settle-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.sqlite");
-        let (project, thread) = store_with_idle_thread(&path, chrono::Duration::minutes(45));
-        let now = Utc::now();
-        let row = |store: &Store| store.settle_candidates(&[project]).unwrap().into_iter().find(|row| row.thread_id == thread).unwrap();
-
-        // A restarted daemon reads the same clock from the store.
+        let (project, thread) = store_with_idle_thread(&path);
         let store = Store::open(&path).unwrap();
-        let idle = row(&store);
-        assert!(!idle_cleanup_due(&idle, false, &settings(SettleAfter::Never, true), None, now), "off by default");
-        assert!(!idle_cleanup_due(&idle, false, &settings(SettleAfter::TwoHours, true), None, now), "45 minutes is under two hours");
-        assert!(!idle_cleanup_due(&idle, false, &settings(SettleAfter::ThirtyMinutes, false), None, now), "stopping is its own choice");
-        assert!(!idle_cleanup_due(&idle, true, &settings(SettleAfter::ThirtyMinutes, true), None, now), "a busy session hasn't settled");
-        let thirty = settings(SettleAfter::ThirtyMinutes, true);
-        assert!(idle_cleanup_due(&idle, false, &thirty, None, now));
+        let mut agent = store.thread_get(thread).unwrap().unwrap();
+        agent.id = Uuid::now_v7();
+        agent.parent_thread_id = Some(thread);
+        store.thread_upsert(&agent).unwrap();
+        assert!(store.settle_candidates(&[project]).unwrap().is_empty(), "a finished turn settles nothing");
 
-        // The sweep records the settle it handled; after another restart it isn't owed again.
-        store.meta_set(&stopped_key(thread), &idle.active_at.to_rfc3339()).unwrap();
+        let marked = Utc::now();
+        store.thread_set_done(thread, true, None, marked).unwrap();
+        let row =
+            |store: &Store, id: ThreadId| store.settle_candidates(&[project]).unwrap().into_iter().find(|row| row.thread_id == id).unwrap();
+        let done = row(&store, thread);
+        assert_eq!(row(&store, agent.id).settled_at, done.settled_at, "its agents settle with it");
+        let later = marked + STOP_GRACE;
+        assert!(!stop_due(&done, false, None, marked + chrono::Duration::seconds(30)), "an undo still finds everything running");
+        assert!(stop_due(&done, false, None, later));
+        assert!(!stop_due(&done, true, None, later), "a busy session hasn't settled");
+        assert!(!stop_due(&SettleRow { waiting: true, ..done.clone() }, false, None, later));
+
+        // The sweep records the settle it handled; after a restart it isn't owed again.
+        store.meta_set(&stopped_key(thread), &done.settled_at.to_rfc3339()).unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
-        let done = store.meta_get(&stopped_key(thread)).unwrap();
-        assert!(!idle_cleanup_due(&row(&store), false, &thirty, done.as_deref(), now), "done once per settle");
-        // A newer turn starts the clock again and settles anew.
-        let mut later = row(&store);
-        later.active_at = now - chrono::Duration::minutes(31);
-        assert!(idle_cleanup_due(&later, false, &thirty, done.as_deref(), now));
+        let last = store.meta_get(&stopped_key(thread)).unwrap();
+        assert!(!stop_due(&row(&store, thread), false, last.as_deref(), later), "once per settle");
+        store.thread_set_done(thread, false, None, later).unwrap();
+        assert!(store.settle_candidates(&[project]).unwrap().is_empty(), "taken back");
+        store.thread_set_done(thread, true, None, later).unwrap();
+        assert!(stop_due(&row(&store, thread), false, last.as_deref(), later + STOP_GRACE), "done again");
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn archived_threads_are_settled_whatever_the_setting_and_a_finished_turn_is_not() {
-        let now = Utc::now();
-        let off = ThreadCleanupSettings::default();
-        assert_eq!(settled_reason(ThreadStatus::Archived, now, false, false, &off, now), Some(SettledReason::Archived));
-        assert_eq!(settled_reason(ThreadStatus::Idle, now - chrono::Duration::days(9), false, false, &off, now), None);
-        let thirty = settings(SettleAfter::ThirtyMinutes, false);
-        assert_eq!(settled_reason(ThreadStatus::Idle, now, false, false, &thirty, now), None, "a turn that just ended");
-        assert_eq!(settled_reason(ThreadStatus::Running, now - chrono::Duration::hours(1), false, false, &thirty, now), None);
+    fn archived_and_done_threads_are_settled_and_a_working_one_is_not() {
+        let row =
+            |status| SettleRow { thread_id: Uuid::now_v7(), project_id: Uuid::now_v7(), status, settled_at: Utc::now(), waiting: false };
+        assert_eq!(settled_reason(ThreadStatus::Archived, None, false), Some(SettledReason::Archived));
+        assert_eq!(settled_reason(ThreadStatus::Idle, None, false), None);
+        assert_eq!(settled_reason(ThreadStatus::Idle, Some(&row(ThreadStatus::Idle)), false), Some(SettledReason::Idle));
+        assert_eq!(settled_reason(ThreadStatus::Running, Some(&row(ThreadStatus::Running)), false), None);
     }
 }

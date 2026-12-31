@@ -5404,7 +5404,7 @@ method!(PreviewServersList, "previews.servers.list", Some(Scope::OrchestrationRe
 #[serde(rename_all = "snake_case")]
 pub enum SettledReason {
     Archived,
-    /// Idle for longer than its project's `settle_after`.
+    /// In Older (Done on the desktop), or an agent of a thread that is.
     Idle,
 }
 
@@ -5445,7 +5445,7 @@ pub struct CleanupThreadParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadCleanup {
     pub thread_id: ThreadId,
-    /// Set once the thread is settled: archived, or idle past its project's setting.
+    /// Set once the thread is settled: archived, or in Older (Done on the desktop).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<SettledReason>,
     pub attribution: ProcessAttribution,
