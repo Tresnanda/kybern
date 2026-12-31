@@ -18,9 +18,9 @@ const TRIANGLE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"
 /** `DialogHeader` + `DialogTitle` + `DialogDescription` with the environment overrides. */
 export function DialogHeader({ title, description, onClose }: { title: string; description: string; onClose: () => void }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 40, paddingTop: 16, paddingBottom: 4, position: 'relative' }}>
-    <Label color={t.text} size={15} lineHeight={18.75} weight={600}>{title}</Label>
-    <Label color={t.textSecondary} size={14} lineHeight={22.75}>{description}</Label>
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 48, paddingTop: 16, paddingBottom: 12, position: 'relative' }}>
+    <Label color={t.text} size={18} lineHeight={22} weight={600}>{title}</Label>
+    <Label color={t.textSecondary} size={14} lineHeight={19}>{description}</Label>
     <IconButton testId="dialog-close" label="Close" icon={N.x} onClick={onClose} style={{ position: 'absolute', top: 8, right: 8 }} />
   </div>
 }

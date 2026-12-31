@@ -121,7 +121,7 @@ function ArchivedList({ projectId }: { projectId: string }) {
               style={{ display: 'flex', alignItems: 'center', gap: 12, height: 40, paddingLeft: 12, paddingRight: 112, cursor: 'pointer' }}
             >
               <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <ProviderMark kind={thread.provider.kind} size={14} />
+                <ProviderMark kind={thread.provider.kind} size={12} quiet />
               </div>
               <Label color={t.text} truncate style={{ flexGrow: 1, minWidth: 0 }}>
                 {thread.title || 'Untitled'}

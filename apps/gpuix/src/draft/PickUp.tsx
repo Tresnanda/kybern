@@ -181,7 +181,7 @@ function ContinueRow({ thread, nodeRef, onClick, onKeyDown, frozen }: { thread: 
     <Row label={`Open thread ${title}, ${meta.text}`} title={title} nodeRef={nodeRef} onClick={onClick} onKeyDown={onKeyDown} frozen={frozen}>
       {(hover) => (
         <>
-          <ProviderMark kind={thread.provider.kind} size={14} />
+          <ProviderMark kind={thread.provider.kind} size={12} quiet />
           <Label color={t.text} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
           <Label color={hover ? t.textSecondary : meta.tone === 'working' ? t.taskRun : meta.tone === 'waiting' ? t.taskUrgent : t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as never}>
             {hover ? 'Open ›' : meta.text}

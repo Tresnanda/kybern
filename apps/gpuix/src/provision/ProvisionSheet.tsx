@@ -6,13 +6,13 @@ import { problemSentence } from '../problems/sentence.ts'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { PROVISION_CHANGED_NOTIFICATION, type ProvisionStatus } from '../../../../packages/kybern-client/src/types.ts'
 import {
-  PROVISION_COPY as COPY, defaultEnvFiles, defaultPath, expandPath, displayPath, pathAccepted, provisionFraction, partialGroupDetail, provisionAddLabel, provisionSettled, provisionStatusText, targetDetail, type ProvisionTarget,
+  PROVISION_COPY as COPY, defaultEnvFiles, defaultPath, expandPath, displayPath, pathAccepted, provisionFraction, partialGroupDetail, targetDetail, provisionAddLabel, provisionSettled, provisionStatusText,
 } from '../../../../packages/kybern-client/src/provision.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { Button } from '../kit/Button.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
-import { Radio } from '../kit/Radio.tsx'
-import { RADIUS, useControls } from '../kit/controls.ts'
+import { useControls } from '../kit/controls.ts'
+import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine } from '../machines/index.ts'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
@@ -96,9 +96,10 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
         {context.instances.length > 1 && <Field label={COPY.from}><div role="radiogroup" aria-label={COPY.from} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {context.instances.map((instance) => <PickerChip key={instance.machineId} testId={`provision-from-${instance.machineId}`} chevron={false} selected={instance.machineId === source.machineId} disabled={!instance.online || busy} secondary={instance.online ? undefined : 'Offline'} label={`From ${instance.machineName}`} onClick={() => setSourceId(instance.machineId)}>{instance.machineName}</PickerChip>)}
         </div></Field>}
-        <Field label={COPY.machine}><div role="radiogroup" aria-label={COPY.machine} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {context.targets.map((item) => <TargetTile key={item.machineId} item={item} project={project} checked={target?.machineId === item.machineId} disabled={busy || item.has} onSelect={() => setTargetId(item.machineId)} />)}
-        </div></Field>
+        <Field label={COPY.machine}><MachineChoices label={COPY.machine}>
+          {context.targets.map((item) => <MachineChoice key={item.machineId} testId={`provision-machine-${item.machineId}`} machineId={item.machineId} name={item.machineName} online={item.online} selectable={!item.has} checked={target?.machineId === item.machineId} disabled={busy}
+            detail={item.has || !item.online ? targetDetail(item, project) : undefined} onSelect={() => setTargetId(item.machineId)} />)}
+        </MachineChoices></Field>
         {choosable.length === 0 && <Hint>{`Every machine in your network already has ${project}.`}</Hint>}
         {planError && <ErrorText testId="provision-plan-error">{planError}</ErrorText>}
         {plan?.blocked && <ErrorText testId="provision-blocked">{plan.blocked}</ErrorText>}
@@ -116,31 +117,6 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
       <Button size="lg" variant="primary" testId="provision-confirm" busy={busy} disabled={!ready} onClick={() => void add()}>{plan ? provisionAddLabel(plan) : target ? COPY.add(target.machineName) : 'Add'}</Button>
     </DialogFooter>
   </Frame>
-}
-
-/** A machine as a half-width tile, like the fork sheet's: badge, name, and whether it can take the project. */
-function TargetTile({ item, project, checked, disabled, onSelect }: { item: ProvisionTarget; project: string; checked: boolean; disabled: boolean; onSelect: () => void }) {
-  const t = useTheme()
-  const c = useControls()
-  return (
-    <div
-      testId={`provision-machine-${item.machineId}`} role="radio" aria-checked={checked} aria-label={item.machineName} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
-      onClick={disabled ? undefined : onSelect}
-      onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onSelect() }}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10, flexBasis: 0, flexGrow: 1, minWidth: 236, paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 10, borderRadius: RADIUS.lg,
-        borderWidth: 1, borderColor: checked ? c.focus : c.ink(0.08), backgroundColor: checked ? c.optionSelected : 'rgba(0, 0, 0, 0)', cursor: disabled ? 'default' : 'pointer', opacity: item.has ? 0.6 : 1,
-        ...(disabled ? {} : { hover: { backgroundColor: checked ? c.optionSelected : c.ink(0.04) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
-      }}
-    >
-      <div style={{ display: 'flex', opacity: item.online ? 1 : 0.55 }}><MachineBadge glyph={glyphOfMachine(item.machineId)} size={20} /></div>
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
-        <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{item.machineName}</Label>
-        <Label color={t.textSecondary} size={12} lineHeight={16} truncate>{targetDetail(item, project)}</Label>
-      </div>
-      {!item.has && <Radio checked={checked} disabled={disabled} />}
-    </div>
-  )
 }
 
 function TargetSummary({ machineId, name, line }: { machineId: string; name: string; line: string }) {

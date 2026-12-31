@@ -160,15 +160,10 @@ export function provisionSource(
   return asked?.machineId ?? instances.find((instance) => instance.online)?.machineId ?? null;
 }
 
-/** The second line of a machine tile in the sheet. */
+/** What a machine's row in the sheet says about it. */
 export function targetDetail(target: ProvisionTarget, project: string): string {
   if (target.has) return `Already has ${project}`;
   return target.online ? "Online" : "Offline · sends when it returns";
-}
-
-/** The fork / Continue on tile line for a machine that will get the project first. */
-export function notYetDetail(machine: string, path: string | null | undefined): string {
-  return path ? `Not on ${machine} yet · will be added to ${path}` : `Not on ${machine} yet · it will be added first`;
 }
 
 /** The progress line under the sheet's bar, or the result line. */

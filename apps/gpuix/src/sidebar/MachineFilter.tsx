@@ -14,7 +14,7 @@ import { useTheme } from '../ui.tsx'
 import { SidebarIconButton } from './rows.tsx'
 import { MachineBadge } from './MachineBadge.tsx'
 
-const toneColor = (t: ReturnType<typeof useTheme>, tone: Tone) => (tone === 'good' ? '#00bc7d' : tone === 'warn' ? '#e8a317' : tone === 'bad' ? t.red : muted(t, 0.4))
+const toneColor = (t: ReturnType<typeof useTheme>, tone: Tone) => (tone === 'good' ? t.green : tone === 'warn' ? t.warning : tone === 'bad' ? t.red : muted(t, 0.4))
 
 export function StatusDot({ tone, busy = false }: { tone: Tone; busy?: boolean }) {
   const loop = useLoopRunning(busy && !REDUCED_MOTION)
@@ -42,10 +42,12 @@ export function pickerRows(machines: readonly MachineRow[], cards: readonly { ma
   })
 }
 
-/** What a picker row says under the machine's name. */
-export function pickerDetail(machine: MachineRow): string {
+/** What a picker row says beside the machine's name: nothing while it is online, as most are. */
+export function pickerDetail(machine: MachineRow): string | undefined {
   if (machine.linkDown) return LINK_DOWN_TEXT
-  return statusText({ status: machine.status, ...(machine.lastSeenAt !== undefined ? { lastSeenAt: machine.lastSeenAt } : {}) }).replace(/^Offline · /, '')
+  if (machine.isLocal) return 'This computer'
+  if (machine.status === 'online') return undefined
+  return statusText({ status: machine.status, ...(machine.lastSeenAt !== undefined ? { lastSeenAt: machine.lastSeenAt } : {}) }).replace(/^Offline · last seen unknown$/, 'Offline').replace(/^Offline · l/, 'L')
 }
 
 export function MachineFilter() {
@@ -74,7 +76,7 @@ export function MachineFilter() {
       <MenuItem id="all" testId="machine-filter-all" iconNode={<Icon source={N.laptop} size={16} color={t.text} />} label="All machines" checked={!chosen} onSelect={() => choose(null)} />
       <MenuSeparator />
       {machines.map((machine) => <MenuItem key={machine.machineId} id={machine.machineId} testId={`machine-filter-${machine.machineId}`}
-        iconNode={<MachineBadge glyph={machine.glyph} size={16} />} label={machine.isLocal ? `${machine.name} (this computer)` : machine.name}
+        iconNode={<MachineBadge glyph={machine.glyph} size={16} />} label={machine.name}
         detail={pickerDetail(machine)}
         checked={chosen?.machineId === machine.machineId} onSelect={() => choose(machine.machineId)} />)}
     </Menu>

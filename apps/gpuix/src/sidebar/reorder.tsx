@@ -423,7 +423,7 @@ function GhostRow({ row }: { row: Row }) {
   return (
     <div style={{ pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 8, height: header ? HEADER : (rowHeight(row) ?? 30), flexShrink: 0, paddingLeft: indent, paddingRight: 8 }}>
       {header && <Icon source={N.folder} size={16} color={t.textSecondary} />}
-      {(row.kind === 'thread' || row.kind === 'child') && <ProviderMark kind={row.thread.provider.kind} size={14} />}
+      {(row.kind === 'thread' || row.kind === 'child') && <ProviderMark kind={row.thread.provider.kind} size={12} quiet />}
       <Label color={header ? t.text : t.textSecondary} truncate style={{ pointerEvents: 'none' }}>{label}</Label>
     </div>
   )

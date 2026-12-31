@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { inSpace } from '../../../../packages/kybern-client/src/spaces.ts'
 import { attentionItems, type AttentionKind } from '../../../../packages/kybern-client/src/threadAttention.ts'
 import { N } from '../nav/glyphs.ts'
-import { goPage } from '../nav/history.ts'
 import { ContextMenu, MenuItem, MenuLabel } from '../nav/overlay.tsx'
 import { getNav, setNav, useNav } from '../nav/store.ts'
 import { useCurrentSpaceId } from '../spaces/current.ts'
@@ -18,7 +17,7 @@ const KIND_DOT: Record<AttentionKind, (t: Theme) => string> = {
   done: (t) => (t.variant === 'dark' ? 'rgba(81, 162, 255, 0.9)' : '#2b7fff'),
 }
 
-/** The bell filters the panel to threads that need attention; right-click to dismiss. */
+/** At the end of the title bar over the sidebar, whose list it filters to the threads that need attention; right-click to dismiss. */
 export function NotificationBell() {
   const t = useTheme()
   const allThreads = useApp((s) => s.threads)
@@ -33,11 +32,7 @@ export function NotificationBell() {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const items = useMemo(() => attentionItems(threads, { unread, attentionDismissals, pending }), [threads, unread, attentionDismissals, pending])
   const top = items[0]?.kind
-  // The threads it filters are on Home.
-  const toggle = () => {
-    if (getNav().page !== 'home' || getNav().settingsOpen) { goPage('home'); return setNav({ attentionFilter: true }) }
-    setNav({ attentionFilter: !getNav().attentionFilter })
-  }
+  const toggle = () => setNav({ attentionFilter: !getNav().attentionFilter })
   const dismissAll = () => {
     const dismissals = { ...getNav().attentionDismissals }
     for (const item of items) dismissals[item.thread.id] = item.thread.last_seq
@@ -53,16 +48,14 @@ export function NotificationBell() {
       <div style={{ position: 'relative', display: 'flex' }}>
       <SidebarIconButton
         icon={N.bell}
-        glyph={18}
-        tooltipSide="right"
-        style={{ width: 36, height: 36, borderRadius: 10 }}
+        tooltipSide="bottom"
         active={active}
         label={active ? 'Show all threads' : 'Show threads that need attention'}
         tooltip={active ? 'Show all threads' : items.length > 0 ? `${items.length} need attention` : 'Threads that need attention'}
         onClick={toggle}
         testId="sidebar-bell"
       />
-        {top && <div style={{ position: 'absolute', top: 8, right: 8, width: 6, height: 6, borderRadius: 3, backgroundColor: KIND_DOT[top](t), pointerEvents: 'none' }} />}
+        {top && <div style={{ position: 'absolute', top: 4, right: 4, width: 6, height: 6, borderRadius: 3, backgroundColor: KIND_DOT[top](t), pointerEvents: 'none' }} />}
       </div>
       {menuAt && (
         <ContextMenu at={menuAt} onClose={() => setMenuAt(null)} width={224}>

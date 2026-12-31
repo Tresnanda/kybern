@@ -12,6 +12,7 @@ import { agentLine, defaultAgent, machineChoiceDetail, noAgentWarning, targetMod
 import { findModel, modelQualifier, triggerTraits } from '../../../../packages/kybern-client/src/models.ts'
 import type { ProviderKind, ProviderModel } from '../../../../packages/kybern-client/src/types.ts'
 import { useMachineAgents } from '../machines/agents.ts'
+import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
 import { ModelPicker, ModelTriggerLabel } from '../composer/ModelPicker.tsx'
 import { loadMachineLists, useComposer, type RemoteLists } from '../composer/store.ts'
 import { formatEffort } from '@/lib/format'
@@ -21,18 +22,14 @@ import { callThread, useApp } from '../state.ts'
 import { toast } from '../shell/toasts.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
-import { Radio } from '../kit/Radio.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
-import { RADIUS, useControls } from '../kit/controls.ts'
-import { MachineBadge } from '../sidebar/MachineBadge.tsx'
-import { glyphOfMachine } from '../machines/index.ts'
 import { TextArea } from '../kit/TextArea.tsx'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { forkTargetsOf } from './targets.ts'
 import { provisionContextOf } from '../provision/targets.ts'
 import { FolderField, useProvisionPlan } from '../provision/parts.tsx'
-import { defaultPath, displayPath, expandPath, notYetDetail, partialGroupDetail, pathAccepted } from '../../../../packages/kybern-client/src/provision.ts'
+import { defaultPath, displayPath, expandPath, partialGroupDetail, pathAccepted } from '../../../../packages/kybern-client/src/provision.ts'
 import { ownProjectOf } from '../machines/merged.ts'
 import { threadClient } from '../state.ts'
 
@@ -141,15 +138,15 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
     <DialogBody footer scroll>
       {targets.length === 0
         ? <Hint>No other machine is in your network yet.</Hint>
-        : <Field label="Machine"><div role="radiogroup" aria-label="Machine" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {targets.map((item) => <MachineChoice key={item.machineId} item={item} checked={target?.machineId === item.machineId} disabled={busy}
-            detail={item.missing ? (target?.machineId === item.machineId && addPlan ? partialGroupDetail(addPlan) : null) ?? notYetDetail(item.machineName, target?.machineId === item.machineId ? addShown : null) : undefined} onSelect={() => setState({ ...state, machine: item.machineId })} />)}
-        </div></Field>}
+        : <Field label="Machine"><MachineChoices label="Machine">
+          {targets.map((item) => <MachineChoice key={item.machineId} testId={`fork-machine-${item.machineId}`} machineId={item.machineId} name={item.machineName} online={item.online} checked={target?.machineId === item.machineId} disabled={busy}
+            detail={!item.online ? machineChoiceDetail(false, null) : item.missing ? 'Without this project' : undefined} onSelect={() => setState({ ...state, machine: item.machineId })} />)}
+        </MachineChoices></Field>}
       {target?.missing && <div testId="fork-provision" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {addPlan?.blocked ? <ErrorText testId="fork-provision-blocked">{addPlan.blocked}</ErrorText> : changing && addPlan
           ? <Field label={`Folder on ${target.machineName}`}><FolderField testId="fork-provision-folder" plan={addPlan} path={addPath ?? ''} onPath={setAddPath} check={addCheck} checking={addChecking} disabled={busy} /></Field>
           : <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <div style={{ display: 'flex', flexShrink: 1, flexGrow: 1, minWidth: 0 }}><Hint>{addPlan ? `${partialGroupDetail(addPlan) ? "The missing repos are added first" : `${target.machineName} gets the project first`}${addPlan.env_files.length ? `, with ${addPlan.env_files.length === 1 ? 'its env file' : `its ${addPlan.env_files.length} env files`}` : ''}; then the ${move ? 'thread moves' : 'fork starts'} there.` : `Asking ${target.machineName} where it keeps projects…`}</Hint></div>
+            <div style={{ display: 'flex', flexShrink: 1, flexGrow: 1, minWidth: 0 }}><Hint>{addPlan ? `${partialGroupDetail(addPlan) ? "The missing repos are added first" : `${target.machineName} gets the project first${addShown ? `, in ${addShown}` : ''}`}${addPlan.env_files.length ? `, with ${addPlan.env_files.length === 1 ? 'its env file' : `its ${addPlan.env_files.length} env files`}` : ''}; then the ${move ? 'thread moves' : 'fork starts'} there.` : `Asking ${target.machineName} where it keeps projects…`}</Hint></div>
             {addPlan && addPlan.target.online && <Button size="sm" variant="ghost" testId="fork-provision-change" style={{ flexShrink: 0 }} disabled={busy} onClick={() => setChanging(true)}>Change folder…</Button>}
           </div>}
       </div>}
@@ -190,33 +187,6 @@ export function ForkSheet({ threadId, machineId, close, mode = 'fork' }: { threa
       <Button size="lg" variant="primary" testId={move ? 'move-confirm' : 'fork-confirm'} busy={busy} disabled={!target || generated === null || blocked || !addReady} onClick={() => void fork()}>{target ? `${move ? 'Continue on' : 'Fork to'} ${target.machineName}` : move ? 'Continue there' : 'Fork'}</Button>
     </DialogFooter>
   </Dialog>
-}
-
-/** One machine as a half-width tile: its badge, its name, and what it can do (the agents there, or offline). */
-function MachineChoice({ item, checked, disabled, onSelect, detail }: { item: ForkInstance; checked: boolean; disabled: boolean; onSelect: () => void; detail?: string }) {
-  const t = useTheme()
-  const c = useControls()
-  const agents = useMachineAgents(item.online ? item.machineId : undefined)
-  return (
-    <div
-      testId={`fork-machine-${item.machineId}`} role="radio" aria-checked={checked} aria-label={item.machineName} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
-      onClick={disabled ? undefined : onSelect}
-      onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onSelect() }}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10, flexBasis: 0, flexGrow: 1, minWidth: 236, paddingTop: 8, paddingBottom: 8, paddingLeft: 10, paddingRight: 10, borderRadius: RADIUS.lg,
-        borderWidth: 1, borderColor: checked ? c.focus : c.ink(0.08), backgroundColor: checked ? c.optionSelected : 'rgba(0, 0, 0, 0)', cursor: disabled ? 'default' : 'pointer',
-        ...(disabled ? {} : { hover: { backgroundColor: checked ? c.optionSelected : c.ink(0.04) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
-      }}
-    >
-      <div style={{ display: 'flex', opacity: item.online ? 1 : 0.55 }}><MachineBadge glyph={glyphOfMachine(item.machineId)} size={20} /></div>
-      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
-        <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{item.machineName}</Label>
-        {/* The not-yet-there line carries a folder, so it wraps inside the tile instead of being cut. */}
-        <Label color={t.textSecondary} size={12} lineHeight={16} truncate={detail === undefined}>{detail ?? machineChoiceDetail(item.online, agents)}</Label>
-      </div>
-      <Radio checked={checked} disabled={disabled} />
-    </div>
-  )
 }
 
 /** The chosen agent's model and effort on the target machine, in the composer's picker. Its tabs are that machine's agents,

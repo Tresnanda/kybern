@@ -37,6 +37,7 @@ import { Icon } from '../icons.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { callThread, getState, set, useApp, usePaneAccess, focusPane, getFocusedPaneId } from '../state.ts'
+import { NotificationBell } from '../sidebar/NotificationBell.tsx'
 import { Label, ProviderMark, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { archiveThread, updateThread } from './actions.ts'
 import { N } from './glyphs.ts'
@@ -137,6 +138,9 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
             )}
           </NavSwap>
         </div>
+      )}
+      {panelOpen && !panelless && !settingsOpen && (
+        <div style={{ position: 'absolute', left: RAIL + sidebarWidth - 36, top: 0, height: TITLEBAR, display: 'flex', alignItems: 'center' }}><NotificationBell /></div>
       )}
       {panelOpen && !settingsOpen && (
         // The 1×20 tick at the content column's leading edge.

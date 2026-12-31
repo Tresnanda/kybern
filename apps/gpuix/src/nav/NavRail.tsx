@@ -1,4 +1,4 @@
-// The app rail: Home, Notes, Tasks, Pull requests and Usage under one sliding pill, then the plan-usage rings, the bell and
+// The app rail: Home, Notes, Tasks, Pull requests and Usage under one sliding pill, then the plan-usage rings and
 // Settings at the foot. It sits on the window's frame. Every button has a tooltip on the right.
 import { FILL_ISLAND } from '../MatrixLoader.tsx'
 import { useTasks } from '../tasks/store.ts'
@@ -21,7 +21,6 @@ import type { ProviderKind } from '../../../../packages/kybern-client/src/types.
 import { Icon } from '../icons.tsx'
 import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { RAIL } from '../shell/layout.ts'
-import { NotificationBell } from '../sidebar/NotificationBell.tsx'
 import type { Theme } from '../theme.ts'
 import { N } from './glyphs.ts'
 import { goPage } from './history.ts'
@@ -96,7 +95,6 @@ export function NavRail() {
       {spacesShown ? <RailSpaces /> : <div style={{ flexGrow: 1 }} />}
       <div windowDrag={false} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
         <RailUsage />
-        <NotificationBell />
         <RailUpdateButton />
         <RailButton
           icon={N.settings}

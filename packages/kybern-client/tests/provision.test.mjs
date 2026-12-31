@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  baseName, defaultEnvFiles, defaultPath, displayPath, expandPath, formatSize, joinPath, notYetDetail, pathAccepted, provisionAnswer,
+  baseName, defaultEnvFiles, defaultPath, displayPath, expandPath, formatSize, joinPath, pathAccepted, provisionAnswer,
   partialGroupDetail, provisionAddLabel, provisionCardInput, provisionFraction, provisionRecordText, provisionSource, provisionStatusText, provisionTargets, targetDetail,
 } from "../src/provision.ts";
 
@@ -45,7 +45,6 @@ test("any machine can send and any other can take it", () => {
   assert.equal(provisionSource([{ machineId: "win", online: true }, { machineId: "mac", online: true }], "mac"), "mac", "the one asked for");
   assert.equal(provisionSource([{ machineId: "win", online: false }, { machineId: "mac", online: true }], "win"), "mac", "an online one when it is offline");
   assert.equal(provisionSource([{ machineId: "win", online: false }], "win"), null);
-  assert.equal(notYetDetail("os-kdi", "~/projects/kybern"), "Not on os-kdi yet · will be added to ~/projects/kybern");
 });
 
 test("progress and records read as sentences", () => {

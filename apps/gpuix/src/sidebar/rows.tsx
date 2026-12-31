@@ -45,7 +45,7 @@ import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
 import { PREFETCH_HOVER_MS } from '../../../../packages/kybern-client/src/threadWarmth.ts'
 import { machineHub } from '../machines/index.ts'
-import { PlaceBadge } from '../machines/ThreadMachine.tsx'
+import { PlaceBadge, placeOf } from '../machines/ThreadMachine.tsx'
 import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
@@ -201,8 +201,8 @@ function rowTree({ depth, last, rails, open, toggle, anchor }: { depth: number; 
     anchor,
     rails: outer,
     ...(depth > 0 ? { branch: { x: stem(depth - 1), joint: toggle ? 'toggle' : 'node', last, tickEnd: INSET.paddingLeft + THREAD_X + 1 + depth * STEP - TICK_GAP } } : {}),
-    // Under the 14px mark, a hairline gap below its glyph.
-    ...(open ? { below: { x: stem(depth), from: anchor + 7 + TICK_GAP } } : {}),
+    // Under the 12px mark, a hairline gap below its glyph.
+    ...(open ? { below: { x: stem(depth), from: anchor + 6 + TICK_GAP } } : {}),
   }
 }
 
@@ -215,7 +215,7 @@ function useRowTree(input: Parameters<typeof rowTree>[0]) {
 function Mark({ kind }: { kind: string }) {
   return (
     <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0, pointerEvents: 'none' }}>
-      <ProviderMark kind={kind} size={14} />
+      <ProviderMark kind={kind} size={12} quiet />
     </div>
   )
 }
@@ -458,7 +458,7 @@ export const ProjectHeader = memo(function ProjectHeader({
                 style={{ flexGrow: 1, minWidth: 0, height: 20, paddingLeft: 4, paddingRight: 4, borderRadius: 4, borderWidth: 1, borderColor: t.v('--ring'), backgroundColor: raisedFill(g, t.surface), color: t.text, fontSize: 14 }}
               />
             ) : (
-              <Label color={t.text} weight={600} truncate>
+              <Label color={active ? t.text : resting(t)} truncate>
                 {project.name}
               </Label>
             )}
@@ -578,7 +578,8 @@ export const ThreadRow = memo(function ThreadRow({
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
   /** What the row's end needs: the actions, a state's glyph, or the age. */
-  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : AGE_PAD
+  // A row that says where it runs keeps the age's room, so those marks stand in one column.
+  const trailing = reveal ? ACTIONS_PAD : (hasGlyph || thread.pinned) && placeOf(remote).kind === 'here' ? 28 : AGE_PAD
   const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const commitRename = () => {
     setRenaming(false)
@@ -717,7 +718,7 @@ export const ThreadRow = memo(function ThreadRow({
             <MenuItem id="move-out-of-older" testId="thread-menu-move-out-of-older" icon={N.arrowUp} label="Move out of Older" onSelect={() => void updateThread(thread.id, { move_out_of_older: true }).catch((e) => toastProblem(e, { action: 'move the thread out of Older', projectId: thread.project_id }))} />
           )}
           {!thread.coordinator_project_id && (
-            <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" label="Never move to Older" checked={!!thread.keep_out_of_older} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
+            <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label="Never move to Older" checked={!!thread.keep_out_of_older} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
           )}
           {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
           {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
@@ -729,7 +730,7 @@ export const ThreadRow = memo(function ThreadRow({
           <MenuSeparator />
           {thread.worktree && !thread.sandbox && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
           {thread.worktree && !thread.sandbox && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
-          <MenuItem id="archive" icon={N.archive} label="Archive" destructive onSelect={() => void archiveThread(thread.id)} />
+          <MenuItem id="archive" icon={N.archive} label="Archive" destructive onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />
         </ContextMenu>
       )}
     </div>
@@ -818,7 +819,7 @@ export const ChildRow = memo(function ChildRow({
           style={{
             ...ROW,
             paddingLeft: THREAD_X + level * STEP,
-            paddingRight: 28,
+            paddingRight: placeOf(thread as StateThread).kind === 'here' ? 28 : AGE_PAD,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
@@ -878,7 +879,7 @@ export const ChildRow = memo(function ChildRow({
           {canStopDelegation(thread) && (
             <MenuItem id="stop-delegated" icon={N.stop} label="Stop" onSelect={() => void callThread(thread.id, 'threads.interrupt', { thread_id: thread.id }).catch((e) => toastProblem(e, { action: 'stop the agent', projectId: thread.project_id }))} />
           )}
-          {delegated && <MenuItem id="archive" icon={N.archive} label="Archive" onSelect={() => void archiveThread(thread.id)} />}
+          {delegated && <MenuItem id="archive" icon={N.archive} label="Archive" onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />}
         </ContextMenu>
       )}
     </div>
