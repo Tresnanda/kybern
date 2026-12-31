@@ -277,6 +277,7 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
     let again = |detail: String| Down::Again { problem: unreachable(detail).into(), wait: None };
     let started = box_mode::read_started(&output).map_err(again)?;
     pin_identity(state, &row, &started.identity).map_err(Down::Stop)?;
+    handle.runs(started.older);
     let private = service.open_link(&info.id, started.port).await.map_err(asked)?;
     let timing = state.sandboxes.timing();
     logged(row.id, "connect", Link::connect(&private, &started.token, &timing)).await.map_err(again)
@@ -338,6 +339,9 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
             let after = if slept.is_ok() { After::Slept } else { After::Dropped };
             let _ = done.send(slept);
             break after;
+        }
+        if handle.renew.swap(false, Ordering::SeqCst) {
+            break After::Dropped;
         }
         // Anyone who asked before this has the connection now.
         let asked = handle.wanted.swap(false, Ordering::SeqCst);
@@ -468,7 +472,7 @@ fn fail(orchestrator: &Orchestrator, handle: &BoxHandle, problem: &Problem) {
         // One that works in the box goes on there; only what waits here is lost to its parent.
         if place::has_waiting(orchestrator.store(), place.thread_id) {
             orchestrator.sandbox_agent_signed_out(place.thread_id, &problem);
-            orchestrator.sandbox_child_stopped(place.thread_id, words(&problem), true);
+            orchestrator.sandbox_child_failed(place.thread_id, &problem);
         }
     }
 }

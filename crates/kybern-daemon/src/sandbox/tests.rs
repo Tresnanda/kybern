@@ -60,6 +60,9 @@ mod probed;
 #[path = "recover_tests.rs"]
 mod recovered;
 #[cfg(unix)]
+#[path = "renew_tests.rs"]
+mod renewed;
+#[cfg(unix)]
 #[path = "skills_tests.rs"]
 mod skilled;
 #[path = "tools_tests.rs"]

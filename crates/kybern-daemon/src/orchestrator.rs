@@ -2794,6 +2794,8 @@ impl Orchestrator {
         if thread.status == ThreadStatus::Archived {
             return Err(anyhow!("This chat is archived. Start a new chat to keep working."));
         }
+        // What waited for somebody to ask again goes before the new message.
+        self.sandbox_goes_on(thread.id);
         if let Some(receipt) = self.inner.store.queue_receipt(message.id)? {
             let shaped = methods::QueuedMessage { message: self.stored_shape(&message.message)?, ..message.clone() };
             if serde_json::to_value(receipt)? != serde_json::to_value(&shaped)? {

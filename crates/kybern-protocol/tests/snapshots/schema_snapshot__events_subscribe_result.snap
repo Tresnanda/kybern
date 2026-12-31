@@ -1601,6 +1601,7 @@ expression: schema_for!(EventsSubscribeResult)
         "creating_box",
         "waking",
         "preparing_box",
+        "updating",
         "connecting",
         "copying_project",
         "copying_skills",

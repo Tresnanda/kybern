@@ -88,7 +88,7 @@ client ──ws──> home daemon ───────────────
   machine keeps ("The Sandboxes page"). `sandboxes.changed` says that the answer is another one now, at most every 300 ms.
 - `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
 - `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
-  agent is.
+  agent is, `updating` while the thread waits for the box daemon to be replaced ("An older box daemon").
 - `box.open`, `box.asset.put`, `box.answer`, `box.commits`, `box.save`, `box.restore`, `box.leave`, `box.activity` and the
   notification `box.request`: only between the home machine and a daemon in box mode. Every
   other daemon answers `METHOD_NOT_FOUND`. A `BoxRequest` names its thread.
@@ -313,6 +313,10 @@ box vanished ──> nothing lost: the waiting messages go on in a new box
 - Only messages that this machine queued go on elsewhere. One that the box queued (`Given::Theirs`) is shown in the
   conversation as not sent when the thread leaves the box (`recover::put_aside`), and `drain_queues` never sends one.
 - A turn that ran in a box can't be rewound here: its snapshot is only text the box sent. Snapshots made here have a ref.
+- **An agent that couldn't start** keeps its brief in the queue, held back (`place::held`): its parent was told that it failed
+  and may have found another way, so a box that comes back doesn't start it. Trying again, a new message or running it here
+  gives the messages back under their ids, so the box answers each once, also one it had before the failure, and the
+  delegation is open again until its result reaches the parent. Only a sandbox that vanished drops them.
 - The box that a thread left stops its work when it next connects (`data.left`), and is deleted with its last thread.
 - A failed thread always offers Try again and Run on this computer. `sandboxFixes` in `problems.ts` lists them after the
   fix of the problem, `mainSandboxProblem` picks one of several problems, and `describeSandboxProblem` words it. The
@@ -555,6 +559,40 @@ wherever the connection ends. `place::Given` says who has a waiting message, and
 
 What did fit is used: a box daemon is an ordinary daemon with ordinary methods and `events.subscribe`, attachments go
 with `asset_push`, previews keep their ticket routes, and events go through the store's one append path.
+
+**A lane of the box is never full of this machine's calls.** The box daemon takes 16 calls in a lane, 8 in the slow one
+(`ws_lanes.rs`). `Link` sends 12 and 6 at most, and 2 at a time of the ones that tell a choice (`threads.update`), so an
+answer to the box (`box.answer`, which waits for nobody) always finds room. A box daemon that asks its home machine for
+something in the middle of a call would otherwise wait for an answer that its own calls keep out; so there it is a control
+call. A call that is refused with `CAPACITY_EXCEEDED` never started: `Link` makes it again for up to a minute, and then it
+counts as a lost connection, which every thread gets over by itself.
+
+A thread's model, effort and permission mode go with its next message. A box that wakes hears them at once only for a
+thread that works, or whose choice is another one than it was told last (`data.told` of the place).
+
+### An older box daemon
+
+A box sleeps with its memory, so its daemon outlives sleeps and updates of Kybern: `install` exchanges the program on the
+disk, and the one that runs stays as old as the last start of the box. `renew.rs` replaces it.
+
+```text
+--box-start (the installed program) ── the daemon that runs is another file? ── nothing works there? ──> stop it, start this one
+                                                                             └─ something does ──> it stays, BoxStarted.older
+```
+
+- **The installed program decides,** in the box, at every connection. That is new code also where the daemon is of a version
+  that knows nothing of this. It compares the files, not versions, so a build that isn't released is replaced too.
+- **Work** is an agent in a turn, one that waits for the user included, a terminal in use, an open preview, a background job
+  or a save. It is looked for twice, a second apart, with no event in between. A daemon that doesn't say counts as working.
+- **While something works,** the box goes on with the older daemon. A new thread is tried there, and most start: changes
+  between the two are additive. One that fails in a way nobody can do anything about (`renew::may_be_its_age`) doesn't fail but
+  waits, with the step `updating`, and is tried again on the new daemon. A failure that names something a person can do is
+  shown as ever. So a change that an older daemon can't follow needs no case of its own, as long as the home machine
+  notices that it wasn't done, as with skills that are still missing.
+- **As soon as nothing works,** the worker connects again, which runs `--box-start`. The keeper looks for that after every
+  save and twice a minute; when the box sees work that it doesn't, the next try waits longer, up to an hour.
+- Idle threads go on as after a wake that lost its programs. The daemon is asked to end (SIGINT), so nothing it had written
+  is lost, and events follow the same rules as after any other start.
 
 ## The forwarding rule
 
@@ -823,6 +861,8 @@ box mode.
 - `wire(box_id)`: `cut()`, `cut_after(bytes)`, `refuse(true)`, and `tamper(|frame| …)` for a box that lies.
 - `woken_elsewhere(id, since)`: somebody wakes a box at the service. `visited(box_id, seconds_ago)`: what its daemon says of a
   person there, instead of looking at the machine that runs the tests.
+- `is_updated(box_id)`: another program is installed than the daemon that runs, which then ignores what 0.36.0-dev.1 didn't
+  know. With `programs_survive_sleep` it lives on through a sleep.
 - `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
   leaves the box awake. Off until a test sets `activity_probe`.
 - `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
@@ -940,7 +980,7 @@ separate commits.
 
 - **2a, service adapters:** `services/` (`mod.rs`, `instabox.rs`, `boat.rs`, `browser.rs`). Implement `SandboxServiceKind`; own the
   connect and disconnect methods, `sandbox_services` and the `sandbox.service.*` secrets.
-- **2b, save, restore, sleep, delete, push:** `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
+- **2b, save, restore, sleep, delete, push:** `renew.rs`, `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
   `push.rs`, `box_push.rs`, `probe.rs`, `patrol.rs`, `visitor.rs`, `orchestrator/sandbox_moves.rs`, `crates/kybern-git/src/work_snapshot.rs` and `file_set.rs`.
   Owns the stages `saving` and `deleted`, the idle and deletion timers and `keep_awake`.
 - **2c, prepared boxes, setup, env files, skills:** `prepare.rs`, `fill.rs`, `install.rs`, `setup.rs`, `skills.rs`,

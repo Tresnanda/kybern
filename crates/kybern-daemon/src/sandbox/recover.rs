@@ -36,12 +36,13 @@ pub async fn retry(state: &AppState, params: SandboxRetryParams) -> Result<Threa
     let again = match thread.sandbox.as_ref().map(|sandbox| sandbox.stage) {
         Some(SandboxStage::Failed) => true,
         Some(SandboxStage::Deleted) => !queue.is_empty(),
-        // One that works or sleeps isn't woken by it.
-        _ => false,
+        // One that works or sleeps isn't woken by it, unless its first message was kept back.
+        _ => place::held(&state.store, thread.id).is_some(),
     };
     if !again {
         return Ok(thread);
     }
+    state.orchestrator.sandbox_goes_on(thread.id);
     for message in queue {
         // The box said no to it, so it doesn't have it.
         if matches!(place::given(&state.store, message.id), Ok(Given::Refused)) {

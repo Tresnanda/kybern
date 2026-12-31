@@ -143,6 +143,11 @@ impl Preparing {
         !lock(&self.building).is_empty()
     }
 
+    /// Whether large skills still go into a box, behind its agents.
+    pub(super) fn is_behind(&self, box_id: Uuid) -> bool {
+        lock(&self.behind).contains(&box_id)
+    }
+
     /// Sign-ins at a service, or the preference for them, changed.
     pub fn sign_ins_changed(&self) {
         self.sign_ins.notify_one();

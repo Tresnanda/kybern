@@ -252,6 +252,17 @@ const RUNNING_SELECT: &str =
     "SELECT box_id, service, project_id, size, price_micros_per_hour, currency, started_at, ended_at, seen_at, at_least
     FROM sandbox_running";
 
+/// Whether an agent works, or waits for its user in a turn, in the database of another daemon that runs, of any age. Nothing
+/// is written there.
+pub fn agent_at_work(database: &std::path::Path) -> Result<bool> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let database = Connection::open_with_flags(database, flags).context("open the daemon's database")?;
+    database.busy_timeout(std::time::Duration::from_secs(5))?;
+    // An agent's own agents are jobs of its thread.
+    let working = "SELECT EXISTS (SELECT 1 FROM threads WHERE status IN ('running', 'awaiting-approval') AND subagent IS NULL)";
+    Ok(database.query_row(working, [], |row| row.get(0))?)
+}
+
 impl Store {
     /// Set or clear a thread's sandbox record (`threads.sandbox`). Returns the thread as it is afterwards, or `None`
     /// when there is no such thread. Nothing else writes the column.

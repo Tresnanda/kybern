@@ -487,3 +487,143 @@ async fn an_agent_goes_into_the_sandbox_that_was_made_ahead_unless_it_names_anot
     assert_ne!(world.box_of(child.id).await, made.box_id, "that one has another size");
     caller.finished(&child).await;
 }
+
+// `renew_tests` has their helpers.
+#[cfg(unix)]
+mod failed_starts {
+    use super::*;
+
+    impl Caller {
+        async fn fails(&self, child: &Child) -> Problem {
+            let done = self.finished(child).await;
+            assert_eq!(done["status"], "failed", "{done}");
+            let failed = |got: &ThreadsGetResult| got.thread.sandbox.as_ref().unwrap().stage == SandboxStage::Failed;
+            let got = self.world.until("the thread says so", child.id, failed).await;
+            got.thread.sandbox.unwrap().problem.expect("a problem")
+        }
+
+        /// How often the caller was handed this result.
+        fn times_told(&self, result: &str) -> usize {
+            self.here.asked().iter().filter(|text| text.contains(result)).count()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn four_agents_start_at_once_in_a_sandbox_that_slept_over_an_update_with_many_threads() {
+        let caller = Caller::new("allowed").await;
+        let world = &caller.world;
+        world.keeps_memory();
+        let first = caller.start("say hello", json!({})).await.unwrap();
+        caller.finished(&first).await;
+        let box_id = world.box_of(first.id).await;
+        for n in 0..6 {
+            let child = caller.start(&format!("say idle {n}"), json!({})).await.unwrap();
+            caller.finished(&child).await;
+        }
+        world.service.is_updated(box_id).await;
+        world.sleeps(first.id).await;
+        world.has_new_skill("new");
+        let sessions = world.service.script.sessions().len();
+
+        let tasks = ["one", "two", "three", "four"].map(|name| format!("say did {name}"));
+        let started = futures::future::join_all(tasks.iter().map(|task| caller.start(task, json!({})))).await;
+        for (task, child) in tasks.iter().zip(started) {
+            let child = child.unwrap();
+            assert_eq!(world.box_of(child.id).await, box_id);
+            let done = caller.finished(&child).await;
+            assert_eq!((&done["status"], done["result"].as_str()), (&json!("completed"), task.strip_prefix("say ")), "{done}");
+            assert_eq!(world.times_asked(task), 1);
+        }
+        assert_eq!(world.service.script.sessions().len(), sessions + 4, "no idle agent was started for it");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn trying_a_failed_agent_again_gives_it_its_brief_once_and_its_parent_the_result() {
+        let caller = Caller::new("allowed").await;
+        let world = &caller.world;
+        world.service.breaks(Op::OpenLink, Some(ServiceErrorKind::Unreachable));
+        let child = caller.start("say did it", json!({})).await.unwrap();
+        assert_eq!(caller.fails(&child).await.action.unwrap().id, SANDBOX_RETRY_ACTION);
+        assert_eq!(world.waiting(child.id), 1, "its brief is kept");
+
+        // The box is back by itself. Its parent may have found another way, so nothing starts.
+        world.service.breaks(Op::OpenLink, None);
+        let other = world.thread_in(Some(world.box_of(child.id).await), "say other").await;
+        world.says(other, "other").await;
+        assert_eq!((world.waiting(child.id), world.times_asked("say did it")), (1, 0));
+        assert_eq!(world.sandbox(child.id).await.stage, SandboxStage::Failed, "it still says what to do");
+
+        let retry = || world.call("sandbox.retry", json!({ "thread_id": child.id }));
+        tokio::join!(retry(), retry());
+        world.says(child.id, "did it").await;
+        world.eventually("the parent has the result", async || caller.finished(&child).await["status"] == "completed").await;
+        assert_eq!(caller.finished(&child).await["result"], "did it");
+        assert_eq!((world.waiting(child.id), world.times_asked("say did it")), (0, 1));
+        caller.here.open("caller");
+        world.eventually("it hears of it", async || caller.times_told("did it") > 0).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_message_to_an_agent_that_failed_to_start_comes_after_its_brief() {
+        let caller = Caller::new("allowed").await;
+        let world = &caller.world;
+        world.service.breaks(Op::OpenLink, Some(ServiceErrorKind::Unreachable));
+        let child = caller.start("say did it", json!({})).await.unwrap();
+        caller.fails(&child).await;
+        let error = caller.finished(&child).await["error"].as_str().unwrap().to_string();
+        assert!(error.contains("send it a message to try again"), "{error}");
+        world.service.breaks(Op::OpenLink, None);
+        caller.tool("kybern_thread_send", json!({ "thread_id": child.id, "body": "say and more" })).await.unwrap();
+        world.says(child.id, "did it").await;
+        world.eventually("the parent has both", async || caller.finished(&child).await["status"] == "completed").await;
+        assert_eq!((world.times_asked("say did it"), world.times_asked("say and more")), (1, 1));
+        assert!(asked(&world.get(child.id).await)[0].contains("say did it"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_agent_that_had_its_brief_before_its_start_seemed_to_fail_answers_it_once() {
+        let caller = Caller::new("allowed").await;
+        let world = &caller.world;
+        let first = caller.start("say hello", json!({})).await.unwrap();
+        caller.finished(&first).await;
+        let box_id = world.box_of(first.id).await;
+        // The agent begins, and from there on nothing it does is heard here.
+        let wire = world.service.wire(box_id);
+        let began = std::sync::atomic::AtomicBool::new(false);
+        wire.tamper(move |frame| {
+            let event = &frame["params"]["event"];
+            if event["kind"] == "turn_started" {
+                began.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if !event.is_null() && began.load(std::sync::atomic::Ordering::SeqCst) { Vec::new() } else { vec![frame] }
+        });
+        let child = caller.start("wait gate\nsay did it", json!({})).await.unwrap();
+        world.service.script.reached("gate").await;
+        wire.refuse(true);
+        wire.cut();
+        caller.fails(&child).await;
+
+        wire.behave();
+        wire.refuse(false);
+        world.call("sandbox.retry", json!({ "thread_id": child.id })).await;
+        world.service.script.open("gate");
+        world.says(child.id, "did it").await;
+        world.eventually("the parent has the result", async || caller.finished(&child).await["result"] == "did it").await;
+        assert_eq!((world.times_asked("say did it"), world.waiting(child.id)), (1, 0));
+        assert_eq!(asked(&world.get(child.id).await).len(), 1);
+        world.same_as_box(child.id).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_agent_that_goes_on_at_home_has_its_brief_and_its_parent_the_result() {
+        let caller = Caller::new("allowed").await;
+        let world = &caller.world;
+        world.service.breaks(Op::Create, Some(ServiceErrorKind::OutOfCredit));
+        let child = caller.start("say did it", json!({})).await.unwrap();
+        caller.fails(&child).await;
+        world.call("sandbox.run_here", json!({ "thread_id": child.id })).await;
+        world.says(child.id, "did it").await;
+        world.eventually("the parent has the result", async || caller.finished(&child).await["status"] == "completed").await;
+        assert_eq!(caller.here.asked().iter().filter(|text| text.contains("say did it")).count(), 1);
+    }
+}

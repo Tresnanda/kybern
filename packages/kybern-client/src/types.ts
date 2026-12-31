@@ -475,6 +475,7 @@ export type SandboxStep =
   | "creating_box"
   | "waking"
   | "preparing_box"
+  | "updating"
   | "connecting"
   | "copying_project"
   | "copying_skills"

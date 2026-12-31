@@ -368,6 +368,8 @@ impl Orchestrator {
                 }
                 EventPayload::TurnStarted { message_id, .. } => {
                     self.inner.sandboxes.tell(event.box_id, Event::TurnStarted(event.thread_id));
+                    // The box had it already when the start seemed to fail.
+                    self.sandbox_goes_on(event.thread_id);
                     self.messaging_turn_started(event.thread_id, turn_id, *message_id);
                     None
                 }

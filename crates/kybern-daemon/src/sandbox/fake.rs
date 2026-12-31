@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use super::box_mode::{self, BoxStarted};
 use super::probe;
+use super::renew;
 use super::service::*;
 use crate::config::Paths;
 use crate::network::testutil::TempDir;
@@ -116,6 +117,8 @@ struct Daemon {
     id: Uuid,
     state: AppState,
     started: BoxStarted,
+    /// The program in the box is a newer one ([`FakeService::is_updated`]).
+    older: bool,
     runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -413,6 +416,16 @@ impl FakeService {
         self.kill(one).await;
     }
 
+    /// Kybern was updated: another program is installed in the box than the one that runs there, which is as old as
+    /// 0.36.0-dev.1 and knows no bundles of skills.
+    #[cfg(unix)]
+    pub async fn is_updated(&self, box_id: Uuid) {
+        let mut boxes = self.boxes.lock().await;
+        let daemon = boxes.values_mut().find(|one| one.spec.id == box_id).and_then(|one| one.daemon.as_mut()).expect("a box that runs");
+        daemon.older = true;
+        daemon.state.sandboxes.knows_no_bundles.store(true, Ordering::SeqCst);
+    }
+
     /// Whatever the box does from here on doesn't reach its disk before it is killed the next time.
     pub async fn has_written(&self, box_id: Uuid) {
         let mut boxes = self.boxes.lock().await;
@@ -516,7 +529,13 @@ impl FakeService {
     /// `kybernd --box-start` in the box: what [`box_mode::start`] does, in this process.
     async fn start_daemon(&self, one: &mut FakeBox, id: Uuid) -> anyhow::Result<BoxStarted> {
         if let Some(daemon) = one.daemon.as_ref().filter(|daemon| daemon.id == id) {
-            return Ok(daemon.started.clone());
+            if !daemon.older {
+                return Ok(daemon.started.clone());
+            }
+            if let Some(work) = renew::at_work(&box_mode::data_dir(&one.dir, id), &daemon.started).await {
+                return Ok(BoxStarted { older: Some(work), ..daemon.started.clone() });
+            }
+            self.kill(one).await;
         }
         let (dir, script) = (one.dir.clone(), self.script.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
@@ -549,7 +568,7 @@ impl FakeService {
         });
         match running.await? {
             Ok((state, started)) => {
-                one.daemon = Some(Daemon { id, state, started: started.clone(), runtime: Some(runtime) });
+                one.daemon = Some(Daemon { id, state, started: started.clone(), older: false, runtime: Some(runtime) });
                 Ok(started)
             }
             Err(error) => {

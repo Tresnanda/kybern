@@ -48,6 +48,7 @@ pub mod project_files;
 pub mod pull_request;
 pub mod push;
 pub mod recover;
+pub mod renew;
 mod runs_programs;
 pub mod save;
 #[allow(dead_code)]
@@ -144,6 +145,8 @@ pub struct Place {
     pub delivery: tokio::sync::Mutex<()>,
     /// The thread left the box, which goes on without it.
     left: CancellationToken,
+    /// It waits until the box's daemon is the installed one ([`renew`]).
+    updating: AtomicBool,
 }
 
 type Slept = Result<(), Box<Problem>>;
@@ -165,6 +168,10 @@ pub struct BoxHandle {
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
     /// The connection to it, while there is one. A place has it only once its thread is open in the box.
     link: Mutex<Option<Arc<Link>>>,
+    /// Its daemon is older than the program installed in it.
+    older: Mutex<Option<renew::Older>>,
+    /// Connect to it again, so that such a daemon gives way.
+    renew: AtomicBool,
 }
 
 impl BoxHandle {
@@ -279,6 +286,9 @@ pub struct Sandboxes {
     /// In a box: how many seconds ago a person did something there, as tests want it.
     #[cfg(test)]
     pub visitor: Mutex<Option<u64>>,
+    /// In a box: it takes no notice of a part of a request that came after it.
+    #[cfg(test)]
+    pub knows_no_bundles: AtomicBool,
 }
 
 impl Default for Sandboxes {
@@ -320,6 +330,8 @@ impl Default for Sandboxes {
             box_disk: Mutex::default(),
             #[cfg(test)]
             visitor: Mutex::default(),
+            #[cfg(test)]
+            knows_no_bundles: AtomicBool::new(false),
         }
     }
 }
@@ -478,6 +490,7 @@ impl Sandboxes {
             changed: Notify::new(),
             delivery: tokio::sync::Mutex::default(),
             left: CancellationToken::new(),
+            updating: AtomicBool::new(false),
         });
         let mut boxes = lock(&self.boxes);
         let handle = self.handle(&mut boxes, box_id);
@@ -507,6 +520,8 @@ impl Sandboxes {
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
                 link: Mutex::default(),
+                older: Mutex::default(),
+                renew: AtomicBool::new(false),
             });
             let _ = self.born.send(handle.clone());
             handle

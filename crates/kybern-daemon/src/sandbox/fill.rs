@@ -216,6 +216,8 @@ async fn run(state: &AppState, task: BoxTask) -> Result<Value> {
         }
         BoxTask::Heads { thread, commit } => serde_json::to_value(heads(state, thread, &commit).await?)?,
         BoxTask::Skills { skills, bundle } => {
+            #[cfg(test)]
+            let bundle = bundle.filter(|_| !state.sandboxes.knows_no_bundles.load(std::sync::atomic::Ordering::SeqCst));
             let bundle = bundle.map(|name| upload_path(state, &name)).transpose()?;
             let (roots, kybern, owned) = (state.skill_homes.resolve(), work_dir(state)?.join(".kybern"), state.clone());
             let upload = move |hash: &str| uploads(&owned).join(skill_upload(hash));

@@ -55,6 +55,8 @@ const SAY_AFTER: u32 = 3;
 #[derive(Debug)]
 pub enum Note {
     Box(Uuid, Event),
+    /// Look at this one now.
+    LookAt(Uuid),
     /// Look at every box now.
     #[cfg(test)]
     Look,
@@ -107,6 +109,7 @@ pub async fn run(state: AppState) {
             _ = state.shutdown.cancelled() => return,
             Some(note) = notes.recv() => match note {
                 Note::Box(id, event) => keeper.step(id, event),
+                Note::LookAt(id) => keeper.look_at(id),
                 #[cfg(test)]
                 Note::Look => keeper.look(),
             },
@@ -205,6 +208,10 @@ impl Keeper {
             Finished::Aside => {}
             Finished::Did(box_id, action, Ok(())) => {
                 self.step(box_id, Event::Done);
+                if self.state.sandboxes.runs_older(box_id) {
+                    // A turn ended, and with it perhaps the last work there.
+                    self.look_at(box_id);
+                }
                 if let Action::Save(thread) = action {
                     self.state.orchestrator.sandbox_child_saved(thread, true);
                 }
@@ -244,6 +251,7 @@ impl Keeper {
                     cost::seen(&self.state, box_id);
                 }
                 let event = if seen.is_some() { Event::Looked } else { Event::Tick };
+                let saw_box = seen.is_some();
                 if let Some(seen) = seen {
                     for (thread, activity) in seen.threads {
                         self.step(box_id, Event::Activity(thread, activity));
@@ -260,6 +268,9 @@ impl Keeper {
                     }
                 }
                 self.step(box_id, event);
+                if saw_box && self.lives.get(&box_id).is_some_and(|life| !life.is_busy() && life.doing().is_none()) {
+                    self.state.sandboxes.renew(&self.state, box_id);
+                }
             }
         }
     }
@@ -288,17 +299,21 @@ impl Keeper {
                 self.step(box_id, Event::Tick);
                 continue;
             }
-            self.follow_turns(box_id);
-            if self.looking.insert(box_id) {
-                let state = self.state.clone();
-                let busy = self.lives.get(&box_id).is_some_and(BoxLife::is_busy);
-                self.running.spawn(async move {
-                    if busy {
-                        keep_awake(&state, box_id).await;
-                    }
-                    Finished::Saw(box_id, activity(&state, box_id).await)
-                });
-            }
+            self.look_at(box_id);
+        }
+    }
+
+    fn look_at(&mut self, box_id: Uuid) {
+        self.follow_turns(box_id);
+        if self.looking.insert(box_id) {
+            let state = self.state.clone();
+            let busy = self.lives.get(&box_id).is_some_and(BoxLife::is_busy);
+            self.running.spawn(async move {
+                if busy {
+                    keep_awake(&state, box_id).await;
+                }
+                Finished::Saw(box_id, activity(&state, box_id).await)
+            });
         }
     }
 
@@ -669,7 +684,9 @@ async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
     let thread = state.store.sandbox_box_threads(box_id).ok()?.first()?.thread_id;
     let handle = lock(&state.sandboxes.boxes).get(&box_id).cloned()?;
     // A thread that can't be opened doesn't keep the box on. One with a message that waits does.
-    let link = match handle.link().filter(|_| !worker::is_needed(state, &handle)) {
+    // Neither does one that waits for a newer daemon, which needs to hear that the others are done.
+    let waits = !state.sandboxes.runs_older(box_id) && worker::is_needed(state, &handle);
+    let link = match handle.link().filter(|_| !waits) {
         Some(link) => link,
         None => link(state, thread).await.ok()?,
     };

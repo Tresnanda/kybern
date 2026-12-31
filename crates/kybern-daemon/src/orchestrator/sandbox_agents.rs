@@ -19,7 +19,7 @@ use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
 use crate::sandbox::shared::heard;
-use crate::sandbox::{ahead, cost, names, place, project, save, services};
+use crate::sandbox::{ahead, cost, names, place, project, save, services, worker};
 
 /// The sandbox an agent gets for its children when it names none.
 const USUAL: &str = "main";
@@ -911,6 +911,59 @@ impl Orchestrator {
         self.delegation_complete_child(&child, turn_id, outcome, note, finished).await
     }
 
+    /// The agent couldn't start, or not go on with the message that waits for it. Its parent hears why, and the message
+    /// waits for somebody to ask again ([`Self::sandbox_goes_on`]).
+    pub(crate) fn sandbox_child_failed(&self, thread_id: ThreadId, problem: &Problem) {
+        if !self.works_for_a_parent(thread_id) {
+            return;
+        }
+        // Noted before the parent is told, so that whoever asks again right away finds it.
+        if let Err(error) = place::hold(&self.inner.store, thread_id, Some(problem)) {
+            tracing::warn!(%thread_id, %error, "could not keep an agent's messages back");
+        }
+        let (this, why) = (self.clone(), format!("{}. Its task is kept: send it a message to try again.", worker::words(problem)));
+        tokio::spawn(async move {
+            let _one = this.inner.sandboxes.settling.lock().await;
+            if place::held(&this.inner.store, thread_id).is_none() {
+                return;
+            }
+            if let Err(error) = this.fail_sandbox_child(thread_id, why).await {
+                tracing::warn!(%thread_id, %error, "could not note that an agent in a sandbox failed");
+            }
+        });
+    }
+
+    /// Somebody asks again for an agent that failed to start, or its box had the message after all: what waits goes to
+    /// the box, which knows each message by its id and answers it once, and the parent hears of the result.
+    pub(crate) fn sandbox_goes_on(&self, thread_id: ThreadId) {
+        if place::held(&self.inner.store, thread_id).is_none() {
+            return;
+        }
+        if let Err(error) = place::hold(&self.inner.store, thread_id, None) {
+            tracing::warn!(%thread_id, %error, "could not give an agent its messages again");
+            return;
+        }
+        // Its message can have been taken out of the queue. What it did before that was told already.
+        if !place::has_waiting(&self.inner.store, thread_id) && !self.in_a_turn(thread_id) {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let reopened = async {
+                {
+                    // After the failure was told, if that is still under way.
+                    let _one = this.inner.sandboxes.settling.lock().await;
+                    this.delegation_reopen(thread_id)?;
+                }
+                // It can have finished meanwhile.
+                this.settle_sandbox_child(thread_id, true).await
+            };
+            if let Err(error) = reopened.await {
+                tracing::warn!(%thread_id, %error, "could not take an agent up again");
+            }
+        });
+    }
+
     /// The agent can't go on: `why` is for its parent. With `give_up` its messages are dropped, so that nothing starts
     /// later that nobody waits for; without, a message that waits still gets its turn.
     pub(crate) fn sandbox_child_stopped(&self, thread_id: ThreadId, why: String, give_up: bool) {
@@ -925,15 +978,25 @@ impl Orchestrator {
     async fn stop_sandbox_child(&self, thread_id: ThreadId, why: String, give_up: bool) -> Result<()> {
         let _one = self.inner.sandboxes.settling.lock().await;
         let store = &self.inner.store;
-        let Some(child) = store.thread_get(thread_id)?.filter(|child| in_sandbox(child) && is_running(child)) else { return Ok(()) };
+        if !self.works_for_a_parent(thread_id) {
+            return Ok(());
+        }
         if !give_up && place::has_waiting(store, thread_id) {
             return Ok(());
         }
-        let turn_id = self.last_turn(thread_id)?.map_or_else(Uuid::nil, |(turn_id, ..)| turn_id);
-        store.meta_set(&settled_key(thread_id), &turn_id.to_string())?;
         if give_up {
             self.delegation_drop_queued(thread_id);
         }
+        self.fail_sandbox_child(thread_id, why).await
+    }
+
+    /// Tell the parent that its agent failed. The caller holds `settling`.
+    async fn fail_sandbox_child(&self, thread_id: ThreadId, why: String) -> Result<()> {
+        let Some(child) = self.inner.store.thread_get(thread_id)?.filter(|child| in_sandbox(child) && is_running(child)) else {
+            return Ok(());
+        };
+        let turn_id = self.last_turn(thread_id)?.map_or_else(Uuid::nil, |(turn_id, ..)| turn_id);
+        self.inner.store.meta_set(&settled_key(thread_id), &turn_id.to_string())?;
         self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None, Finished::default()).await
     }
 

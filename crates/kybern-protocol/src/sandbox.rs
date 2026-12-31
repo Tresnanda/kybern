@@ -128,6 +128,8 @@ pub enum SandboxStep {
     Waking,
     // Kybern's own program is downloaded and installed there.
     PreparingBox,
+    // Kybern's program there is an older one that this thread can't start with. It is replaced once other work there ends.
+    Updating,
     Connecting,
     CopyingProject,
     // The user's skills; [`ThreadSandbox::progress`] counts them while that takes a while.
