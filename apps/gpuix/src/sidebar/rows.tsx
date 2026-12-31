@@ -63,7 +63,7 @@ import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TreeLines } from '../tree/Tree.tsx'
 import { rowTree, STEP } from './rowTree.ts'
-import { accent, accentActive, ARROW_X, INSET, PLACED, PLACED_GAP, PLACED_ROW, NAME_X, MARK_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { accent, accentActive, INSET, PLACED, PLACED_GAP, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -192,21 +192,15 @@ function useRowTree(input: Parameters<typeof rowTree>[0]) {
   return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor }), [depth, last, rails, open, toggle, anchor])
 }
 
-/** A row's mark and text: the title's line, and where it runs under it. `under` starts that line below the mark, for the one list's project. */
-function Lines({ mark, place, under = false, children }: { mark: ReactNode; place: ReactNode; under?: boolean; children: ReactNode }) {
+/** A row's mark and text: the title's line, and where it runs under it. Both start in the mark's column. */
+function Lines({ mark, place, children }: { mark: ReactNode; place: ReactNode; children: ReactNode }) {
   const line = { display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 } as const
   if (!place) return <>{mark}<div style={line}>{children}</div></>
-  if (under) return (
+  return (
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
       <div style={{ ...line, flexGrow: 0, height: 20, gap: ROW.gap }}>{mark}<div style={line}>{children}</div></div>
       <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
     </div>
-  )
-  return (
-    <>{mark}<div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-      <div style={{ ...line, flexGrow: 0, height: 20 }}>{children}</div>
-      <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
-    </div></>
   )
 }
 
@@ -230,10 +224,10 @@ function ChildToggle({ depth, open, onToggle, label, testId }: { depth: number; 
       role="button"
       {...bind}
       onClick={onToggle}
-      // It leads the mark, in the row's margin: only a thread with agents has one, and no row makes room for it.
-      style={{ position: 'absolute', left: ARROW_X - 12 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
+      // It leads the mark: a root row's under its project's folder, a nested row's on its parent's stem.
+      style={{ position: 'absolute', left: 4 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
     >
-      <Chevron open={open} size={12} color={hover ? t.text : muted(t, 1)} />
+      <Chevron open={open} color={hover ? t.text : muted(t, 1)} />
     </div>
   )
 }
@@ -282,7 +276,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
   const agents = threadAgents(threads, filter)
   return (
     <div style={{ paddingTop: 10, paddingBottom: 2, ...INSET }}>
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: MARK_X, paddingRight: 76, gap: 6 }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: 8, paddingRight: 76, gap: 6 }}>
         <Label color={muted(t, 0.75)} size={13} weight={500} truncate>{text}</Label>
         {filtering && (
           <>
@@ -487,7 +481,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           role="button"
           aria-label={open ? 'Collapse' : 'Expand'}
           onClick={() => toggleProject(project.id)}
-          style={{ position: 'absolute', left: MARK_X, top: 7, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
+          style={{ position: 'absolute', left: 8, top: 7, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
         >
           <Reveal show={hover} slide={false}>
             <Chevron open={open} color={tone(t, 0.8)} />
@@ -618,7 +612,7 @@ export const ThreadRow = memo(function ThreadRow({
           style={{
             ...ROW,
             ...(tall ? PLACED : {}),
-            paddingLeft: MARK_X + depth * STEP,
+            paddingLeft: THREAD_X + depth * STEP,
             paddingRight: 0,
             overflow: 'hidden',
             userSelect: 'none',
@@ -627,14 +621,14 @@ export const ThreadRow = memo(function ThreadRow({
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} under={project !== undefined} place={tall && (
+          <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} place={tall && (
             <>
               {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
               {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <Icon source={thread.members?.length ? N.folders : N.folder} size={12} color={t.textTertiary} />}</div>}
               {project !== undefined && <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
-                {placed && <PlaceText bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
+                {placed && <PlaceText lead={project === undefined} bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
               </div>
               {worktree}
               {!reveal && thread.status !== 'running' && age}
@@ -858,14 +852,14 @@ export const ChildRow = memo(function ChildRow({
           style={{
             ...ROW,
             ...(placed ? PLACED : {}),
-            paddingLeft: MARK_X + level * STEP,
+            paddingLeft: THREAD_X + level * STEP,
             paddingRight: 28,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
+          <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText lead bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
             {/* A little quieter than its parent, so the parent stays dominant. */}
             <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
@@ -945,7 +939,7 @@ export const CreateCoordinatorRow = memo(function CreateCoordinatorRow({ project
       <div
         testId={`create-coordinator-${project.id}`}
         onClick={() => newThread(project.id, 'coordinator')}
-        style={{ ...ROW, paddingLeft: NAME_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
         <Label color={quiet(t)} truncate>
           Create coordinator
@@ -997,9 +991,9 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
       <div
         testId={`older-${projectId}`}
         onClick={() => onToggle(projectId)}
-        style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>
+        <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Chevron open={open} size={12} color={muted(t, 0.65)} />
         </div>
         <Label color={muted(t, 0.58)} truncate>
@@ -1032,9 +1026,9 @@ export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId:
       <div
         testId={`archived-${projectId}`}
         onClick={() => setNav({ archived: { projectId } })}
-        style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}><Icon source={N.archive} size={12} color={muted(t, 0.58)} /></div>
+        <Icon source={N.archive} size={12} color={muted(t, 0.58)} />
         <Label color={muted(t, 0.58)} truncate>
           Archived
         </Label>
@@ -1047,7 +1041,7 @@ export const MoreRow = memo(function MoreRow({ projectId, count, showAll, onTogg
   const t = useTheme()
   return (
     <div style={{ ...INSET }}>
-      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: NAME_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
+      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
         <Label color={quiet(t)} truncate>{showAll ? 'Show less' : `Show ${count} more`}</Label>
       </div>
     </div>
@@ -1059,7 +1053,7 @@ export const EmptySpaceRow = memo(function EmptySpaceRow({ onlySpace }: { onlySp
   const t = useTheme()
   const onAddProject = useAddProject()
   return (
-    <div testId="empty-space" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingLeft: INSET.paddingLeft + MARK_X, paddingRight: 16, paddingTop: 8, paddingBottom: 8, minWidth: 0 }}>
+    <div testId="empty-space" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <Label color={t.text} size={13} lineHeight={19.5} weight={500}>{SPACE_COPY.emptyTitle}</Label>
         {!onlySpace && <Label color={t.textSecondary} size={12} lineHeight={18} style={{ minWidth: 0, flexShrink: 1 }}>{SPACE_COPY.emptyDescription}</Label>}
@@ -1073,7 +1067,7 @@ export const NoThreadsRow = memo(function NoThreadsRow() {
   const t = useTheme()
   return (
     <div style={{ ...INSET }}>
-      <div style={{ display: 'flex', alignItems: 'center', paddingLeft: NAME_X, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', paddingLeft: 32, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}>
         <Label color={muted(t, 0.48)} lineHeight={20}>
           No threads yet
         </Label>

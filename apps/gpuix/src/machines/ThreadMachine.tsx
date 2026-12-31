@@ -30,8 +30,9 @@ function useOtherMachine(machineId: string | undefined): string | undefined {
 }
 
 /** A sidebar row's second line: "on fedora", "on this Mac", "on instabox" for a sandbox. A sandbox kept by an offline machine says
- *  which, the one place that machine matters. `bare` leaves the "on" out, for a line the project's name leads. */
-export function PlaceText({ thread, testId, bare = false }: { thread: Placed; testId?: string; bare?: boolean }) {
+ *  which, the one place that machine matters. `lead`: it starts the line, its icon in the logo's column and its words under the title.
+ *  `bare` leaves the "on" out, for the one list. */
+export function PlaceText({ thread, testId, lead = false, bare = false }: { thread: Placed; testId?: string; lead?: boolean; bare?: boolean }) {
   const t = useTheme()
   // A renamed machine is named anew.
   useMachines()
@@ -41,8 +42,8 @@ export function PlaceText({ thread, testId, bare = false }: { thread: Placed; te
     : bare ? service ? placeWords(place, machineName) : place.kind === 'machine' ? machineName(place.machineId) : process.platform === 'darwin' ? 'This Mac' : 'This PC'
     : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
   return (
-    <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
-      {service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.textTertiary} />}
+    <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: lead ? 8 : 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', width: lead ? 16 : 12, flexShrink: 0 }}>{service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.textTertiary} />}</div>
       <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{words}</Label>
     </div>
   )

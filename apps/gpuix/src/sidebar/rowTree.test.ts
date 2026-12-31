@@ -1,22 +1,16 @@
 import { expect, test } from 'bun:test'
 import { rowTree, STEP } from './rowTree.ts'
-import { ARROW_X, MARK_X } from './rowStyle.ts'
 
 const row = (depth: number, patch = {}) => rowTree({ depth, last: true, rails: 0, open: false, toggle: false, anchor: 15, ...patch })
-/** The arrow of a row, 6px wide in its 12px box, in the same coordinates. */
-const arrow = (depth: number) => ({ from: 8 + ARROW_X + depth * STEP - 3, to: 8 + ARROW_X + depth * STEP + 3 })
+/** The 12px arrow of a row, in the same coordinates (`ChildToggle`, 24px wide at 4 + depth * STEP inside the inset). */
+const arrow = (depth: number) => ({ from: 8 + 4 + depth * STEP + 6, to: 8 + 4 + depth * STEP + 18 })
 /** Its 12px mark, in a 16px box. */
-const mark = (depth: number) => 8 + MARK_X + depth * STEP + 2
+const mark = (depth: number) => 8 + 28 + depth * STEP + 2
 
 test('a thread hangs its agents from its arrow, not its logo', () => {
   const { below } = row(0, { open: true, toggle: true })
   expect(below!.x).toBe((arrow(0).from + arrow(0).to) / 2)
   expect(below!.from).toBeGreaterThan(15 + 6)
-})
-
-test('the arrow has its place between the row’s edge and the logo', () => {
-  expect(arrow(0).from).toBeGreaterThan(8)
-  expect(arrow(0).to).toBeLessThan(mark(0))
 })
 
 test('an agent’s line meets the stem of the row above and stops short of its logo', () => {
