@@ -11,7 +11,8 @@ const CANCELLED = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16
 export const BUCKET_GLYPH: Record<RunBucket, string> = { failed: G.xCircle, running: G.running, queued: G.queued, passed: G.checkCircle, skipped: G.skip, cancelled: CANCELLED }
 
 export function bucketColor(t: ReturnType<typeof useTheme>, bucket: RunBucket) {
-  return toneColor(t, BUCKET_TONE[bucket])
+  // Running is progress, not a warning.
+  return bucket === 'running' ? t.textSecondary : toneColor(t, BUCKET_TONE[bucket])
 }
 
 export function RunGlyph({ item, size = 14 }: { item: Pick<WorkflowRun, 'status' | 'conclusion'>; size?: number }) {

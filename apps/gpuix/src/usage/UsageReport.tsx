@@ -5,12 +5,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ProviderKind, UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
 import { PROVIDER_NAMES } from '@/lib/providerUsage'
 import { Menu, MenuItem, Tip } from '../nav/overlay.tsx'
-import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
 import { Rise, SwapOnChange } from '../motion/kit.tsx'
-import { DURATION, EASE } from '../motion/tokens.ts'
-import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { load, save as savePreference } from '../pulls/persist.ts'
 import { Button } from '../kit/Button.tsx'
+import { Trend } from './Trend.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { column, row } from './controls.tsx'
 import { agentPlans, axisLabels, chartBars, costText, dollars, modelTurnsText, multipleText, noteText, partialText, planValue, processed, tokenCount, uncachedInput, unreadableText, type KnownPlan, type UsageFigures, type UsageReportView, type UsageRowView } from './report.ts'
@@ -18,10 +17,6 @@ import { agentPlans, axisLabels, chartBars, costText, dollars, modelTurnsText, m
 export interface ReportMotion {
   /** Bumped for a keyboard change: the headline numbers show at once instead of swapping. */
   salt: number
-  /** The bars grow in from empty (the first load by pointer). */
-  grow: boolean
-  /** The bars settle at once (a keyboard change). */
-  instant: boolean
   /** The breakdown rises in (a pointer switched the grouping). */
   pane: boolean
 }
@@ -30,15 +25,15 @@ export interface ReportMotion {
  * The report as the page's virtual-list sections, in order. `known` holds the plans Kybern read from each agent's
  * accounts, which price the subscription value unless the person set a price.
  */
-export function usageReportSections(view: UsageReportView, motion: ReportMotion, onShowAll: () => void, known: Partial<Record<ProviderKind, readonly KnownPlan[]>> = {}): { key: string; content: ReactNode }[] {
+export function usageReportSections(view: UsageReportView, motion: ReportMotion, onShowAll: () => void, grouping: ReactNode, known: Partial<Record<ProviderKind, readonly KnownPlan[]>> = {}): { key: string; content: ReactNode }[] {
   if (view.total.turns === 0) return [{ key: 'empty', content: <Empty all={view.period === 'all'} onShowAll={onShowAll} /> }]
   const sections: { key: string; content: ReactNode }[] = [
     { key: 'stats', content: <Headline figures={view.total} salt={motion.salt} /> },
   ]
   sections.push({ key: 'mix', content: <TokenMix figures={view.total} /> })
   sections.push({ key: 'plan', content: <PlanValue view={view} known={known} /> })
-  sections.push({ key: 'chart', content: <Activity view={view} motion={motion} /> })
-  sections.push({ key: 'breakdown', content: <Rise kind="pane" play={motion.pane}><div style={{ ...column, gap: 20, paddingBottom: 12 }}><Heading title="Breakdown" /><BreakdownHeader group={view.group} /></div></Rise> })
+  sections.push({ key: 'chart', content: <Activity view={view} /> })
+  sections.push({ key: 'breakdown', content: <Rise kind="pane" play={motion.pane}><div style={{ ...column, gap: 20, paddingBottom: 12 }}><Heading title="Breakdown" trailing={grouping} /><BreakdownHeader group={view.group} /></div></Rise> })
   const max = view.rows.reduce((n, r) => Math.max(n, processed(r.own.tokens)), 1)
   for (const r of view.rows) sections.push({ key: `row-${r.key}`, content: <Rise kind="pane" play={motion.pane}><BreakdownRow row={r} group={view.group} max={max} /></Rise> })
   sections.push({ key: 'note', content: <Note view={view} /> })
@@ -158,14 +153,14 @@ function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Reco
     : total ? 'None of this period’s turns from agents with a plan are priced yet.' : 'Add what your plans cost per month to see how much API-priced usage they cover.'
   const editingPlan = editing ? plans.find(p => p.provider === editing) : undefined
   return (
-    <div testId="usage-plan" style={{ ...column, gap: 8, padding: 18, borderWidth: 1, borderColor: t.border, borderRadius: 12 }}>
+    <div testId="usage-plan" style={{ ...column, gap: 8, padding: 16, borderRadius: 12, backgroundColor: t.v('--app-settings-card-surface') }}>
       <div style={{ ...row, justifyContent: 'space-between' }}>
         <Label color={t.text} size={13} weight={600}>Subscription value</Label>
         {editing
           ? <div style={row}><TextField label={`${agentName(editing)} monthly plan cost`} testId="usage-plan-input" autoFocus value={draft} onChange={v => setDraft(v.replace(/[^0-9.]/g, ''))} onSubmit={save} onKeyDown={e => { if (e.key === 'escape') setEditing(null) }} placeholder={editingPlan?.source === 'account' && editingPlan.monthly ? String(editingPlan.monthly) : '20'} width={96} /><Button variant="primary" onClick={save}>Save</Button></div>
           : plans.length === 1
-            ? <Button testId="usage-plan-edit" variant={total ? 'secondary' : 'primary'} onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
-            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" variant={total ? 'secondary' : 'primary'} chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
+            ? <Button testId="usage-plan-edit" onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
+            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
                 {plans.map(p => <MenuItem key={p.provider} id={p.provider} testId={`usage-plan-${p.provider}`} iconNode={<ProviderMark kind={p.provider} size={14} />} label={agentName(p.provider)} {...(p.name ? { description: p.name } : {})} detail={p.monthly ? perMonth(p.monthly) : 'Not set'} onSelect={() => edit(p.provider)} />)}
               </Menu>}
       </div>
@@ -178,54 +173,18 @@ function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Reco
 
 // ---- activity ----
 
-const CHART = 118
-
-function Activity({ view, motion }: { view: UsageReportView; motion: ReportMotion }) {
+function Activity({ view }: { view: UsageReportView }) {
   const t = useTheme()
-  const [active, setActive] = useState<string | null>(null)
+  const [active, setActive] = useState<number | null>(null)
   const { bars, unit } = chartBars(view)
-  const max = Math.max(1, ...bars.map(b => b.tokens))
   const title = unit === 'day' ? 'Daily activity' : unit === 'week' ? 'Weekly activity' : 'Monthly activity'
-  const range = view.period === '7' ? 'Last 7 days' : view.period === '30' ? 'Last 30 days' : `Since ${new Date(`${view.start}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`
+  const since = view.period === 'all' ? `Since ${new Date(`${view.start}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}` : undefined
+  const on = active === null ? undefined : bars[active]
   return (
     <div style={{ ...column, gap: 10 }}>
-      <Heading title={title} detail={active ?? `${range} · UTC`} />
-      <div testId="usage-chart" style={{ ...row, alignItems: 'flex-end', gap: bars.length > 40 ? 3 : 5, height: 126, marginTop: 10, paddingTop: 8, borderBottomWidth: 1, borderColor: t.border }}>
-        {bars.map((bar, i) => (
-          <div key={bar.key} style={{ flexGrow: 1, flexBasis: 0, minWidth: 0 }}>
-            <Tip label={`${bar.label}: ${bar.tokens.toLocaleString('en-US')} tokens`}>
-              <div tabIndex={0} testId={`usage-bar-${i}`} onMouseEnter={() => setActive(`${bar.label} · ${tokenCount(bar.tokens)} tokens`)} onMouseLeave={() => setActive(null)} style={{ ...column, justifyContent: 'flex-end', height: CHART, width: '100%' }}>
-                <Bar height={Math.max(2, bar.tokens / max * CHART)} faint={!bar.tokens} grow={motion.grow} instant={motion.instant} index={i} color={t.text} />
-              </div>
-            </Tip>
-          </div>
-        ))}
-      </div>
-      <div style={{ ...row, justifyContent: 'space-between' }}>{axisLabels(bars, unit).map((label, i) => <Label key={i} color={t.textSecondary} size={11}>{label}</Label>)}</div>
-    </div>
-  )
-}
-
-/**
- * One bar of the chart: a full-height block under an `overflow: hidden` track, raised to its height by a paint-only
- * translation, so the bars never re-lay out the page per frame. On the first load by pointer the bars grow in from
- * empty, the first five 25 ms apart; later changes retarget in place.
- */
-function Bar({ height, faint, grow: growProp, instant, index, color }: { height: number; faint: boolean; grow: boolean; instant: boolean; index: number; color: string }) {
-  const [grow] = useState(growProp && !REDUCED_MOTION)
-  const opacity = faint ? .12 : .65
-  const box = { width: '100%', borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: color, hover: { opacity: 1 } } as const
-  if (!PATCHED_NATIVE) return <div style={{ ...box, height, opacity }} />
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: CHART, overflow: 'hidden' }}>
-      <div
-        paintTransform={{
-          initial: grow ? { translateY: CHART - 2, opacity: 0 } : false,
-          animate: { translateY: CHART - height, opacity: 1 },
-          transition: { duration: REDUCED_MOTION || instant ? 0 : DURATION.slow, delay: grow ? Math.min(index, 4) * 0.025 : 0, ease: [...EASE.out] },
-        }}
-        style={{ ...box, height: CHART, flexShrink: 0, opacity }}
-      />
+      <Heading title={title} detail={on ? `${on.label} · ${tokenCount(on.tokens)} tokens` : since} />
+      <div style={{ marginTop: 10 }}><Trend points={bars} active={active} onActive={setActive} label={title} /></div>
+      <div style={{ ...row, justifyContent: 'space-between', paddingRight: 44 }}>{axisLabels(bars, unit).map((label, i) => <Label key={i} color={t.textTertiary} size={11}>{label}</Label>)}</div>
     </div>
   )
 }
@@ -289,7 +248,7 @@ function Note({ view }: { view: UsageReportView }) {
   )
 }
 
-function Heading({ title, detail }: { title: string; detail?: string }) {
+function Heading({ title, detail, trailing }: { title: string; detail?: string; trailing?: ReactNode }) {
   const t = useTheme()
-  return <div style={{ ...row, justifyContent: 'space-between' }}><Label color={t.text} size={14} weight={600}>{title}</Label>{detail && <Label color={t.textSecondary} size={12}>{detail}</Label>}</div>
+  return <div style={{ ...row, justifyContent: 'space-between' }}><Label color={t.text} size={14} weight={600}>{title}</Label>{detail && <Label color={t.textSecondary} size={12}>{detail}</Label>}{trailing}</div>
 }

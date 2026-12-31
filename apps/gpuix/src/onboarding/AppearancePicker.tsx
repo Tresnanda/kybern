@@ -119,7 +119,7 @@ export function CardGroup<K extends string>({ label, options, value, card, previ
       {options.map((option, i) => (
         <Card key={option.value} option={option} selected={i === index} tabbable={i === index} card={card} height={height} lines={lines} Preview={previews[i]!.Preview} previewProps={previews[i]!.props} onPick={onPick} onKey={onKey} register={register} />
       ))}
-      <SlidingRing x={cardX(index, card)} width={card} height={height} color={c.accent} />
+      <SlidingRing x={cardX(index, card)} width={card} height={height} color={c.neutral.checkOn} />
     </div>
   )
 }
@@ -128,7 +128,7 @@ export function CardGroup<K extends string>({ label, options, value, card, previ
 
 const LOOK = {
   light: { sidebar: '#f4f4f4', content: '#ffffff', bar: 'rgba(0, 0, 0, 0.1)', composer: '#ffffff', composerEdge: 'rgba(0, 0, 0, 0.1)' },
-  dark: { sidebar: '#1f1f20', content: '#181818', bar: 'rgba(255, 255, 255, 0.14)', composer: '#2a2a2a', composerEdge: 'rgba(255, 255, 255, 0.04)' },
+  dark: { sidebar: '#101011', content: '#101011', bar: 'rgba(255, 255, 255, 0.14)', composer: '#1a1a1c', composerEdge: 'rgba(255, 255, 255, 0.04)' },
 } as const
 
 const BARS = ['70%', '100%', '55%'] as const

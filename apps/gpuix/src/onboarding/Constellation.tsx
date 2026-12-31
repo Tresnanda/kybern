@@ -45,11 +45,11 @@ const shadow = (t: Theme, lift = false) => ({ offsetX: 0, offsetY: lift ? 10 : 4
 
 function dotColor(t: Theme, state: AgentState) {
   if (state === 'ready') return t.green
-  if (state === 'signin' || state === 'unknown' || state === 'models' || state === 'waiting' || state === 'installing') return t.accentBlue
+  if (state === 'signin' || state === 'unknown' || state === 'models' || state === 'waiting' || state === 'installing') return t.textSecondary
   if (state === 'update') return t.red
   return t.textTertiary
 }
-const wordColor = (t: Theme, state: AgentState) => (state === 'signin' || state === 'unknown' || state === 'models' ? t.accentBlue : state === 'update' ? t.red : t.textSecondary)
+const wordColor = (t: Theme, state: AgentState) => (state === 'signin' || state === 'unknown' || state === 'models' ? t.textSecondary : state === 'update' ? t.red : t.textSecondary)
 
 /** A ring that breathes while the user is mid-task on a tile (sign-in, install): opacity 1 ↔ .35 over 1.2 s, one retarget per half. */
 function BreathingRing({ color, running }: { color: string; running: boolean }) {
@@ -97,7 +97,7 @@ function Tile({ agent, x, y, hub, quick, open, onClick, loopOn }: {
       : { initial: { scale: 1 }, keyframes: [{ offset: 0.5, scale: 1.06 }], animate: { scale: 1 }, transition: { duration: 0.56, ease: bez(SETTLE) }, generation: pulse }
     : undefined
   const logoOpacity = checking ? 0.55 : state === 'missing' ? 0.4 : 1
-  const ringColor = state === 'ready' ? t.green : state === 'update' ? t.red : t.accentBlue
+  const ringColor = state === 'ready' ? t.green : state === 'update' ? t.red : t.textSecondary
   return (
     <div paintTransform={entrance} style={{ position: 'absolute', left: x - 66, top: y - 36, width: 132, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
       <div
@@ -118,7 +118,7 @@ function Tile({ agent, x, y, hub, quick, open, onClick, loopOn }: {
             style={{
               position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 72, height: 72, borderRadius: 22, backgroundColor: t.surface,
               borderWidth: 1, borderColor: t.cardEdge, boxShadow: shadow(t, hover || open), cursor: checking ? 'default' : 'pointer',
-              focusVisible: { outlineWidth: 2, outlineColor: t.accentBlue, outlineOffset: 3 },
+              focusVisible: { outlineWidth: 2, outlineColor: t.textSecondary, outlineOffset: 3 },
             }}
           >
             <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: logoOpacity }, transition: { duration: 0.4, ease: bez(EASE.out) }, retain: true } : undefined} style={{ display: 'flex', pointerEvents: 'none' }}>
@@ -136,7 +136,7 @@ function Tile({ agent, x, y, hub, quick, open, onClick, loopOn }: {
             )}
             {state === 'installing' && (
               <div style={{ position: 'absolute', left: 10, right: 10, bottom: 5, height: 3, borderRadius: 2, backgroundColor: t.variant === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(13,13,13,0.08)', overflow: 'hidden', pointerEvents: 'none' }}>
-                <div paintTransform={PATCHED_NATIVE ? { initial: { scaleX: 0.05 }, animate: { scaleX: 0.92 }, transition: { duration: 25, ease: bez(EASE.out) }, origin: [0, 0.5] } : undefined} style={{ width: '100%', height: 3, borderRadius: 2, backgroundColor: t.accentBlue }} />
+                <div paintTransform={PATCHED_NATIVE ? { initial: { scaleX: 0.05 }, animate: { scaleX: 0.92 }, transition: { duration: 25, ease: bez(EASE.out) }, origin: [0, 0.5] } : undefined} style={{ width: '100%', height: 3, borderRadius: 2, backgroundColor: t.textSecondary }} />
               </div>
             )}
           </div>

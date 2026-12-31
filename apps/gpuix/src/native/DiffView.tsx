@@ -24,7 +24,7 @@ export function NativeDiffHeader({file,open,onToggle,testId}:{file:DiffHeaderFil
  <Label size={11} color={alpha(t.textSecondary,0.55)} truncate style={{minWidth:0,flexShrink:1}}>{dir}</Label>
  {(file.status==='added'||file.status==='deleted')&&<Label size={10} color={t.textSecondary} style={{borderRadius:20,paddingLeft:6,paddingRight:6,backgroundColor:t.v('--color-background-elevated-secondary')}}>{file.status==='added'?'new':'deleted'}</Label>}
  <div style={{flexGrow:1}}/>
- <div style={{display:'flex',gap:6,flexShrink:0}}><Label size={10} color={t.v('--color-decoration-added')}>{`+${file.additions}`}</Label><Label size={10} color={t.v('--color-decoration-deleted')}>{`-${file.deletions}`}</Label></div>
+ <div style={{display:'flex',gap:6,flexShrink:0}}><Label size={10} color={t.v('--color-accent-green')}>{`+${file.additions}`}</Label><Label size={10} color={t.v('--color-accent-red')}>{`-${file.deletions}`}</Label></div>
  </div>
 }
 

@@ -1,5 +1,5 @@
-// The new chat's headline (ADE-62 round 2, variant "Title"): a small line saying what is about to happen ("Let's work in"),
-// and the project as the hero, which is the project picker. Long names step down 34 → 28 → 24 pt by length, then truncate with
+// The new chat's headline (ADE-62 round 2, variant "Title"): the project as the hero, which is the project picker.
+// Long names step down 34 → 28 → 24 pt by length, then truncate with
 // the full name in a tooltip. Free chat reads "Free chat"; its menu switches to a project.
 import { useState } from 'react'
 import { COORDINATOR_DRAFT_HINT } from '../../../../packages/kybern-client/src/coordinator.ts'
@@ -11,7 +11,7 @@ import { RADIUS } from '../kit/controls.ts'
 import { Swap } from '../motion/kit.tsx'
 import { Tip } from '../nav/overlay.tsx'
 import { COLUMN } from '../Transcript.tsx'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { heroChevron, heroType } from './model.ts'
 
 /** The hero's height: 46 at every type size, so a project change never moves the composer. */
@@ -32,10 +32,7 @@ export function Headline({ projects, projectId, name, coordinator, onPick, froze
   const hero = (open: boolean) => <HeroTrigger name={label} open={open} />
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
-      <Label color={t.textTertiary} size={13} lineHeight={18} weight={500}>
-        {coordinator ? 'Let’s coordinate in' : 'Let’s work in'}
-      </Label>
-      <div style={{ display: 'flex', justifyContent: 'center', width: '100%', marginTop: 4, height: HERO_HEIGHT }}>
+      <div style={{ display: 'flex', justifyContent: 'center', width: '100%', height: HERO_HEIGHT }}>
         {frozen ? hero(false) : (
           <PickerMenu
             testId="heading-project"
@@ -71,7 +68,7 @@ export function Headline({ projects, projectId, name, coordinator, onPick, froze
       </div>
       {coordinator && (
         <div style={{ display: 'flex', marginTop: 10 }}>
-          <Label color={ink(t, 0.6)} size={13} lineHeight={18}>{COORDINATOR_DRAFT_HINT}</Label>
+          <Label color={tone(t, 0.6)} size={13} lineHeight={18}>{COORDINATOR_DRAFT_HINT}</Label>
         </div>
       )}
     </div>

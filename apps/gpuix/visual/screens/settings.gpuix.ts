@@ -20,11 +20,11 @@ screens['pulls-error'] = async (app, fx) => { await mode(fx, 'error'); await cli
 screens['usage-empty'] = async (app, fx) => { await mode(fx, 'usage-empty'); await click(app, 'rail-usage'); await settle(1200); await park(app) }
 screens['usage-populated'] = async (app, fx) => { await mode(fx, ''); await click(app, 'rail-usage'); await settle(1200); await park(app) }
 screens['dialog-account'] = async app => { await click(app, 'rail-settings'); await click(app, 'settings-tab-accounts'); await click(app, 'account-add'); await park(app) }
-screens['palette'] = async app => { await app.getByTestId('app-ready').press('cmd-k'); await settle(900); await park(app) }
+screens['palette'] = async app => { await click(app, 'sidebar-search'); await settle(900); await park(app) }
 
 screens['pulls-draft'] = async (app, fx) => { await mode(fx, 'draft'); await click(app, 'rail-pulls'); await settle(1200); await click(app, 'pr-row-108'); await settle(1200); await park(app) }
 
-screens['dialog-project'] = async app => { await click(app,'app-menu'); await app.getByText('Add project').click(); await settle(1200); await park(app) }
+screens['dialog-project'] = async app => { await click(app, 'add-project'); await settle(1200); await park(app) }
 screens['dialog-worktree'] = async (app,fx) => { await click(app,`thread-${fx.extra.settings!.threadId}`); await settle(1200); await click(app,'thread-actions'); await click(app,'header-worktree-cleanup'); await settle(1200); await park(app) }
 
 screens['settings-focus'] = async app => { await click(app,'rail-settings'); await click(app,'settings-search'); await settle(); await park(app) }

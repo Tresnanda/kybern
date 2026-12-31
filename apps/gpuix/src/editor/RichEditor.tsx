@@ -12,7 +12,7 @@ import { Icon } from '../icons.tsx'
 import { SLASH_ICON, TASK_ICON } from './icons.ts'
 import { PopupLayer, popoverStyle } from '../composer/Menu.tsx'
 import { FONT_MONO, FONT_UI, over, type Theme } from '../theme.ts'
-import { ink, Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { Label, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { useGlass } from '../platform/glass.ts'
 import { notesTokens } from '../notes/kit.tsx'
 import { statusGlyphSource } from '../tasks/Glyphs.tsx'
@@ -413,13 +413,13 @@ function SlashMenu({ rect, items, index, query, onHover, onChoose }: { rect: Rec
     style={{ ...popoverStyle(t), display: 'flex', flexDirection: 'column', width: SLASH_MENU_WIDTH }}>
     <div testId="editor-slash-list" role="listbox" aria-label="Insert" style={{ display: 'flex', flexDirection: 'column', maxHeight, overflow: 'scroll', padding: 6 }}>
       {items.length === 0
-        ? <div style={{ paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 8 }}><Label color={ink(t, 0.4)} size={13}>{`No blocks match “${query}”`}</Label></div>
+        ? <div style={{ paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 8 }}><Label color={tone(t, 0.4)} size={13}>{`No blocks match “${query}”`}</Label></div>
         : items.map((item, i) => <div key={item.id} ref={(node) => { if (node) rows.current.set(i, node); else rows.current.delete(i) }} testId={`editor-slash-${item.id}`} role="option" aria-selected={i === index}
             onMouseEnter={() => onHover(i)} onClick={() => onChoose(item)}
             style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 36, flexShrink: 0, paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', backgroundColor: i === index ? t.buttonSecondary : undefined }}>
-            <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon source={SLASH_ICON[item.icon]} size={16} color={ink(t, 0.85)} /></div>
+            <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon source={SLASH_ICON[item.icon]} size={16} color={tone(t, 0.85)} /></div>
             <div style={{ flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} truncate>{item.title}</Label></div>
-            {item.shortcut ? <Label color={ink(t, 0.36)} size={13} font={FONT_MONO}>{item.shortcut}</Label> : null}
+            {item.shortcut ? <Label color={tone(t, 0.36)} size={13} font={FONT_MONO}>{item.shortcut}</Label> : null}
           </div>)}
     </div>
   </PopupLayer>

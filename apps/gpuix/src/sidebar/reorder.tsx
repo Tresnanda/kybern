@@ -38,7 +38,7 @@ import type { Row } from './model.ts'
 const THRESHOLD = 6
 /** The gap before every project but the first (the header's 12px top padding). */
 const GAP = 12
-const HEADER = 28
+const HEADER = 30
 const END = 6
 const BLOCK_KINDS = new Set<Row['kind']>(['project', 'thread', 'child', 'more', 'no-threads', 'create-coordinator', 'older', 'archived'])
 export const inProjectBlock = (row: Row) => BLOCK_KINDS.has(row.kind)

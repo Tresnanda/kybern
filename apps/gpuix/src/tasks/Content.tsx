@@ -9,7 +9,7 @@ import { getClient } from '../state.ts'
 import { openLink } from '../notes/NoteEditor.tsx'
 import { notesTokens } from '../notes/kit.tsx'
 import { FONT_UI } from '../theme.ts'
-import { ink, useTheme } from '../ui.tsx'
+import { useTheme, tone } from '../ui.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { taskTyping } from './store.ts'
 
@@ -59,7 +59,7 @@ export function DescriptionEditor({ value, epoch, onChange, onCommit, onExit, on
       variant="compact"
       size={15}
       lineHeight={24}
-      color={ink(t, 0.86)}
+      color={tone(t, 0.86)}
       minHeight={24}
       images={images}
       placeholder="Add a description…"

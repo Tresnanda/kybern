@@ -1,7 +1,7 @@
 import { motion } from '@gpuix/react'
 import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
-import { EASE_OUT, ink, Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { EASE_OUT, Label, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { muted } from '../nav/overlay.tsx'
 import { Rise } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
@@ -15,10 +15,10 @@ export function DockEmpty({ icon, title, body, lineage = false, instant = false 
   const t = useTheme()
   const play = !REDUCED_MOTION && !instant
   return <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: lineage ? 12 : 8, paddingLeft: 32, paddingRight: 32, paddingTop: lineage ? 0 : 32, paddingBottom: lineage ? 40 : 32 }}>
-    <Rise kind="stagger" index={0} play={play} style={{ alignItems: 'center' }}><Icon source={icon} size={20} color={lineage ? ink(t, 0.35) : muted(t, 0.5)} /></Rise>
+    <Rise kind="stagger" index={0} play={play} style={{ alignItems: 'center' }}><Icon source={icon} size={20} color={lineage ? tone(t, 0.35) : muted(t, 0.5)} /></Rise>
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: lineage ? 4 : 8, maxWidth: 256 }}>
-      <Rise kind="stagger" index={1} play={play} style={{ alignItems: 'center' }}><Label color={lineage ? ink(t, 0.85) : t.text} size={13} weight={500}>{title}</Label></Rise>
-      {body && <Rise kind="stagger" index={2} play={play} style={{ alignItems: 'center' }}><Label color={lineage ? ink(t, 0.55) : muted(t, 0.65)} size={12} lineHeight={20} style={{ maxWidth: 256, textAlign: 'center' }}>{body}</Label></Rise>}
+      <Rise kind="stagger" index={1} play={play} style={{ alignItems: 'center' }}><Label color={lineage ? tone(t, 0.85) : t.text} size={13} weight={500}>{title}</Label></Rise>
+      {body && <Rise kind="stagger" index={2} play={play} style={{ alignItems: 'center' }}><Label color={lineage ? tone(t, 0.55) : muted(t, 0.65)} size={12} lineHeight={20} style={{ maxWidth: 256, textAlign: 'center' }}>{body}</Label></Rise>}
     </div>
   </div>
 }

@@ -229,7 +229,7 @@ function Steps({ job, split }: { job: WorkflowJob; split: boolean }) {
       {job.steps.length === 0 && <Label color={t.textSecondary} size={13} lineHeight={20} style={{ paddingLeft: 12 }}>{isActive(job) ? 'Waiting for a runner.' : 'GitHub listed no steps for this job.'}</Label>}
       {job.steps.map(s => {
         const bucket = runBucket(s)
-        const tint = bucket === 'failed' ? toneColor(t, 'danger') : bucket === 'running' ? toneColor(t, 'warning') : null
+        const tint = bucket === 'failed' ? toneColor(t, 'danger') : bucket === 'running' ? t.textSecondary : null
         const pending = bucket === 'queued' || bucket === 'skipped'
         const took = seconds(s.started_at, s.completed_at)
         return <div key={s.number} testId={`actions-step-${s.number}`} style={{ ...row, gap: 9, minHeight: 25, paddingLeft: 12, paddingRight: 10, borderRadius: RADIUS.sm, ...(tint ? { backgroundColor: alpha(tint, t.variant === 'dark' ? .12 : .1) } : {}) }}>

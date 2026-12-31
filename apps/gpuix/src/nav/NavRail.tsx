@@ -1,6 +1,5 @@
-// The app rail (`views/NavRail.tsx` + `views/RailUsage.tsx`): Home, Notes,
-// Tasks, Pull requests and Usage under one sliding pill, then the plan-usage
-// rings and Settings at the foot. Every button has a tooltip on the right.
+// The app rail: Home, Notes, Tasks, Pull requests and Usage under one sliding pill, then the plan-usage rings, the bell and
+// Settings at the foot. It sits on the window's frame. Every button has a tooltip on the right.
 import { FILL_ISLAND } from '../MatrixLoader.tsx'
 import { useTasks } from '../tasks/store.ts'
 import { useEffect, useState } from 'react'
@@ -21,6 +20,8 @@ import {
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { RAIL } from '../shell/layout.ts'
+import { NotificationBell } from '../sidebar/NotificationBell.tsx'
 import type { Theme } from '../theme.ts'
 import { N } from './glyphs.ts'
 import { goPage } from './history.ts'
@@ -46,7 +47,6 @@ import { fadeTo, pressRow } from '../shell/motion.ts'
 import { useSandboxesPage } from '../sandboxes/store.ts'
 import { RailSpaces, useRailSpacesVisible } from '../spaces/RailSpaces.tsx'
 
-const RAIL = 52
 const EVERY_ITEM: { page: Page; icon: string; label: string }[] = [
   { page: 'home', icon: N.home, label: 'Home' },
   { page: 'notes', icon: N.note, label: 'Notes' },
@@ -81,7 +81,7 @@ export function NavRail() {
   return (
     // A cached island sized by its row (`cache="fill"`, native/README.md).
     // Empty rail space drags the window; the button groups do not (desktop `NavRail`).
-    <div {...FILL_ISLAND} windowDrag style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: RAIL, flexShrink: 0, paddingBottom: 12 - 8 }}>
+    <div {...FILL_ISLAND} windowDrag style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: RAIL, flexShrink: 0, paddingBottom: 4 }}>
       <div windowDrag={false} style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, position: 'relative' }}>
         {/* One sliding pill marks the active destination (`t-tabs-pill`, 250 ms smooth-out). It sits in the first destination's slot
             and is moved by paint (`paintTransform`): no layout or render per frame, where the old `top` tween re-laid out the window. */}
@@ -96,6 +96,7 @@ export function NavRail() {
       {spacesShown ? <RailSpaces /> : <div style={{ flexGrow: 1 }} />}
       <div windowDrag={false} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
         <RailUsage />
+        <NotificationBell />
         <RailUpdateButton />
         <RailButton
           icon={N.settings}

@@ -8,7 +8,8 @@ import { Select } from '../../kit/Select.tsx'
 import { useControls } from '../../kit/controls.ts'
 import { N } from '../../nav/glyphs.ts'
 import { alpha } from '../../transcript/kit.tsx'
-import { UI_HUES, UI_HUE_TILE, UI_HUE_WASH, uiIconHue } from '../../../../../packages/kybern-client/src/ui/hues.ts'
+import { uiIconHue } from '../../../../../packages/kybern-client/src/ui/hues.ts'
+import { HUES, HUE_WASH } from './palette.ts'
 import { ink as alphaInk, useTheme } from '../../ui.tsx'
 import { FIELD_WIDTH, GAP, GAP_WORDS, GROUP, HEADING, UI_FONT, useKept, useUi, VALUE, type GapWord } from './context.tsx'
 import { splitUnit } from './figures.tsx'
@@ -282,8 +283,8 @@ export function Card({ node }: { node: UiElement }) {
   // The wash of a hover lies over the card's own fill. The edge and the mark of the chosen one lie over its room and take none.
   const markTop = above ? pad + (TILE - MARK) / 2 : centred ? undefined : pad + top + 1
   return <div testId={`ui-${node.id}`} {...target} style={{ display: 'flex', flexDirection: 'column', position: 'relative', flexGrow: 1, minWidth: 0, borderRadius: SURFACE.radius, ...states }}>
-    <Surface pad={pad} fill={selected ? alpha(c.accent, t.variant === 'dark' ? 0.12 : 0.05) : fill} style={compact ? { justifyContent: 'center', minHeight: 56 } : {}}>{body}</Surface>
-    <div testId={`ui-${node.id}-edge`} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: SURFACE.radius, borderWidth: selected ? 1.5 : 1, borderColor: selected ? c.accent : outline(t), pointerEvents: 'none' }} />
+    <Surface pad={pad} fill={selected ? c.optionSelected : fill} style={compact ? { justifyContent: 'center', minHeight: 56 } : {}}>{body}</Surface>
+    <div testId={`ui-${node.id}-edge`} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: SURFACE.radius, borderWidth: selected ? 1.5 : 1, borderColor: selected ? c.check.on : outline(t), pointerEvents: 'none' }} />
     {selected && <div style={{ position: 'absolute', right: pad, display: 'flex', flexDirection: 'column', justifyContent: 'center', pointerEvents: 'none', ...(markTop !== undefined ? { top: markTop } : compact ? { top: 0, bottom: 0 } : { top: pad, height: Math.max(icon ? TILE : 0, subtitle ? 39 : 20) }) }}><CheckDisc /></div>}
   </div>
 }
@@ -292,8 +293,8 @@ export function Card({ node }: { node: UiElement }) {
 export function IconTile({ icon, name, tone, size = TILE }: { icon: string; name?: string; tone: UiTone; size?: number }) {
   const t = useTheme()
   const hue = tone === 'neutral' ? uiIconHue(name) : undefined
-  const color = hue ? UI_HUES[t.variant][hue] : tone === 'neutral' ? t.text : inkColor(t, tone)
-  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: size, height: size, flexShrink: 0, borderRadius: Math.round(size * 0.28), backgroundColor: tone === 'neutral' && !hue ? alphaInk(t, t.variant === 'dark' ? 0.09 : 0.06) : alpha(hue ? UI_HUE_TILE[hue] : color, UI_HUE_WASH[t.variant]) }}>
+  const color = hue ? HUES[t.variant][hue] : tone === 'neutral' ? t.text : inkColor(t, tone)
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: size, height: size, flexShrink: 0, borderRadius: Math.round(size * 0.28), backgroundColor: tone === 'neutral' && !hue ? alphaInk(t, t.variant === 'dark' ? 0.09 : 0.06) : alpha(color, HUE_WASH[t.variant]) }}>
     <svg source={icon} style={{ width: Math.round(size * 0.54), height: Math.round(size * 0.54), color, flexShrink: 0 }} />
   </div>
 }

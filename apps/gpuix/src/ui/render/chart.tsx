@@ -28,7 +28,8 @@ import { PATCHED_NATIVE } from '../../native/local-build.ts'
 import { alpha } from '../../transcript/kit.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../../ui.tsx'
 import { chartColor, seriesColor, UI_FONT, useUi } from './context.tsx'
-import { UI_RING_REST, uiRingStep } from '../../../../../packages/kybern-client/src/ui/hues.ts'
+import { ringStep } from './palette.ts'
+import { UI_RING_REST } from '../../../../../packages/kybern-client/src/ui/hues.ts'
 import { useEcho } from './echo.ts'
 import { Figures } from './figures.tsx'
 import { arcPath, areaPath, bandPath, fittingTicks, linePath, niceTicks, smoothPath, svgDoc, tickLabel, type Point } from './geometry.ts'
@@ -394,7 +395,7 @@ function Lines({ model, shape, dark }: { model: ChartModel; shape: PlotShape; da
     return { key: s.key, line: svgDoc(w, h, line), fill: fill ? svgDoc(w, h, fill) : null }
   }), [model, shape])
   // The wash says where, the line says how much: it fades to nothing at the floor. Stacked bands stay even, so they part.
-  const wash = (stacked ? 0.22 : kind === 'line' ? 0.16 : 0.24) * (dark ? 1.3 : 1)
+  const wash = (stacked ? 0.2 : kind === 'line' ? 0.09 : 0.14) * (dark ? 1.3 : 1)
   const box = { position: 'absolute', left: -over, top: -over, width: plotW + over * 2, height: height + over * 2, pointerEvents: 'none' } as const
   return <>
     {layers.map((layer, i) => layer?.fill && <svg key={`${layer.key}:fill`} source={layer.fill} style={{ ...box, color: chartColor(t, i, series.length), opacity: wash }} />)}
@@ -557,7 +558,7 @@ function Pie({ node, model, width }: { node: UiElement; model: ChartModel; width
     return parts.findIndex(p => angle <= p.end)
   }
   // What is folded together is nobody's: it takes the grey.
-  const hue = (i: number) => (cut && i === parts.length - 1 ? (t.contrast ? seriesColor(t, 6) : UI_RING_REST[t.variant]) : t.contrast ? seriesColor(t, i) : uiRingStep(t.variant, i))
+  const hue = (i: number) => (cut && i === parts.length - 1 ? (t.contrast ? seriesColor(t, 6) : UI_RING_REST[t.variant]) : t.contrast ? seriesColor(t, i) : ringStep(t.variant, i))
   const beside = width >= size + 24 + 180
   const shown = active === null ? null : parts[active]
   return <div style={{ display: 'flex', flexDirection: beside ? 'row' : 'column', alignItems: beside ? 'center' : 'stretch', gap: beside ? 28 : 16, minWidth: 0 }}>

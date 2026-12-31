@@ -14,9 +14,10 @@ export const SIDEBAR_MAX = 480
 export const SIDEBAR_DEFAULT = 256
 /** `RIGHT_DOCK_MIN_WIDTH` (26rem): the chat column keeps this much for the dock. */
 export const DOCK_MIN = 416
-/** The 52px app rail (`nav/TitleBar.tsx` `RAIL`) and the 8px frame inset (`App.tsx` `INSET`). */
-const RAIL_WIDTH = 52
-const FRAME_INSET = 8
+/** The app rail (`nav/NavRail.tsx`). */
+export const RAIL = 52
+/** The frame showing right of and under the workspace card (`App.tsx`). */
+export const FRAME_INSET = 8
 
 const KEY = 'kybern.sidebar.width'
 // A non-finite width (a pointer event without coordinates) would reach the native layout as NaN; keep the last width instead.
@@ -35,7 +36,7 @@ const emit = () => listeners.forEach((l) => l())
 /** The width the panel takes now: the saved one, shrunk on a narrow window. */
 export function effectiveSidebarWidth(): number {
   if (!windowWidth) return stored
-  return Math.max(SIDEBAR_MIN, Math.min(stored, windowWidth - RAIL_WIDTH - FRAME_INSET - DOCK_MIN))
+  return Math.max(SIDEBAR_MIN, Math.min(stored, windowWidth - RAIL - FRAME_INSET - DOCK_MIN))
 }
 
 export function useSidebarWidth(): number {

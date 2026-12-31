@@ -76,7 +76,7 @@ export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {
       {results ? <div testId="plugin-copy-results" style={{display: 'flex', flexDirection: 'column', gap: 12}}>{results.map((r, i) => {
         const job = live?.machines.flatMap(m => m.inventory?.jobs ?? []).find(j => j.id === r.outbox_id)
         const message = job ? jobText(job) : r.result?.message ?? r.error ?? 'Queued · installs when reachable'
-        return <Card key={i} tone={r.error || r.result?.state === 'failed' || job?.result?.state === 'failed' || job?.state === 'failed' ? 'danger' : 'neutral'}><Label color={t.text} size={14} weight={500}>{`${r.plugin} → ${r.name}`}</Label><Hint>{message}</Hint></Card>
+        return <Card key={i}><Label color={t.text} size={14} weight={500}>{`${r.plugin} → ${r.name}`}</Label><Hint>{message}</Hint></Card>
       })}</div> : <>
         <Field label="From">{single ? <Select testId="plugin-source" label="Source machine" value={sourceId} options={sources.map(m => ({value: m.id, label: m.name}))} onValueChange={v => {setSource(v);setChosen(new Set());setReplace(false)}} /> : <Hint>Each plugin uses the source listed below.</Hint>}</Field>
         <Field label="What will be installed">{plans.map(({source, plugin}) => <Card key={pluginKey(plugin)}>

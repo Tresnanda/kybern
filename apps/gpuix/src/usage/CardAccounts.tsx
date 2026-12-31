@@ -1,6 +1,6 @@
 // The rail usage card's account half: every account of the agent on any machine, with what is left of it, the machines
 // it is on, one click to make it the default everywhere, and sign-in for an account signed in nowhere ("+ Add account"
-// below the card adds the rest). `NavRail.tsx` mounts
+// below the card adds the rest). `nav/NavRail.tsx` mounts
 // it between the card header and the limits.
 import { useEffect, useRef, useState } from 'react'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'

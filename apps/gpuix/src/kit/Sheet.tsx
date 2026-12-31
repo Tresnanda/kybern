@@ -15,6 +15,7 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { muted } from '../composer/Menu.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
+import { scrim } from '../platform/glass.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import {
@@ -92,7 +93,7 @@ export function Sheet({
           position={{ x: 0, y: 0 }}
           priority={5}
           testId={testId ? `${testId}-backdrop` : undefined}
-          style={{ width: size.width, height: size.height, backgroundColor: 'rgba(0, 0, 0, 0.6)' }}
+          style={{ width: size.width, height: size.height, backgroundColor: scrim(t) }}
         />
         <ModalLayer
           phase={presence.phase}

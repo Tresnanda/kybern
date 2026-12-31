@@ -96,12 +96,6 @@ await step('project-menu', async () => {
   await shot('project-context-menu')
 })
 
-await step('app-menu', async () => {
-  await app.getByTestId('app-menu').click()
-  await sleep(250)
-  await shot('app-menu')
-})
-
 await step('filter-menu', async () => {
   await app.getByText('Projects').hover()
   await sleep(150)

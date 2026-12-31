@@ -30,7 +30,7 @@ try {
     await app.getByTestId('dock-file-content').waitFor({ timeoutMs: 30_000 })
     if (await app.getByTestId('dock-code-chunk-0').count()) await painted(app.getByTestId('dock-code-chunk-0'))
     await sample(`open ${index + 1}: ${file}`)
-    await app.getByTestId('dock-collapse').click()
+    await app.getByTestId('dock-toggle').click()
     await absent(app.getByTestId('right-dock'))
     if (await app.getByTestId('dock-file-content').count()) throw new Error('File stayed mounted after close')
     await sample(`closed ${index + 1}`)

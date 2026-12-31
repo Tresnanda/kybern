@@ -22,7 +22,7 @@ import { stopSshTunnel } from '../environments/ssh.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { StatusDot } from '../sidebar/MachineFilter.tsx'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
-import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
@@ -256,8 +256,8 @@ function TailnetSection({ found, tailscale, busy }: { found: FoundMachine[]; tai
   return <Section title="Found on your tailnet">
     {found.map((item) => <Row key={item.found_id} title={item.name} description={[item.os, item.ts_name, item.version ? `Version ${item.version}` : null].filter(Boolean).join(' · ') || 'Running Kybern'}>
       {item.action === 'code'
-        ? <Label color={ink(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
-        : <Button testId={`found-${item.found_id}`} variant="primary" size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Use Add by code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
+        ? <Label color={tone(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
+        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Use Add by code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
     </Row>)}
     {away && <Row title="" description={<Hint>{!tailscale!.installed ? "Tailscale isn't installed on this computer, so other machines can't be found. Add one with a code instead." : tailscale!.detail || "Tailscale isn't running. Start it to find your other machines."}</Hint>} />}
   </Section>

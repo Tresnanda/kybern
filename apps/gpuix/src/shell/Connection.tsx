@@ -23,7 +23,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { useLoopRunning, useLoopVisibility } from '../native/loop-visibility.ts'
 import { ISLAND, NATIVE_PAINT_ANIMATIONS, useLoaderStep } from '../MatrixLoader.tsx'
 import { connect, getClient, getState, resetClient, selectThread, set, useApp } from '../state.ts'
-import { ink, Label, LOGO_SVG, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, LOGO_SVG, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { isCompleted, useFlow } from '../onboarding/flow.ts'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
@@ -193,7 +193,7 @@ export function Welcome({ kind }: { kind: WelcomeKind }) {
         </Label>
       ) : (
         <>
-          <Label color={ink(t, 0.95)} size={30} lineHeight={34.5}>
+          <Label color={tone(t, 0.95)} size={30} lineHeight={34.5}>
             Add a project to begin
           </Label>
           <div style={{ display: 'flex', width: 384, maxWidth: '100%' }}>

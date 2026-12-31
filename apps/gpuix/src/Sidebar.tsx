@@ -1,39 +1,24 @@
-// The thread panel (`views/Sidebar.tsx`): the "kybern" app menu with search and
-// the bell, the environment switcher, New chat and Resume session, then
-// projects with their threads and Recents. Rows are 28px with an 8px radius;
-// hover and selection share `--sidebar-accent`.
+// Home's sidebar: New chat, Search and Resume session (`sidebar/Nav.tsx`), then projects with their threads and Recents. Rows are
+// 30px with an 8px radius (`sidebar/rowStyle.ts`).
 //
 // Native virtualization bounds paint; height-correct slots also bound rich
 // React mounts while keeping logical row identities and scroll anchors.
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { EDGE_FADE } from './native/local-build.ts'
 import type { PublicInstance } from '@gpuix/react'
 import { SidebarWindow, type SidebarWindowEntry } from './sidebar/Window.tsx'
-import { Icon } from './icons.tsx'
-import { SpinIcon } from './kit/Spin.tsx'
-import { loadProviders } from './nav/live.ts'
-import { N } from './nav/glyphs.ts'
-import { UI_ZOOM_STEPS, availableSteps, resetZoom, useUiZoom, zoomIn, zoomOut } from './shell/uiZoom.ts'
-import { isMacKeys } from './platform/keys.ts'
-import { newThread } from './nav/history.ts'
-import { ContextMenu, Menu, MenuItem, MenuLabel, MenuSeparator, muted } from './nav/overlay.tsx'
-import { Kbd } from './kit/Kbd.tsx'
 import { getNav, setNav, useNav } from './nav/store.ts'
-import { filterByMachine, MachineFilter, MachinesFooter } from './sidebar/MachineFilter.tsx'
+import { filterByMachine } from './sidebar/MachineFilter.tsx'
+import { SidebarNav } from './sidebar/Nav.tsx'
 import { buildRows, type Row } from './sidebar/model.ts'
-import { attentionItems, type AttentionKind } from '../../../packages/kybern-client/src/threadAttention.ts'
 import { BlockRow, inProjectBlock, setReorderContext } from './sidebar/reorder.tsx'
 import { DisclosureGroup, diffRows, liveGroups, markDisclosure, withGroups, rowHeight, type Group } from './sidebar/motion.tsx'
-import { Button } from './kit/Button.tsx'
-import { Rise, SwapOnChange } from './motion/kit.tsx'
+import { Rise } from './motion/kit.tsx'
 import { ARRIVAL_LEAD, TreeMotion, TreeRise, type TreeMotionState } from './tree/Tree.tsx'
-import { pressRow } from './shell/motion.ts'
 import {
-  accent,
-  accentActive,
   ChildRow,
   CreateCoordinatorRow,
   EmptySpaceRow,
-  SidebarIconButton,
   MessageRow,
   MoreRow,
   NoThreadsRow,
@@ -42,22 +27,17 @@ import {
   ArchivedRow,
   ProjectHeader,
   RecentsHeader,
-  resting,
   rowPhase,
   SectionLabel,
   ThreadRow,
-  useAddProject,
 } from './sidebar/rows.tsx'
 import { getState, goneCopiesOf, loadMoreThreads, machinesOfProject, prefetchVisible, useApp, type StateThread } from './state.ts'
 import { machineHub, useMachines } from './machines/index.ts'
-import { useCurrentSpace, useCurrentSpaceId } from './spaces/current.ts'
-import { inSpace } from '../../../packages/kybern-client/src/spaces.ts'
+import { useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
 import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
-import { ink, Label, useTheme } from './ui.tsx'
-import type { Theme } from './theme.ts'
 
-/** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by the rail or ⌘B, enters. */
+/** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by its button, enters. */
 const LAUNCH_MS = 3000
 const surfaceEnters = () => performance.now() > LAUNCH_MS && !getNav().keyboardNav && !getNav().panelInstant
 
@@ -167,22 +147,10 @@ export function Sidebar() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
-      <BrandRow />
-      <MachineFilter />
       <Rise kind="surface" play={enter} style={{ flexGrow: 1, minHeight: 0 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 6 }}>
-        <PrimaryAction
-          icon={N.newThread}
-          label="New chat"
-          shortcut={['⌘', 'N']}
-          active={freeDraftSelected}
-          draft={!!composerDrafts['free:main']}
-          onClick={() => newThread()}
-          testId="new-chat"
-        />
-        <PrimaryAction icon={N.clock} label="Resume session" onClick={() => openSessions()} testId="resume-session" />
-      </div>
-      <div testId="sidebar-viewport" ref={setBoxNode} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
+      <SidebarNav draftActive={freeDraftSelected} hasDraft={!!composerDrafts['free:main']} />
+      {/* Rows dissolve at both ends instead of being cut by a line: the first and last 10px are padding at rest. */}
+      <div testId="sidebar-viewport" ref={setBoxNode} edgeFade={EDGE_FADE ? { top: 10, bottom: 16 } : undefined} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
       <SidebarWindow list={listNode} box={boxNode} setList={setListNode} onVisible={onVisibleRows} entries={[
         ...withGroups(rows, groups).map((item): SidebarWindowEntry => item.kind === 'group' ? {
           key: `group:${item.group.id}`, height: item.group.height, pinned: true,
@@ -202,21 +170,12 @@ export function Sidebar() {
             ? <Rise kind="row" play={firstMount}><TreeMotion.Provider value={firstMount ? ARRIVE : null}>{blockRow(item.row, ctx)}</TreeMotion.Provider></Rise>
             : blockRow(item.row, ctx),
         }),
-        { key: '__end', height: 6, render: () => <div style={{ height: 6 }} /> },
+        { key: '__end', height: 12, render: () => <div style={{ height: 12 }} /> },
       ]} />
       </div>
       </Rise>
-      <MachinesFooter />
     </div>
   )
-}
-
-/** Resume session, scoped to the project on screen (`PrimaryAction` onClick). */
-export function openSessions() {
-  const state = getState()
-  const thread = state.selectedId ? state.threads.find((t) => t.id === state.selectedId) : undefined
-  const projectId = state.selectedId ? (thread && !isFreeChatProject(thread.project_id) ? thread.project_id : null) : (state.draft.projectId ?? null)
-  setNav({ sessions: { projectId } })
 }
 
 /** A child that just started: its connectors draw once the old last child's elbow has turned into a tee. */
@@ -317,216 +276,3 @@ function renderRow(
       return <RecentsHeader key={row.key} open={row.open} />
   }
 }
-
-// ---- brand row: the "kybern" app menu, search and the bell ----
-
-type AgentCheck = { state: 'idle' } | { state: 'checking' } | { state: 'done'; ready: number }
-
-function BrandRow() {
-  const t = useTheme()
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4, paddingTop: 8, paddingBottom: 4, paddingRight: 10, paddingLeft: 6 }}>
-      <AppMenu />
-      <div style={{ flexGrow: 1 }} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <SidebarIconButton
-          icon={N.search}
-          size="sm"
-          glyph={15}
-          label="Search"
-          tooltip={['Search (⌘K)']}
-          tooltipSide="bottom"
-          onClick={() => setNav({ paletteOpen: true })}
-          testId="sidebar-search"
-        />
-        <NotificationBell />
-      </div>
-    </div>
-  )
-}
-
-/** Interface size (#292): Zoom in / Zoom out / Actual size, open while stepping, disabled at either end. */
-function ZoomMenuItems() {
-  const { zoom, display } = useUiZoom()
-  const steps = availableSteps(display)
-  return <>
-    <MenuSeparator />
-    <MenuItem id="zoom-in" icon={N.zoomIn} label="Zoom in" shortcut="⌘+" keepOpen disabled={zoom >= steps[steps.length - 1]} onSelect={zoomIn} />
-    <MenuItem id="zoom-out" icon={N.zoomOut} label="Zoom out" shortcut="⌘−" keepOpen disabled={zoom <= UI_ZOOM_STEPS[0]} onSelect={zoomOut} />
-    <MenuItem id="actual-size" icon={N.actualSize} label="Actual size" shortcut="⌘0" disabled={zoom === 1} onSelect={resetZoom} />
-  </>
-}
-
-/** The "kybern" menu: projects, settings, help and agents (`AppMenu`). */
-function AppMenu() {
-  const t = useTheme()
-  const version = useNav((s) => s.version)
-  const [check, setCheck] = useState<AgentCheck>({ state: 'idle' })
-  const [open, setOpen] = useState(false)
-  const addProject = useAddProject()
-  const reloadAgents = async () => {
-    if (check.state === 'checking') return
-    setCheck({ state: 'checking' })
-    try {
-      const providers = await loadProviders(true)
-      setCheck({ state: 'done', ready: providers.filter((p) => p.available).length })
-    } catch {
-      setCheck({ state: 'idle' })
-    }
-  }
-  return (
-    <Menu
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next && check.state === 'done') setCheck({ state: 'idle' })
-      }}
-      minWidth={224}
-      testId="app-menu"
-      rootStyle={{ flexGrow: 0 }}
-      trigger={() => (
-        <Button variant="ghost" size="lg" chevron label="kybern menu" style={{ paddingLeft: 10 }}>
-          {/* Cal Sans once GPUIX can register fonts; semibold SF until then. */}
-          <Label color={t.text} size={17} font="Cal Sans" weight={600} style={{ pointerEvents: 'none' }}>
-            kybern
-          </Label>
-        </Button>
-      )}
-    >
-      <MenuItem id="add" icon={N.folderOpen} label="Add project" onSelect={() => void addProject()} />
-      <MenuItem id="settings" icon={N.settings} label="Settings" shortcut="⌘," onSelect={() => setNav({ settingsOpen: true })} />
-      <MenuItem id="commands" icon={N.command} label="Commands and shortcuts" shortcut="⌘K" onSelect={() => setNav({ paletteOpen: true })} />
-      {/* macOS has these in the View menu of the menu bar (`ui_zoom.rs`). */}
-      {!isMacKeys() && <ZoomMenuItems />}
-      <MenuSeparator />
-      <MenuItem
-        id="reload"
-        iconNode={
-          // `IconSwap`: refresh ↔ spinner ↔ check cross-swap in the menu's icon slot.
-          <SwapOnChange kind="icon" active={check.state} style={{ width: 16, height: 16 }}>
-            {check.state === 'checking' ? <SpinIcon source={N.loader} size={16} color={ink(t, 0.8)} /> : <Icon source={check.state === 'idle' ? N.refresh : N.circleCheck} size={16} color={ink(t, 0.8)} />}
-          </SwapOnChange>
-        }
-        label="Reload agents"
-        keepOpen
-        detail={check.state === 'checking' ? 'Checking…' : check.state === 'done' ? (check.ready === 1 ? '1 ready' : `${check.ready} ready`) : undefined}
-        onSelect={() => void reloadAgents()}
-      />
-      <MenuItem id="agent-settings" icon={N.settings} label="Agent settings" onSelect={() => setNav({ settingsOpen: true })} />
-      <MenuSeparator />
-      <MenuItem id="about" icon={N.info} label="About kybern" detail={version ?? undefined} onSelect={() => setNav({ settingsOpen: true })} />
-    </Menu>
-  )
-}
-
-/** yellow = waiting on you, red = failed, blue = finished (`NotificationBell` `KIND_DOT`). */
-const KIND_DOT: Record<AttentionKind, (t: Theme) => string> = {
-  blocked: (t) => (t.variant === 'dark' ? 'rgba(255, 223, 32, 0.9)' : '#f0b100'),
-  failed: (t) => (t.variant === 'dark' ? 'rgba(255, 100, 103, 0.9)' : '#fb2c36'),
-  done: (t) => (t.variant === 'dark' ? 'rgba(81, 162, 255, 0.9)' : '#2b7fff'),
-}
-
-/** The bell filters the panel to threads that need attention; right-click to dismiss. */
-function NotificationBell() {
-  const t = useTheme()
-  const allThreads = useApp((s) => s.threads)
-  const everyProject = useApp((s) => s.projects)
-  const spaceId = useCurrentSpaceId()
-  // The bell covers the active space; the rail's dots cover the others.
-  const threads = useMemo(() => allThreads.filter((thread) => inSpace(thread.project_id, everyProject, spaceId)), [allThreads, everyProject, spaceId])
-  const unread = useNav((s) => s.unread)
-  const attentionDismissals = useNav((s) => s.attentionDismissals)
-  const pending = useNav((s) => s.pending)
-  const active = useNav((s) => s.attentionFilter)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
-  const items = useMemo(() => attentionItems(threads, { unread, attentionDismissals, pending }), [threads, unread, attentionDismissals, pending])
-  const top = items[0]?.kind
-  const toggle = () => setNav({ attentionFilter: !getNav().attentionFilter })
-  const dismissAll = () => {
-    const dismissals = { ...getNav().attentionDismissals }
-    for (const item of items) dismissals[item.thread.id] = item.thread.last_seq
-    setNav({ unread: {}, attentionDismissals: dismissals })
-  }
-  return (
-    <div
-      style={{ display: 'flex' }}
-      onAuxClick={(e) => {
-        if (e.isRightClick || e.button === 2) setMenuAt({ x: e.x ?? 0, y: e.y ?? 0 })
-      }}
-    >
-      <div style={{ position: 'relative', display: 'flex' }}>
-      <SidebarIconButton
-        icon={N.bell}
-        size="sm"
-        glyph={15}
-        active={active}
-        label={active ? 'Show all threads' : 'Show threads that need attention'}
-        tooltip={active ? 'Show all threads' : items.length > 0 ? `${items.length} need attention` : 'Threads that need attention'}
-        tooltipSide="bottom"
-        onClick={toggle}
-        testId="sidebar-bell"
-      />
-        {top && <div style={{ position: 'absolute', top: 2, right: 2, width: 6, height: 6, borderRadius: 3, backgroundColor: KIND_DOT[top](t), pointerEvents: 'none' }} />}
-      </div>
-      {menuAt && (
-        <ContextMenu at={menuAt} onClose={() => setMenuAt(null)} width={224}>
-          <MenuLabel>Notifications</MenuLabel>
-          <MenuItem id="toggle" icon={N.bell} label={active ? 'Show all threads' : 'Show notifications'} onSelect={toggle} />
-          <MenuItem id="dismiss" icon={N.check} label="Dismiss all" disabled={items.length === 0} onSelect={dismissAll} />
-        </ContextMenu>
-      )}
-    </div>
-  )
-}
-
-/** New chat / Resume session (`PrimaryAction`): ⌘N appears on hover. */
-function PrimaryAction({
-  icon,
-  label,
-  shortcut,
-  active,
-  draft,
-  onClick,
-  testId,
-}: {
-  icon: string
-  label: string
-  shortcut?: string[]
-  active?: boolean
-  draft?: boolean
-  onClick: () => void
-  testId?: string
-}) {
-  const t = useTheme()
-  const [hover, setHover] = useState(false)
-  return (
-    <div
-      testId={testId}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onClick={onClick}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        height: 28,
-        paddingLeft: 8,
-        paddingRight: 8,
-        borderRadius: 8,
-        cursor: 'pointer',
-        ...(active ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
-        ...pressRow(t, active ? accentActive(t) : accent(t)),
-      }}
-    >
-      <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        <Icon source={icon} size={14} color={active ? t.text : resting(t)} />
-      </div>
-      <Label color={active ? t.text : resting(t)} truncate style={{ flexGrow: 1 }}>
-        {label}
-      </Label>
-      {draft && !(shortcut && hover) && <Icon source={N.pencil} size={12} color={muted(t, 0.65)} />}
-      {shortcut && hover && <Kbd keys={shortcut} />}
-    </div>
-  )
-}
-

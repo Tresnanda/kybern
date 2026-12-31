@@ -8,7 +8,7 @@ import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { glyph, Icon } from '../icons.tsx'
 import { PopupLayer, popoverStyle } from '../composer/Menu.tsx'
 import { Tip } from '../nav/overlay.tsx'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import type { EditorState } from './RichEditor.tsx'
 import { SLASH_ICON } from './icons.ts'
 import { TURN_INTO_ITEMS } from './slash.ts'
@@ -100,7 +100,7 @@ export function FormatBar({ state, command }: { state: EditorState; command: Com
             const active = item.id === state.block
             return <div key={item.id} testId={`editor-turn-${item.id}`} role="menuitemradio" aria-selected={active} onClick={() => { if (!active) run({ cmd: 'turnInto', block: item.id }); setMode('buttons') }} paintTransform={pressTransform()}
               style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, paddingLeft: 8, paddingRight: 8, borderRadius: 6, cursor: 'pointer', hover: { backgroundColor: t.buttonSecondaryHover } }}>
-              <Icon source={SLASH_ICON[item.icon]} size={14} color={ink(t, 0.8)} />
+              <Icon source={SLASH_ICON[item.icon]} size={14} color={tone(t, 0.8)} />
               <div style={{ flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} truncate>{item.title}</Label></div>
               {active && <Icon source={ICONS.check} size={12} color={t.text} />}
             </div>

@@ -83,7 +83,7 @@ function Fixture() {
     {!sheet && <virtual-list key="page" testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
       <div key="heading" style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 10, paddingBottom: 30, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9 }}>
         <Label color={t.text} size={28} lineHeight={33.6} weight={600}>Skills</Label>
-        <Label color={t.textSecondary} size={14} lineHeight={22.4}>Your skills on every machine, in the folders each agent reads. Copy one where it’s missing; nothing copies by itself.</Label>
+       
       </div></div>
       <Skills inlineSheet />
       <div key="bottom" style={{ height: 40 }} />

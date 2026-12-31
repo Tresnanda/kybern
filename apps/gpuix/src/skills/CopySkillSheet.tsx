@@ -87,7 +87,7 @@ export function CopySkillSheet({ view, entry, close, inline = false }: { view: S
           <FolderList selected={folders} origin={origin} disabled={busy} onChange={setHomes} />
           <Label color={t.textSecondary} size={12.5} lineHeight={18}>{extra.length ? `Also adds it to ${extra.map((home) => SKILL_HOME_DETAILS[home].path).join(' and ')} on ${source.name}.` : `The folders it’s in on ${source.name}. Add ~/.agents/skills to make it available to most agents.`}</Label>
         </Field>
-        {replacing.length > 0 && <Card tone="warning" testId="skill-copy-replace">
+        {replacing.length > 0 && <Card testId="skill-copy-replace">
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
             <div style={{ width: 6, height: 6, borderRadius: 3, marginTop: 7, flexShrink: 0, backgroundColor: toneColor(t, 'warning') }} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 1, minWidth: 0 }}>

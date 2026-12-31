@@ -30,11 +30,11 @@ export function rowHeight(row: Row): number | null {
     case 'archived':
       return 30
     case 'child':
-      return 32
+      return 30
     case 'project':
-      return row.first ? 28 : 40
+      return row.first ? 30 : 38
     case 'recents':
-      return 40
+      return 42
     case 'label':
       return 42
     case 'message':

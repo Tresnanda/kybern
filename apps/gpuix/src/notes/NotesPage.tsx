@@ -1,4 +1,5 @@
-import { useGpuix, useWindowSize, type PublicInstance } from '@gpuix/react'
+import { useContentWidth } from '../shell/panel.ts'
+import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { ProblemLine } from '../problems/Line.tsx'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ageLabel, filterChoices, filterNotes, gallerySections, noteMatchesQuery, noteTitle, type NotesFilter } from '@/state/notesModel'
@@ -40,7 +41,6 @@ type Row = { key: string; kind: 'filters' | 'notice' | 'header' | 'cards'; label
 export function NotesGallery() {
   const k = useNotesTokens()
   const { renderer } = useGpuix()
-  const size = useWindowSize({ intervalMs: 300 })
   const allNotes = useNotes((s) => s.notes)
   const loaded = useNotes((s) => s.loaded)
   const error = useNotes((s) => s.error)
@@ -66,7 +66,7 @@ export function NotesGallery() {
   // Cards enter on the first gallery open of the session and when a pointer picks another filter; never for typing, keyboard or sorting.
   const [enterGen, setEnterGen] = useState(() => (!galleryEntered && !getNav().keyboardNav ? 1 : 0))
   useEffect(() => { galleryEntered = true }, [])
-  const pageWidth = size.width - 60
+  const pageWidth = useContentWidth()
   const gutter = pageWidth < 720 ? 24 : 40
   const cols = Math.max(1, Math.min(6, Math.floor((pageWidth - gutter * 2 + 20) / 268)))
   useEffect(() => {

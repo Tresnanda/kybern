@@ -94,7 +94,6 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
   return <>
     {mode === 'list' && <>
     <div {...ISLAND} style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 2, padding: 6, flexShrink: 0 }}>
-      <Label color={t.textSecondary} size={14} lineHeight={21} style={{ paddingLeft: 8, paddingTop: 2, paddingBottom: 2, opacity: 0.4 }}>Environment</Label>
       <EnvironmentRow icon={group ? (thread.worktree ? N.worktree : N.folders) : thread.sandbox ? N.sandboxes : N.laptop} label={project?.name ?? 'Local'} trailing={group ? repoBadge(included.length) : thread.sandbox ? sandboxLabel(thread.sandbox) : 'Local'} />
       {group && <>
         <EnvironmentRow icon={N.branch} label={thread.worktree?.branch ?? git?.branch ?? 'detached'} trailing={`in ${repoBadge(included.length)}`} />
@@ -105,7 +104,7 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
           git={git}
           onChanged={refresh}
           divider={<div style={{ height: 1, marginTop: 4, marginBottom: 4, backgroundColor: t.borderLight }} />}
-          title={(text) => <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ paddingLeft: 8, paddingTop: 4, paddingBottom: 4, opacity: 0.4 }}>{text}</Label>}
+          title={() => null}
           row={({ key, ...props }) => <EnvironmentRow key={key} {...props} />}
         />
       </>}
@@ -114,11 +113,9 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
         <EnvironmentRow icon={DOCK_ICONS.commit} label={busy === 'commit' ? 'Committing…' : 'Commit and push'} disabled={!!busy || git.dirty_files === 0} onClick={() => void run('commit')} testId="dock-commit" trailing={git.dirty_files ? String(git.dirty_files) : undefined} />
         {git.remote_url && <>
           <div style={{ height: 1, marginTop: 4, marginBottom: 4, backgroundColor: t.borderLight }} />
-          <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ paddingLeft: 8, paddingTop: 4, paddingBottom: 4, opacity: 0.4 }}>Repository</Label>
           <EnvironmentRow icon={N.branch} label={git.remote_url.replace(/.*[:/](.*?\/[^/]+?)(?:\.git)?$/, '$1')} onClick={() => openWeb(git.remote_url!.replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, ''))} />
         </>}
         <div style={{ height: 1, marginTop: 4, marginBottom: 4, backgroundColor: t.borderLight }} />
-        <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ paddingLeft: 8, paddingTop: 4, paddingBottom: 4, opacity: 0.4 }}>Pull request</Label>
         {git.pull_request ? <EnvironmentRow icon={N.pullRequest} label={`#${git.pull_request.number} ${git.pull_request.title}`} onClick={() => openWeb(git.pull_request!.url)} /> : <EnvironmentRow icon={N.pullRequest} label={busy === 'pr' ? 'Creating…' : 'Create pull request'} disabled={!!busy} onClick={() => void run('pr')} testId="dock-create-pr" />}
       </>}
     </div>
@@ -126,7 +123,7 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
     </>}
     {error != null && <div style={{ padding: 8 }}><ProblemRow {...problemProps(describe(error, { action: 'load the changes', goal: 'see the changes' }), { retry: refresh, projectId: thread.project_id }, 'dock-diff-problem')} /></div>}
     {notice && <Label color={t.textSecondary} size={11} style={{ padding: 12 }}>{notice}</Label>}
-    {!files.length ? loaded && error == null ? <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingLeft: 20, paddingRight: 20 }}><Label color={t.textSecondary} size={12} style={{ textAlign: 'center', opacity: 0.7 }}>No changes yet. Files the agent edits in this thread show up here with their diff.</Label></div> : null : <>
+    {!files.length ? loaded && error == null ? <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingLeft: 20, paddingRight: 20 }}><Label color={t.textSecondary} size={12} style={{ textAlign: 'center', opacity: 0.7 }}>No changes yet</Label></div> : null : <>
       <div style={{ display: 'flex', height: 38, flexShrink: 0, alignItems: 'center', gap: 6, paddingLeft: 14, paddingRight: 6 }}>
         <Icon source={N.pencil} size={14} color={t.text} />
         <Label color={t.text} size={14} lineHeight={21} style={{ flexGrow: group ? 0 : 1 }}>{`${files.length} ${files.length === 1 ? 'file' : 'files'} changed`}</Label>

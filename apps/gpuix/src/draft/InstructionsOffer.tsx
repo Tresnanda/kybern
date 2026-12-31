@@ -129,8 +129,8 @@ function OfferCard({ project, missing, done, onCreated, onHide }: {
         </div>
       ) : (
         <div testId="instructions-offer" role="region" aria-label={GROUP_COPY.instructionsOfferTitle} style={{ ...card, position: 'relative', display: 'flex', gap: 12, paddingLeft: 14, paddingRight: 14, paddingTop: 14, paddingBottom: 12 }}>
-          <div style={{ display: 'flex', width: 28, height: 28, borderRadius: 8, flexShrink: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: c.acc(0.1) }}>
-            <Icon source={N.file} size={15} color={c.accentFg} />
+          <div style={{ display: 'flex', width: 28, height: 28, borderRadius: 8, flexShrink: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: c.ink(0.08) }}>
+            <Icon source={N.file} size={15} color={t.iconSecondary} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, minWidth: 0, paddingRight: 20 }}>
             <Label color={t.text} size={14} lineHeight={20} weight={600}>{GROUP_COPY.instructionsOfferTitle}</Label>

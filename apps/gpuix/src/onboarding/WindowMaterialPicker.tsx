@@ -52,7 +52,7 @@ function patchFor(key: SliderKey, value: number): Partial<VariantMaterial> {
 
 const PALETTE = {
   light: { desk: '#d9d4cc', sidebar: [244, 244, 244], content: [255, 255, 255], element: [255, 255, 255] },
-  dark: { desk: '#2a2622', sidebar: [31, 31, 32], content: [24, 24, 24], element: [42, 42, 42] },
+  dark: { desk: '#2a2622', sidebar: [16, 16, 17], content: [16, 16, 17], element: [26, 26, 28] },
 } as const
 const rgba = (rgb: readonly number[], alpha: number) => `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
 

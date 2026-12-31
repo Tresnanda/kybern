@@ -40,7 +40,7 @@ try{
  await app.getByTestId('app-ready').press('cmd-shift-\\')
  await waitUntil(async()=>(await ids()).some(id=>!horizontalIds.includes(id)),5000,'vertical split divider')
  for(const id of await ids())if(!horizontalIds.includes(id))await drag(id)
- await click('rail-tasks');await waitUntil(exists(app,'tasks-sidebar'),8000,'Tasks sidebar');await drag('sidebar-resize')
+ await click('rail-tasks');assert.equal(await app.getByTestId('sidebar-resize').count(),0,'Tasks has no sidebar resize handle')
  await click('rail-notes');assert.equal(await app.getByTestId('sidebar-resize').count(),0,'Notes has no sidebar resize handle')
  await click('rail-pulls');assert.equal(await app.getByTestId('sidebar-resize').count(),0,'PR columns are fixed width; no handle')
  await healthy();await app.screenshot({path:`${OUT}/resize-${light?'light':'dark'}.png`})

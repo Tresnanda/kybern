@@ -29,9 +29,10 @@ import { muted } from '../composer/Menu.tsx'
 import { glyph, Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { FONT_UI } from '../theme.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { Label, useTheme } from '../ui.tsx'
 import { GlassEdge } from './GlassEdge.tsx'
-import { frostBackdrop, frostFill, raisedFill, raisedRim, useGlass } from '../platform/glass.ts'
+import { RADIUS, useControls } from './controls.ts'
+import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import { useEscapeLayer } from './AlertDialog.tsx'
 import { IconButton } from './IconButton.tsx'
 import { TokenChip } from './TokenChip.tsx'
@@ -82,6 +83,7 @@ export function Combobox({
 }) {
   const t = useTheme()
   const g = useGlass()
+  const c = useControls()
   const { renderer } = useGpuix()
   const [own, setOwn] = useState<Value>(defaultValue ?? (multiple ? [] : null))
   const value = valueProp !== undefined ? valueProp : own
@@ -281,10 +283,10 @@ export function Combobox({
           minHeight: 32,
           ...(width ? { width } : { width: '100%' }),
           padding: 3,
-          borderRadius: 10,
+          borderRadius: RADIUS.field,
           borderWidth: 1,
-          borderColor: focused ? focus : t.border,
-          backgroundColor: t.v('--color-background-control-opaque'),
+          borderColor: focused ? focus : 'rgba(0, 0, 0, 0)',
+          backgroundColor: c.field.bg,
           opacity: disabled ? 0.64 : 1,
           ...(focused ? { boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 3, color: withAlpha(focus, 0.24) } } : {}),
         }}
@@ -307,10 +309,10 @@ export function Combobox({
         position: 'relative',
         height: 32,
         ...(width ? { width } : { width: '100%' }),
-        borderRadius: 10,
+        borderRadius: RADIUS.field,
         borderWidth: 1,
-        borderColor: focused ? ink(t, 0.3) : raisedRim(g, t.border),
-        backgroundColor: raisedFill(g, t.variant === 'dark' ? t.inputGroupFill : t.v('--background')),
+        borderColor: focused ? c.focus : 'rgba(0, 0, 0, 0)',
+        backgroundColor: c.field.bg,
         opacity: disabled ? 0.64 : 1,
       }}
     >

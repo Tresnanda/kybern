@@ -20,7 +20,7 @@ import { foreignOwner, MACHINE_ALL, ownerClient, recordFederation } from '../mac
 export interface Capture { text: string; threadTitle: string; threadId: string }
 interface Display { layout: 'gallery' | 'list'; group: NotesGroupBy; sort: NotesSortBy; hints: boolean; outline: boolean }
 interface State { /** "All machines": notes of every machine in the list; the footer names the ones left out. */ allMachines: boolean; federation: Federation | null; notes: NoteSummary[]; /** When categories began (`notes.list` `history_since`): undated notes predate it. */ historySince: string | null; loaded: boolean; error: Failure | null; selected: string | null; filter: NotesFilter; display: Display; quick: boolean; capture: Capture | null; query: string }
-const defaults: Display = { layout: 'gallery', group: 'none', sort: 'edited', hints: true, outline: true }
+const defaults: Display = { layout: 'gallery', group: 'none', sort: 'edited', hints: false, outline: true }
 const initialState = (): State => ({ allMachines: false, federation: null, notes: [], historySince: null, loaded: false, error: null, selected: load<string | null>('kybern.notes.lastOpenId', null), filter: { kind: 'all' }, display: { ...defaults, ...load<Partial<Display>>('kybern.notes.display', {}) }, quick: false, capture: null, query: '' })
 let state: State = initialState()
 const listeners = new Set<() => void>()

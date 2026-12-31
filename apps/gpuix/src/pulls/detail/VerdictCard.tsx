@@ -34,10 +34,10 @@ function VerdictGlyph({ a }: { a: PrAssessment }) {
   if (a.tone === 'conflict') return <Icon source={G.conflict} size={16} color={color} />
   if (a.tone === 'blocked') return <Icon source={a.severity === 'danger' ? G.xCircle : G.alert} size={16} color={color} />
   if (a.tone === 'draft') return <Icon source={G.draft} size={16} color={color} />
-  if (a.tone === 'merged') return <Icon source={G.merge} size={16} color={t.link} />
+  if (a.tone === 'merged') return <Icon source={G.merge} size={16} color={t.merged} />
   if (a.tone === 'closed') return <Icon source={G.xCircle} size={16} color={color} />
   if (a.tone === 'waiting' && a.severity === 'info') return <Icon source={G.auto} size={16} color={color} />
-  if (a.tone === 'waiting') return <SpinIcon testId="pr-verdict-spinner" source={G.running} size={16} color={color} periodMs={1600} />
+  if (a.tone === 'waiting') return <SpinIcon testId="pr-verdict-spinner" source={N.loader} size={16} color={t.textSecondary} />
   return <Icon source={G.clock} size={16} color={color} />
 }
 
@@ -63,7 +63,7 @@ export function VerdictCard({ assessment: a, pending, error, canAgent, onRequest
     {a.menu.map((item, i) => <Fragment key={`${item.kind}:${item.method ?? ''}`}>{item.destructive && i > 0 && <MenuSeparator />}<MenuItem id={`${item.kind}:${item.method ?? ''}`} testId={`pr-menu-${item.kind}${item.method ? `-${item.method}` : ''}`} label={item.label} destructive={item.destructive} disabled={pending !== null} onSelect={() => onRequest(requestForMenu(item))} /></Fragment>)}
   </>
   return (
-    <Card tone={a.severity} testId="pr-verdict">
+    <Card testId="pr-verdict">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         <VerdictGlyph a={a} />
         <Label color={t.text} size={14} lineHeight={20} weight={600}>{a.title}</Label>

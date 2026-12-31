@@ -203,7 +203,7 @@ function UpNextRow({ task, attached, nodeRef, onClick, onKeyDown, frozen }: { ta
       nodeRef={nodeRef}
       onClick={onClick}
       onKeyDown={onKeyDown}
-      fill={attached ? c.acc(t.variant === 'dark' ? 0.12 : 0.07) : undefined}
+      fill={attached ? c.chip.selBg : undefined}
       frozen={frozen}
     >
       {(hover) => (
@@ -212,7 +212,7 @@ function UpNextRow({ task, attached, nodeRef, onClick, onKeyDown, frozen }: { ta
           <Label color={t.textTertiary} size={12} lineHeight={16} style={{ minWidth: 46, flexShrink: 0, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as never}>{task.key}</Label>
           <Label color={t.text} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
           {(attached || hover) && (
-            <Label color={attached ? c.accentFg : t.textSecondary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>
+            <Label color={attached ? t.text : t.textSecondary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>
               {attached ? '✓ Added' : '+ Add to message'}
             </Label>
           )}

@@ -43,7 +43,7 @@ export function useCardTokens() {
       t, c,
       wellFill: g.on ? 'rgba(0, 0, 0, 0.26)' : light ? c.ink(0.04) : 'rgba(0, 0, 0, 0.24)',
       wellRim: g.on ? 'rgba(255, 255, 255, 0.06)' : light ? c.ink(0.06) : c.ink(0.05),
-      op: light ? '#0160bd' : '#8cc1f4',
+      op: c.accentFg,
       arg: c.ink(0.8),
       flag: c.ink(light ? 0.52 : 0.56),
       str: light ? '#1a7f37' : '#9fd3a6',
@@ -52,10 +52,10 @@ export function useCardTokens() {
       addBg: light ? 'rgba(26, 138, 62, 0.09)' : 'rgba(63, 185, 80, 0.13)',
       delBg: light ? 'rgba(224, 46, 42, 0.08)' : 'rgba(255, 92, 84, 0.12)',
       hover: c.ink(light ? 0.045 : 0.05),
-      highlight: c.acc(light ? 0.09 : 0.17),
-      /** The free answer's row while it is the field: the selection tint at 60 %. */
-      editFill: c.acc((light ? 0.09 : 0.17) * 0.6),
-      highlightFg: c.accentFg,
+      highlight: c.optionSelected,
+      /** The free answer's row while it is the field: a lighter step of the selection. */
+      editFill: c.ink(light ? 0.035 : 0.055),
+      highlightFg: t.text,
       chipBg: c.ink(0.06),
       successBg: light ? 'rgba(26, 138, 62, 0.10)' : 'rgba(63, 185, 80, 0.16)',
       doneBg: light ? 'rgba(26, 138, 62, 0.07)' : 'rgba(63, 185, 80, 0.10)',
@@ -161,7 +161,7 @@ export function RequestHeader({ glyph, title, chip, chipGlyph, chipMark, badge, 
           <text style={{ color: k.t.text, fontSize: 14, lineHeight: 20, fontWeight: 600, fontFamily: '.SystemUIFont', minWidth: 0 }}>{title}</text>
         </div>
         {badge && (
-          <div style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 7, paddingRight: 7, borderRadius: 999, flexShrink: 0, backgroundColor: k.c.acc(k.t.variant === 'light' ? 0.1 : 0.2) }}>
+          <div style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 7, paddingRight: 7, borderRadius: 999, flexShrink: 0, backgroundColor: k.c.chip.bg }}>
             <Label color={k.highlightFg} size={11.5} lineHeight={14} weight={600} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{badge}</Label>
           </div>
         )}
@@ -454,7 +454,7 @@ export function RowLabel({ parts, color, weight, code }: { parts: Part[]; color:
 export function DigitKey({ n, highlighted }: { n: number | string; highlighted: boolean }) {
   const k = useCardTokens()
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 5, flexShrink: 0, boxShadow: rimShadow(highlighted ? k.c.acc(0.6) : k.c.ink(0.12)) }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 5, flexShrink: 0, boxShadow: rimShadow(highlighted ? k.c.ink(0.4) : k.c.ink(0.12)) }}>
       <Label color={highlighted ? k.highlightFg : k.t.textSecondary} size={11} lineHeight={14} weight={600} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{String(n)}</Label>
     </div>
   )
@@ -500,7 +500,7 @@ export function OptionRow({ n, label, description, highlighted, dim, sending, on
   const editing = field !== undefined
   const fg = highlighted ? k.highlightFg : muted ? k.t.textSecondary : k.t.text
   const weight = highlighted || checked ? 600 : 500
-  const labelNode = <RowLabel parts={label} color={fg} weight={weight} code={highlighted ? k.c.acc(0.2) : k.chipBg} />
+  const labelNode = <RowLabel parts={label} color={fg} weight={weight} code={highlighted ? k.c.chip.selBg : k.chipBg} />
   return (
     <div
       testId={testId} role={role} aria-checked={highlighted || checked} aria-label={label.map((p) => p.text).join('')} aria-keyshortcuts={n ? String(n) : undefined}
@@ -525,7 +525,7 @@ export function OptionRow({ n, label, description, highlighted, dim, sending, on
             ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 {labelNode}
-                <div testId={testId ? `${testId}-tag` : undefined} style={{ display: 'flex', alignItems: 'center', height: 18, paddingLeft: 7, paddingRight: 7, borderRadius: 999, flexShrink: 0, backgroundColor: highlighted ? k.c.acc(0.2) : k.chipBg, pointerEvents: 'none' }}>
+                <div testId={testId ? `${testId}-tag` : undefined} style={{ display: 'flex', alignItems: 'center', height: 18, paddingLeft: 7, paddingRight: 7, borderRadius: 999, flexShrink: 0, backgroundColor: highlighted ? k.c.chip.selBg : k.chipBg, pointerEvents: 'none' }}>
                   <Label color={highlighted ? k.highlightFg : k.t.textSecondary} size={11} lineHeight={14} weight={500}>{tag}</Label>
                 </div>
               </div>

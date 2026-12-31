@@ -55,7 +55,7 @@ export function PermissionPicker({
   const current = modes.find((m) => m.mode === mode && supported(m.mode))
   const effective = MODES.find((m) => m.mode === mode)!
   const info = current ?? { ...effective, label: 'Choose permissions', description: `${effective.label} is not supported by the selected agent` }
-  const accent = mode === 'full-access' ? t.fullAccess : mode === 'auto' ? t.link : undefined
+  const accent = mode === 'full-access' ? t.fullAccess : undefined
   // `@max-[480px]:sr-only` (and always in a split pane): the label leaves, the icon chip stays.
   const showLabel = useFooterFit().labels && !usePaneCompact()
 
@@ -75,7 +75,7 @@ export function PermissionPicker({
           open={open}
           chevron={showLabel}
           label={info.label}
-          lead={<Icon source={info.icon} size={16} color={accent ?? t.iconSecondary} />}
+          lead={<Icon source={info.icon} size={14} color={accent ?? t.iconSecondary} />}
         >
           {showLabel ? <Label color={accent ?? t.text} size={13} lineHeight={18} weight={500} truncate>{info.label}</Label> : null}
         </PickerChip>
@@ -83,7 +83,7 @@ export function PermissionPicker({
     >
       {modes.map((m) => {
         const checked = m.mode === mode
-        const tone = m.mode === 'full-access' ? t.fullAccess : m.mode === 'auto' && checked ? t.link : null
+        const tone = m.mode === 'full-access' ? t.fullAccess : null
         return (
           <PickerItem
             key={m.mode}

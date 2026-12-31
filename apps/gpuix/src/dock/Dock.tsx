@@ -15,7 +15,7 @@ import { DOCK_ICONS } from './icons.ts'
 import { Icon } from '../icons.tsx'
 import { ISLAND } from '../MatrixLoader.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
 import { Tabs, type TabsItem } from '../kit/Tabs.tsx'
 import { openTab } from '../tabs/open.ts'
 import { useNav } from '../nav/store.ts'
@@ -36,7 +36,7 @@ import { NotesPane } from './Notes.tsx'
 import { TasksPane } from './Tasks.tsx'
 import { DockEmpty } from './parts.tsx'
 import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { DURATION, EASE, enterTransform } from '../motion/kit.tsx'
 import { nextPresenceGeneration, presenceTransform } from '../motion/Presence.tsx'
@@ -153,7 +153,6 @@ function NoPanels({ threadId, coordinator, instant }: { threadId: string; coordi
       <EmptyHeader play={!instant}>
         <EmptyMedia variant="icon" icon={N.panelRight} />
         <EmptyTitle>No panels open</EmptyTitle>
-        <EmptyDescription>Panels show a thread's activity, changes, files and more.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 }}>
         {panels.map((panel) => (
@@ -267,7 +266,6 @@ function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: 
         {VIEWERS.map((viewer) => <Fragment key={viewer.id}><MenuItem id={`tab-${viewer.id}`} icon={viewer.icon} label={viewer.label} testId={`dock-open-${viewer.id}`} onSelect={() => void Promise.resolve().then(() => viewer.open(threadId)).catch((error) => toastProblem(error, { action: viewer.id === 'terminal' ? 'open a terminal' : `open ${viewer.label}` }))} />{viewer.id === 'terminal' && <TerminalOnMenu threadId={threadId} />}</Fragment>)}
       </>}
     </Menu>
-    <Tip label="Collapse panel (⌘J)" side="top" size={28}><KitIconButton icon={N.panelRight} label="Collapse panel" onClick={() => setDock(threadId, { open: false, instant: false })} testId="dock-collapse" /></Tip>
   </div>
 }
 

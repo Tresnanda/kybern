@@ -19,6 +19,7 @@ try {
   await app.getByTestId('app-ready').waitFor({ timeoutMs: 30000 })
   await Bun.sleep(1500)
   await app.getByTestId('rail-tasks').click()
+  await app.getByTestId('task-filter-menu').click()
   await app.getByTestId(`task-filter-project:${project.id}`).waitFor({ timeoutMs: 15000 })
   await app.getByTestId(`task-filter-project:${project.id}`).click()
   await Bun.sleep(300)

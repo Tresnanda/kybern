@@ -37,7 +37,7 @@ export function Frame({ node }: { node: UiElement }) {
   const show = () => { if (Date.now() - took.current > PRESS_MS) setOpen(true) }
   return <div testId={`ui-${node.id}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, minWidth: 0, paddingTop: ring, paddingBottom: ring }}>
     <div testId={`ui-${node.id}-open`} role="button" tabIndex={0} aria-label={`Open ${caption ?? 'the mockup'} at full size`} onClick={show} onKeyDown={(e: { key?: string }) => { if (e.key === 'enter') setOpen(true) }}
-      style={{ display: 'flex', flexDirection: 'column', flexShrink: 0, borderRadius: outerRadius(canvas, k), ...(selected ? { outlineWidth: 2, outlineColor: c.accent, outlineOffset: 3 } : { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 3 } }) }}>
+      style={{ display: 'flex', flexDirection: 'column', flexShrink: 0, borderRadius: outerRadius(canvas, k), ...(selected ? { outlineWidth: 2, outlineColor: c.neutral.checkOn, outlineOffset: 3 } : { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 3 } }) }}>
       <Device node={node} canvas={canvas} k={k} opened={false} took={() => { took.current = Date.now() }} />
     </div>
     {(caption || note) && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 0, maxWidth: Math.min(room || 680, Math.max(220, canvas.width * k)) }}>

@@ -6,6 +6,7 @@ import { PROJECT_RENAME_COPY, renamedProject } from '../../../../packages/kybern
 import { Button } from '../kit/Button.tsx'
 import { CONTROL } from '../kit/controls.ts'
 import { IconButton, type IconButtonProps } from '../kit/IconButton.tsx'
+import { MachineFilter } from './MachineFilter.tsx'
 import { MoveToSpaceMenu } from '../spaces/MoveToSpace.tsx'
 import { inCurrentSpace } from '../spaces/current.ts'
 import { SPACE_COPY } from '../../../../packages/kybern-client/src/spaces.ts'
@@ -49,7 +50,7 @@ import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
 import { PROVISION_COPY } from '../../../../packages/kybern-client/src/provision.ts'
-import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { raisedFill, useGlass } from '../platform/glass.ts'
 import type { Theme } from '../theme.ts'
 import { beginProjectDrag, consumeProjectDrag, endProjectPending, trackProjectDrag } from './reorder.tsx'
@@ -61,6 +62,9 @@ import { Chevron } from '../motion/Chevron.tsx'
 import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TICK_GAP, TreeLines, type TreeShape } from '../tree/Tree.tsx'
+import { accent, accentActive, INSET, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { relativeTime } from '@/lib/format'
+import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
 
 /** `DisclosureChevron`: a chevron that turns down with its content (220 ms, `motion/Chevron.tsx`). Rows re-export it for their callers. */
@@ -79,23 +83,18 @@ function useWasRevealed(reveal: boolean) {
   return was
 }
 
-/** The group's 6px inset, on each row: the virtual list ignores padding. */
-export const INSET = { paddingLeft: 6, paddingRight: 6 } as const
 /** `pr-[4.75rem]`: room for the revealed actions. */
 const ACTIONS_PAD = 76
 /** The project row's trailing room for the New thread button, 4px clear of the title. */
 const PROJECT_PAD = 24
+/** Room for an age ("59m", "Dec 12" is cut by the title's ellipsis first). */
+const AGE_PAD = 40
 /**
  * Where a row's trailing `sm` buttons sit: centred on the row's height (never a fixed `top`, which drifts when the
  * kit's control height changes), with the 15px glyph 8.5px from the edge, the row's own padding. The project row's
  * activity glyph then ends 6px before the New thread glyph (`PROJECT_PAD - 2` from the row padding).
  */
 const TRAILING = { position: 'absolute', top: 0, bottom: 0, right: 4, display: 'flex', alignItems: 'center' } as const
-
-export const accent = (t: Theme) => t.v('--sidebar-accent')
-export const accentActive = (t: Theme) => t.v('--sidebar-accent-active')
-/** `text-foreground/95`: every resting sidebar label and its icon. */
-export const resting = (t: Theme) => ink(t, 0.95)
 
 /** amber-500 / dark:amber-300/90 (`StatusGlyph` pending dot). */
 const amberDot = (t: Theme) => (t.variant === 'dark' ? 'rgba(255, 210, 48, 0.9)' : '#fe9a00')
@@ -127,7 +126,7 @@ function useContextMenu() {
 }
 
 /** The kit `IconButton` with the sidebar's tooltip (`tooltip` is the text, then any shortcut keys). */
-export function SidebarIconButton({ tooltip, tooltipSide = 'top', ...props }: IconButtonProps & { tooltip?: string | string[]; tooltipSide?: 'top' | 'bottom' }) {
+export function SidebarIconButton({ tooltip, tooltipSide = 'top', ...props }: IconButtonProps & { tooltip?: string | string[]; tooltipSide?: 'top' | 'bottom' | 'right' }) {
   const button = <IconButton {...props} />
   if (!tooltip) return button
   const [text, ...keys] = Array.isArray(tooltip) ? tooltip : [tooltip]
@@ -187,28 +186,38 @@ function DraftMarker() {
   )
 }
 
+/** How far each level of agents steps in. */
+const STEP = 20
 /**
- * Tree connectors for a nested row (`../tree`), in the row box's coordinates (the `INSET` padding included). A parent at
- * level L hangs its children from a stem under its provider mark (x = 44 + 20·L); each child's tick stops 3px short
- * of its own mark, the last child ends the stem in the elbow, and a child with children of its own wears its chevron
- * on the junction. `anchor` is the mark's centre line.
+ * Tree connectors for a nested row (`../tree`), in the row box's coordinates (the `INSET` padding included). A parent hangs its
+ * children from a stem under the middle of its mark; each child's tick stops 3px short of its own mark, the last child ends the
+ * stem in the elbow, and a child with children of its own wears its chevron on the junction. `anchor` is the mark's centre line.
  */
 function rowTree({ depth, last, rails, open, toggle, anchor }: { depth: number; last: boolean; rails: number; open: boolean; toggle: boolean; anchor: number }): TreeShape {
-  const stem = (level: number) => INSET.paddingLeft + 38 + level * 20
+  const stem = (level: number) => INSET.paddingLeft + THREAD_X + 8 + level * STEP
   const outer: number[] = []
   for (let level = 0; level < depth - 1; level++) if (rails & (1 << level)) outer.push(stem(level))
   return {
     anchor,
     rails: outer,
-    ...(depth > 0 ? { branch: { x: stem(depth - 1), joint: toggle ? 'toggle' : 'node', last, tickEnd: INSET.paddingLeft + 32 + depth * 20 - TICK_GAP } } : {}),
-    // Under the 12px mark, a hairline gap below its glyph.
-    ...(open ? { below: { x: stem(depth), from: anchor + 6 + TICK_GAP } } : {}),
+    ...(depth > 0 ? { branch: { x: stem(depth - 1), joint: toggle ? 'toggle' : 'node', last, tickEnd: INSET.paddingLeft + THREAD_X + 1 + depth * STEP - TICK_GAP } } : {}),
+    // Under the 14px mark, a hairline gap below its glyph.
+    ...(open ? { below: { x: stem(depth), from: anchor + 7 + TICK_GAP } } : {}),
   }
 }
 
 function useRowTree(input: Parameters<typeof rowTree>[0]) {
   const { depth, last, rails, open, toggle, anchor } = input
   return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor }), [depth, last, rails, open, toggle, anchor])
+}
+
+/** Whose thread it is, in the glyph column. */
+function Mark({ kind }: { kind: string }) {
+  return (
+    <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0, pointerEvents: 'none' }}>
+      <ProviderMark kind={kind} size={14} />
+    </div>
+  )
 }
 
 /** The expand control for a row's nested children (`size-6`). */
@@ -222,8 +231,8 @@ function ChildToggle({ depth, open, onToggle, label, testId }: { depth: number; 
       role="button"
       {...bind}
       onClick={onToggle}
-      // A root row's chevron leads its mark; a nested row's sits on its parent's stem, under the parent's mark.
-      style={{ position: 'absolute', left: depth === 0 ? 5 : 6 + depth * 20, top: 2, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
+      // It leads the mark: a root row's under its project's folder, a nested row's on its parent's stem.
+      style={{ position: 'absolute', left: 4 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
     >
       <Chevron open={open} color={hover ? t.text : muted(t, 1)} />
     </div>
@@ -273,13 +282,13 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
   const summaryPop = usePopOnChange(filtering)
   const agents = threadAgents(threads, filter)
   return (
-    <div style={{ paddingTop: 10, paddingBottom: 4, ...INSET }}>
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 28, paddingLeft: 8, paddingRight: 76, gap: 6 }}>
-        <Label color={muted(t, 0.58)} truncate>{text}</Label>
+    <div style={{ paddingTop: 10, paddingBottom: 2, ...INSET }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: 8, paddingRight: 76, gap: 6 }}>
+        <Label color={muted(t, 0.75)} size={13} weight={500} truncate>{text}</Label>
         {filtering && (
           <>
             <Label color={muted(t, 0.58)}>·</Label>
-            <Label color={ink(t, 0.7)} truncate paintAnimation={summaryPop ? popAnimation() : undefined}>
+            <Label color={tone(t, 0.7)} truncate paintAnimation={summaryPop ? popAnimation() : undefined}>
               {filterSummary(filter)}
             </Label>
           </>
@@ -322,6 +331,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
                 </>
               )}
             </Menu>
+            <MachineFilter />
             <AddProjectButton />
             </div>
         </div>
@@ -404,7 +414,7 @@ export const ProjectHeader = memo(function ProjectHeader({
     setNav({ projectOrder: order })
   }
   return (
-    <div style={{ paddingTop: first ? 0 : 12, ...INSET }}>
+    <div style={{ paddingTop: first ? 0 : 8, ...INSET }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`project-${project.id}`}
@@ -421,14 +431,7 @@ export const ProjectHeader = memo(function ProjectHeader({
             else newThread(project.id)
           }}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            height: 28,
-            paddingLeft: 8,
-            paddingRight: 8,
-            borderRadius: 8,
-            cursor: 'pointer',
+            ...ROW,
             ...(active ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, active ? accentActive(t) : accent(t)),
           }}
@@ -437,7 +440,7 @@ export const ProjectHeader = memo(function ProjectHeader({
             {/* The folder fades back in as the disclosure control leaves. */}
             {!hover && (
               <FadeBack play={wasHovered}>
-                <Icon source={group ? N.folders : open ? N.folderOpen : N.folder} size={16} color={resting(t)} />
+                <Icon source={group ? N.folders : open ? N.folderOpen : N.folder} size={16} color={restingIcon(t)} />
               </FadeBack>
             )}
           </div>
@@ -455,17 +458,17 @@ export const ProjectHeader = memo(function ProjectHeader({
                 style={{ flexGrow: 1, minWidth: 0, height: 20, paddingLeft: 4, paddingRight: 4, borderRadius: 4, borderWidth: 1, borderColor: t.v('--ring'), backgroundColor: raisedFill(g, t.surface), color: t.text, fontSize: 14 }}
               />
             ) : (
-              <Label color={active ? t.text : resting(t)} truncate>
+              <Label color={t.text} weight={600} truncate>
                 {project.name}
               </Label>
             )}
             {group && !renaming && <RepoBadge project={project} emphasized={active || hover} />}
             {hasDraft && !renaming && <DraftMarker />}
-            {/* Room for the always-visible New thread button. */}
-            <PadTween width={PROJECT_PAD} cancelGap={8} />
+            {/* Room for the New thread button. */}
+            <PadTween width={hover ? PROJECT_PAD : 0} cancelGap={8} />
           </div>
           {!open && status && !hover && (
-            <div style={{ display: 'flex', minWidth: 26, justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0, marginRight: PROJECT_PAD - 2 }}>
+            <div style={{ display: 'flex', minWidth: 26, justifyContent: 'flex-end', alignItems: 'center', flexShrink: 0 }}>
               <StatusGlyph status={status} activity={activity} />
             </div>
           )}
@@ -476,13 +479,13 @@ export const ProjectHeader = memo(function ProjectHeader({
           role="button"
           aria-label={open ? 'Collapse' : 'Expand'}
           onClick={() => toggleProject(project.id)}
-          style={{ position: 'absolute', left: 8, top: 6, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
+          style={{ position: 'absolute', left: 8, top: 7, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
         >
           <Reveal show={hover} slide={false}>
-            <Chevron open={open} color={ink(t, 0.8)} />
+            <Chevron open={open} color={tone(t, 0.8)} />
           </Reveal>
         </div>
-        <div style={{ ...TRAILING, gap: 6 }}>
+        <div style={TRAILING}>
           {/* A creation affordance: always on screen, muted until the pointer is on it. */}
           <SidebarIconButton icon={N.newThread} size="sm" glyph={15} label="New thread" tooltip="New thread" onClick={() => newThread(project.id)} testId={`project-new-${project.id}`} />
         </div>
@@ -571,9 +574,12 @@ export const ThreadRow = memo(function ThreadRow({
   const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
   const hasGlyph = thread.status !== 'idle' || !!activity || unread || !!badge
   const reveal = hover && !renaming
+  const now = useMinute()
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
-  const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 16 })
+  /** What the row's end needs: the actions, a state's glyph, or the age. */
+  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : AGE_PAD
+  const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const commitRename = () => {
     setRenaming(false)
     const next = title.trim()
@@ -581,7 +587,7 @@ export const ThreadRow = memo(function ThreadRow({
     else setTitle(thread.title)
   }
   return (
-    <div style={{ position: 'relative', paddingTop: 2, ...INSET }}>
+    <div style={{ position: 'relative', ...INSET }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`thread-${thread.id}`}
@@ -594,23 +600,17 @@ export const ThreadRow = memo(function ThreadRow({
             if (!consumeThreadDrag(thread.id) && !renaming) openThread(thread.id)
           }}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            height: 28,
-            paddingLeft: nested ? 32 + depth * 20 : 8,
-            borderRadius: 8,
+            ...ROW,
+            paddingLeft: THREAD_X + depth * STEP,
+            paddingRight: 0,
             overflow: 'hidden',
-            cursor: 'pointer',
             userSelect: 'none',
             ...(selected ? { backgroundColor: accentActive(t) } : reveal ? { backgroundColor: accent(t) } : {}),
             ...(remote.offline ? { opacity: 0.5 } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <ProviderMark kind={thread.provider.kind} size={12} />
-          </div>
+          <Mark kind={thread.provider.kind} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
             {renaming ? (
               <input
@@ -643,8 +643,8 @@ export const ThreadRow = memo(function ThreadRow({
           </div>
           {thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />}
           <PlaceBadge thread={remote} sandboxTestId={`sandbox-${thread.id}`} machineTestId={`machine-${thread.id}`} />
-          {/* The trailing padding, less the row's 8px gap. */}
-          <PadTween width={(reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : 8) - 8} />
+          {/* The trailing padding, less the row's 8px gap: the actions, a state's glyph, or the age. */}
+          <PadTween width={trailing - 8} />
         </div>
         {childCount > 0 && (
           <ChildToggle
@@ -658,8 +658,13 @@ export const ThreadRow = memo(function ThreadRow({
         )}
         {/* The resting glyph and the hover actions share the row's right edge: the glyph fades back in as the actions fade out. The glyph box stays
             mounted so a status change cross-swaps (`StatusGlyph`); it is passive, so the actions above it keep the pointer. */}
+        {!reveal && !hasGlyph && !thread.pinned && (
+          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+            <FadeBack play={wasRevealed}><Label color={muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
+          </div>
+        )}
         {!reveal && (
-          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 6, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }}>
               <StatusGlyph status={badge ? 'awaiting-approval' : thread.status} activity={activity} unread={unread} pinned={thread.pinned} />
             </FadeBack>
@@ -798,9 +803,9 @@ export const ChildRow = memo(function ChildRow({
   const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
-  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 17 })
+  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const body = (
-    <div style={{ position: 'relative', paddingTop: 3, paddingBottom: 1, ...INSET }}>
+    <div style={{ position: 'relative', ...INSET }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`child-${thread.id}`}
@@ -811,25 +816,18 @@ export const ChildRow = memo(function ChildRow({
           onAuxClick={menu.onAuxClick}
           onClick={() => { if (!consumeThreadDrag(thread.id)) openThread(thread.id, machineId) }}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            height: 28,
-            paddingLeft: 32 + level * 20,
+            ...ROW,
+            paddingLeft: THREAD_X + level * STEP,
             paddingRight: 28,
-            borderRadius: 8,
             overflow: 'hidden',
-            cursor: 'pointer',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <ProviderMark kind={thread.provider.kind} size={12} />
-          </div>
+          <Mark kind={thread.provider.kind} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
             {/* A little quieter than its parent, so the parent stays dominant. */}
-            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : ink(t, 0.82)} />
+            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
             {badge && (
               <Label color={amberText(t)} size={10} weight={500} truncate style={{ flexShrink: 8, minWidth: 0 }} paintAnimation={pendingPop ? popAnimation() : undefined}>
@@ -851,7 +849,7 @@ export const ChildRow = memo(function ChildRow({
         )}
         {/* No glyph while it works: its presence says so, and the parent shows the loader. */}
         {!reveal && !working && (
-          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 6, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+          <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }} testId={`child-result-${thread.id}`}>
               {phase === 'failed' ? (
                 <Dot color={t.red} />
@@ -887,7 +885,7 @@ export const ChildRow = memo(function ChildRow({
   )
   return leaving ? (
     <div testId={`leaving-${thread.id}`}>
-      <Leave height={32} onDone={() => dismissChild(thread.id)}>
+      <Leave height={30} onDone={() => dismissChild(thread.id)}>
         {body}
       </Leave>
     </div>
@@ -904,14 +902,13 @@ function dismissChild(id: string) {
 export const CreateCoordinatorRow = memo(function CreateCoordinatorRow({ project }: { project: Project }) {
   const t = useTheme()
   return (
-    <div style={{ paddingTop: 2, ...INSET }}>
+    <div style={{ ...INSET }}>
       <div
         testId={`create-coordinator-${project.id}`}
         onClick={() => newThread(project.id, 'coordinator')}
-        style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, paddingLeft: 32, paddingRight: 8, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <Icon source={N.users} size={12} color={resting(t)} />
-        <Label color={resting(t)} truncate>
+        <Label color={quiet(t)} truncate>
           Create coordinator
         </Label>
       </div>
@@ -957,11 +954,11 @@ export const GoneCopyRow = memo(function GoneCopyRow({ project, copy }: { projec
 export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { projectId: string; open: boolean; onToggle: (id: string) => void }) {
   const t = useTheme()
   return (
-    <div style={{ paddingTop: 2, ...INSET }}>
+    <div style={{ ...INSET }}>
       <div
         testId={`older-${projectId}`}
         onClick={() => onToggle(projectId)}
-        style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, paddingLeft: 32, paddingRight: 8, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
         <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Chevron open={open} size={12} color={muted(t, 0.65)} />
@@ -978,11 +975,11 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
 export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId: string }) {
   const t = useTheme()
   return (
-    <div style={{ paddingTop: 2, ...INSET }}>
+    <div style={{ ...INSET }}>
       <div
         testId={`archived-${projectId}`}
         onClick={() => setNav({ archived: { projectId } })}
-        style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, paddingLeft: 32, paddingRight: 8, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
         <Icon source={N.archive} size={12} color={muted(t, 0.58)} />
         <Label color={muted(t, 0.58)} truncate>
@@ -994,11 +991,12 @@ export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId:
 })
 
 export const MoreRow = memo(function MoreRow({ projectId, count, showAll, onToggle, older = false }: { projectId: string; count: number; showAll: boolean; onToggle: (id: string) => void; older?: boolean }) {
+  const t = useTheme()
   return (
-    <div style={{ paddingTop: 2, ...INSET }}>
-      <Button variant="ghost" size="sm" testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ alignSelf: 'flex-start', marginLeft: 24 }}>
-        {showAll ? 'Show less' : `Show ${count} more`}
-      </Button>
+    <div style={{ ...INSET }}>
+      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
+        <Label color={quiet(t)} truncate>{showAll ? 'Show less' : `Show ${count} more`}</Label>
+      </div>
     </div>
   )
 })
@@ -1021,7 +1019,7 @@ export const EmptySpaceRow = memo(function EmptySpaceRow({ onlySpace }: { onlySp
 export const NoThreadsRow = memo(function NoThreadsRow() {
   const t = useTheme()
   return (
-    <div style={{ paddingTop: 2, ...INSET }}>
+    <div style={{ ...INSET }}>
       <div style={{ display: 'flex', alignItems: 'center', paddingLeft: 32, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}>
         <Label color={muted(t, 0.48)} lineHeight={20}>
           No threads yet
@@ -1039,9 +1037,9 @@ export const RecentsHeader = memo(function RecentsHeader({ open }: { open: boole
       <div
         testId="recents"
         onClick={() => toggleProject(FREE_CHAT_PROJECT_ID)}
-        style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 8, paddingRight: 8, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, gap: 4, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <Label color={muted(t, 0.58)}>Recents</Label>
+        <Label color={muted(t, 0.75)} size={13} weight={500}>Recents</Label>
         <Chevron open={open} size={12} color={muted(t, 0.65)} />
       </div>
     </div>

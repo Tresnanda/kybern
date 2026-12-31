@@ -509,14 +509,14 @@ function Summary({ parts, prominent, tone }: { parts: { headline: string; detail
   const glyph = tone === 'paused' ? { source: PAUSE, fg: t.textSecondary, bg: c.chip.bg } : tone === 'failed' ? { source: ICONS.failed, fg: t.red, bg: withAlpha(t.red, 0.14) } : { source: N.clock, fg: c.chip.selFg, bg: c.chip.selBg }
   const size = prominent ? 40 : 32
   return (
-    <div testId={prominent ? 'schedule-summary' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: prominent ? 14 : 12, paddingLeft: 14, borderRadius: 13, backgroundColor: tone === 'on' ? c.acc(t.variant === 'dark' ? 0.1 : 0.06) : c.chip.bg }}>
+    <div testId={prominent ? 'schedule-summary' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: prominent ? 14 : 12, paddingLeft: 14, borderRadius: 13, backgroundColor: c.chip.bg }}>
       <div style={{ display: 'flex', width: size, height: size, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: prominent ? 12 : 10, backgroundColor: glyph.bg }}>
         <Icon source={glyph.source} size={prominent ? 20 : 17} color={glyph.fg} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 }}>
           <Label color={t.text} size={prominent ? 17 : 14} lineHeight={prominent ? 23 : 20} weight={600}>{parts.headline}</Label>
-          {until && <Label color={c.chip.selFg} size={prominent ? 15 : 13} lineHeight={prominent ? 23 : 20} weight={600}>{until}</Label>}
+          {until && <Label color={t.textSecondary} size={prominent ? 15 : 13} lineHeight={prominent ? 23 : 20}>{until}</Label>}
         </div>
         <Label color={t.textSecondary} size={12.5} lineHeight={18}>{parts.detail}</Label>
       </div>
@@ -755,7 +755,7 @@ const tileTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '
 
 /**
  * The next runs as calendar tiles: weekday, day of the month, time. Runs a few hours apart share a day, so there the time is the
- * large figure and the day the small one. The first tile is tinted.
+ * large figure and the day the small one. The first tile stands out.
  */
 function NextRuns({ times }: { times: string[] }) {
   const t = useTheme()
@@ -769,7 +769,7 @@ function NextRuns({ times }: { times: string[] }) {
         const first = i === 0
         const [top, big, bottom] = hourly ? [`${tileWeekday.format(at)} ${at.getDate()}`, tileTime.format(at), ''] : [tileWeekday.format(at), String(at.getDate()), tileTime.format(at)]
         return (
-          <div key={at.toISOString()} testId={`schedule-next-${i}`} aria-label={fullWhen(at.toISOString())} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, flexBasis: 0, minWidth: 0, maxWidth: 120, height: 64, borderRadius: 10, backgroundColor: first ? c.acc(t.variant === 'dark' ? 0.12 : 0.07) : c.chip.bg, borderWidth: first ? 1 : 0, borderColor: c.chip.selBg }}>
+          <div key={at.toISOString()} testId={`schedule-next-${i}`} aria-label={fullWhen(at.toISOString())} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, flexBasis: 0, minWidth: 0, maxWidth: 120, height: 64, borderRadius: 10, backgroundColor: first ? c.chip.selBg : c.chip.bg, borderWidth: first && t.contrast ? 1 : 0, borderColor: c.chip.selBg }}>
             <Label color={first ? c.chip.selFg : t.textSecondary} size={11} lineHeight={14} weight={500}>{top}</Label>
             <Label color={first ? c.chip.selFg : t.text} size={hourly ? 15 : 18} lineHeight={23} weight={650}>{big}</Label>
             {bottom && <Label color={t.textTertiary} size={11} lineHeight={14}>{bottom}</Label>}

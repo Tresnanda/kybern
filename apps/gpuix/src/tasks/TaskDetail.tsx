@@ -1,10 +1,9 @@
+import { useContentWidth } from '../shell/panel.ts'
 import { FencedMarkdown } from '../transcript/markdown.tsx'
 import { useEffect, useRef, useState } from 'react'
-import { useWindowSize } from '@gpuix/react'
 import { relativeTime } from '@/lib/format'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
-import { useSidebarWidth } from '../shell/layout.ts'
 import { notesTokens } from '../notes/kit.tsx'
 import { setDetailSequence } from './Header.tsx'
 import { composeTaskBody, type Criterion, latestRun, runOutcome, splitTaskBody, STATUS_LABEL, taskActivity } from '@/state/tasksModel'
@@ -79,10 +78,9 @@ export function TaskDetail({ task, sequence, width }: { task: TaskItem; sequence
     }
   }, [noteKey])
   const beginEdit = () => setEditing(true)
-  const size = useWindowSize({ intervalMs: 300 })
-  const sidebar = useSidebarWidth()
+  const contentWidth = useContentWidth()
   // `.tk-dcol`: 620px, or the main column less 24px each side; the side panel is 296px.
-  const available = width ?? size.width - 52 - sidebar - 8
+  const available = width ?? contentWidth
   const sidePanel = available >= 760 ? 296 : 0
   const main = available - sidePanel
   const gutter = Math.max(24, (main - 620) / 2)

@@ -42,7 +42,7 @@ import { reportError } from '../transcript/store.ts'
 import { useStopSandboxAgents, type SandboxAgents } from '../sandboxes/agents.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { markTreeOpen, TICK_GAP, TreeGroup, TreeItem, TreeLines, useTreeSlot, type TreeShape } from '../tree/Tree.tsx'
-import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
+import { ink, Label, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { controlSubagent, showDock, stopRuntimeTask, stoppableTasks } from './Activity.tsx'
 import { isActiveTask } from '../dock/Activity.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
@@ -61,7 +61,8 @@ const INDENT = 22
 const STEM = BODY_PAD + ROW_PAD + 8
 /** `TreeGroup` in a subagent row's coordinates (its left edge is BODY_PAD + INDENT in): the stem, and ticks stopping short of the icon. */
 const SUBAGENT_TREE = { x: STEM - BODY_PAD - INDENT, indent: [INDENT], tickEnd: ROW_PAD - TICK_GAP }
-const labelHeight = (first: boolean) => (first ? SECTION_LABEL.firstTop : SECTION_LABEL.top) + SECTION_LABEL.line + SECTION_LABEL.bottom
+/** The tray's own line already names a section that stands alone, so only two or more get labels. */
+const labelHeight = (first: boolean, lone = false) => lone ? 0 : (first ? SECTION_LABEL.firstTop : SECTION_LABEL.top) + SECTION_LABEL.line + SECTION_LABEL.bottom
 /** The reader's open/closed choice per thread, for this session. */
 const chosen = new Map<string, boolean>()
 
@@ -129,7 +130,7 @@ function TrayHeader({ threadId, counts, subagents, tasks, open, onToggle }: { th
   const toggle = () => onToggle(false)
   // A working subagent shows its harness; with only background tasks running, a terminal.
   const lead = subagents.find(s => subagentThreadPhase(s) === 'working')
-  const workingGlyph = lead ? <ProviderMark kind={lead.provider.kind} size={14} /> : counts.sandboxes ? <Icon source={N.sandboxes} size={14} color={ink(t, 0.5)} /> : <Icon source={G.terminal} size={14} color={ink(t, 0.5)} />
+  const workingGlyph = lead ? <ProviderMark kind={lead.provider.kind} size={14} /> : counts.sandboxes ? <Icon source={N.sandboxes} size={14} color={tone(t, 0.5)} /> : <Icon source={G.terminal} size={14} color={tone(t, 0.5)} />
   return (
     // "Stop all" sits between the summary and the chevron but outside the toggle: GPUIX clicks bubble, and a stop must not
     // also close the tray. The summary is the focusable toggle; the chevron is a second pointer target for the same toggle.
@@ -150,8 +151,8 @@ function TrayHeader({ threadId, counts, subagents, tasks, open, onToggle }: { th
           <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
             {segments.map((s, i) => (
               <div key={s.key} style={{ display: 'flex', alignItems: 'center', flexShrink: s.key === 'price' ? 99 : i === 0 ? 1 : 0, minWidth: i === 0 || s.key === 'price' ? 0 : undefined }}>
-                {i > 0 && <Label color={ink(t, 0.3)} size={12} lineHeight={16} style={{ paddingLeft: 5, paddingRight: 5 }}>·</Label>}
-                <Label color={s.tone === 'failed' ? t.red : s.tone === 'lead' ? ink(t, 0.85) : ink(t, 0.55)} size={12} lineHeight={16} weight={500} truncate>{s.text}</Label>
+                {i > 0 && <Label color={tone(t, 0.3)} size={12} lineHeight={16} style={{ paddingLeft: 5, paddingRight: 5 }}>·</Label>}
+                <Label color={s.tone === 'failed' ? t.red : s.tone === 'lead' ? tone(t, 0.85) : tone(t, 0.55)} size={12} lineHeight={16} weight={500} truncate>{s.text}</Label>
               </div>
             ))}
           </div>
@@ -161,7 +162,7 @@ function TrayHeader({ threadId, counts, subagents, tasks, open, onToggle }: { th
       {(counts.sandboxes || (open && stoppable.length + stoppableTaskRows.length >= 2)) && <Button size="sm" testId="subagents-stop-all" busy={stopping} onClick={stopAll}>Stop all</Button>}
       <div testId="composer-tray-chevron" onClick={toggle} style={{ display: 'flex', alignItems: 'center', height: 36, paddingLeft: 8, paddingRight: 8, flexShrink: 0, cursor: 'pointer' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20 }}>
-          <Chevron open={open} source={T.chevronDown} turn={180} size={12} color={ink(t, 0.45)} />
+          <Chevron open={open} source={T.chevronDown} turn={180} size={12} color={tone(t, 0.45)} />
         </div>
       </div>
     </div>
@@ -176,9 +177,9 @@ function StatusGlyph({ phase, working }: { phase: SubagentPhase | 'queued'; work
     <SwapOnChange kind="icon" active={phase} style={{ width: 16, height: 16, flexShrink: 0 }}>
       {phase === 'working' ? working
         : phase === 'failed' ? <Icon source={T.alert} size={14} color={t.red} />
-        : phase === 'stopped' ? <Icon source={G.stop} size={9} color={ink(t, 0.45)} />
-        : phase === 'queued' ? <Icon source={G.clock} size={14} color={ink(t, 0.5)} />
-        : <Icon source={T.check} size={14} color={ink(t, 0.45)} />}
+        : phase === 'stopped' ? <Icon source={G.stop} size={9} color={tone(t, 0.45)} />
+        : phase === 'queued' ? <Icon source={G.clock} size={14} color={tone(t, 0.5)} />
+        : <Icon source={T.check} size={14} color={tone(t, 0.45)} />}
     </SwapOnChange>
   )
 }
@@ -220,22 +221,23 @@ function TrayBody({ data, open }: { data: TrayData; open: boolean }) {
       : <Rise key={item.id} kind="row" play={fresh}><QueuedRow item={item} threadId={threadId} /></Rise> })) },
   ]
   const sections = all.filter(section => section.rows.length > 0 || section.sandbox)
+  const lone = sections.length === 1 && !sections[0]!.sandbox
   const freshSections = useFreshIds(sections.map(section => ({ id: section.key })))
   const label = (section: Section, first: boolean) => {
-    const node = section.sandbox ? <SandboxLabel group={section.sandbox} first={first} /> : <TrayLabel section={section.key as FixedSection} first={first} />
+    const node = section.sandbox ? <SandboxLabel group={section.sandbox} first={first} /> : lone ? <LoneStem section={section.key as FixedSection} /> : <TrayLabel section={section.key as FixedSection} first={first} />
     // A section that appears rises in with its first row; one whose last row leaves closes up with it.
-    return section.leaving ? <Leave key={`label-${section.key}`} height={labelHeight(first)} onDone={() => {}}>{node}</Leave>
+    return section.leaving ? <Leave key={`label-${section.key}`} height={labelHeight(first, lone)} onDone={() => {}}>{node}</Leave>
       : <Rise key={`label-${section.key}`} kind="row" play={freshSections(section.key)}>{node}</Rise>
   }
   const budget = MAX_ROWS * ROW + labelHeight(true)
   // Measured without the rows already leaving: the body leaves its scrolling list as the leave starts, so the leave closes up
   // smoothly instead of the list snapping shorter once it ends.
   const leavingRows = entries.filter(entry => entry.leaving).length
-  const content = sections.filter(section => !section.leaving).reduce((h, section, i) => h + labelHeight(i === 0) + (section.rows.length - (section.key === 'queued' ? leavingRows : 0)) * ROW, 0)
+  const content = sections.filter(section => !section.leaving).reduce((h, section, i) => h + labelHeight(i === 0, lone) + (section.rows.length - (section.key === 'queued' ? leavingRows : 0)) * ROW, 0)
   if (content > budget) {
     // Past the budget: one virtual list of labels and rows (no nested scrollers), no enter/leave motion.
     const items = sections.flatMap((section, i) => [
-      { key: `label-${section.key}`, node: label(section, i === 0), indent: 0, height: labelHeight(i === 0) },
+      { key: `label-${section.key}`, node: label(section, i === 0), indent: 0, height: labelHeight(i === 0, lone) },
       ...section.rows.map(row => ({ ...row, indent: hangs(section) ? INDENT : 0, height: ROW })),
     ])
     return (
@@ -273,6 +275,12 @@ export function peekHeight(items: readonly { key: string; height: number }[], ta
   return best
 }
 
+/** Where a lone section's label would be: nothing, or the start of the subagents' stem. */
+const LONE_STEM: TreeShape = { anchor: 0, below: { x: STEM - BODY_PAD, from: 0 } }
+function LoneStem({ section }: { section: FixedSection }) {
+  return section === 'subagents' ? <div style={{ position: 'relative', height: 0 }}><TreeLines shape={LONE_STEM} /></div> : null
+}
+
 /** A section's label; the subagents' stem starts under it, in the icon column, and runs on into the first row. */
 function TrayLabel({ section, first }: { section: FixedSection; first: boolean }) {
   const shape = useMemo<TreeShape | null>(() => {
@@ -296,9 +304,9 @@ function SandboxLabel({ group, first }: { group: SandboxAgentsGroup<Thread>; fir
   return (
     <div testId={`composer-tray-label-sandbox-${group.key}`} style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: SECTION_LABEL.line, marginTop: top, marginBottom: SECTION_LABEL.bottom, paddingLeft: ROW_PAD, paddingRight: ROW_PAD, minWidth: 0 }}>
-        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>{group.service ? <ServiceTile service={group.service} size={16} /> : <Icon source={N.sandboxes} size={14} color={ink(t, 0.5)} />}</div>
-        <Label color={ink(t, 0.6)} size={13} weight={500} truncate>{group.title}</Label>
-        {!group.agents.length && <Label color={ink(t, 0.42)} size={12} style={{ flexShrink: 0 }}>No agents working</Label>}
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>{group.service ? <ServiceTile service={group.service} size={16} /> : <Icon source={N.sandboxes} size={14} color={tone(t, 0.5)} />}</div>
+        <Label color={tone(t, 0.6)} size={13} weight={500} truncate>{group.title}</Label>
+        {!group.agents.length && <Label color={tone(t, 0.42)} size={12} style={{ flexShrink: 0 }}>No agents working</Label>}
       </div>
       {shape && <TreeLines shape={shape} />}
     </div>
@@ -377,18 +385,18 @@ function Title({ children, mono = false, keep = false, testId }: { children: str
 }
 function Meta({ children, color, shrink = false }: { children: string; color?: string; shrink?: boolean }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', flexShrink: shrink ? 1 : 0, minWidth: 0, maxWidth: shrink ? undefined : '45%' }}><Label color={color ?? ink(t, 0.42)} size={13} lineHeight={18} truncate>{children}</Label></div>
+  return <div style={{ display: 'flex', flexShrink: shrink ? 1 : 0, minWidth: 0, maxWidth: shrink ? undefined : '45%' }}><Label color={color ?? tone(t, 0.42)} size={13} lineHeight={18} truncate>{children}</Label></div>
 }
 function Clock({ startedAt, endedAt }: { startedAt: number; endedAt: number | null }) {
   const t = useTheme()
-  return <Elapsed startedAt={startedAt} endedAt={endedAt} size={12} tabular color={ink(t, 0.42)} />
+  return <Elapsed startedAt={startedAt} endedAt={endedAt} size={12} tabular color={tone(t, 0.42)} />
 }
 function IconAction({ label, glyph, size = 12, onClick, busy = false, testId }: { label: string; glyph: string; size?: number; onClick: () => void; busy?: boolean; testId: string }) {
   const t = useTheme()
   const focus = useRowFocus()
   // Busy: the same button, disabled, with a spinner in place of its glyph.
   return busy
-    ? <IconButton testId={testId} label={label} icon={glyph} size="sm" disabled {...focus}><Spinner size={12} color={ink(t, 0.45)} /></IconButton>
+    ? <IconButton testId={testId} label={label} icon={glyph} size="sm" disabled {...focus}><Spinner size={12} color={tone(t, 0.45)} /></IconButton>
     : <IconButton testId={testId} label={label} icon={glyph} glyph={size} size="sm" onClick={onClick} {...focus} />
 }
 
@@ -467,7 +475,7 @@ const TaskRow = memo(function TaskRow({ task, threadId }: { task: RuntimeTask; t
     ? <IconAction testId={`runtime-task-stop-${task.id}`} label={`${stopping ? 'Stopping' : 'Stop'} ${name}`} glyph={G.stop} size={9} busy={stopping} onClick={stop} />
     : undefined
   return (
-    <Row testId={`runtime-task-${task.id}`} onOpen={() => showDock(threadId, 'activity')} glyph={<Icon source={process ? G.terminal : task.kind === 'agent' ? T.robot : G.workflow} size={14} color={ink(t, 0.5)} />}
+    <Row testId={`runtime-task-${task.id}`} onOpen={() => showDock(threadId, 'activity')} glyph={<Icon source={process ? G.terminal : task.kind === 'agent' ? T.robot : G.workflow} size={14} color={tone(t, 0.5)} />}
       actions={actions} pinned={stopping}
       trailing={Number.isFinite(started) ? <Clock startedAt={started} endedAt={null} /> : undefined}>
       <Title mono={process}>{summary.text || 'Background task'}</Title>
@@ -483,7 +491,7 @@ const HelperRow = memo(function HelperRow({ thread }: { thread: Thread }) {
   const amber = t.variant === 'dark' ? '#fcd34d' : '#d97706'
   return (
     <Row testId={`helper-${thread.id}`} onOpen={() => openThread(thread.id, (thread as StateThread).machineId)}
-      glyph={thread.status === 'running' ? <ProviderMark kind={thread.provider.kind} size={14} /> : approval ? <AttentionDot /> : thread.status === 'failed' ? <Icon source={T.alert} size={14} color={t.red} /> : <Icon source={T.check} size={14} color={ink(t, 0.45)} />}>
+      glyph={thread.status === 'running' ? <ProviderMark kind={thread.provider.kind} size={14} /> : approval ? <AttentionDot /> : thread.status === 'failed' ? <Icon source={T.alert} size={14} color={t.red} /> : <Icon source={T.check} size={14} color={tone(t, 0.45)} />}>
       <Title>{thread.title || 'Untitled'}</Title>
       <Meta color={approval ? amber : thread.status === 'failed' ? t.red : undefined}>{thread.status === 'running' ? 'Helper' : approval ? waiting : thread.status === 'failed' ? 'Failed' : 'Helper · idle'}</Meta>
     </Row>
@@ -503,7 +511,7 @@ const QueuedRow = memo(function QueuedRow({ item, threadId }: { item: QueuedMess
     <Row testId={`queued-${item.id}`} hoverable={false}
       glyph={thumb && preview.imagesOnly
         ? <img src={thumb} objectFit="cover" style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: outline }} />
-        : <Icon source={preview.kind === 'update' ? G.workflow : G.clock} size={14} color={ink(t, 0.5)} />}
+        : <Icon source={preview.kind === 'update' ? G.workflow : G.clock} size={14} color={tone(t, 0.5)} />}
       trailing={<div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         {preview.imageCount > 0 && !preview.imagesOnly && <ImageCount count={preview.imageCount} thumb={thumb} />}
         {steerable && <Button testId={`queued-steer-${item.id}`} variant="ghost" size="sm" onClick={steer}>Steer now</Button>}
@@ -520,8 +528,8 @@ function ImageCount({ count, thumb }: { count: number; thumb?: string }) {
   const t = useTheme()
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 3, pointerEvents: 'none' }}>
-      {thumb ? <img src={thumb} objectFit="cover" style={{ width: 14, height: 14, borderRadius: 3, borderWidth: 1, borderColor: ink(t, 0.1) }} /> : <Icon source={G.paperclip} size={12} color={ink(t, 0.45)} />}
-      {count > 1 && <Label color={ink(t, 0.45)} size={12}>{`+${count - 1}`}</Label>}
+      {thumb ? <img src={thumb} objectFit="cover" style={{ width: 14, height: 14, borderRadius: 3, borderWidth: 1, borderColor: ink(t, 0.1) }} /> : <Icon source={G.paperclip} size={12} color={tone(t, 0.45)} />}
+      {count > 1 && <Label color={tone(t, 0.45)} size={12}>{`+${count - 1}`}</Label>}
     </div>
   )
 }

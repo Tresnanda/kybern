@@ -115,7 +115,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
         width={open && runOnPlaces(input).length > 1 ? PANEL_WIDTH : PANE_WIDTH + 2}
         openKeys
         trigger={(
-          <PickerChip bare truncate maxWidth={280} open={open} chevron={words} label={`Run on ${label.name}${label.detail ? `, ${label.detail}` : ''}`} lead={<PlaceIcon glyph={label.glyph} size={16} />}>
+          <PickerChip bare truncate maxWidth={280} open={open} chevron={words} label={`Run on ${label.name}${label.detail ? `, ${label.detail}` : ''}`} lead={<PlaceIcon glyph={label.glyph} size={14} />}>
             {words ? <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{detail ? `${label.name} · ${detail}` : label.glyph.kind === 'service' ? shortSandboxName(label.name, 30) : label.name}</Label> : null}
           </PickerChip>
         )}

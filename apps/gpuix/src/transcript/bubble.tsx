@@ -16,7 +16,7 @@ import { clockTime } from './clock.ts'
 import { Icon } from '../icons.tsx'
 import { openSaveToNote } from '../notes/store.ts'
 import { useApp } from '../state.ts'
-import { useTheme } from '../ui.tsx'
+import { ink, useTheme } from '../ui.tsx'
 import { Label } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { useControls } from '../kit/controls.ts'
@@ -29,7 +29,7 @@ import { ResponseImage } from './images.tsx'
 import { mediaSource } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { AttachmentImage } from '../composer/AttachmentImage.tsx'
 import { cachedMarkdownTheme, CODE, fg, META, muted, TEXT } from './kit.tsx'
-import { FONT_MONO, FONT_UI } from '../theme.ts'
+import { FONT_MONO, FONT_UI, type GlassTokens, type Theme } from '../theme.ts'
 import { revealTransform, Rise } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { copyText, useRowState } from './store.ts'
@@ -90,6 +90,10 @@ export function messageText(parts: ContentPart[]): string {
 
 /** The footer's height: `pt-1` over a 24px action. */
 const FOOTER_HEIGHT = 28
+
+/** What a sent message sits on; the new chat's flying copy (`draft/Morph.tsx`) draws the same. */
+export const BUBBLE = { paddingLeft: 14, paddingRight: 14, paddingTop: 8, paddingBottom: 8, borderRadius: 16 } as const
+export const bubbleFill = (t: Theme, g: GlassTokens) => raisedFill(g, ink(t, t.variant === 'dark' ? 0.08 : 0.05))
 
 export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pending = false, clampLines }: { parts: ContentPart[]; at: string; /** The message id: an optimistic bubble keeps it when the daemon's copy replaces it. */ id?: string; pending?: boolean; clampLines?: number }) {
   const t = useTheme()
@@ -192,15 +196,9 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderRadius: 12.8,
-                  borderWidth: 1,
-                  borderColor: 'rgba(0, 0, 0, 0)',
+                  ...BUBBLE,
                   // Whole-window glass: the raised tint over the coat, not the composer's near-opaque fill.
-                  backgroundColor: raisedFill(g, t.variant === 'dark' ? t.composer : 'rgba(255, 255, 255, 0.743)'),
+                  backgroundColor: bubbleFill(t, g),
                 }}
               >
                 {/* Plain text, not <markdown>: native markdown has no intrinsic width, and the

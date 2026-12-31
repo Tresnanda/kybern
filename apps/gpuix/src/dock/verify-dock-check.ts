@@ -92,7 +92,7 @@ try {
       await openDock(app.getByTestId('right-dock'))
     }
   }
-  await app.getByTestId('dock-collapse').click()
+  await app.getByTestId('dock-toggle').click()
   await absent(app.getByTestId('right-dock'))
   console.log('[dock] closed bounds', await app.getByTestId('right-dock').count() ? await app.getByTestId('right-dock').bounds() : null)
   await app.screenshot({ path: path.join(out, `08-closed-${variant}.png`) })

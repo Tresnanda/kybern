@@ -42,7 +42,7 @@ try {
   await a.getByTestId('dock-add-notes').click()
   await a.getByTestId('dock-notes').waitFor()
   console.log('shell: collapse dock')
-  await a.getByTestId('dock-collapse').click()
+  await a.getByTestId('dock-toggle').click()
   await absent(a.getByTestId('dock-notes'))
   console.log('ok  titlebar button, sidebar thread, dock entrance/tab/collapse pointer routing')
  }

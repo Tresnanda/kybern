@@ -21,14 +21,14 @@ import { useApp } from '../state.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Button } from '../kit/Button.tsx'
 import { TaskWindow, type TaskWindowEntry } from '../tasks/TaskWindow.tsx'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { ErrorLine, Section } from './parts.tsx'
 import { groupNotes, noteSnippet } from '../../../../packages/kybern-client/src/notesHistory.ts'
 
 export function ScopeHeader({ thread, action }: { thread: Thread; action: React.ReactNode }) {
   const name = useApp(s => s.projects.find(p => p.id === thread.project_id)?.name)
   const t = useTheme()
-  return <div style={{ display: 'flex', alignItems: 'center', height: 36, flexShrink: 0, gap: 8, paddingLeft: 14, paddingRight: 6 }}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 14 }}><ProjectDot projectId={isFreeChatProject(thread.project_id) ? null : thread.project_id} /></div><Label color={ink(t, 0.85)} size={14} weight={500} truncate style={{ flexGrow: 1 }}>{isFreeChatProject(thread.project_id) ? 'Global' : name ?? 'Project'}</Label>{action}</div>
+  return <div style={{ display: 'flex', alignItems: 'center', height: 36, flexShrink: 0, gap: 8, paddingLeft: 14, paddingRight: 6 }}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 14 }}><ProjectDot projectId={isFreeChatProject(thread.project_id) ? null : thread.project_id} /></div><Label color={tone(t, 0.85)} size={14} weight={500} truncate style={{ flexGrow: 1 }}>{isFreeChatProject(thread.project_id) ? 'Global' : name ?? 'Project'}</Label>{action}</div>
 }
 export function NotesPane({ thread }: { thread: Thread }) {
   const notes = useNotes(s => s.notes)

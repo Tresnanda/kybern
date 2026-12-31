@@ -289,19 +289,10 @@ async function extra(theme: string, reduced: string, dir: string) {
       await run('banner-exit', async () => { const c = await a.getByTestId('connection-reconnect').center(); await a.mouse.move(c); await a.mouse.down(c); await a.mouse.up(c) }, [0, 30, 60, 90, 120, 200], ['banner'])
       await a.clock.resume()
     }, 2)
-    // P1.19 / P1.20 / P1.16-adjacent: the environment dialog's tab pill and Advanced disclosure; P1.6: Reload agents icon swap.
+    // P1.19 / P1.20 / P1.16-adjacent: the environment dialog's tab pill and Advanced disclosure.
     await session(`extra dialogs ${label}`, path.join(dir, 'dialogs'), 'src/main.tsx', env, crops, async ({ a, run, sleep }) => {
       const click = async (id: string) => { const c = await waitFor(a, id); await a.mouse.move(c); await a.mouse.down(c); await a.mouse.up(c) }
-      const press = (k: string) => a.getByTestId('app-ready').press(k)
       await sleep(2500); await a.mouse.move({ x: 1275, y: 815 }); await sleep(300)
-      // Reload agents: open the kybern menu, walk to the item (Add project, Settings, Commands, Reload) and select it
-      const menu = await waitFor(a, 'app-menu')
-      crops.menuicon = { x: menu.x - 60, y: menu.y - 20, w: 300, h: 260 }
-      await click('app-menu'); await sleep(900)
-      await a.clock.pause()
-      for (let i = 0; i < 4; i++) await press('down')
-      await run('reload-agents', () => press('enter'), [0, 60, 125, 190, 250, 400], ['menuicon'], 1200)
-      await a.clock.resume(); await press('escape'); await sleep(600)
       // The environment dialog: SSH ↔ address tab pill and the Advanced triangle
       mkdirSync(`${SCRATCH}/client`, { recursive: true })
       writeFileSync(`${SCRATCH}/client/environments.json`, JSON.stringify({ selected_id: 'local', environments: [] }))

@@ -23,7 +23,7 @@ function UsageReportSection() {
       <Segmented aria-label="Group by" value={view.group} options={[{ value: 'provider', label: 'Agent' }, { value: 'model', label: 'Model' }, { value: 'day', label: 'Day' }, { value: 'thread', label: 'Thread' }]} onChange={() => {}} />
       <Button variant="ghost" icon={N.refresh} label="Refresh">Refresh</Button>
     </div> },
-    ...usageReportSections(view, { salt: 0, grow: false, instant: true, pane: false }, () => {}, KNOWN_PLANS[fixture] ?? {}),
+    ...usageReportSections(view, { salt: 0, pane: false }, () => {}, null, KNOWN_PLANS[fixture] ?? {}),
   ]
   // The page's own layout (`UsagePage`), without the virtual list, so the whole report is on screen.
   return <div testId="usage-gallery" style={{ ...column, width: '100%' }}>{sections.map(({ key, content }) => <div key={key} style={{ ...row, width: '100%', justifyContent: 'center', paddingLeft: 40, paddingRight: 40, paddingTop: key === 'toolbar' ? 26 : key.startsWith('row-') ? 0 : key === 'mix' ? 20 : 28, paddingBottom: key === 'note' ? 40 : 0 }}><div style={{ ...column, flexGrow: 1, flexBasis: 0, width: '100%', maxWidth: 960 }}>{content}</div></div>)}</div>

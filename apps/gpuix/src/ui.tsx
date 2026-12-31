@@ -68,6 +68,16 @@ export function ink(t: Theme, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+/**
+ * A text or glyph colour from the theme's ladder: any strength asked for snaps to the nearest of its four levels, so a screen
+ * never mixes a dozen greys. Fills, borders and tracks keep the exact alpha of `ink`.
+ */
+export function tone(t: Theme, strength: number): string {
+  if (strength >= 0.84) return t.text
+  if (strength >= 0.62) return t.textSecondary
+  return strength >= 0.36 ? t.textTertiary : ink(t, t.levels.quaternary)
+}
+
 export function Label({
   children,
   color,

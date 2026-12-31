@@ -1,7 +1,7 @@
 // Small pieces of the pull request list: the repository badge, the readiness reason and the diff stat.
 import {
   Alert02Icon, CancelCircleIcon, CheckmarkCircle02Icon, Clock01Icon, FlashIcon, GitMergeIcon, GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon, GitPullRequestIcon, Loading03Icon, MessageEdit01Icon,
+  GitPullRequestDraftIcon, GitPullRequestIcon, MessageEdit01Icon,
 } from '@hugeicons/core-free-icons'
 import { glyph, Icon } from '../../icons.tsx'
 import { RADIUS } from '../../kit/controls.ts'
@@ -11,6 +11,7 @@ import type { Theme } from '../../theme.ts'
 import type { RowReason } from '../../../../../packages/kybern-client/src/pullRequests.ts'
 import { cachedProjectHue } from '../../../../../packages/kybern-client/src/projectColors.ts'
 import { useApp } from '../../state.ts'
+import { N } from '../../nav/glyphs.ts'
 import { repoHue } from './model.ts'
 
 const REASON_ICONS = {
@@ -19,7 +20,7 @@ const REASON_ICONS = {
   changes: glyph(MessageEdit01Icon),
   warning: glyph(Alert02Icon),
   auto: glyph(FlashIcon),
-  running: glyph(Loading03Icon),
+  running: N.loader,
   review: glyph(Clock01Icon),
   ready: glyph(CheckmarkCircle02Icon),
   draft: glyph(GitPullRequestDraftIcon),
@@ -81,7 +82,7 @@ export function RepoBadge({ name, projectId, repo, maxWidth = 120, testId }: { n
 export function Reason({ reason, testId }: { reason: RowReason; testId?: string }) {
   const t = useTheme()
   return <div testId={testId} style={{ ...row, gap: 4, flexGrow: 1, flexShrink: 1 }}>
-    <Icon source={reasonGlyph(reason)} size={12} color={toneColor(t, reason.tone)} style={{ flexShrink: 0 }} />
+    <Icon source={reasonGlyph(reason)} size={12} color={/running$/.test(reason.label) ? t.textSecondary : toneColor(t, reason.tone)} style={{ flexShrink: 0 }} />
     <Label color={t.textSecondary} size={12} lineHeight={16} truncate>{reason.label}</Label>
   </div>
 }

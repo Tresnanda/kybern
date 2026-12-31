@@ -285,7 +285,7 @@ function selectFreeDraft() {
 }
 
 /**
- * The rail's destinations (`NavRail.tsx` `go` + `selectHome`). From Settings,
+ * The sidebar's places (`sidebar/Nav.tsx`). From Settings,
  * Home returns to the workspace; from another page, to the chat it left; on
  * Home itself, Home starts a free chat.
  */

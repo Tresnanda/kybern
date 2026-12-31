@@ -11,7 +11,7 @@ import { openThread } from '../nav/history.ts'
 import { useNav } from '../nav/store.ts'
 import { PlaceLine } from '../sandboxes/AgentPlace.tsx'
 import { useMessages } from '../requests/messages.ts'
-import { Label, LOGO_SVG, ProviderMark, useTheme } from '../ui.tsx'
+import { ink, Label, LOGO_SVG, ProviderMark, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { EDGE_FADE } from '../native/local-build.ts'
 import { raisedFill, raisedRim, useGlass } from '../platform/glass.ts'
@@ -34,7 +34,7 @@ function SenderChip({ part, kind }: { part: ThreadMessagePart; kind?: string }) 
   const open = from ? () => openThread(from) : undefined
   return <div testId="inbound-sender" role={open ? 'button' : undefined} aria-label={open ? `Open ${name}` : undefined} tabIndex={open ? 0 : undefined}
     onClick={open} onKeyDown={open ? e => { if (e.key === 'enter' || e.key === 'space') { keyboardAnswer(); open() } } : undefined}
-    style={{ display: 'flex', alignItems: 'center', gap: 4, height: 20, minWidth: 0, maxWidth: 288, flexShrink: 1, paddingLeft: 6, paddingRight: 6, borderRadius: 10, backgroundColor: fg(t, 0.06), ...(open ? { cursor: 'pointer', hover: { backgroundColor: fg(t, 0.1) } } : {}) }}>
+    style={{ display: 'flex', alignItems: 'center', gap: 4, height: 20, minWidth: 0, maxWidth: 288, flexShrink: 1, paddingLeft: 6, paddingRight: 6, borderRadius: 10, backgroundColor: ink(t, 0.06), ...(open ? { cursor: 'pointer', hover: { backgroundColor: ink(t, 0.1) } } : {}) }}>
     {!from ? <svg source={LOGO_SVG} style={{ width: 11, height: 7, flexShrink: 0, color: fg(t, 0.7), pointerEvents: 'none' }} /> : kind ? <ProviderMark kind={kind} size={11} /> : null}
     <Label color={fg(t, 0.85)} size={12} lineHeight={16} truncate>{name}</Label>
   </div>

@@ -69,10 +69,10 @@ try {
   log('waiting for app'); await app.getByTestId('app-ready').waitFor({ timeoutMs: 60_000 }); await sleep(1800); log('ready')
   // The dock thread of the seeded fixture ("Dock visual review"), dock closed to start.
   await app.getByTestId(`thread-${(extra.dock as { thread: string }).thread}`).click(); await sleep(1500)
-  if (await app.getByTestId('dock-tabs').count()) { await click('dock-collapse'); await sleep(900) }
+  if (await app.getByTestId('dock-tabs').count()) { await click('dock-toggle'); await sleep(900) }
   // P3.2: open and close by pointer (width spring + content fade), then by the shortcut (instant).
   await run('dock-open', [DOCK], () => click('dock-toggle'), [0, 50, 100, 150, 200, 300, 450], 4, 120)
-  await run('dock-close', [DOCK], () => click('dock-collapse'), [0, 50, 100, 150, 200, 300, 450], 4, 120)
+  await run('dock-close', [DOCK], () => click('dock-toggle'), [0, 50, 100, 150, 200, 300, 450], 4, 120)
   await run('dock-kbd-open', [DOCK], () => press('cmd-j'), [0, 40, 100], 3, 120)
   await run('dock-kbd-close', [DOCK], () => press('cmd-j'), [0, 40, 100], 3, 120)
   await click('dock-toggle'); await sleep(1500)

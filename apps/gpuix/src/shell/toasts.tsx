@@ -487,7 +487,7 @@ function ToastCard({ item }: { item: Item }) {
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
             {item.cancel && <Button testId="toast-cancel" size="sm" variant="ghost" onClick={() => { item.cancel!.onClick?.(); dismiss(item.id) }}>{item.cancel.label}</Button>}
             {item.secondary && <Button testId="toast-secondary" size="sm" variant="ghost" onClick={() => { item.secondary!.onClick(); dismiss(item.id) }}>{item.secondary.label}</Button>}
-            {item.action && <Button testId="toast-action" size="sm" variant="primary" onClick={() => { dismiss(item.id); item.action!.onClick() }}>{item.action.label}</Button>}
+            {item.action && <Button testId="toast-action" size="sm" variant="secondary" onClick={() => { dismiss(item.id); item.action!.onClick() }}>{item.action.label}</Button>}
           </div>
         </>
       ) : (
@@ -495,7 +495,7 @@ function ToastCard({ item }: { item: Item }) {
           {icon && <Icon source={icon} size={16} color={iconColor} />}
           {text}
           {item.action && (
-            <Button testId="toast-action" size="sm" variant="primary" onClick={() => { item.action!.onClick(); dismiss(item.id) }} style={{ marginLeft: 8 }}>{item.action.label}</Button>
+            <Button testId="toast-action" size="sm" variant="secondary" onClick={() => { item.action!.onClick(); dismiss(item.id) }} style={{ marginLeft: 8 }}>{item.action.label}</Button>
           )}
         </>
       )}
