@@ -10,7 +10,7 @@
 //! - `wake`: the flag between Bun's thread and the UI thread (unit-tested anywhere).
 //! - `host` (Windows): WebView2 `CompositionController`s under a Windows.UI.Composition `DesktopWindowTarget` (topmost)
 //!   on GPUI's HWND, whose own DirectComposition target the zed fork creates as not topmost.
-//! - `video` (Windows): a reply's video, played by Windows' `MediaPlayer` and drawn by GPUI, and its thumbnail.
+//! - `video` (Windows): a reply's video, played by Windows' media engine and drawn by GPUI, and its thumbnail.
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};

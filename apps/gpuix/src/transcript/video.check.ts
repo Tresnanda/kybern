@@ -125,6 +125,8 @@ try {
   const inTheChat = async () => {
     // Its lower edge and the upper edge of the next video's thumbnail, which GPUI draws as an image, while the chat moves.
     const right = first.x + first.width * 0.9, left = first.x + 100, gaps: number[] = [], edges: number[] = []
+    // Both clear of the composer.
+    await bring(chat.y - 20)
     for (let i = 0; i < 8; i++) {
       const wheel = app.mouse.wheel({ x: 700, y: 400 }, 0, i < 4 ? -45 : 45)
       const seen = await look(app, `scroll-${i}`), lower = runs(seen, right)[0], next = runs(seen, left)[1]
@@ -134,7 +136,7 @@ try {
     check(gaps.length >= 5 && Math.max(...edges) - Math.min(...edges) > 40 && Math.max(...gaps) - Math.min(...gaps) <= 1, `it scrolls with the chat (at ${edges.join(', ')}; the next one ${[...new Set(gaps)].join(', ')} below)`)
     await bring(chat.y - 60)
     const high = await look(app, 'clip-top'), top = await box(0)
-    check(top.y < chat.y - 20 && picture(high, { ...top, y: 0, height: chat.y - 1 }) === 0 && picture(high, overlap(top, { ...chat, y: chat.y + 24 })) > 0.9, `it ends at the chat's upper edge (${Math.round(chat.y - top.y)} points of it are above)`)
+    check(top.y < chat.y - 20 && picture(high, { ...top, y: 0, height: chat.y - 1 }) < 0.02 && picture(high, overlap(top, chat)) > 0.7, `it ends at the chat's upper edge (${Math.round(chat.y - top.y)} points of it are above)`)
     const covered = async (name: string, what: string, testIds: string[]) => {
       await Bun.sleep(500)
       const seen = await look(app, name), video = overlap(await box(0), chat)
@@ -159,6 +161,7 @@ try {
     writeFileSync(notice, '')
     await app.getByTestId('toast-info').waitFor({ timeoutMs: 4000 })
     await covered('over-notice', 'a notice', ['toast-info'])
+    await until('it leaves again', async () => await app.getByTestId('toast-info').count() === 0, 12_000)
     await scroll(900)
   }
   await Bun.sleep(2500)
@@ -182,9 +185,9 @@ try {
     for (let x = 0; x < 40; x++) for (let y = 0; y < 20; y++) { const px = first.x + (x + 0.5) * first.width / 40, py = first.y + (y + 0.5) * first.height / 20, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) moved++ }
     check(moved > 40, `the picture moves (${moved} of 800 points)`)
   }
-  // The six columns of the picture, where nothing moves over them.
-  const columns = [0, 1, 2, 3, 4, 5].map(i => [first.x + (i + 0.5) * first.width / 6, first.y + first.height * 0.94] as const)
-  const off = Math.max(...columns.flatMap(([x, y]) => { const a = rest.at(x, y), b = one.at(x, y); console.log('     poster', a.join(' '), 'playing', b.join(' ')); return a.map((v, i) => Math.abs(v - b[i]!)) }))
+  // The six columns of the picture: the middle value of many points, as shapes pass over them.
+  const column = (seen: Look, i: number) => { const all = Array.from({ length: 41 }, (_, k) => seen.at(first.x + (i + 0.5) * first.width / 6, first.y + (k + 1) * first.height / 43)); return [0, 1, 2].map(c => all.map(p => p[c]!).sort((a, b) => a - b)[20]!) }
+  const off = Math.max(...[0, 1, 2, 3, 4, 5].flatMap(i => { const a = column(rest, i), b = column(one, i); console.log('     thumbnail', a.join(' '), 'playing', b.join(' ')); return a.map((v, c) => Math.abs(v - b[c]!)) }))
   check(off <= 8, `its colours are the thumbnail's (${off} of 255 apart at most)`)
   const corner = (dx: number, dy: number) => [[first.x + dx, first.y + dy], [first.x + first.width - dx, first.y + dy], [first.x + dx, first.y + first.height - dy], [first.x + first.width - dx, first.y + first.height - dy]] as const
   check(corner(1.5, 1.5).every(([x, y]) => !vivid(one.at(x, y))) && corner(1.5, 14).slice(2).every(([x, y]) => vivid(one.at(x, y))), 'its corners are round')

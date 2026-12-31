@@ -1,34 +1,30 @@
 //! A video in a reply (`src/transcript/videoPlayer.ts`) on Windows, and its thumbnail: the counterpart of `video.m`.
-//! Windows' own `MediaPlayer` decodes and plays it and hands over each frame (its frame server mode). The frames are
-//! textures `<videosurface>` in the GPUIX fork (`videosurface.rs`) opens on the window's own device and draws in its scene;
-//! the C functions at the end of `lib.rs` lead there. The player has a device of its own on the same adapter, so nothing
-//! it does touches the one that draws the window.
+//! Windows' own media engine decodes and plays it. The window asks for its newest frame each time it may draw
+//! ([`Shared::serial`]), and only while one can come; `<videosurface>` in the GPUIX fork (`videosurface.rs`) opens that
+//! frame's texture on the window's own device and draws it in its scene, through the C functions at the end of `lib.rs`.
+//! The engine has a device of its own on the same adapter, so nothing it does touches the one that draws the window.
+//! (`MediaPlayer` hands over frames too, but its thread looks for the next one without pause, a whole core even at rest.)
 //!
-//! Commands run on one thread of their own, in order; the player's events come on its threads; [`emit`] takes them from any.
+//! One thread owns the engines: commands, frames and the engines' events reach it as [`Order`]s.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
-use windows::Graphics::DirectX::Direct3D11::IDirect3DSurface;
-use windows::Media::Core::MediaSource;
-use windows::Media::Playback::{MediaPlaybackState, MediaPlayer};
-use windows::System::Threading::{ThreadPoolTimer, TimerElapsedHandler};
-use windows::Win32::Foundation::{E_FAIL, GENERIC_WRITE, HANDLE, HMODULE, LUID};
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, GENERIC_WRITE, HANDLE, HMODULE, LUID, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4, IDXGIKeyedMutex, IDXGIResource, IDXGISurface};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4, IDXGIKeyedMutex, IDXGIResource};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11SurfaceFromDXGISurface;
-use windows::core::{GUID, HRESULT, HSTRING, Interface, Result};
+use windows::core::{BSTR, GUID, HRESULT, HSTRING, Interface, Result, implement};
 
 use crate::emit;
 use crate::policy::video_address;
@@ -36,9 +32,10 @@ use crate::policy::video_address;
 const TICKS: f64 = 10_000_000.0;
 /// The longest side of the frames: larger ones are scaled down by the player, as nothing shows them larger.
 const LARGEST: u32 = 2560;
-const fn span(milliseconds: i64) -> TimeSpan {
-    TimeSpan { Duration: milliseconds * 10_000 }
-}
+/// How often the controls hear where a playing video is.
+const REPORT: Duration = Duration::from_millis(100);
+/// How long a frame may take to come once a seek or the video ended.
+const SETTLE: Duration = Duration::from_millis(500);
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -60,6 +57,53 @@ pub struct Frame {
 // SAFETY: the handle is a number to every thread.
 unsafe impl Send for Frame {}
 
+/// The engine's device, on the adapter that draws the window.
+struct Device {
+    adapter: i64,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    manager: IMFDXGIDeviceManager,
+}
+
+impl Device {
+    /// On the adapter `luid`, or, until a window has told its own, on the first one, which GPUI takes too.
+    fn new(luid: i64) -> Result<Self> {
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+            let adapter: IDXGIAdapter1 = match luid {
+                0 => factory.EnumAdapters1(0)?,
+                luid => factory.EnumAdapterByLuid(LUID { LowPart: luid as u32, HighPart: (luid >> 32) as i32 })?,
+            };
+            let on = adapter.GetDesc1()?.AdapterLuid;
+            let make = |flags| -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+                let (mut device, mut context) = (None, None);
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    flags,
+                    Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1]),
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )?;
+                Ok((device.ok_or(E_FAIL)?, context.ok_or(E_FAIL)?))
+            };
+            // Without a video processor of its own the adapter still draws frames decoded in memory.
+            let (device, context) =
+                make(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT).or_else(|_| make(D3D11_CREATE_DEVICE_BGRA_SUPPORT))?;
+            // The engine draws from threads of its own.
+            let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+            let (mut token, mut manager) = (0, None);
+            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+            let manager = manager.ok_or(E_FAIL)?;
+            manager.ResetDevice(&device, token)?;
+            Ok(Device { adapter: ((on.HighPart as i64) << 32) | on.LowPart as i64, device, context, manager })
+        }
+    }
+}
+
 struct Slot {
     texture: ID3D11Texture2D,
     mutex: IDXGIKeyedMutex,
@@ -67,42 +111,20 @@ struct Slot {
     id: u64,
 }
 
-/// The textures of one size on one adapter: the one the player draws into, and two that take turns being the newest, so
-/// the window never waits for a frame that is still being drawn.
+/// The textures of one size: the one the engine draws into, and two that take turns being the newest, so the window never
+/// waits for a frame that is still being drawn.
 struct Frames {
-    adapter: i64,
     size: (u32, u32),
-    context: ID3D11DeviceContext,
     target: ID3D11Texture2D,
-    surface: IDirect3DSurface,
     slots: [Slot; 2],
     newest: usize,
 }
-// SAFETY: the device is multithread protected, and the frames are only used under their lock.
-unsafe impl Send for Frames {}
 
 impl Frames {
-    fn new(luid: i64, size: (u32, u32)) -> Result<Self> {
-        unsafe {
-            let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
-            let adapter: IDXGIAdapter1 = factory.EnumAdapterByLuid(LUID { LowPart: luid as u32, HighPart: (luid >> 32) as i32 })?;
-            let (mut device, mut context) = (None, None);
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1]),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let (device, context): (ID3D11Device, ID3D11DeviceContext) = (device.ok_or(E_FAIL)?, context.ok_or(E_FAIL)?);
-            // The player draws from its own threads.
-            let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
-            let texture = |shared: bool| -> Result<ID3D11Texture2D> {
-                let mut texture = None;
+    fn new(device: &ID3D11Device, size: (u32, u32)) -> Result<Self> {
+        let texture = |shared: bool| -> Result<ID3D11Texture2D> {
+            let mut texture = None;
+            unsafe {
                 device.CreateTexture2D(
                     &D3D11_TEXTURE2D_DESC {
                         Width: size.0,
@@ -119,92 +141,76 @@ impl Frames {
                     None,
                     Some(&mut texture),
                 )?;
-                Ok(texture.ok_or(E_FAIL)?)
-            };
-            let slot = || -> Result<Slot> {
-                static IDS: AtomicU64 = AtomicU64::new(1);
-                let texture = texture(true)?;
-                Ok(Slot {
-                    mutex: texture.cast()?,
-                    handle: texture.cast::<IDXGIResource>()?.GetSharedHandle()?,
-                    id: IDS.fetch_add(1, Ordering::Relaxed),
-                    texture,
-                })
-            };
-            let target = texture(false)?;
-            let surface = CreateDirect3D11SurfaceFromDXGISurface(&target.cast::<IDXGISurface>()?)?.cast()?;
-            Ok(Frames { adapter: luid, size, context, target, surface, slots: [slot()?, slot()?], newest: 0 })
-        }
+            }
+            Ok(texture.ok_or(E_FAIL)?)
+        };
+        let slot = || -> Result<Slot> {
+            static IDS: AtomicU64 = AtomicU64::new(1);
+            let texture = texture(true)?;
+            Ok(Slot {
+                mutex: texture.cast()?,
+                handle: unsafe { texture.cast::<IDXGIResource>()?.GetSharedHandle()? },
+                id: IDS.fetch_add(1, Ordering::Relaxed),
+                texture,
+            })
+        };
+        Ok(Frames { size, target: texture(false)?, slots: [slot()?, slot()?], newest: 0 })
     }
 
-    /// The player's current frame, as the newest one.
-    fn take(&mut self, player: &MediaPlayer, serial: u64) -> Result<Frame> {
-        player.CopyFrameToVideoSurface(&self.surface)?;
-        let next = 1 - self.newest;
-        let slot = &self.slots[next];
+    /// The engine's current frame, as the newest one.
+    fn take(&mut self, engine: &IMFMediaEngine, context: &ID3D11DeviceContext, serial: u64) -> Result<Frame> {
+        let (width, height) = self.size;
+        let slot = &self.slots[1 - self.newest];
         unsafe {
+            engine.TransferVideoFrame(&self.target, None, &RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 }, None)?;
             // Only the window can hold it, for as long as one draw takes. A timeout is a positive code, so not `?`.
             let held = (Interface::vtable(&slot.mutex).AcquireSync)(Interface::as_raw(&slot.mutex), 0, 100);
             if held != HRESULT(0) {
                 return Err(E_FAIL.into());
             }
-            self.context.CopyResource(&slot.texture, &self.target);
+            context.CopyResource(&slot.texture, &self.target);
             slot.mutex.ReleaseSync(0)?;
         }
-        self.newest = next;
-        Ok(Frame {
-            serial,
-            handle: slot.handle.0,
-            texture: slot.id,
-            width: self.size.0 as f32,
-            height: self.size.1 as f32,
-            turn: [1.0, 0.0, 0.0, 1.0],
-        })
+        self.newest = 1 - self.newest;
+        Ok(Frame { serial, handle: slot.handle.0, texture: slot.id, width: width as f32, height: height as f32, turn: [1.0, 0.0, 0.0, 1.0] })
     }
 }
 
-/// What the player's threads, the commands and the window share.
+/// What the window reads, from its own thread.
 pub struct Shared {
     id: String,
     generation: Value,
-    /// Asked to play: until it does, it is waiting, not paused.
-    wanted: AtomicBool,
-    ended: AtomicBool,
-    closed: AtomicBool,
-    failed: Mutex<Option<String>>,
-    /// Where a seek is on its way to, shown until it is there: the player still says the old time meanwhile.
-    seeking: Mutex<Option<f64>>,
-    reports: AtomicU64,
-    /// The newest report sent.
-    told: Mutex<u64>,
-    /// The adapter that draws the window; 0 until the window has asked for a frame.
+    /// The adapter that draws the window; 0 until it has asked for a frame.
     adapter: AtomicI64,
-    frames: Mutex<Option<Frames>>,
+    /// A new frame can come: it plays, or was moved.
+    live: AtomicBool,
+    /// The window waits for an answer already.
+    asked: AtomicBool,
     newest: Mutex<Option<Frame>>,
     serial: AtomicU64,
 }
+
+/// The adapter that drew the last video: the next one starts there.
+static ADAPTER: AtomicI64 = AtomicI64::new(0);
 
 impl Shared {
     fn new(id: &str, generation: Value) -> Self {
         Shared {
             id: id.to_owned(),
             generation,
-            wanted: AtomicBool::new(false),
-            ended: AtomicBool::new(false),
-            closed: AtomicBool::new(false),
-            failed: Mutex::new(None),
-            seeking: Mutex::new(None),
-            reports: AtomicU64::new(0),
-            told: Mutex::new(0),
             adapter: AtomicI64::new(0),
-            frames: Mutex::new(None),
+            live: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
             newest: Mutex::new(None),
             serial: AtomicU64::new(0),
         }
     }
 
-    /// A counter the window compares: another number for every frame.
+    /// Another number for every frame. The window compares it each time it may draw, and that is what looks for the next frame.
     pub fn serial(&self) -> u64 {
+        if self.live.load(Ordering::Acquire) && !self.asked.swap(true, Ordering::AcqRel) {
+            send(Order::Frame(self.id.clone()));
+        }
         self.serial.load(Ordering::Acquire)
     }
 
@@ -212,210 +218,274 @@ impl Shared {
         *locked(&self.newest)
     }
 
-    /// The window draws on this adapter. The frame of a paused video is made again for a new one.
+    /// The window draws on this adapter.
     pub fn draws_on(&self, luid: i64) {
         if self.adapter.swap(luid, Ordering::AcqRel) != luid {
-            send(Order::Frame(self.id.clone()));
+            ADAPTER.store(luid, Ordering::Release);
+            send(Order::Adapter(self.id.clone()));
+        }
+    }
+}
+
+/// The engine's events come on its threads and may not call it back: they wait their turn like commands.
+#[implement(IMFMediaEngineNotify)]
+struct Notify {
+    id: String,
+    engine: u64,
+}
+
+impl IMFMediaEngineNotify_Impl for Notify_Impl {
+    fn EventNotify(&self, event: u32, param: usize, _: u32) -> Result<()> {
+        send(Order::Event { id: self.id.clone(), engine: self.engine, event: MF_MEDIA_ENGINE_EVENT(event as i32), param });
+        Ok(())
+    }
+}
+
+struct Engine {
+    /// Tells its events from those of the engine before it.
+    number: u64,
+    engine: IMFMediaEngine,
+    device: Device,
+}
+// SAFETY: the engine is free threaded; it moves to another thread only to shut down.
+unsafe impl Send for Engine {}
+
+impl Engine {
+    /// A paused one for `url`.
+    fn new(id: &str, url: &str) -> Result<Self> {
+        static NUMBERS: AtomicU64 = AtomicU64::new(1);
+        let number = NUMBERS.fetch_add(1, Ordering::Relaxed);
+        // The adapter may be gone since it drew the last video.
+        let device = Device::new(ADAPTER.load(Ordering::Acquire)).or_else(|_| Device::new(0))?;
+        unsafe {
+            let mut attributes = None;
+            MFCreateAttributes(&mut attributes, 3)?;
+            let attributes = attributes.ok_or(MF_E_NOT_INITIALIZED)?;
+            let notify: IMFMediaEngineNotify = Notify { id: id.to_owned(), engine: number }.into();
+            attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
+            attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &device.manager)?;
+            attributes.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
+            let factory: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
+            let engine = factory.CreateInstance(0, &attributes)?;
+            engine.SetSource(&BSTR::from(url))?;
+            Ok(Engine { number, engine, device })
         }
     }
 
-    /// Makes the player's current frame the newest one.
-    fn take(&self, player: &MediaPlayer) {
-        let adapter = self.adapter.load(Ordering::Acquire);
-        if adapter == 0 || self.closed.load(Ordering::Acquire) {
+    /// Shutting down waits for the pipeline: nothing else does.
+    fn close(self) {
+        std::thread::spawn(move || {
+            let whole = self;
+            let _ = unsafe { whole.engine.Shutdown() };
+        });
+    }
+}
+
+struct Video {
+    url: String,
+    shared: Arc<Shared>,
+    engine: Engine,
+    frames: Option<Frames>,
+    /// Asked to play: until it does, it is waiting, not paused.
+    wanted: bool,
+    ended: bool,
+    failed: Option<String>,
+    /// Where a seek is on its way to, shown until it is there: the engine still says the old time meanwhile.
+    seeking: Option<f64>,
+    /// Frames may come until then though it doesn't play.
+    settles: Option<Instant>,
+}
+
+impl Video {
+    fn open(shared: Arc<Shared>, url: String) -> Result<Self> {
+        if !video_address(&url) {
+            return Err(E_INVALIDARG.into());
+        }
+        let engine = Engine::new(&shared.id, &url)?;
+        Ok(Video { url, shared, engine, frames: None, wanted: false, ended: false, failed: None, seeking: None, settles: None })
+    }
+
+    /// `{op: "video", action: play | pause | mute {muted} | seek {time}}`.
+    fn command(&mut self, command: &Map<String, Value>) -> Result<()> {
+        let engine = self.engine.engine.clone();
+        match command.get("action").and_then(Value::as_str).unwrap_or_default() {
+            "play" => {
+                if self.ended {
+                    self.seek(0.0)?;
+                }
+                self.wanted = true;
+                unsafe { engine.Play()? };
+            }
+            "pause" => {
+                self.wanted = false;
+                unsafe { engine.Pause()? };
+            }
+            "mute" => unsafe { engine.SetMuted(command.get("muted").and_then(Value::as_bool).unwrap_or(false))? },
+            "seek" => self.seek(command.get("time").and_then(Value::as_f64).unwrap_or(0.0).max(0.0))?,
+            _ => return Ok(()),
+        }
+        self.report();
+        Ok(())
+    }
+
+    fn seek(&mut self, seconds: f64) -> Result<()> {
+        self.ended = false;
+        self.seeking = Some(seconds);
+        unsafe { self.engine.engine.SetCurrentTime(seconds) }
+    }
+
+    fn event(&mut self, event: MF_MEDIA_ENGINE_EVENT, param: usize) {
+        match event {
+            MF_MEDIA_ENGINE_EVENT_ENDED => {
+                self.ended = true;
+                self.wanted = false;
+                self.settles = Some(Instant::now() + SETTLE);
+            }
+            MF_MEDIA_ENGINE_EVENT_SEEKED => {
+                self.seeking = None;
+                self.settles = Some(Instant::now() + SETTLE);
+            }
+            MF_MEDIA_ENGINE_EVENT_ERROR => self.fail(match MF_MEDIA_ENGINE_ERR(param as i32) {
+                MF_MEDIA_ENGINE_ERR_NETWORK => "The video stopped arriving.",
+                _ => "Windows can’t play this video.",
+            }),
+            MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA
+            | MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE
+            | MF_MEDIA_ENGINE_EVENT_FORMATCHANGE
+            | MF_MEDIA_ENGINE_EVENT_PLAYING
+            | MF_MEDIA_ENGINE_EVENT_PAUSE
+            | MF_MEDIA_ENGINE_EVENT_WAITING
+            | MF_MEDIA_ENGINE_EVENT_CANPLAY => {}
+            _ => return,
+        }
+        self.report();
+    }
+
+    fn fail(&mut self, message: &str) {
+        self.failed = Some(message.to_owned());
+        self.wanted = false;
+        let _ = unsafe { self.engine.engine.Pause() };
+    }
+
+    fn size(&self) -> (u32, u32) {
+        let (mut width, mut height) = (0, 0);
+        let _ = unsafe { self.engine.engine.GetNativeVideoSize(Some(&mut width), Some(&mut height)) };
+        (width, height)
+    }
+
+    /// Makes the engine's current frame the newest one, if it is another one.
+    fn take(&mut self) {
+        let engine = &self.engine.engine;
+        let mut time = 0;
+        // Not the wrapper: "no new frame" is a success to it.
+        if unsafe { (Interface::vtable(engine).OnVideoStreamTick)(Interface::as_raw(engine), &mut time) } != HRESULT(0) {
             return;
         }
-        let Ok(session) = player.PlaybackSession() else { return };
-        let (width, height) = (session.NaturalVideoWidth().unwrap_or(0), session.NaturalVideoHeight().unwrap_or(0));
+        let (width, height) = self.size();
         if width == 0 || height == 0 {
             return;
         }
         let largest = width.max(height);
         let fit = |side: u32| if largest > LARGEST { (side as u64 * LARGEST as u64 / largest as u64).max(1) as u32 } else { side };
         let size = (fit(width), fit(height));
-        let mut frames = locked(&self.frames);
-        if frames.as_ref().is_none_or(|f| f.adapter != adapter || f.size != size) {
-            match Frames::new(adapter, size) {
-                Ok(made) => *frames = Some(made),
+        if self.frames.as_ref().is_none_or(|frames| frames.size != size) {
+            match Frames::new(&self.engine.device.device, size) {
+                Ok(made) => self.frames = Some(made),
                 Err(error) => {
                     eprintln!("[kybern-webview] video: {error:?}");
-                    self.fail(player, "This computer’s graphics can’t show the video in Kybern.".into());
+                    self.fail("This computer’s graphics can’t show the video in Kybern.");
+                    self.report();
                     return;
                 }
             }
         }
-        let serial = self.serial.load(Ordering::Acquire) + 1;
-        match frames.as_mut().map(|frames| frames.take(player, serial)) {
-            Some(Ok(frame)) => {
-                let mut newest = locked(&self.newest);
-                // Closed meanwhile: nothing keeps it.
-                if !self.closed.load(Ordering::Acquire) {
-                    *newest = Some(frame);
-                    self.serial.store(serial, Ordering::Release);
+        let serial = self.shared.serial.load(Ordering::Acquire) + 1;
+        let Some(frames) = self.frames.as_mut() else { return };
+        match frames.take(&self.engine.engine, &self.engine.device.context, serial) {
+            Ok(frame) => {
+                *locked(&self.shared.newest) = Some(frame);
+                self.shared.serial.store(serial, Ordering::Release);
+            }
+            Err(error) => {
+                eprintln!("[kybern-webview] video frame: {error:?}");
+                // The driver restarted, or the adapter went away.
+                if unsafe { self.engine.device.device.GetDeviceRemovedReason() }.is_err() {
+                    self.reopen();
                 }
             }
-            Some(Err(error)) => {
-                // The driver restarted or the adapter went away: the next frame gets new textures.
-                eprintln!("[kybern-webview] video frame: {error:?}");
-                *frames = None;
-            }
-            None => {}
         }
     }
 
-    fn fail(&self, player: &MediaPlayer, message: String) {
-        *locked(&self.failed) = Some(message);
-        let _ = player.Pause();
-        self.report(player);
+    /// Goes on where it was, on the adapter that draws the window now.
+    fn reopen(&mut self) {
+        let old = &self.engine.engine;
+        let (at, muted) = (self.seeking.unwrap_or_else(|| unsafe { old.GetCurrentTime() }), unsafe { old.GetMuted() }.as_bool());
+        match Engine::new(&self.shared.id, &self.url) {
+            Ok(engine) => {
+                std::mem::replace(&mut self.engine, engine).close();
+                self.frames = None;
+                let engine = &self.engine.engine;
+                let _ = unsafe { engine.SetMuted(muted) };
+                if self.wanted {
+                    let _ = unsafe { engine.Play() };
+                }
+                let _ = self.seek(at);
+            }
+            Err(error) => {
+                eprintln!("[kybern-webview] video: {error:?}");
+                self.fail("This computer’s graphics can’t show the video in Kybern.");
+            }
+        }
+        self.report();
     }
 
-    /// What the controls show: sent when playback changes and ten times a second while it runs. From several threads: one that
-    /// read the player before another did must not have the last word.
-    fn report(&self, player: &MediaPlayer) {
-        let turn = self.reports.fetch_add(1, Ordering::AcqRel) + 1;
-        let Ok(session) = player.PlaybackSession() else { return };
-        let seconds = |span: Result<TimeSpan>| span.map_or(0.0, |s| (s.Duration as f64 / TICKS).max(0.0));
-        let failed = locked(&self.failed).clone();
-        let state = if failed.is_some() {
+    /// What the controls show: sent when playback changes and ten times a second while it runs.
+    fn report(&self) {
+        let engine = &self.engine.engine;
+        let known = |seconds: f64| if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+        let (width, height) = self.size();
+        let state = if self.failed.is_some() {
             "failed"
-        } else if self.ended.load(Ordering::Acquire) {
+        } else if self.ended {
             "ended"
-        } else if !self.wanted.load(Ordering::Acquire) {
-            // The player goes on saying it plays for a moment after `Pause`.
+        } else if !self.wanted {
             "paused"
-        } else if session.PlaybackState() == Ok(MediaPlaybackState::Playing) {
+        } else if unsafe { engine.GetReadyState() } >= MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA.0 as u16 && !unsafe { engine.IsSeeking() }.as_bool() {
             "playing"
         } else {
             "waiting"
         };
-        let time = (*locked(&self.seeking)).unwrap_or_else(|| seconds(session.Position()));
-        let report = json!({"id": self.id, "generation": self.generation, "type": "video", "state": state, "time": time,
-            "duration": seconds(session.NaturalDuration()), "muted": player.IsMuted().unwrap_or(false),
-            "width": session.NaturalVideoWidth().unwrap_or(0), "height": session.NaturalVideoHeight().unwrap_or(0),
-            "message": failed.unwrap_or_default()});
-        let mut told = locked(&self.told);
-        if *told < turn {
-            *told = turn;
-            emit(report);
-        }
-    }
-}
-
-struct Video {
-    player: MediaPlayer,
-    timer: ThreadPoolTimer,
-    shared: Arc<Shared>,
-}
-
-impl Video {
-    /// A paused player for `url`.
-    fn open(shared: Arc<Shared>, url: &str) -> Result<Self> {
-        if !video_address(url) {
-            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
-        }
-        let player = MediaPlayer::new()?;
-        // The media keys and Windows' own media panel stay with the person's music.
-        player.CommandManager()?.SetIsEnabled(false)?;
-        player.SetAutoPlay(false)?;
-        player.SetIsVideoFrameServerEnabled(true)?;
-        let on = shared.clone();
-        player.VideoFrameAvailable(&TypedEventHandler::new(move |player: windows::core::Ref<MediaPlayer>, _| {
-            player.as_ref().inspect(|player| on.take(player));
-            Ok(())
-        }))?;
-        let on = shared.clone();
-        player.MediaEnded(&TypedEventHandler::new(move |player: windows::core::Ref<MediaPlayer>, _| {
-            on.ended.store(true, Ordering::Release);
-            on.wanted.store(false, Ordering::Release);
-            player.as_ref().inspect(|player| on.report(player));
-            Ok(())
-        }))?;
-        let on = shared.clone();
-        player.MediaFailed(&TypedEventHandler::new(
-            move |player: windows::core::Ref<MediaPlayer>,
-                  args: windows::core::Ref<windows::Media::Playback::MediaPlayerFailedEventArgs>| {
-                let detail = args.as_ref().and_then(|a| a.ErrorMessage().ok()).map(|m| m.to_string()).filter(|m| !m.is_empty());
-                player.as_ref().inspect(|player| on.fail(player, detail.unwrap_or_else(|| "Windows can’t play this video.".into())));
-                Ok(())
-            },
-        ))?;
-        let session = player.PlaybackSession()?;
-        let (on, of) = (shared.clone(), player.clone());
-        session.PlaybackStateChanged(&TypedEventHandler::new(move |_, _| {
-            on.report(&of);
-            Ok(())
-        }))?;
-        let (on, of) = (shared.clone(), player.clone());
-        session.NaturalVideoSizeChanged(&TypedEventHandler::new(move |_, _| {
-            on.report(&of);
-            Ok(())
-        }))?;
-        let (on, of) = (shared.clone(), player.clone());
-        session.SeekCompleted(&TypedEventHandler::new(move |_, _| {
-            *locked(&on.seeking) = None;
-            on.report(&of);
-            Ok(())
-        }))?;
-        let (on, of) = (shared.clone(), player.clone());
-        let timer = ThreadPoolTimer::CreatePeriodicTimer(
-            &TimerElapsedHandler::new(move |_| {
-                if of.PlaybackSession()?.PlaybackState()? == MediaPlaybackState::Playing {
-                    on.report(&of);
-                }
-                Ok(())
-            }),
-            span(100),
-        )?;
-        player.SetSource(&MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(url))?)?)?;
-        Ok(Video { player, timer, shared })
+        emit(json!({"id": self.shared.id, "generation": self.shared.generation, "type": "video", "state": state,
+            "time": self.seeking.unwrap_or_else(|| known(unsafe { engine.GetCurrentTime() })),
+            "duration": known(unsafe { engine.GetDuration() }), "muted": unsafe { engine.GetMuted() }.as_bool(),
+            "width": width, "height": height, "message": self.failed.clone().unwrap_or_default()}));
     }
 
-    /// `{op: "video", action: play | pause | mute {muted} | seek {time}}`.
-    fn command(&self, command: &Map<String, Value>) -> Result<()> {
-        let shared = &self.shared;
-        let to = |seconds: f64| {
-            shared.ended.store(false, Ordering::Release);
-            *locked(&shared.seeking) = Some(seconds);
-            self.player.PlaybackSession()?.SetPosition(TimeSpan { Duration: (seconds * TICKS) as i64 })
-        };
-        match command.get("action").and_then(Value::as_str).unwrap_or_default() {
-            "play" => {
-                if shared.ended.load(Ordering::Acquire) {
-                    to(0.0)?;
-                }
-                shared.wanted.store(true, Ordering::Release);
-                self.player.Play()?;
-            }
-            "pause" => {
-                shared.wanted.store(false, Ordering::Release);
-                self.player.Pause()?;
-            }
-            "mute" => self.player.SetIsMuted(command.get("muted").and_then(Value::as_bool).unwrap_or(false))?,
-            "seek" => to(command.get("time").and_then(Value::as_f64).unwrap_or(0.0).max(0.0))?,
-            _ => return Ok(()),
+    /// Whether the window has to look for frames.
+    fn settle(&mut self) {
+        if self.settles.is_some_and(|until| until < Instant::now()) {
+            self.settles = None;
         }
-        shared.report(&self.player);
-        Ok(())
+        let live = self.failed.is_none() && (self.wanted || self.seeking.is_some() || self.settles.is_some());
+        self.shared.live.store(live, Ordering::Release);
     }
 
     fn close(self) {
-        self.shared.closed.store(true, Ordering::Release);
-        let _ = self.timer.Cancel();
-        let _ = self.player.Pause();
-        // Closing waits for the pipeline: the next video does not.
-        std::thread::spawn(move || {
-            let _ = self.player.Close();
-            *locked(&self.shared.newest) = None;
-            *locked(&self.shared.frames) = None;
-        });
+        self.shared.live.store(false, Ordering::Release);
+        *locked(&self.shared.newest) = None;
+        let _ = unsafe { self.engine.engine.Pause() };
+        self.engine.close();
     }
 }
 
 enum Order {
     Open(Arc<Shared>, String),
     Command(String, Map<String, Value>),
-    /// The window draws on another adapter now.
+    /// The window may draw one.
     Frame(String),
+    /// The window draws on another adapter now.
+    Adapter(String),
+    Event { id: String, engine: u64, event: MF_MEDIA_ENGINE_EVENT, param: usize },
     Close(String),
 }
 
@@ -431,31 +501,66 @@ fn send(order: Order) {
 }
 
 fn run(orders: mpsc::Receiver<Order>) {
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = MFStartup(MF_VERSION, 0);
+    }
     let mut players: HashMap<String, Video> = HashMap::new();
-    for order in orders {
+    let mut told = Instant::now();
+    loop {
+        let order = if players.values().any(|video| video.wanted) {
+            match orders.recv_timeout(REPORT.saturating_sub(told.elapsed())) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                order => order.ok(),
+            }
+        } else {
+            let Ok(order) = orders.recv() else { return };
+            Some(order)
+        };
         match order {
-            Order::Open(shared, url) => match Video::open(shared.clone(), &url) {
+            Some(Order::Open(shared, url)) => match Video::open(shared.clone(), url) {
                 Ok(video) => {
                     players.insert(shared.id.clone(), video);
                 }
                 Err(error) => emit(json!({"id": shared.id, "generation": shared.generation, "type": "failed", "message": error.message()})),
             },
-            Order::Command(id, command) => {
-                if let Some(Err(error)) = players.get(&id).map(|video| video.command(&command)) {
-                    eprintln!("[kybern-webview] video: {error:?}");
+            Some(Order::Command(id, command)) => {
+                if let Some(video) = players.get_mut(&id) {
+                    if let Err(error) = video.command(&command) {
+                        eprintln!("[kybern-webview] video: {error:?}");
+                    }
+                    video.settle();
                 }
             }
-            Order::Frame(id) => {
-                if let Some(video) = players.get(&id) {
-                    video.shared.take(&video.player);
+            Some(Order::Frame(id)) => {
+                if let Some(video) = players.get_mut(&id) {
+                    video.shared.asked.store(false, Ordering::Release);
+                    video.take();
+                    video.settle();
                 }
             }
-            Order::Close(id) => {
+            Some(Order::Adapter(id)) => {
+                if let Some(video) = players.get_mut(&id).filter(|video| video.engine.device.adapter != video.shared.adapter.load(Ordering::Acquire)) {
+                    video.reopen();
+                    video.settle();
+                }
+            }
+            Some(Order::Event { id, engine, event, param }) => {
+                if let Some(video) = players.get_mut(&id).filter(|video| video.engine.number == engine) {
+                    video.event(event, param);
+                    video.settle();
+                }
+            }
+            Some(Order::Close(id)) => {
                 if let Some(video) = players.remove(&id) {
                     video.close();
                 }
             }
+            None => {}
+        }
+        if told.elapsed() >= REPORT {
+            told = Instant::now();
+            players.values().filter(|video| video.wanted).for_each(Video::report);
         }
     }
 }
