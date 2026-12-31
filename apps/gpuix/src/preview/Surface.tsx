@@ -3,6 +3,7 @@ import { problemSentence } from '../problems/sentence.ts'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds, type ElementBoundsEvent } from '../native/layout.ts'
 import { webHost } from '../native/webview.ts'
+import { useWebLayer } from '../native/web-occlusion.ts'
 import { WebSurface } from '../native/WebSurface.tsx'
 import { viewportLayout } from '../../../../packages/kybern-client/src/previewViewport.ts'
 import { validateBridgeMessage } from '../../../../packages/kybern-client/src/previewTarget.ts'
@@ -13,7 +14,7 @@ import { currentAddress, reloadAddress } from './address.ts'
 import { DeviceRails } from './DeviceRails.tsx'
 import { webDocumentEnter } from '../motion/kit.tsx'
 
-type Slot = { kind: 'dock' | 'mini'; bounds: ElementBoundsEvent }
+type Slot = { kind: 'dock' | 'mini'; bounds: ElementBoundsEvent; layer: number }
 const slots = new Map<string, Map<string, Slot>>(), placements = new Map<string, () => void>()
 const dockedSizes = new Map<string, { w: number; h: number }>()
 export const previewDockSize = (id: string) => dockedSizes.get(id) ?? { w: 16, h: 10 }
@@ -21,7 +22,7 @@ export const previewDocumentId = (id: string) => `preview:${id}`
 
 /** Slots only publish geometry. Dock/mini switches never move or recreate a web view. */
 export function PreviewSlot({ threadId, kind }: { threadId: string; kind: 'dock' | 'mini' }) {
-  const renderer = useGpuixRequired(), ref = useRef<PublicInstance | null>(null)
+  const renderer = useGpuixRequired(), ref = useRef<PublicInstance | null>(null), layer = useWebLayer()
   const [size, setSize] = useState({ width: 0, height: 0 })
   useEffect(() => {
     if (!ref.current) return
@@ -29,11 +30,11 @@ export function PreviewSlot({ threadId, kind }: { threadId: string; kind: 'dock'
     const stop = observeElementBounds(renderer, ref.current.id, bounds => {
       let entries = slots.get(threadId)
       if (!entries) slots.set(threadId, entries = new Map())
-      entries.set(key, { kind, bounds }); placements.get(threadId)?.()
+      entries.set(key, { kind, bounds, layer }); placements.get(threadId)?.()
       if (kind === 'dock' && bounds.rect) { const { width, height } = bounds.rect; setSize(previous => previous.width === width && previous.height === height ? previous : { width, height }) }
     })
     return () => { stop(); slots.get(threadId)?.delete(key); if (!slots.get(threadId)?.size) slots.delete(threadId); placements.get(threadId)?.() }
-  }, [renderer, threadId, kind])
+  }, [renderer, threadId, kind, layer])
   return <div ref={ref} testId={`preview-slot-${kind}`} style={{ flexGrow: 1, minHeight: 0, width: '100%', position: 'relative' }}>{kind === 'dock' && <DeviceRails threadId={threadId} width={size.width} height={size.height} />}<WebSurface id={previewDocumentId(threadId)} slot={kind} /></div>
 }
 
@@ -72,7 +73,7 @@ export function PreviewSurface({ threadId }: { threadId: string }) {
       const frame = { x: rect.x + fit.left, y: rect.y + fit.top, width: logical.w * fit.scale, height: logical.h * fit.scale }
       const x = Math.max(frame.x, clip.x), y = Math.max(frame.y, clip.y)
       const clipped = { x, y, width: Math.max(0, Math.min(frame.x + frame.width, clip.x + clip.width) - x), height: Math.max(0, Math.min(frame.y + frame.height, clip.y + clip.height) - y) }
-      webHost.place(id, frame, clipped, { width: logical.w, height: logical.h, scale: fit.scale, left: 0, top: 0, radius: kind === 'mini' ? 12 : 0, roundedClips: slot?.bounds.roundedClips, slot: kind, slotRect: rect })
+      webHost.place(id, frame, clipped, { width: logical.w, height: logical.h, scale: fit.scale, left: 0, top: 0, radius: kind === 'mini' ? 12 : 0, roundedClips: slot?.bounds.roundedClips, slot: kind, slotRect: rect }, true, slot?.layer)
     }
     placements.set(threadId, place); place()
     return () => { clearTimeout(hiddenTimer.current); placements.delete(threadId); webHost.hide(id) }

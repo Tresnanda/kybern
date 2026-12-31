@@ -82,7 +82,7 @@ function Cards() {
   // The layer takes the card's radius and no blur of its own, as the toasts' layers do: without it the corners paint black.
   // Below the large picture and video (4): it dims with the rest of the window behind them.
   return <anchored position={{ x: size.width - 12, y: 54 }} anchor="topRight" fit="snap" snapMargin={8} deferred priority={3} occlude={show} backdrop={LAYER_BACKING} style={{ borderRadius: RADIUS.xl }}>
-    <WebCover radius={RADIUS.xl}><Presence show={show} enter={REDUCED_MOTION ? fadeTransform() : { ...enterTransform('panel')!, initial: { opacity: 0, translateY: -8 } }} exit={{ to: { opacity: 0, translateY: -8 }, duration: 0.15 }}>
+    <WebCover stack="floating" radius={RADIUS.xl}><Presence show={show} enter={REDUCED_MOTION ? fadeTransform() : { ...enterTransform('panel')!, initial: { opacity: 0, translateY: -8 } }} exit={{ to: { opacity: 0, translateY: -8 }, duration: 0.15 }}>
       <OfferCard key={card.id} offer={card} view={view}
         onAccept={(answer) => { handle(card); void acceptOffer(view, card, answer) }}
         onLater={() => { handle(card); void answerOffer(card, 'later') }}

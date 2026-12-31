@@ -356,7 +356,7 @@ function GhostLayer({ layer, leaving = false }: { layer: Layer; leaving?: boolea
   const width = WIDTH * (1 - 0.05 * step)
   return (
     <anchored position={{ x: x - (WIDTH - width) / 2, y: y - PEEK * step }} anchor="bottomRight" fit="snap" snapMargin={8} deferred priority={6 - step} occlude backdrop={BACKING} style={{ borderRadius: 10 }}>
-      <WebCover top radius={10}><div onMouseEnter={hoverStack(true)} paintTransform={fade} style={{ width, height, borderRadius: 10, borderWidth: 1, borderColor: g.on ? g.frostRim : t.border, backgroundColor: g.on ? g.denseFloat : t.glass.dense }} /></WebCover>
+      <WebCover stack="notice" radius={10}><div onMouseEnter={hoverStack(true)} paintTransform={fade} style={{ width, height, borderRadius: 10, borderWidth: 1, borderColor: g.on ? g.frostRim : t.border, backgroundColor: g.on ? g.denseFloat : t.glass.dense }} /></WebCover>
     </anchored>
   )
 }
@@ -413,7 +413,7 @@ function ToastLayer({ layer }: { layer: Layer }) {
       occlude
       backdrop={BACKING}
     >
-      <WebCover top radius={10}><div ref={card} paintTransform={fade} onMouseEnter={hoverStack(true)} onMouseLeave={hoverStack(false)}>
+      <WebCover stack="notice" radius={10}><div ref={card} paintTransform={fade} onMouseEnter={hoverStack(true)} onMouseLeave={hoverStack(false)}>
         <ToastCard item={item} />
       </div></WebCover>
     </anchored>

@@ -61,7 +61,7 @@ function Pill({ shown }: { shown: Shown }) {
   const shadow = { offsetX: 0, offsetY: 8, blurRadius: 24, spreadRadius: -6, color: t.variant === 'dark' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(0, 0, 0, 0.18)' }
   return (
     <anchored position={{ x: width / 2, y: TITLEBAR + 8 }} anchor="topCenter" fit="snap" snapMargin={8} deferred priority={7} backdrop={BACKING} style={{ borderRadius: 14 }}>
-      <WebCover top radius={14}><div testId="ui-zoom-pill" aria-live="polite" paintTransform={motion}
+      <WebCover stack="notice" radius={14}><div testId="ui-zoom-pill" aria-live="polite" paintTransform={motion}
         style={{ display: 'flex', alignItems: 'center', height: 28, paddingLeft: 12, paddingRight: 12, borderRadius: 14, borderWidth: 1, borderColor: t.cardEdge, backgroundColor: frostFill(g, 'pills', t.glass.dense), boxShadow: shadow, pointerEvents: 'none' }}>
         <Label color={t.text} size={13} lineHeight={18} weight={500} style={{ fontVariantNumeric: 'tabular-nums', pointerEvents: 'none' } as never}>{formatZoom(shown.zoom)}</Label>
         {shown.limit && <Label color={t.textSecondary} size={13} lineHeight={18} weight={400} style={{ pointerEvents: 'none' }}>{' · Largest that fits'}</Label>}

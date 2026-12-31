@@ -7,16 +7,20 @@ import { webHost } from './webview.ts'
 // ordinary document surfaces are cut out beneath every GPUI popup.
 export const WebLayer = createContext(0)
 export const useWebLayer = () => useContext(WebLayer)
-let nextLayer = 0
-const TOP = 1_000_000
-/** `top`: above everything that opens later too, as notices are. */
-export function useWebOcclusion(testId?: string, radius = 0, dim = 0, inputOnly = false, top = false) {
+/** Where a layer stands among pages and videos. What is in the window itself (a reply, the dock) is at 0. `floating`: a small
+ * card over the window, under every menu and dialog whenever either opened. `opened`: over what opened before it. `notice`: over
+ * all of them. */
+export type WebStack = 'floating' | 'opened' | 'notice'
+const FLOATING = 1, NOTICE = 1_000_000
+let nextLayer = 100
+export function useWebOcclusion(testId?: string, radius = 0, dim = 0, inputOnly = false, stack: WebStack = 'opened') {
   const renderer = useGpuixRequired()
   const [layer] = useState(() => ++nextLayer)
+  const order = stack === 'floating' ? FLOATING : stack === 'notice' ? NOTICE + layer : layer
   const id = testId ?? `web-occlusion-${layer}`
   useLayoutEffect(() => {
-    const stop = observeElementBounds(renderer, { testId: id }, event => webHost.occlusion(layer, event.clippedRect, radius, dim, top ? TOP + layer : layer, inputOnly))
+    const stop = observeElementBounds(renderer, { testId: id }, event => webHost.occlusion(layer, event.clippedRect, radius, dim, order, inputOnly))
     return () => { stop(); webHost.occlusion(layer, null) }
-  }, [renderer, id, layer, radius, dim, inputOnly, top])
-  return { id, layer }
+  }, [renderer, id, layer, order, radius, dim, inputOnly])
+  return { id, layer: order }
 }
