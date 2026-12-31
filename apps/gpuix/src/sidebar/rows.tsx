@@ -873,8 +873,8 @@ export const ChildRow = memo(function ChildRow({
           }}
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText lead bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
-            {/* A little quieter than its parent, so the parent stays dominant. */}
-            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
+            {/* As strong as any thread: the indent says whose it is, and a dimmed row reads as one whose machine is offline. */}
+            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : resting(t)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
             {badge && (
               <Label color={amberText(t)} size={10} weight={500} truncate style={{ flexShrink: 8, minWidth: 0 }} paintAnimation={pendingPop ? popAnimation() : undefined}>
