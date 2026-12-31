@@ -10,7 +10,7 @@
 //! - `wake`: the flag between Bun's thread and the UI thread (unit-tested anywhere).
 //! - `host` (Windows): WebView2 `CompositionController`s under a Windows.UI.Composition `DesktopWindowTarget` (topmost)
 //!   on GPUI's HWND, whose own DirectComposition target the zed fork creates as not topmost.
-//! - `video` (Windows): a reply's video in that same tree, played by Windows' `MediaPlayer`, and its thumbnail.
+//! - `video` (Windows): a reply's video, played by Windows' media engine and drawn by GPUI, and its thumbnail.
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
@@ -82,7 +82,9 @@ pub unsafe extern "C" fn kybern_web_command(json: *const c_char) {
     let Ok(text) = unsafe { CStr::from_ptr(json) }.to_str() else { return };
     let Ok(serde_json::Value::Object(command)) = serde_json::from_str::<serde_json::Value>(text) else { return };
     #[cfg(windows)]
-    host::command(command);
+    if let Some(command) = video::command(command) {
+        host::command(command);
+    }
     #[cfg(not(windows))]
     let _ = command;
 }
@@ -96,6 +98,60 @@ pub extern "C" fn kybern_web_available() -> i32 {
     return i32::from(host::runtime_supported());
     #[cfg(not(windows))]
     0
+}
+
+/// The video `id` for `<videosurface>` (`videosurface.rs` in the GPUIX fork), or null. It stays readable after its player
+/// closed, without a frame; [`kybern_video_close`] lets it go.
+///
+/// # Safety
+/// `id` is a NUL-terminated UTF-8 string.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kybern_video_open(id: *const c_char) -> *const video::Shared {
+    let id = unsafe { CStr::from_ptr(id) }.to_str().unwrap_or_default();
+    video::find(id).map_or(std::ptr::null(), std::sync::Arc::into_raw)
+}
+
+/// # Safety
+/// `video` is from [`kybern_video_open`] and not used again.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kybern_video_close(video: *const video::Shared) {
+    drop(unsafe { std::sync::Arc::from_raw(video) });
+}
+
+/// # Safety
+/// `video` is from [`kybern_video_open`].
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kybern_video_serial(video: *const video::Shared) -> u64 {
+    unsafe { &*video }.serial()
+}
+
+/// 1 and the newest frame, or 0.
+///
+/// # Safety
+/// `video` is from [`kybern_video_open`]; `frame` can be written.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kybern_video_frame(video: *const video::Shared, frame: *mut video::Frame) -> i32 {
+    match unsafe { &*video }.newest() {
+        Some(newest) => {
+            unsafe { frame.write(newest) };
+            1
+        }
+        None => 0,
+    }
+}
+
+/// The adapter (its LUID) that draws the window: the frames are put there.
+///
+/// # Safety
+/// `video` is from [`kybern_video_open`].
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kybern_video_adapter(video: *const video::Shared, luid: i64) {
+    unsafe { &*video }.draws_on(luid);
 }
 
 #[cfg(test)]

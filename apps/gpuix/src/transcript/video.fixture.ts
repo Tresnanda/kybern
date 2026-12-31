@@ -35,3 +35,8 @@ if (process.env.VIDEO_RELAY === '1') {
   KybernClient.prototype.openPage = function (path) { const base = this.endpoint.url.replace(/^ws/, 'http').replace(/\/ws$/, ''); return openRelay(`${base}${path}`, base) }
 }
 await import('../main.tsx')
+// A notice as tall as they get, once the check asks for one with this file. After the app: it picks the native addon.
+if (process.env.VIDEO_NOTICE) {
+  const { existsSync, rmSync } = await import('node:fs'), { toast } = await import('../shell/toasts.tsx')
+  setInterval(() => { if (existsSync(process.env.VIDEO_NOTICE!)) { rmSync(process.env.VIDEO_NOTICE!); toast.info('The recording is ready', { description: 'It runs for twelve seconds and has sound. '.repeat(10), duration: 6000 }) } }, 200)
+}

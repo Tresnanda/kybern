@@ -643,6 +643,10 @@ pub struct Thread {
     /// The person chose "Never move to Older" for this thread.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_out_of_older: bool,
+    /// Set while the person has marked this thread done. It sits in Older for as long (`older_at` is set too), even
+    /// one that "Never moves to Older"; what takes a thread out of Older takes this with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at: Option<DateTime<Utc>>,
     /// The plain text of the latest completed main-agent reply (Markdown stripped, about 240 characters, cut on a
     /// word with "…"), for thread lists. Never tool output, reasoning or subagent prose. The daemon fills it on
     /// `threads.list`, `threads.get` and the peer list snapshot only; it is not stored with the row, so a thread
@@ -3432,31 +3436,6 @@ pub struct Settings {
     pub sandboxes: crate::SandboxSettings,
 }
 
-/// When an idle thread counts as settled. An archived thread is always settled; a thread whose turn just ended is
-/// not, since agents often leave a dev server running on purpose.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SettleAfter {
-    /// Only archiving settles a thread.
-    #[default]
-    Never,
-    ThirtyMinutes,
-    TwoHours,
-    OneDay,
-}
-
-impl SettleAfter {
-    /// How long a thread goes without a turn before it settles, or `None` when only archiving settles it.
-    pub fn duration(self) -> Option<chrono::Duration> {
-        match self {
-            Self::Never => None,
-            Self::ThirtyMinutes => Some(chrono::Duration::minutes(30)),
-            Self::TwoHours => Some(chrono::Duration::hours(2)),
-            Self::OneDay => Some(chrono::Duration::days(1)),
-        }
-    }
-}
-
 /// The build output folders "Clean build output" removes when a project names none.
 pub const DEFAULT_BUILD_OUTPUT_FOLDERS: [&str; 11] =
     ["target", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "dist", "build", "DerivedData", ".build"];
@@ -3465,9 +3444,7 @@ pub const DEFAULT_BUILD_OUTPUT_FOLDERS: [&str; 11] =
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ThreadCleanupSettings {
-    /// When an idle thread settles.
-    pub settle_after: SettleAfter,
-    /// Stop the processes and ports a thread started once it settles.
+    /// Stop the processes and ports a thread started once it settles: archived, or in Older (Done on the desktop).
     pub stop_on_settle: bool,
     /// Remove the build output of a thread's worktree when the thread is archived.
     pub clean_on_archive: bool,

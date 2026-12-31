@@ -8,6 +8,7 @@ import { EDGE_FADE } from './native/local-build.ts'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { observeElementBounds } from './native/layout.ts'
 import { SidebarWindow, type SidebarWindowEntry } from './sidebar/Window.tsx'
+import { noteListed } from './nav/done.ts'
 import { getNav, setNav, useNav } from './nav/store.ts'
 import { filterByMachine } from './sidebar/MachineFilter.tsx'
 import { SidebarNav } from './sidebar/Nav.tsx'
@@ -131,6 +132,8 @@ export function Sidebar() {
     setShowAll((v) => ({ ...v, [id]: !v[id] }))
   }, [])
   const freeDraftSelected = onHome && !selectedId && !draft.projectId
+  // What "Mark as done" opens next.
+  useEffect(() => noteListed(rows.flatMap((row) => (row.kind === 'thread' && !row.done && !row.thread.coordinator_project_id ? [row.thread.id] : []))), [rows])
   // The thread rows on screen get their first page fetched ahead (at most 6, two at a time; `state.ts`).
   const threadRows = useRef(new Map<string, StateThread>())
   threadRows.current = new Map(rows.flatMap((row) => (row.kind === 'thread' || row.kind === 'child' ? [[row.key, row.thread as StateThread]] : [])))
@@ -270,6 +273,7 @@ function renderRow(
           nested={row.nested}
           placed={row.placed}
           project={row.project}
+          done={row.done}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}

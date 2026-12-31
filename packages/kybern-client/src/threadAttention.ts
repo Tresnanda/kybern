@@ -59,6 +59,8 @@ export function attentionKind(thread: Thread, signals: AttentionSignals): Attent
           ? "done"
           : null;
   if (!kind) return null;
+  // Marked done after it failed or finished: that is dealt with.
+  if (kind !== "blocked" && thread.done_at) return null;
   const dismissed = signals.attentionDismissals?.[thread.id];
   if (kind !== "done" && dismissed !== undefined && thread.last_seq <= dismissed) return null;
   return kind;

@@ -1,7 +1,7 @@
-// Settings → Projects (#297): what happens when a project's threads settle, and its worktrees' disk use with
+// Settings → Projects (#297): what happens when a project's threads are done, and its worktrees' disk use with
 // "Clean build output". Sizes load row by row after the list, so a large worktree never holds up the page.
 import { useEffect, useState } from 'react'
-import { DEFAULT_BUILD_OUTPUT_FOLDERS, type CleanupWorktree, type CleanupWorktreeCleanResult, type CleanupWorktreeUsage, type SettleAfter, type ThreadCleanupSettings } from '../../../../packages/kybern-client/src/types.ts'
+import { DEFAULT_BUILD_OUTPUT_FOLDERS, type CleanupWorktree, type CleanupWorktreeCleanResult, type CleanupWorktreeUsage, type ThreadCleanupSettings } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
@@ -17,13 +17,6 @@ import { latestSettings, updateSettings, useSettings } from './store.ts'
 import { RowDetail, RowValue } from './type.tsx'
 
 const TABULAR = { fontVariantNumeric: 'tabular-nums' } as never
-
-const SETTLE_CHOICES: { value: SettleAfter; label: string }[] = [
-  { value: 'never', label: 'Only when archived' },
-  { value: 'thirty_minutes', label: 'After 30 minutes idle' },
-  { value: 'two_hours', label: 'After 2 hours idle' },
-  { value: 'one_day', label: 'After a day idle' },
-]
 
 /** The folder list as people type it: names separated by commas or spaces. */
 export function parseFolders(text: string): string[] {
@@ -41,7 +34,7 @@ export function Projects() {
   const [projectId, setProjectId] = useState(projects[0]?.id ?? '')
   const project = projects.find((p) => p.id === projectId) ?? projects[0]
   if (!settings) return null
-  if (!project) return <Section title="Projects"><Row title="No projects yet" description="Add a project from the sidebar, then choose what happens when its threads settle." /></Section>
+  if (!project) return <Section title="Projects"><Row title="No projects yet" description="Add a project from the sidebar, then choose what happens when its threads are done." /></Section>
   const cleanup = settings.thread_cleanup?.[project.id] ?? {}
   const change = (patch: Partial<ThreadCleanupSettings>) => {
     const current = latestSettings()?.thread_cleanup ?? {}
@@ -50,12 +43,9 @@ export function Projects() {
   return <>
     {/* Everything below is this project's. */}
     {projects.length > 1 && <Section><Row title="Project"><Select label="Project" testId="projects-select" value={project.id} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: p.name }))} /></Row></Section>}
-    <Section title="When a thread settles">
-      <Row title="Settle threads" description="Archived threads settle at once.">
-        <Select label="Settle threads" testId="projects-settle-after" value={cleanup.settle_after ?? 'never'} onChange={(value) => change({ settle_after: value as SettleAfter })} options={SETTLE_CHOICES} />
-      </Row>
-      <Row title="Stop what a thread started when it settles" description="Dev servers and other processes its agent or terminals left running.">
-        <Switch aria-label="Stop what a thread started when it settles" testId="projects-stop-on-settle" checked={!!cleanup.stop_on_settle} onCheckedChange={(stop_on_settle) => change({ stop_on_settle })} />
+    <Section title="Finished threads">
+      <Row title="Stop what done and archived threads left running" description="Dev servers and other processes their agents or terminals started.">
+        <Switch aria-label="Stop what done and archived threads left running" testId="projects-stop-on-settle" checked={!!cleanup.stop_on_settle} onCheckedChange={(stop_on_settle) => change({ stop_on_settle })} />
       </Row>
       <Row title="Clean build output when archiving" description="Source, tracked files and files in use stay.">
         <Switch aria-label="Clean build output when archiving" testId="projects-clean-on-archive" checked={!!cleanup.clean_on_archive} onCheckedChange={(clean_on_archive) => change({ clean_on_archive })} />
@@ -119,7 +109,7 @@ function WorktreeRow({ worktree }: { worktree: CleanupWorktree }) {
     } finally { setBusy(false) }
   }
   const title = worktree.thread_title ?? folderName(worktree.path)
-  const settled = worktree.settled === 'archived' ? 'Archived' : worktree.settled === 'idle' ? 'Settled' : null
+  const settled = worktree.settled === 'archived' ? 'Archived' : worktree.settled === 'idle' ? 'Done' : null
   const branch = [worktree.branch ?? 'Detached', settled].filter(Boolean).join(' · ')
   const skipped = result?.skipped ?? []
   const keptLines = skipped.slice(0, 3).map((skip) => `Kept ${skip.path}: ${skipWhy(skip)}.`)

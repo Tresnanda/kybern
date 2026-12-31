@@ -14,7 +14,7 @@ import { isChildThread, visibleSubagentThreads } from '../../../../packages/kybe
 import { isChildWorking } from '../../../../packages/kybern-client/src/delegations.ts'
 import { inSpace } from '../../../../packages/kybern-client/src/spaces.ts'
 import { attentionItems } from '../../../../packages/kybern-client/src/threadAttention.ts'
-import { splitOlder } from '../../../../packages/kybern-client/src/older.ts'
+import { inOlder, splitOlder } from '../../../../packages/kybern-client/src/older.ts'
 import { flatTree } from '../tree/geometry.ts'
 import {
   FREE_CHAT_PROJECT_ID,
@@ -60,6 +60,8 @@ export type Row =
       placed?: boolean
       /** The one-list sidebar (`oneList.ts`): the project's name, first on the second line. */
       project?: string
+      /** In Done, or found there by a filter. */
+      done?: boolean
       /** Tree connectors (`flatTree`): the last of its siblings, and a bit per outer level whose stem runs on past it. */
       last?: boolean
       rails?: number
@@ -67,9 +69,9 @@ export type Row =
   /** `bare`: in the one list, where places leave out their "on". */
   | { kind: 'child'; bare?: boolean; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
-  /** The Older group's disclosure; its threads follow while it is open. */
+  /** The Done group's disclosure (`splitOlder`); its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
-  /** The one-list sidebar's Working and Older, closed until opened. */
+  /** The one-list sidebar's Done, closed until opened. */
   | { kind: 'shelf'; key: string; title: string; count: number; open: boolean }
   /** Opens the project's archived threads. */
   | { kind: 'archived'; key: string; projectId: string }
@@ -246,7 +248,7 @@ export function buildRows(input: SidebarInput): Row[] {
       })
       const withChildren = new Set(shownChildren.map((t) => t.parent_thread_id))
       const defaultOpen = (thread: Thread) => withChildren.has(thread.id)
-      // Inactive threads go to the Older group, below the rest. Filters and the bell list every match together.
+      // Done and inactive threads go to the Done group, below the rest. Filters and the bell list every match together.
       const { recent, older } = shown ? { recent: threads, older: [] as Thread[] } : splitOlder(threads, nav)
       const olderIds = new Set(older.map((t) => t.id))
       const childRoot = (child: Thread) => {
@@ -289,7 +291,7 @@ export function buildRows(input: SidebarInput): Row[] {
         rows.push(
           isChildThread(row.thread)
             ? { kind: 'child', key: row.thread.id, thread: row.thread, depth: row.depth, childCount: row.childCount, childrenOpen: row.open }
-            : { kind: 'thread', key: row.thread.id, thread: row.thread, depth: row.depth, childCount: row.childCount, childrenOpen: row.open, nested: true },
+            : { kind: 'thread', key: row.thread.id, thread: row.thread, depth: row.depth, childCount: row.childCount, childrenOpen: row.open, nested: true, ...(inOlder(row.thread, nav) ? { done: true } : {}) },
         )
       for (const row of nested) {
         if (!showAll) {
@@ -303,7 +305,7 @@ export function buildRows(input: SidebarInput): Row[] {
         }
         pushRow(row)
       }
-      // The threads the bounded list left out are the oldest settled ones: with an Older group they load from there.
+      // The threads the bounded list left out are the oldest settled ones: with a Done group they load from there.
       const left = input.omitted?.[project.id] ?? 0
       const leftInOlder = older.length > 0 ? left : 0
       const leftHere = left - leftInOlder
@@ -330,9 +332,20 @@ export function buildRows(input: SidebarInput): Row[] {
   if (free.length > 0 || (!nav.attentionFilter && freeDraftSelected)) {
     const open = shown ? true : !input.collapsed[FREE_CHAT_PROJECT_ID]
     rows.push({ kind: 'recents', key: '__recents', open })
-    if (open)
-      for (const thread of [...free].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, MAX_PROJECT_THREADS))
-        rows.push({ kind: 'thread', key: thread.id, thread, depth: 0, childCount: 0, childrenOpen: false, nested: false })
+    const newest = [...free].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    const { recent, older } = shown ? { recent: newest, older: [] as Thread[] } : splitOlder(newest, nav)
+    const add = (list: readonly Thread[]) => {
+      for (const thread of list)
+        rows.push({ kind: 'thread', key: thread.id, thread, depth: 0, childCount: 0, childrenOpen: false, nested: false, ...(inOlder(thread, nav) ? { done: true } : {}) })
+    }
+    if (open) {
+      add(recent.slice(0, MAX_PROJECT_THREADS))
+      if (older.length > 0) {
+        const olderOpen = !!nav.olderOpen?.[FREE_CHAT_PROJECT_ID]
+        rows.push({ kind: 'older', key: '__recents:older', projectId: FREE_CHAT_PROJECT_ID, open: olderOpen })
+        if (olderOpen) add(older)
+      }
+    }
   }
   if (input.places) placeRows(rows, input.places)
   return withTree(rows)

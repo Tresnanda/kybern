@@ -135,6 +135,7 @@ export const N = {
   splitDown: glyph(SquareSplitVerticalIcon),
   /** `BackToParentIcon` = ArrowTurnBackward. */
   backToParent: glyph(ArrowTurnBackwardIcon),
+  undo: glyph(ArrowTurnBackwardIcon),
   stop: filled(StopIcon),
   check: glyph(Tick02Icon),
   x: glyph(Cancel01Icon),

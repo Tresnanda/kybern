@@ -47,7 +47,7 @@ import { focusThreadComposer } from '../composer/focus.ts'
 import { imageCachePath } from './imageFiles.ts'
 import { usePicture, type Picture } from './visualPicture.ts'
 import { claimDoc, docId, docState, freezeDoc, listenDoc, liveSlot, releaseDoc, reloadDoc, subscribeDocs, themeDoc, type DocOwner } from './visualDocs.ts'
-import { useTranscriptRowLease } from './Window.tsx'
+import { useRowOnScreen, useTranscriptRowLease } from './Window.tsx'
 import { AnswerBar, AnswerReceipt, registerAnswerReveal, setAnswerOnScreen, useVisualAnswer, type VisualAsk } from '../requests/VisualAnswer.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { OpenInBrowserButton, VisualStill } from './VisualStill.tsx'
@@ -99,15 +99,14 @@ const placements = new Map<string, () => void>()
  * inline figure and the tab can hand one document between them without either hiding the other's placement. `passive`: a
  * video takes no pointer of its own, so presses and the wheel go to what is under the slot, and it stays where it is until
  * the next slot takes it (hidden, it would pause); its owner destroys it. */
-export function VisualSlot({ id, height, active, radius = 0, passive = false }: { id: string; height: number; active: boolean; radius?: number; passive?: boolean }) {
+export function VisualSlot({ id, height, active, radius = 0 }: { id: string; height: number; active: boolean; radius?: number }) {
   const renderer = useGpuixRequired(), ref = useRef<PublicInstance | null>(null), layer = useWebLayer(), slot = useId()
   useEffect(() => {
     if (!ref.current || !active) return
-    let latest: ElementBoundsEvent | undefined, shown = false
+    let latest: ElementBoundsEvent | undefined
     const place = () => {
       const rect = latest?.rect, clip = latest?.clippedRect
-      if (!rect || !clip) { if (shown || !passive) webHost.hide(id); return }
-      shown = true
+      if (!rect || !clip) { webHost.hide(id); return }
       webHost.place(id, rect, clip, { width: rect.width, height: rect.height, scale: 1, left: 0, top: 0, radius, roundedClips: latest?.roundedClips, slot }, true, layer)
     }
     placements.set(id, place)
@@ -115,9 +114,9 @@ export function VisualSlot({ id, height, active, radius = 0, passive = false }: 
     // The native host is created once the frame ticket arrives, often after the box was first placed (a place for a
     // host that does not exist yet is dropped): place it again when it exists, or the page stays blank and unclickable.
     const unsubscribe = webHost.subscribe(event => { if (event.id === id && (event.type === 'created' || event.type === 'loaded') && placements.get(id) === place) place() })
-    return () => { stop(); unsubscribe(); if (placements.get(id) === place) { placements.delete(id); if (!passive) webHost.hide(id) } }
-  }, [renderer, id, layer, active, radius, slot, passive])
-  return <div ref={ref} testId="visual-frame" style={{ height, width: '100%', flexShrink: 0, ...(passive ? { pointerEvents: 'none' } : WEB_SURFACE_HOST) }}>{active && !passive && <WebSurface id={id} slot={slot} />}</div>
+    return () => { stop(); unsubscribe(); if (placements.get(id) === place) { placements.delete(id); webHost.hide(id) } }
+  }, [renderer, id, layer, active, radius, slot])
+  return <div ref={ref} testId="visual-frame" style={{ height, width: '100%', flexShrink: 0, ...WEB_SURFACE_HOST }}>{active && <WebSurface id={id} slot={slot} />}</div>
 }
 
 /** The document's owner and readiness, as one stable value per change. */
@@ -176,6 +175,8 @@ export const VisualCard = memo(function VisualCard({ visual, threadId, answer }:
   const loading = !picture && !pictureError
   const narrow = (width ?? VISUAL_COLUMN_WIDTH) < NARROW
   const canLive = LIVE && !failed && shown
+  /** A row that a jump takes out of view paints nothing, so its last bounds still say visible: its page would stay over the chat. */
+  const rowShown = useRowOnScreen()
 
   // Theme changes reach a live or warm document at once.
   useEffect(() => { themeDoc(id, theme) }, [id, theme])
@@ -345,7 +346,7 @@ export const VisualCard = memo(function VisualCard({ visual, threadId, answer }:
       {hit && !inline && <div testId="visual-hit" style={{ position: 'absolute', left: hit.x * scale, top: hit.y * scale, width: hit.w * scale, height: hit.h * scale, borderRadius: hit.r * scale, backgroundColor: ink(t, t.variant === 'light' ? 0.06 : 0.07), pointerEvents: 'none' }} />}
       {loading && <div testId="visual-skeleton" role="status" aria-label="Rendering visual" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 10, backgroundColor: ink(t, t.variant === 'light' ? 0.035 : 0.04) }} />}
       {failed && <FigureError title={visual.title} reason={pictureError} onReload={reload} />}
-      <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown} /></div>
+      <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown && rowShown} /></div>
     </div>
     {answerBar ? <AnswerBar ask={ask} live={live} tools={tools} onReply={() => focusThreadComposer(pane.id)} /> : answer && visual.ask ? <AnswerReceipt record={answer} ask={ask} title={visual.title} tools={tools &&
       <div paintTransform={fade(actionsShown)} style={{ display: 'flex', flexShrink: 0, pointerEvents: actionsShown ? 'auto' : 'none', ...still(actionsShown) }}>{tools}</div>} /> : (

@@ -678,6 +678,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<ApprovalsCmd>,
     },
+    /// Mark a thread as done: it goes to Done until you send it a message.
+    Done {
+        thread: String,
+        /// Take it back.
+        #[arg(long)]
+        undo: bool,
+    },
     /// Archive a thread.
     Archive { thread: String },
     /// Bring an archived thread back so it can be continued.
@@ -2805,6 +2812,11 @@ pub async fn run() -> Result<()> {
                 client.call::<WorktreeInspect>(WorktreeInspectParams { thread_id }).await?
             };
             println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        Cmd::Done { thread, undo } => {
+            let params = serde_json::from_value(serde_json::json!({ "thread_id": thread, "done": !undo }))?;
+            client.call::<ThreadsUpdate>(params).await?;
+            println!("{}", if undo { "taken back" } else { "done" });
         }
         Cmd::Archive { thread } => {
             client.call::<ThreadsArchive>(ThreadsArchiveParams { thread_id: thread.parse()? }).await?;

@@ -25,7 +25,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { sinceUserInput } from '../platform/userInput.ts'
 import { problemSentence } from '../problems/sentence.ts'
-import { useTranscriptRowLease } from './Window.tsx'
+import { useRowOnScreen, useTranscriptRowLease } from './Window.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { ProblemState } from '../kit/Problem.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
@@ -99,6 +99,8 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
   const hidden = useChatHidden()
   const shown = useNav(state => state.page === 'home' && !state.settingsOpen) && !hidden
   const canLive = LIVE && shown && !stopped
+  /** As in `Visual.tsx`: a jump past the row leaves its last bounds standing. */
+  const rowShown = useRowOnScreen()
   // Full screen keeps its row mounted and the app live wherever the row scrolled to (T3 pins the row in its list).
   useTranscriptRowLease(fullscreen)
   const active = (wanted || fullscreen) && canLive
@@ -256,7 +258,7 @@ export const McpAppCard = memo(function McpAppCard({ block, threadId }: { block:
           {LIVE ? <><Spinner size={12} color={t.textTertiary} /><Label color={t.textTertiary} size={12}>Opening app…</Label></>
             : <Label color={t.textSecondary} size={13} style={{ textAlign: 'center', maxWidth: 360 }}>Apps need Kybern’s built-in web view, which isn’t available on this computer.</Label>}
         </div>}
-        <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown && !asking} /></div>
+        <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown && rowShown && !asking} /></div>
       </>}
     </div>
     <div testId="mcp-app-caption" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 24, marginTop: 8, minWidth: 0 }}>

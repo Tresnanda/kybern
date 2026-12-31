@@ -1,13 +1,14 @@
 // The Older group at the bottom of each project's thread list. The daemon decides which threads are inactive
 // (`Thread.older_at`, `crates/kybern-daemon/src/orchestrator/older.rs`); a client only knows what its reader has seen,
 // so a thread that asks for the reader (unread, failed, waiting) stays in the main list until that is dealt with.
+// A thread the reader marked done (`Thread.done_at`) is there too, at once. The desktop calls the group Done.
 // GPUIX and mobile both group with these rules.
 import { attentionKind, type AttentionSignals } from "./threadAttention.ts";
 import type { OlderAfter, Thread } from "./types.ts";
 
 /** Whether a listed thread belongs in its project's Older group. */
 export function inOlder(thread: Thread, signals: AttentionSignals = {}): boolean {
-  if (!thread.older_at || thread.pinned || thread.keep_out_of_older) return false;
+  if (!thread.older_at || thread.pinned || (thread.keep_out_of_older && !thread.done_at)) return false;
   if (thread.status !== "idle" && thread.status !== "failed") return false;
   if (signals.pending?.[thread.id]) return false;
   return attentionKind(thread, signals) === null;
@@ -21,7 +22,7 @@ export function splitOlder<T extends Thread>(threads: readonly T[], signals: Att
   return { recent, older };
 }
 
-/** The choices of "Move inactive threads to Older", in menu order. */
+/** The choices of "Move inactive threads to Done" (on the phone: Older), in menu order. */
 export const OLDER_AFTER_CHOICES: readonly { value: OlderAfter; label: string }[] = [
   { value: "never", label: "Never" },
   { value: "three_days", label: "3 days" },

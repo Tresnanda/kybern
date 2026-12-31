@@ -7,7 +7,7 @@ import { webHost } from './webview.ts'
 // ordinary document surfaces are cut out beneath every GPUI popup.
 export const WebLayer = createContext(0)
 export const useWebLayer = () => useContext(WebLayer)
-/** Where a layer stands among pages and videos. What is in the window itself (a reply, the dock) is at 0. `floating`: a small
+/** Where a layer stands among pages. What is in the window itself (a reply, the dock) is at 0. `floating`: a small
  * player over the window, and `card` over that; both under every menu and dialog, whichever opened first. `opened`: over what
  * opened before it. `notice`: over all of them. */
 export type WebStack = 'floating' | 'card' | 'opened' | 'notice'

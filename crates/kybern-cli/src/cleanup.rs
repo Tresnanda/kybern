@@ -117,7 +117,7 @@ pub async fn run(client: &Client, cmd: CleanupCmd, json: bool) -> Result<()> {
                     let owner = worktree.thread_title.as_deref().map(|title| format!("  {title}")).unwrap_or_default();
                     let settled = match worktree.settled {
                         Some(SettledReason::Archived) => "  (archived)",
-                        Some(SettledReason::Idle) => "  (settled)",
+                        Some(SettledReason::Idle) => "  (done)",
                         None => "",
                     };
                     println!("{}  {}{owner}{settled}", worktree.path, worktree.branch.as_deref().unwrap_or("detached"));

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.36.0-dev.7
+
+<!-- kybern-release-title: Put threads away when they're done -->
+<!-- kybern-release-summary: Mark a thread as done to clear it from your list, videos are part of the chat like photos, and the sidebar is calmer. -->
+
+- **Done.** Point at a thread and click the check, or press ⌘⇧D (Ctrl+Shift+D on Windows and Linux) to put the open one away and go to the next. It waits in **Done** at the end of the list, and comes back by itself when it gets a new message. You can undo it, or choose **Move back**.
+- **Older is now Done.** Inactive threads still move there by themselves, after the time you choose in Settings. To keep one, right-click it and choose **Keep in list when inactive**.
+- **Clean up when a thread is done.** To stop what a done or archived thread left running, turn it on for a project in Settings → Projects. This replaces the separate timer for settling threads. It isn't available on Windows yet.
+- **Videos are part of the chat, like photos.** They scroll with the text, and menus and notices open over them. Sending a message while one plays no longer leaves it stuck on the screen.
+- **A calmer sidebar.** The machine lines up with the agent's logo. In one list, threads start at the edge and those at work stay in sight near the top.
+- **Fixed:** the working dots no longer run into a long title.
+
+Once a machine runs this version, it can't go back to an older Kybern with the same data.
+
 ## 0.36.0-dev.6
 
 <!-- kybern-release-title: Settings you can scan, and all your threads in one list -->

@@ -1,6 +1,6 @@
 // Playing a video in the app: one at a time, whichever reply it is in, so two never talk over each other. The system's own
-// player does the work (`webHost.createVideo`: `native/webview.m`, `native/webview-win/src/video.rs`); this holds what it says, and the ticket
-// and address it reads from. Where the app has no such player (Linux, WebM on a Mac) a video opens in the system's.
+// player does the work (`webHost.createVideo`: `native/video.m`, `native/webview-win/src/video.rs`); this holds what it says, and the ticket
+// and address it reads from. `VideoSurface` draws its frames. Where the app has no such player (Linux, WebM on a Mac) a video opens in the system's.
 import { useSyncExternalStore } from 'react'
 import type { DaemonPage } from '../../../../packages/kybern-client/src/client.ts'
 import { webHost, type WebEvent } from '../native/webview.ts'
@@ -9,7 +9,7 @@ import { requireThreadClient } from '../state.ts'
 export type VideoTarget = { key: string; threadId: string; path: string; mime: string }
 export type PlayerView = {
   key: string
-  /** The native view's document id, once it exists. */
+  /** What the player is called (`webHost.createVideo`), once it exists. */
   id: string | null
   state: 'opening' | 'playing' | 'paused' | 'waiting' | 'ended' | 'failed'
   time: number
@@ -112,6 +112,7 @@ export function toggleVideo() {
   else if (view.state === 'playing' || view.state === 'waiting') engine.pauseVideo(view.id)
   else engine.playVideo(view.id)
 }
+export function pauseVideo() { if (current?.view.id) engine.pauseVideo(current.view.id) }
 export function muteVideo() {
   if (!current) return
   muted = !current.view.muted

@@ -1974,6 +1974,11 @@ pub struct ThreadsUpdateParams {
     /// clock starts again. Ignored when the thread is not in Older.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub move_out_of_older: bool,
+    /// "Mark as done" (`true`): the thread goes to its project's Older group now and loses its pin. `false` takes it
+    /// back. Neither changes its place in the list (`updated_at`), so an undo puts it where it was; `pinned` in the
+    /// same call wins. Refused for a thread at work. Needs `threads.done.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
 }
 method!(ThreadsUpdate, "threads.update", Some(Scope::OrchestrationOperate), ThreadsUpdateParams, Thread);
 
@@ -5399,7 +5404,7 @@ method!(PreviewServersList, "previews.servers.list", Some(Scope::OrchestrationRe
 #[serde(rename_all = "snake_case")]
 pub enum SettledReason {
     Archived,
-    /// Idle for longer than its project's `settle_after`.
+    /// In Older (Done on the desktop), or an agent of a thread that is.
     Idle,
 }
 
@@ -5440,7 +5445,7 @@ pub struct CleanupThreadParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadCleanup {
     pub thread_id: ThreadId,
-    /// Set once the thread is settled: archived, or idle past its project's setting.
+    /// Set once the thread is settled: archived, or in Older (Done on the desktop).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<SettledReason>,
     pub attribution: ProcessAttribution,

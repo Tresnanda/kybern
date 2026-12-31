@@ -260,12 +260,15 @@ export const webHost = {
       ...(motion.from?.opacity !== undefined ? { fromOpacity: motion.from.opacity } : {}), ...(motion.from?.scale !== undefined ? { fromScale: motion.from.scale } : {}) })
   },
   /** The videos the host plays itself with the system's own player, no page around them: AVFoundation (macOS, no WebM) or
-   *  `MediaPlayer` (Windows). None on Linux. */
+   *  the media engine (Windows). None on Linux. */
   videoTypes: !SUPPORT.available || process.platform === 'linux' ? [] : ['video/mp4', 'video/quicktime', ...(process.platform === 'win32' ? ['video/webm'] : [])] as string[],
-  /** A paused video at a loopback address, placed, hidden and destroyed like a document; `video` events say what it does. */
+  /** The companion's path, for `<videosurface lib>`: the element takes a video's frames from the library bun loaded. Null where
+   *  the host plays none. */
+  videoLibrary: SUPPORT.available && process.platform !== 'linux' ? libraryPath() : null,
+  /** A paused video at a loopback address, until `destroy`; `video` events say what it does. It is no view and no document: it has
+   *  no place, and only `VideoSurface` shows it. */
   createVideo(id: string, url: string, mime: string) {
     const generation = ++nextGeneration
-    live.add(id)
     command({ op: 'videoCreate', id, generation, url, mime })
     return generation
   },
