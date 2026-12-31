@@ -905,15 +905,15 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
 | Codex | The ChatGPT account of the home machine, or an OpenAI API key | An access token that ends by itself. What renews it stays at home. A key goes to the app-server over its own connection and is kept in memory (`cli_auth_credentials_store="ephemeral"`), so no command Codex runs has it in its environment. |
 | Grok Build, OpenCode, Pi, Oh My Pi | An API key. Grok Build takes a Cursor, a `grok_` and an `xai-` key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
-| Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
+| Antigravity | A Google sign-in made for sandboxes with `agy login --no-browser`, or a Gemini API key (AI Studio). Never the normal login or an account's. | The Google sign-in as `agy` saved it, in a file and with what renews it (below), so it has the account's own models and plan. A key: `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it (`authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`), with the Gemini API's models, paid by the key. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 
 - **At home** they are sealed in the secret store. The agents' are shared between the user's own machines; the newest
   change wins. A `gh` login is read when it is needed and stored nowhere else.
 - **On the way** they go over the private link with `box.sign_in` (one agent) and `box.git` (git identity and GitHub),
-  each time the home machine connects and when one changes. Never as an argument or in a file. A thread whose agent has
+  each time the home machine connects and when one changes. Never as an argument or in a file on the way. A thread whose agent has
   none keeps its messages at home and says so; they go when the user signs in.
-- **In the box** they stay in the box daemon's memory. An agent process gets the sign-in of its own agent and no other;
+- **In the box** they stay in the box daemon's memory, except Antigravity's Google sign-in (below). An agent process gets the sign-in of its own agent and no other;
   terminals get the GitHub login. Events are searched for them, so one that an agent prints isn't stored.
 - **Again:** a box asks with `renew_sign_in`. It is answered only for the agent of a thread that the home machine's own
   records place in that box and that isn't archived, at most six times in ten minutes for each agent. It can't choose
@@ -924,6 +924,32 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
 - **Preparing and saving** never ask for a sign-in, so none is in a prepared box or in what is saved home.
 - **Missing or refused** ones are a problem with a button (`sandbox_agent_signed_out`, `sandbox_github`). Without a
   GitHub login a box starts all the same, and pushes go through the home machine.
+
+### Antigravity with Google
+
+`sign_in/flow.rs`, `sign_in/google.rs`, `kybern-drivers/src/antigravity/google_login.rs`. Feature
+`sandbox.google_sign_in.v1`: without it a client offers the key only.
+
+- **At home** `agy login --no-browser` (1.5.28 or newer) runs in a home folder of its own under `<data dir>/run/`, which is
+  deleted when it ends, however it ends, and at the next start of the daemon. Kybern shows its page, and the person pastes
+  the code or the whole address it ends at. `agy` takes one code per page, so a refused one starts it again with a new
+  page. It then asks for a plan: the only one is taken, several are shown (`choosing`,
+  `sandbox.sign_ins.choose_plan`). What it saved is sealed as one record.
+- **To the user's machines** it goes like the others, but not to one without the feature, which keeps what it had.
+- **In a box** `agy` reads it from `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (and needs the empty
+  `…-session` beside it), with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Both are readable for the box's user only. They are
+  written when an Antigravity session starts and removed when the last Antigravity thread in the box is archived, when it
+  changes to a key, and when the user signs out. `sandbox_boxes.data.google_given` remembers that a box has one, so it is
+  also removed after a sleep. `leave_out.rs` and the check of a prepared box know the names.
+- **Renewal** happens in the box: every `agy` renews the access token for itself, each hour, and saves it to that file.
+  What renews it normally stays the same (Google's documentation; not proved with a real account). If Google hands out
+  another one, `agy` saves that too, so home asks after each Antigravity turn and when it connects (`box.sign_in_now`,
+  which answers only when it is another one).
+- **A box can lie.** One that put its own account in would read what all other boxes do with it. So home takes another
+  sign-in only after its own `agy` renewed it, in a home folder of its own, and Google said that it belongs to the same
+  address. Everything but the token stays as it was at home.
+- **Refused or revoked:** `agy` says the same when Google refuses and when it can't be reached, so the record isn't marked
+  as ended. The turn fails with Sign in again.
 
 ### The service's own
 
@@ -968,7 +994,9 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
   what the others in that box were given.
 - **What was handed out can't be taken back by Kybern.** Turning a sign-in off, removing it or deleting the box stops new
   use. A running program keeps its environment, and one in the box may have copied a token. The Claude token, an API key
-  and a GitHub token work until they are revoked where they were made.
+  and a GitHub token work until they are revoked where they were made. Antigravity's Google sign-in too, and it renews
+  itself: a program that copied it has the account's Antigravity until the user removes Antigravity's access in their
+  Google account, which can sign out their normal `agy` as well.
 - **An agent that wants to hide a token in its output can.** The search in events is against accidents. The agents'
   programs also keep their own logs in the box, which Kybern doesn't change, and a terminal shows what is typed in it.
 
