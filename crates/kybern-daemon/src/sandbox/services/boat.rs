@@ -790,6 +790,7 @@ impl SandboxService for Boat {
             // A size, disk and all, changes only from stopped to resumed (docs: machines/change-size), and the smallest
             // has 51 GB.
             grow_disk: None,
+            systems: &[],
         }
     }
 

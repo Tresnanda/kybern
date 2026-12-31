@@ -539,6 +539,10 @@ enum Cmd {
         /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
         size: Option<String>,
+        /// With --sandbox: what the new one runs, such as omarchy, t3os or android (`kybern sandboxes services`). Without it:
+        /// the standard system.
+        #[arg(long, value_parser = sandboxes::system, value_name = "SYSTEM", requires = "sandbox", conflicts_with = "joined")]
+        system: Option<SandboxSystem>,
         /// With --sandbox: which sign-in its agent uses, when both exist. Without it: as in the settings.
         #[arg(long, value_enum, value_name = "WHOSE", requires = "sandbox", conflicts_with = "joined")]
         sign_in: Option<sandbox_sign_ins::SignInFrom>,
@@ -2450,6 +2454,7 @@ pub async fn run() -> Result<()> {
             joined,
             new_sandbox,
             size,
+            system,
             sign_in,
             detach,
             prompt,
@@ -2459,16 +2464,18 @@ pub async fn run() -> Result<()> {
             if sign_in.is_some() {
                 sandbox_sign_ins::ensure_choice(&client).await?;
             }
+            sandboxes::ensure_system(&client, system).await?;
             let sandbox = match (sandbox, joined) {
                 (Some(service), Some(joined)) => {
                     let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
-                    Some(SandboxRequest { service, box_id, new: false, size, sign_in: None })
+                    Some(SandboxRequest { service, box_id, new: false, size, system: None, sign_in: None })
                 }
                 (sandbox, _) => sandbox.map(|service| SandboxRequest {
                     service,
                     box_id: None,
                     new: new_sandbox,
                     size,
+                    system,
                     sign_in: sign_in.map(Into::into),
                 }),
             };

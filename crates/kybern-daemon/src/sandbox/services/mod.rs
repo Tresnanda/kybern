@@ -65,13 +65,17 @@ impl From<Failure> for ServiceError {
             FailureKind::KeyLimited => Kind::KeyLimited,
             FailureKind::OutOfCredit => Kind::OutOfCredit,
             FailureKind::PlanLimit => Kind::PlanLimit,
+            FailureKind::SizeNotAllowed => Kind::SizeNotAllowed,
+            FailureKind::SystemNotAllowed => Kind::SystemNotAllowed,
+            FailureKind::SystemLimit => Kind::SystemLimit,
             FailureKind::NoCapacity => Kind::NoCapacity,
+            FailureKind::NoPlace => Kind::NoPlace,
             FailureKind::RateLimited => Kind::RateLimited,
             FailureKind::BoxGone => Kind::BoxGone,
             FailureKind::Unreachable => Kind::Unreachable,
             FailureKind::Conflict | FailureKind::Rejected => Kind::Other,
         };
-        Self { kind, message: failure.message, retry_after: failure.retry_after }
+        Self { retry_after: failure.retry_after, ..Self::new(kind, failure.message) }
     }
 }
 

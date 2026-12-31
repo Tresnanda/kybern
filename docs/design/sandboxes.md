@@ -67,10 +67,13 @@ client ──ws──> home daemon ───────────────
   same project and service, waking it; without it a new box is made. A box of another project, or one that is being
   deleted, is refused with `sandbox_box_unavailable`. `size` is an id from `sandboxes.sizes` for a new box; without it
   the service's usual one is made. An unknown size, or one together with `box_id`, is refused.
-  `new` asks for a new one even when one was made ahead of time.
+  `new` asks for a new one even when one was made ahead of time. `system` is what a new box runs ("Systems").
 - `sandboxes.create`, `sandboxes.ahead`, `sandboxes.retry`, `sandboxes.delete` and `sandboxes.rename` (`sandbox_ahead.rs`,
   feature `sandboxes.ahead.v1`): see "Made ahead of time" and "Names". `sandboxes.ahead.changed` carries the `SandboxAhead`
   that changed.
+- `SandboxSystem` (`sandbox_systems.rs`, feature `sandbox.systems.v1`): `system` in `SandboxRequest`, `SandboxesCreateParams`,
+  `ThreadSandbox`, `SandboxAhead` and `SandboxListItem`, absent for the standard one, and `SandboxServiceInfo.systems` with what a
+  service offers. A name that a newer daemon sends reads as none.
 - `features::SANDBOX_GROUPS_V1` (`sandboxes.groups.v1`): a group of repositories can run in a sandbox. Clients offer it only then.
 - `SandboxSettings` (`Settings.sandboxes`): `enabled`, and `agents` for what agents may do by themselves. Later tasks add
   fields with serde defaults.
@@ -452,7 +455,8 @@ same name.
 - `SandboxService`: one account. `check_account`, `sizes`, `agent_sign_ins`, `create`, `copy`, `state`,
   `list`, `wake`, `sleep`, `delete`, `run`, `open_link`, `keep_awake`.
 - `Capabilities`: what a service can't do or does differently. Callers branch on these, never on a service's id.
-  `activity_probe` names the folder of a service that asks its boxes whether they are busy.
+  `activity_probe` names the folder of a service that asks its boxes whether they are busy. `systems` is what a new box can
+  run; empty where there is one.
 - `ServiceErrorKind`: what a caller may do about a failure (`passes()`: try again soon). `ServiceError::problem` words
   it.
 
@@ -713,6 +717,35 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
   `Thread.sandbox.size` is the id the box was asked for with. `get_box` passes the wanted size to a copy too.
 - `KYBERN_BOX_DAEMON_URL` names another folder (`https://` or `file://`) with `kybern-<target>.tar.xz` and its
   `.sha256`, for a build that isn't released.
+
+## Systems
+
+A new box can run another system than the service's usual one where the service offers several. instabox does (`SYSTEMS` in
+`services/instabox.rs`, a template each); Boat has one. `sandbox/systems.rs` has the rules.
+
+| System | instabox template | What it needs from Kybern |
+| --- | --- | --- |
+| Standard | none named (`agent-browser`) | Nothing. It is a copy of the prepared box. |
+| Omarchy (Arch) | `omarchy` | `tools.sh`: what is missing of git, curl, jq, unzip, xz and python3 from pacman, and pinned Node.js and gh. The agent's own installer. No agent sign-ins of the account: instabox's logins need the agents in the image. |
+| t3os (Ubuntu) | `t3os` | `tools.sh`, which should find that nothing is missing |
+| Android | `android` | Nothing. 4 CPUs and 8 GB at least ([instabox's guide](https://instabox.sh/docs/use-cases/android.md) says to use the default size or larger). |
+
+- **Kept with the box:** `data.system` of its row, absent for the standard one, and `data.tools` once it has the tools. A thread
+  whose box is gone gets one with the same system.
+- **No mixing.** A box is used only for the system its row names (`systems::is`): joining by default, one made ahead, agents that
+  name none. A request without a system is one for the standard system, never "any".
+- **Made from nothing each time.** Only the standard system has a prepared box, since one of each would cost money while it
+  sleeps. A project that only uses another system keeps none. These boxes start with `slow_start`.
+- **Never a full upgrade** on Arch: packages come from the list in the image, and from a new list only when that one is out of date.
+- **Setup steps** are one list for all of a project's boxes, written for Debian. On Omarchy the ones before the first that uses apt
+  run, and the agent is told the rest, in the note that also says what the system is (`systems::told`). Its first agent isn't
+  asked to work steps out, because they would fail in the project's other boxes.
+- **Who can ask.** A chat offers those with `in_chats`; the New sandbox sheet all of them; an agent any of them
+  (`kybern_agent_delegate`, `system`). The CLI has `--system`. The desktop remembers the last one for each project.
+- **Refusals** in words a person can act on: `spec_not_allowed`, `template_not_allowed`, `template_limit` and `no_capacity` are
+  `SizeNotAllowed`, `SystemNotAllowed`, `SystemLimit` and `NoCapacity`; the last is `NoPlace` where instabox says that trying again won't
+  help. A size too small for the system is refused before anything is made.
+- **On a real account:** `scripts/check-sandbox-systems.sh` takes each through a chat, sleep, wake and deletion.
 
 ## Groups of repositories
 

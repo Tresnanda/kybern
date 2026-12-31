@@ -1471,6 +1471,17 @@ expression: schema_for!(EventsSubscribeResult)
             "null"
           ]
         },
+        "system": {
+          "description": "What the box runs, when it isn't the standard system. The thread's next box has it too.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxSystem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "description": "What the service last said about the box.",
           "$ref": "#/$defs/SandboxBoxState"
@@ -1517,7 +1528,7 @@ expression: schema_for!(EventsSubscribeResult)
           "format": "date-time"
         },
         "slow_start": {
-          "description": "Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes\nlonger: the project's setup steps run in it.",
+          "description": "Its box was made from nothing, because of the service's own agent sign-ins, which no copy has, or because of its\nsystem. So starting it takes longer: the project's setup steps run in it.",
           "type": "boolean"
         },
         "sign_in": {
@@ -1537,6 +1548,31 @@ expression: schema_for!(EventsSubscribeResult)
         "state",
         "stage",
         "since"
+      ]
+    },
+    "SandboxSystem": {
+      "description": "What a sandbox runs. It is chosen when the sandbox is made and stays. Everywhere it is optional, and absent means\n[`SandboxSystem::Standard`]: every sandbox from before is that.",
+      "oneOf": [
+        {
+          "description": "The service's usual one, with every agent and tool. New sandboxes of it are copies of a prepared one.",
+          "type": "string",
+          "const": "standard"
+        },
+        {
+          "description": "Arch Linux with the Omarchy desktop.",
+          "type": "string",
+          "const": "omarchy"
+        },
+        {
+          "description": "Ubuntu set up for agents.",
+          "type": "string",
+          "const": "t3os"
+        },
+        {
+          "description": "The standard one with an Android phone to test apps on.",
+          "type": "string",
+          "const": "android"
+        }
       ]
     },
     "SandboxBoxState": {

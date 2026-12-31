@@ -108,6 +108,8 @@ struct FakeBox {
     written: Option<PathBuf>,
     /// Until when the home machine asked the service to leave it awake.
     lease: Option<chrono::DateTime<chrono::Utc>>,
+    /// How often it was given what its system lacks.
+    tools: usize,
     /// Since when it runs, if the service is to say it.
     running_since: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -166,6 +168,7 @@ impl FakeService {
                 sign_ins_bring_others: false,
                 activity_probe: None,
                 grow_disk: None,
+                systems: &[],
             }),
             account: Mutex::default(),
         })
@@ -262,6 +265,7 @@ impl FakeService {
             name: "a copy".into(),
             labels: Default::default(),
             size: None,
+            system: Default::default(),
             service_sign_ins: Default::default(),
             needed_sign_ins: Default::default(),
         };
@@ -277,6 +281,7 @@ impl FakeService {
             links: HashMap::new(),
             wire: Default::default(),
             written: None,
+            tools: 0,
             lease: None,
             running_since: None,
         };
@@ -327,6 +332,13 @@ impl FakeService {
     pub async fn spec(&self, box_id: Uuid) -> BoxSpec {
         let boxes = self.boxes.lock().await;
         boxes.values().find(|one| one.spec.id == box_id).expect("a box").spec.clone()
+    }
+
+    /// How often the box was given what its system lacks ([`super::systems::tools_command`]).
+    #[cfg(unix)]
+    pub async fn tools(&self, box_id: Uuid) -> usize {
+        let boxes = self.boxes.lock().await;
+        boxes.values().find(|one| one.spec.id == box_id).expect("a box").tools
     }
 
     /// The box's `work_dir`.
@@ -504,6 +516,7 @@ impl FakeService {
             links: HashMap::new(),
             wire: self.wire(spec.id),
             written: None,
+            tools: 0,
             lease: None,
             running_since: None,
         };
@@ -735,6 +748,11 @@ impl SandboxService for FakeService {
                 }
                 Err(error) => CommandOutput { status: 1, stdout: Vec::new(), stderr: format!("{error:#}").into_bytes(), cut: false },
             });
+        }
+        if super::systems::brings_tools(command) {
+            // It would change the machine that runs the tests, or load from the internet.
+            one.tools += 1;
+            return Ok(CommandOutput { status: 0, stdout: b"ready\n".to_vec(), stderr: Vec::new(), cut: false });
         }
         let dir = one.dir.clone();
         drop(boxes);

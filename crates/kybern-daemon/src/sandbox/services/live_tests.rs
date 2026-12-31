@@ -76,6 +76,7 @@ fn spec(asked: &Mutex<Vec<Uuid>>, size: &str) -> BoxSpec {
         name: format!("kybern-live-test-{}", &id.simple().to_string()[24..]),
         labels: Default::default(),
         size: Some(size.into()),
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     }

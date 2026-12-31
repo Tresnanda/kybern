@@ -60,6 +60,7 @@ pub mod sign_in;
 pub mod sizes;
 pub mod skills;
 mod stages;
+pub mod systems;
 #[cfg(test)]
 mod tests;
 #[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]

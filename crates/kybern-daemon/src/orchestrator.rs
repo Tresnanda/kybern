@@ -2221,7 +2221,8 @@ impl Orchestrator {
             None => self.ensure_free_chat_project()?,
         };
         self.sandbox_admit(&params, &project)?;
-        self.sandbox_size(params.sandbox.as_ref()).await?;
+        let size = self.sandbox_size(params.sandbox.as_ref()).await?;
+        self.sandbox_system(params.sandbox.as_ref(), size.as_ref())?;
         let in_sandbox = params.sandbox.is_some();
         let settings = self.inner.settings.get();
         let permission_mode = params.permission_mode.unwrap_or(settings.default_permission_mode);

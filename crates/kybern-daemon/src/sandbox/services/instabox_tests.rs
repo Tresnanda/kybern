@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use kybern_protocol::ProviderKind::{self, ClaudeCode, Codex, Opencode};
+use kybern_protocol::SandboxSystem;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -40,6 +41,7 @@ fn new() -> NewMachine {
         name: "kybern-1".into(),
         metadata: [("kybern".to_string(), "1".to_string())].into(),
         spec: Some(Spec { vcpus: 2, memory_mib: 4096, disk_gib: None }),
+        template: None,
         agent_logins: vec![],
     }
 }
@@ -59,8 +61,9 @@ async fn refusals_become_their_own_kinds_with_instaboxs_words() {
         (402, "credit_exhausted", FailureKind::OutOfCredit),
         (403, "card_required", FailureKind::OutOfCredit),
         (429, "quota_exceeded", FailureKind::PlanLimit),
-        (403, "spec_not_allowed", FailureKind::PlanLimit),
-        (503, "no_capacity", FailureKind::NoCapacity),
+        (403, "spec_not_allowed", FailureKind::SizeNotAllowed),
+        (403, "template_not_allowed", FailureKind::SystemNotAllowed),
+        (403, "template_limit", FailureKind::SystemLimit),
         (404, "not_found", FailureKind::BoxGone),
         (409, "machine_cooldown", FailureKind::RateLimited),
         (503, "host_unavailable", FailureKind::Unreachable),
@@ -137,7 +140,8 @@ async fn a_box_that_got_no_machine_says_so() {
     let (fake, instabox) = instabox().await;
     let (_, mut creating) = machine("creating");
     creating["operationId"] = json!("op1");
-    let (_, error) = refusal(503, "no_capacity", "Full.");
+    let (_, mut error) = refusal(503, "no_capacity", "Full.");
+    error["error"]["retryable"] = json!(true);
     fake.on(&format!("GET /v1/machines/{ID}"), [(200, creating)]);
     fake.on("GET /v1/operations/op1", [(200, json!({ "id": "op1", "state": "failed", "error": error["error"] }))]);
     assert_eq!(instabox.ready(ID).await.unwrap_err().kind, FailureKind::NoCapacity);
@@ -208,6 +212,7 @@ fn spec() -> BoxSpec {
         name: "acme-web-1".into(),
         labels: Default::default(),
         size: Some("2cpu-4096mb".into()),
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     }
@@ -314,6 +319,32 @@ async fn a_repeated_create_has_the_same_key_and_another_name_another_one() {
     let keys: Vec<_> = sent.iter().map(|seen| seen.header("idempotency-key")).collect();
     assert_eq!((keys[0] == keys[1], keys[1] == keys[2]), (true, false));
     assert_eq!(sent[2].body["name"], "acme-web-2");
+}
+
+#[tokio::test]
+async fn a_box_is_made_from_the_template_of_its_system_and_the_usual_one_names_none() {
+    let fake = Fake::start().await;
+    let service = InstaboxKind::at(&fake.base).connect(KEY);
+    fake.on("GET /v1/machines", [(200, json!({ "machines": [], "nextCursor": null }))]);
+    fake.on("POST /v1/machines", [accepted("op1", ID)]);
+    fake.on(&format!("GET /v1/machines/{ID}"), [labelled("creating")]);
+    for system in SandboxSystem::ALL {
+        service.create(&BoxSpec { system, ..spec() }).await.unwrap();
+    }
+    let templates: Vec<_> = fake.seen("POST /v1/machines").iter().map(|seen| seen.body["templateId"].clone()).collect();
+    assert_eq!(templates, [Value::Null, json!("omarchy"), json!("t3os"), json!("android")]);
+    let offered: Vec<_> = service.capabilities().systems.iter().map(|one| (one.system, one.in_chats)).collect();
+    assert_eq!(offered[3], (SandboxSystem::Android, false), "a chat never offers a phone");
+}
+
+/// It says itself whether waiting helps.
+#[tokio::test]
+async fn no_capacity_for_good_is_not_waited_for() {
+    for (retryable, kind) in [(true, FailureKind::NoCapacity), (false, FailureKind::NoPlace)] {
+        let (status, mut body) = refusal(503, "no_capacity", "No host has room.");
+        body["error"]["retryable"] = json!(retryable);
+        assert_eq!(refused(status, body).await.kind, kind);
+    }
 }
 
 #[tokio::test]

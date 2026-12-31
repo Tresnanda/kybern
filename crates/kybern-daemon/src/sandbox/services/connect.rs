@@ -108,6 +108,7 @@ fn describe(state: &AppState, kind: &dyn SandboxServiceKind) -> Result<SandboxSe
         threads,
         prepared,
         sign_ins_bring_others: service.as_ref().is_some_and(|service| service.capabilities().sign_ins_bring_others),
+        systems: service.as_ref().map(|service| service.capabilities().systems.to_vec()).unwrap_or_default(),
         start: service.and_then(|service| at_service::start(state, service.as_ref())),
     })
 }

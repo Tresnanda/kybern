@@ -16,6 +16,7 @@ use crate::rpc::{Problem, RpcError};
 use crate::sandbox_agents::SandboxAgentSettings;
 use crate::sandbox_cost::{SandboxLost, SandboxMonthlyLimit};
 use crate::sandbox_sign_in::SandboxSignInFrom;
+use crate::sandbox_systems::SandboxSystem;
 use crate::{PermissionMode, ProjectId, ProviderKind, ThreadId, ThreadStatus};
 
 /// `Problem.subject` of sandbox failures, so clients can word them (`packages/kybern-client/src/problems.ts`).
@@ -174,6 +175,9 @@ pub struct ThreadSandbox {
     /// How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for, so it is the service's usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// What the box runs, when it isn't the standard system. The thread's next box has it too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox_systems::known_system")]
+    pub system: Option<SandboxSystem>,
     /// What the service last said about the box.
     pub state: SandboxBoxState,
     pub stage: SandboxStage,
@@ -188,8 +192,8 @@ pub struct ThreadSandbox {
     pub problem: Option<Problem>,
     /// When `stage` began.
     pub since: DateTime<Utc>,
-    /// Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes
-    /// longer: the project's setup steps run in it.
+    /// Its box was made from nothing, because of the service's own agent sign-ins, which no copy has, or because of its
+    /// system. So starting it takes longer: the project's setup steps run in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slow_start: bool,
     /// The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the
@@ -207,6 +211,7 @@ impl ThreadSandbox {
             name: None,
             checkout: None,
             size: None,
+            system: None,
             state: SandboxBoxState::Starting,
             stage: SandboxStage::Starting,
             step: Some(SandboxStep::CreatingBox),
@@ -231,6 +236,11 @@ pub struct SandboxRequest {
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// What the new box runs, one of `SandboxServiceInfo.systems`. Absent: the standard system, and then one made ahead of
+    /// time with another system is passed over. Not together with `box_id`: a box keeps what it has. Needs
+    /// `sandbox.systems.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SandboxSystem>,
     /// Which of the agent's two sign-ins the new box uses, whatever the settings say; the other one never takes over by
     /// itself. Absent: the one the settings say. Not together with `box_id`: a box keeps what it has. Needs
     /// `sandbox.sign_in_choice.v1`.

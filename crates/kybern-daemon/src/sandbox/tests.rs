@@ -46,6 +46,9 @@ mod left_behind;
 #[path = "list_tests.rs"]
 mod listed;
 #[cfg(unix)]
+#[path = "systems_tests.rs"]
+mod other_systems;
+#[cfg(unix)]
 #[path = "patrol_tests.rs"]
 mod patrolled;
 #[path = "person_tests.rs"]
@@ -1059,6 +1062,7 @@ async fn copies_of_a_prepared_box_have_identities_of_their_own() {
         name: name.into(),
         labels: Default::default(),
         size: None,
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     };
