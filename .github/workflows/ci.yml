@@ -88,7 +88,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    # INSTABOX_MACOS: see the test job.
+    runs-on: ${{ matrix.os == 'macos-15' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_MACOS || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
@@ -139,7 +140,12 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.test-os) }}
         part: [daemon, processes, workspace]
-    runs-on: ${{ matrix.os }}
+    # The daemon's 2,200 unit tests need cores: they take 2 minutes on
+    # instabox's 8-core box and 4 to 6 on GitHub's 4-core runner. The repository
+    # variables INSTABOX_LINUX and INSTABOX_MACOS name the instabox label to use;
+    # delete one to go back to GitHub's runners. Pull requests from forks stay
+    # on GitHub. Job names keep GitHub's label, which the release gate looks up.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && matrix.part == 'daemon' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_LINUX || matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read

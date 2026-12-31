@@ -321,6 +321,12 @@ compile errors on every change. The tests run in three legs per runner (the
 daemon's unit tests; the integration tests and binaries of the daemon and the
 shipped `kybern` package; every other crate), so no runner compiles the daemon
 twice at once, and sccache keeps the workspace's library crates between runs.
+The daemon's unit tests run on an 8-core instabox box, and macOS clippy on an
+instabox Mac, while the repository variables `INSTABOX_LINUX`
+(`instabox-large`) and `INSTABOX_MACOS` name a label. If those jobs stay
+queued, `instabox ci` says why; to use GitHub's runners instead, run
+`gh variable delete <name>`, cancel the run and start it again. Fork pull
+requests, signing and publishing always use GitHub's runners.
 The Rust tests run under cargo-nextest (`.config/nextest.toml`), each in its own
 process; the workspace has no doctests, which nextest skips, so the first one
 needs `cargo test --workspace --doc` added to `ci.yml`. Every workflow must
