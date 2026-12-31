@@ -28,7 +28,7 @@ import { loadBranches, patchDraft, useComposer } from './store.ts'
 import { GroupBranchChip, ReposChip } from './GroupTray.tsx'
 import { ProjectList } from '../draft/ProjectList.tsx'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
-import { ProjectIcon, useProjectMark } from '../projects/ProjectIcon.tsx'
+import { useProjectMark } from '../projects/ProjectIcon.tsx'
 
 export const COMPOSER_RADIUS = 19.2
 
