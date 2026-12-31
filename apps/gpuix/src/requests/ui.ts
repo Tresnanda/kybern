@@ -71,6 +71,7 @@ export function registerAgentCard(threadId: string, card: AgentCardKeys): () => 
     if (answering === card.id) answering = null
   }
 }
+export const hasAgentCard = (threadId: string) => agentCards.has(threadId)
 /**
  * A key from the empty composer of `threadId` for the agent's card above it: digits choose and ↑ ↓ take the keyboard over, as on
  * the thread's own card; Return then goes on with what was chosen. Esc stays the thread's: it is about its own turn.
