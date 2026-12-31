@@ -136,6 +136,7 @@ async fn a_price_the_service_did_not_say_is_filled_in_and_never_invented() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_is_part_of_the_cost() {
     let world = World::fresh().await;
     world.approve(&[("Install", "true")]).await;
@@ -245,6 +246,7 @@ async fn two_starts_at_once_do_not_both_slip_under_the_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn no_box_is_prepared_at_the_limit() {
     let world = World::fresh().await;
     world.approve(&[("Install", "true")]).await;

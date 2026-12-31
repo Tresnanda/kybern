@@ -338,7 +338,7 @@ impl FakeService {
         let tools = self.dir.path().join("tools");
         std::fs::create_dir_all(&tools).unwrap();
         let answer = match installer {
-            Some(installer) => format!("cat > \"$out\" <<'END'\nset -- ADDRESS\n{installer}\nEND\nsed -i \"s,ADDRESS,$address,\" \"$out\""),
+            Some(installer) => format!("sed \"s,ADDRESS,$address,\" > \"$out\" <<'END'\nset -- ADDRESS\n{installer}\nEND"),
             None => "echo 'curl: (6) Could not resolve host' >&2; exit 6".into(),
         };
         let curl = format!(

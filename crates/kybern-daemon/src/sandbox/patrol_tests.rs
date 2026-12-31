@@ -58,11 +58,16 @@ impl World {
         .await;
     }
 
-    /// Let time pass, and as many looks as it takes until the box sleeps: what is saved before that comes in between.
+    /// Let time pass, and as many looks as it takes until the box sleeps: what is saved before that comes in between. So can
+    /// the thread's last event, on a slow machine, and then it has to be quiet for as long again.
     async fn sleeps_after(&self, id: ThreadId, minutes: i64) {
+        let box_id = self.box_of(id).await;
         self.pass(minutes);
         self.eventually("the box sleeps", async || {
-            self.pass(0);
+            let life = &self.row(box_id).data["life"];
+            let quiet_since: DateTime<Utc> = serde_json::from_value(life["threads"][id.to_string()]["quiet_since"].clone()).unwrap();
+            let was_late = self.now() - quiet_since < life::IDLE;
+            self.pass(if was_late { life::IDLE.num_minutes() } else { 0 });
             self.sandbox(id).await.stage == SandboxStage::Asleep
         })
         .await;
@@ -274,6 +279,7 @@ async fn a_service_is_asked_once_for_all_boxes_and_only_while_one_is_not_connect
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_that_runs_is_counted_and_put_to_sleep_but_not_while_it_is_copied() {
     let world = World::fresh().await;
     world.keep();

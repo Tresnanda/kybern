@@ -250,6 +250,7 @@ async fn only_members_loose_files_and_ordinary_folders_leave_the_folder_of_a_gro
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_group_starts_from_its_prepared_copy() {
     let world = World::group().await;
     world

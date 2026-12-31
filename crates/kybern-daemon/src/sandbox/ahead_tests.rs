@@ -148,6 +148,7 @@ async fn a_group_is_made_ahead_with_every_repository_and_the_env_files_that_were
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn it_starts_from_the_prepared_copy_when_that_has_what_the_project_needs_now() {
     let world = World::with_steps(&[("Install", INSTALL)]).await;
     let made = world.ahead(json!({})).await;

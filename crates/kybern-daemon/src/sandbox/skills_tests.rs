@@ -36,6 +36,7 @@ fn skills(world: &World, small: usize, large: usize) -> Vec<Vec<u8>> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn small_skills_go_together_and_large_ones_follow_the_agent_whole() {
     let world = World::fresh().await;
     let large = skills(&world, SMALL, 2);
@@ -185,6 +186,7 @@ async fn a_disk_the_service_wont_grow_is_said_once_and_a_busy_service_is_asked_a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_whose_connection_ends_goes_on_where_it_stopped() {
     let world = World::fresh().await;
     let large = skills(&world, SMALL, 2);
@@ -219,6 +221,7 @@ async fn a_prepared_box_whose_connection_ends_goes_on_where_it_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_that_failed_for_a_moment_is_made_again_soon() {
     let world = World::fresh().await;
     skills(&world, 1, 1);

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.0-dev.4
+## 0.36.0-dev.5
 
 <!-- kybern-release-title: A calmer desktop, and videos in the reply -->
 <!-- kybern-release-summary: The whole desktop app has a cleaner look that is easier to scan, videos play where the agent put them, and a thread moves to another machine without breaking off. -->

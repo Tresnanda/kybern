@@ -54,6 +54,7 @@ async fn a_sandbox_is_listed_once_with_everyone_who_uses_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn the_prepared_box_comes_last_and_is_made_again_after_it_was_deleted() {
     let world = World::fresh().await;
     world.keep();

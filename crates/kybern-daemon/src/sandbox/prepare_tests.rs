@@ -123,6 +123,7 @@ fn holding(dir: &Path, text: &str) -> Vec<PathBuf> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_second_thread_starts_from_a_copy_with_its_packages_and_the_users_work() {
     let world = World::fresh().await;
     let skill = world.cluster.dir.path().join("someone/.claude/skills/review");
@@ -183,6 +184,7 @@ async fn a_second_thread_starts_from_a_copy_with_its_packages_and_the_users_work
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn nothing_is_copied_before_the_env_files_are_decided_and_no_prepared_box_has_one() {
     let world = World::fresh().await;
     std::fs::create_dir(world.at_home("web")).unwrap();
@@ -322,6 +324,7 @@ async fn env_files_in_a_box_are_ignored_by_git_in_every_checkout_and_kept_out_of
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_box_that_holds_a_login_is_never_used_as_a_prepared_one() {
     let world = World::fresh().await;
     world.approve(&[("Sign in", &format!("echo 'machine example.com password {SECRET}' > ../../.netrc"))]).await;
@@ -348,6 +351,7 @@ async fn a_box_that_holds_a_login_is_never_used_as_a_prepared_one() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn other_steps_or_a_week_make_a_new_prepared_box_and_two_threads_make_one() {
     let world = World::fresh().await;
     world.approve(&[("Install", INSTALL)]).await;
@@ -374,6 +378,7 @@ async fn other_steps_or_a_week_make_a_new_prepared_box_and_two_threads_make_one(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn an_agent_works_the_setup_out_and_only_the_users_answer_makes_it_run() {
     let world = World::fresh().await;
     std::fs::create_dir(world.at_home(".devcontainer")).unwrap();
@@ -406,6 +411,7 @@ async fn an_agent_works_the_setup_out_and_only_the_users_answer_makes_it_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_project_that_needs_no_setup_asks_nothing() {
     let world = World::fresh().await;
     let id = world.thread("write ../../.kybern/setup.json {\"steps\": []}\nsay one").await;
@@ -478,6 +484,7 @@ const AGENT_INSTALLER: &str = r#"case "$1" in *claude*) name=claude ;; *codex*) 
 mkdir -p "$HOME/.local/bin" && touch "$HOME/.local/bin/$name" && echo "$name" >> "$HOME/installed""#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_box_without_the_threads_agent_gets_it_and_copies_have_it_already() {
     let world = World::fresh().await;
     world.service.has_no_agents(None);
@@ -514,6 +521,7 @@ async fn a_box_without_the_threads_agent_gets_it_and_copies_have_it_already() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn the_prepared_box_of_a_removed_project_is_deleted() {
     let world = World::fresh().await;
     world.keep();
@@ -528,6 +536,7 @@ async fn the_prepared_box_of_a_removed_project_is_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
     let world = World::fresh().await;
     world.service.signs_in([ProviderKind::ClaudeCode], true);
@@ -561,6 +570,7 @@ async fn a_box_with_the_services_sign_ins_is_no_copy_and_installs_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_is_called_for_its_project_and_goes_once_new_sandboxes_are_no_copies() {
     let world = World::fresh().await;
     world.approve(&[("Install", INSTALL)]).await;
