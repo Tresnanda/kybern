@@ -153,7 +153,7 @@ try {
   await shot('computer-off')
   await check('computer: enabled switch writes computer_use.enabled', 'computer', async () => {
     await click('computer-enabled'); await until('daemon on', async () => (await settingsNow()).computer_use.enabled === true)
-    await until('readiness copy', async () => (await hasText('Finish setup below')) || (await hasText('Ready. Ask any agent')))
+    await until('readiness copy', async () => (await hasText('Finish setup below')) || (await hasText('Ready.')))
     await shot('computer-on')
   })
   await check('computer: cursor and keyboard select writes foreground', 'computer', async () => {

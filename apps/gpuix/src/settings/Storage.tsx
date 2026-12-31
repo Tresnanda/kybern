@@ -161,7 +161,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
       if (process.platform === 'darwin') action = <Button testId="storage-open-settings" onClick={() => void openSystemSettings('x-apple.systempreferences:com.apple.settings.Storage').catch((error) => toastProblem(error, { action: 'open System Settings' }))}>Open storage settings</Button>
       break
     case 'nothing':
-      description = secondary('Nothing to reclaim. The database has no unused space.')
+      description = secondary('Nothing to reclaim.')
       break
     case 'failed':
       // GPUIX text has one colour per label: the red first sentence sits on its own line.

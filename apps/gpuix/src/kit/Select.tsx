@@ -21,10 +21,10 @@
 // matching option without opening. In the popup ↑/↓, Home/End move the highlight (skipping disabled rows), a
 // typed prefix jumps to a match, Enter/Space pick, Escape and Tab close. Focus returns to the trigger.
 // Escape belongs to the innermost overlay (`useEscapeLayer`): a select inside a sheet closes first.
+import { scrollOffsetOf } from '../native/layout.ts'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { menuShadow, PopupLayer } from '../composer/Menu.tsx'
-import { Icon } from '../icons.tsx'
 
 import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
@@ -35,9 +35,6 @@ import { SelectTrigger } from './SelectTrigger.tsx'
 export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string }
 export type SelectEntry = SelectOption | { group: string } | { separator: true }
 const isOption = (e: SelectEntry): e is SelectOption => 'value' in e
-
-/** The desktop item indicator: its own 24² check path at stroke 2, drawn at 12px. */
-export const SELECT_CHECK = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5.252 12.7 10.2 18.63 18.748 5.37" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 /** The control heights (`kit/controls.ts`): the trigger is `SelectTrigger`, the secondary button's fill. */
 const TRIGGER = {
@@ -188,7 +185,7 @@ export function Select({
     const list = listRef.current
     if (!open || !active || !reveal.current || !list) return
     reveal.current = false
-    const scroll = renderer?.getScrollOffset?.(list.id)
+    const scroll = scrollOffsetOf(renderer, list.id)
     if (!scroll) return
     const top = -(scroll[1] ?? 0), viewport = popupHeight - 2
     const rowTop = s.pad + rowsHeight(active), rowBottom = rowTop + s.row
@@ -302,13 +299,10 @@ export function Select({
                   aria-selected={e.value === value}
                   onMouseMove={() => { if (!e.disabled && active !== e.value) setActive(e.value) }}
                   onClick={() => { if (!e.disabled) pick(e.value) }}
-                  style={menuRow(t, { active: on, disabled: e.disabled })}
+                  style={menuRow(t, { active: on, selected: e.value === value, disabled: e.disabled })}
                 >
                   {e.icon && <MenuIcon source={e.icon} />}
                   <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{e.label}</Label>
-                  <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0, pointerEvents: 'none' }}>
-                    {e.value === value && <Icon source={SELECT_CHECK} size={12} color={t.text} />}
-                  </div>
                 </div>
               )
             })}

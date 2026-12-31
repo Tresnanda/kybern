@@ -32,7 +32,7 @@ import { muted, popoverStyle, PopupLayer, surfaceShadow } from '../composer/Menu
 import { Icon } from '../icons.tsx'
 import { hoverTrigger, useHover } from '../kit/hover.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
-import { MENU, MenuIcon, MenuLead, menuRow, MenuText, MenuTrail } from '../kit/menuRow.tsx'
+import { MENU, MenuIcon, MenuLead, menuRow, MenuSwitch, MenuText, MenuTrail } from '../kit/menuRow.tsx'
 import { isEmacsCtrl, keyCaps, shortcutLabel } from '../platform/keys.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { TOOLTIP_DELAY_MS, TOOLTIP_SKIP_MS } from '../kit/hoverController.ts'
@@ -478,6 +478,7 @@ export function MenuItem({
   shortcut,
   detail,
   checked,
+  on,
   destructive,
   disabled = false,
   keepOpen = false,
@@ -495,8 +496,10 @@ export function MenuItem({
   description?: string
   shortcut?: string
   detail?: string
-  /** A radio item: shows the 12px check when true. */
+  /** The current choice of several: the row keeps its fill. */
   checked?: boolean
+  /** Something this row turns on or off: a small switch says which. */
+  on?: boolean
   destructive?: boolean
   disabled?: boolean
   keepOpen?: boolean
@@ -516,6 +519,8 @@ export function MenuItem({
   return (
     <div
       testId={testId}
+      role={on !== undefined ? 'menuitemcheckbox' : checked !== undefined ? 'menuitemradio' : 'menuitem'}
+      aria-checked={on ?? checked}
       onMouseMove={(e) => {
         if (!disabled) menu.hover(id, e)
       }}
@@ -525,18 +530,14 @@ export function MenuItem({
       // A row inside a nested overlay only receives its click when it also listens for the press (GPUIX hit routing).
       onMouseDown={() => {}}
       onClick={() => menu.pick(id)}
-      style={menuRow(t, { active, disabled, tall: !!description })}
+      style={menuRow(t, { active, selected: checked, disabled, tall: !!description })}
     >
       {iconNode ? <MenuLead>{iconNode}</MenuLead> : (icon && <MenuIcon source={icon} color={destructive ? t.red : undefined} />)}
       <MenuText color={color} description={description} truncate={false}>{label}</MenuText>
       {detail && <MenuTrail>{detail}</MenuTrail>}
       {shortcut && <MenuTrail>{shortcutLabel(shortcut)}</MenuTrail>}
       {trailing}
-      {checked !== undefined && (
-        <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0 }}>
-          {checked && <Icon source={N.check} size={12} color={t.text} />}
-        </div>
-      )}
+      {on !== undefined && <MenuSwitch on={on} />}
     </div>
   )
 }
@@ -720,7 +721,7 @@ export function MenuSub({
   )
 }
 
-/** `MenuCheckboxItem` (default variant): a row whose trailing 12px check shows while `checked`. Selecting toggles and keeps the menu open. */
+/** A row that turns something on or off, with a small switch at its end. Selecting it toggles and keeps the menu open. */
 export function MenuCheckboxItem({
   id,
   icon,
@@ -738,7 +739,7 @@ export function MenuCheckboxItem({
   disabled?: boolean
   testId?: string
 }) {
-  return <MenuItem id={id} icon={icon} label={label} checked={checked} keepOpen disabled={disabled} testId={testId} onSelect={() => onCheckedChange(!checked)} />
+  return <MenuItem id={id} icon={icon} label={label} on={checked} keepOpen disabled={disabled} testId={testId} onSelect={() => onCheckedChange(!checked)} />
 }
 
 export { MenuGroup as MenuLabel, MenuLine as MenuSeparator } from '../kit/menuRow.tsx'

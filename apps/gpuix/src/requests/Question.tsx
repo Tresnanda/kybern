@@ -259,10 +259,10 @@ function AttachMenu({ disabled, full, onAdd, onError, onTouch }: { disabled: boo
 /** A failed answer: what went wrong, then what to do. */
 const sendFailed = (e: unknown) => problemSentence(e, { action: 'send your answer' })
 
-/** Rough widths of the footer's parts (GPUIX cannot measure before it paints): the hint drops "↑ ↓ to move" first, then goes
+/** Rough widths of the footer's parts (GPUIX cannot measure before it paints): the hint shortens first, then goes
  *  entirely, before any action button would have to shrink. */
 const W = { attach: 28, decline: 60, back: 62, gap: 6, primary: { Send: 64, Next: 62, Review: 78, 'Sending…': 92 } as Record<string, number> }
-const HINT = { move: 100, choose: 116, toggle: 106, send: 76, back: 196, newline: 124 }
+const HINT = { send: 76, back: 196, newline: 124 }
 
 /** One step per question, then a review with several. Rows are picked with digits, ↑ ↓ or a click; Return runs the primary. */
 function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }: { specs: Spec[]; count: number; busy: boolean; error: string; onSend: (answers: string[][], attachments: UserInputAttachment[][]) => void; onDecline?: () => void; /** A daemon question that answers itself with its defaults. */ deadline?: { approvalId: string; deadline: QuestionDeadline } }) {
@@ -399,7 +399,6 @@ function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }
   const fieldHint = !q?.options.length
     ? { full: HINT.send + HINT.newline, short: HINT.send }
     : { full: HINT.send + HINT.back, short: HINT.send }
-  const keysHint = q?.multiple ? { full: HINT.move + HINT.toggle, short: HINT.toggle } : { full: HINT.move + HINT.choose, short: HINT.choose }
   const fit = (need: { full: number; short: number }) => room >= need.full ? 'full' : room >= need.short ? 'short' : 'none'
   const enterHint = direct || reviewing ? 'to send' : last ? 'to review' : 'for the next question'
   let hint: ReactNode
@@ -413,15 +412,7 @@ function QuestionCard({ specs, count, busy, error, onSend, onDecline, deadline }
         ? <><HintText>·</HintText><Kbd keys={['esc']} /><HintText>to go back to the options</HintText></>
         : <><HintText>·</HintText><Kbd keys={['⇧', '↵']} /><HintText>for a new line</HintText></>)}
     </>
-  } else if (total > 1) {
-    const shown = fit(keysHint)
-    hint = shown === 'none' ? null : <>
-      {shown === 'full' && <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText></>}
-      {q?.multiple
-        ? <><Kbd keys={['space']} /><HintText>to toggle</HintText></>
-        : <><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(total)]} /><HintText>to choose</HintText></>}
-    </>
-  } else hint = <HintText>The agent is waiting for your answer.</HintText>
+  } else hint = null
 
   const field = q && fieldRow >= 0 && (
     <TextArea
@@ -636,7 +627,7 @@ export function UserInputPanel({ approval, count }: { approval: ApprovalRequest;
       )}
       <Hints
         error={error}
-        left={confirm ? <><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={['3']} /><HintText>to choose</HintText></> : <HintText>The agent is waiting for your answer.</HintText>}
+        left={null}
         right={confirm ? undefined : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <Button variant="ghost" size="sm" onKeyboard={keyboardAnswer} disabled={busy} onClick={() => void submit()}>Decline</Button>

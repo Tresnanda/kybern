@@ -12,7 +12,7 @@ import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { toast } from '../shell/toasts.tsx'
 import { getClient, useApp } from '../state.ts'
-import { Label, ink, useTheme } from '../ui.tsx'
+import { Label, useTheme } from '../ui.tsx'
 import { Row, Section, Select } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -93,22 +93,20 @@ export function ComputerUse() {
   const needsInstallMessage = status?.checks.find((check) => !check.ok && INSTALL_CHECKS.includes(check.name))?.message
   return <>
     <Section title="Access">
-      <Row title={`Let agents use apps on ${where}`} description="Agents can read an app’s window and click and type in it. You approve each app the first time a conversation uses it." status={readiness}><Switch testId="computer-enabled" aria-label={`Let agents use apps on ${where}`} checked={enabled} onCheckedChange={(checked) => update({ enabled: checked })} /></Row>
-      <Row title="Your cursor and keyboard" description="Agents work in the background and leave your cursor alone. When a step needs the real cursor, or you ask to watch, they can ask to take over for that app."><Select testId="computer-foreground" label="Your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>
-      {driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Draws a second cursor on screen where agents click. CuaDriver can use over a gigabyte of memory while it’s on. The preview in each chat shows every step either way."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
-      <Row title="When agents ask first" description="This follows each chat’s permission mode. Full access never asks. Approve for me asks only before using your cursor. Other modes ask once per app, unless you allow it below." />
-      <Row title="Apps allowed without asking" description={allowed.length ? 'Agents use these in the background without asking. They still ask before taking over your cursor.' : 'None yet. Choose “Always allow” when an agent asks to use an app.'}>
+      <Row title={`Let agents use apps on ${where}`} description="You approve each app the first time a thread uses it." status={readiness}><Switch testId="computer-enabled" aria-label={`Let agents use apps on ${where}`} checked={enabled} onCheckedChange={(checked) => update({ enabled: checked })} /></Row>
+      <Row title="Your cursor and keyboard" description="Whether agents may take over when a step needs the real cursor."><Select testId="computer-foreground" label="Your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>
+      {driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Can use over 1 GB of memory."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
+      <Row title="When agents ask first" description="Full access never asks. Approve for me asks only before using your cursor. Other modes ask once per app." />
+      <Row title="Apps allowed without asking" description={allowed.length ? 'They still ask before taking over your cursor.' : 'Choose “Always allow” when an agent asks to use an app.'}>
         {allowed.length > 0 && <div testId="computer-allowed" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, maxWidth: 320 }}>{allowed.map((app) => <AllowedApp key={app} app={app} onRemove={() => update({ always_allowed_apps: allowed.filter((item) => item !== app) })} />)}</div>}
       </Row>
       <Row title="" description={safetyNote(os)} />
     </Section>
     <Section title="Setup">
-      {status && <Row title="Driver" description={driverHint(os, offered.length > 1)}>
-        {offered.length > 1
-          ? <Select testId="computer-driver" label="Driver" value={driver} onChange={onChooseDriver} options={offered.map((value) => ({ value, label: DRIVER_NAME[value] }))} />
-          : <Label color={t.textSecondary} size={14} lineHeight={21}>{DRIVER_NAME[driver]}</Label>}
+      {status && offered.length > 1 && <Row title="Driver" description={driverHint(os, true)}>
+        <Select testId="computer-driver" label="Driver" value={driver} onChange={onChooseDriver} options={offered.map((value) => ({ value, label: DRIVER_NAME[value] }))} />
       </Row>}
-      <Row title={DRIVER_NAME[driver]} status={needsInstall ? needsInstallMessage : undefined} description={!status ? 'Checking…' : status.installed ? <DriverVersion status={status} driver={driver} /> : driver === 'agent_desktop' ? 'The free, open-source program Kybern uses to see and control other apps. Kybern sets it up for you.' : 'The free, open-source app Kybern uses to see and control other apps. It installs into Applications.'}>
+      <Row title={DRIVER_NAME[driver]} status={needsInstall ? needsInstallMessage : undefined} description={!status ? 'Checking…' : status.installed ? <DriverVersion status={status} driver={driver} /> : driver === 'agent_desktop' ? 'The free, open-source program Kybern uses to control other apps.' : 'The free, open-source app Kybern uses to control other apps.'}>
         {needsInstall ? <InstallButton driver={driver} busy={busy === 'install'} disabled={busy !== null} update={!!status?.installed} onClick={() => void run('install')} /> : status?.installed ? <PermissionState state="granted" granted="Installed" /> : null}
       </Row>
       {os === 'macos' && driver === 'agent_desktop' && permissions && <Row title="" description={`agent-desktop acts through Kybern, so ${holder} needs both permissions in System Settings. ${holder} is the app you’ll see in each list.`} />}
@@ -184,10 +182,9 @@ function AppNotes() {
       setBusy(false)
     }
   }
-  if (notes === null) return null
+  if (!notes?.length) return null
   return <Section title="App notes">
-    <Row title="" description="When an app needs a non-obvious approach, agents note what worked. A later conversation sees an app’s notes the first time it uses that app." />
-    {notes.length === 0 && <Row title="" description="No notes yet." />}
+    <Row title="" description="What agents learned about each app, for the next thread that uses it." />
     {notes.map((note) => editing?.bundleId === noteKey(note)
       ? <div key={noteKey(note)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16 }}>
         <Label color={t.text} size={14} lineHeight={21} weight={500}>{note.app}</Label>

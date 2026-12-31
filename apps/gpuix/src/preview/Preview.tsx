@@ -1,7 +1,6 @@
 import { relativeTime } from '@/lib/format'
 import { recentIdentity, type PreviewRecent } from './recentSources.ts'
 import { Icon, ICONS } from '../icons.tsx'
-import { DockSection } from '../dock/Notes.tsx'
 import { muted } from '../nav/overlay.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -14,7 +13,6 @@ import { addWindowKeyHandler, onWindowKeyDown } from '../nav/keys.ts'
 import { webHost } from '../native/webview.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Button } from '../kit/Button.tsx'
-import { Badge } from '../kit/Badge.tsx'
 import { discoveredServers, projectRootsOnMachines, serverTestId, startServerDiscovery, type DiscoveredServer, type MachineServers, type ServerMachine } from './discovery.ts'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -87,7 +85,10 @@ export function PreviewPane({ threadId }: { threadId: string }) {
   const shown = showAll ? sorted : sorted.slice(0, 12)
   const statuses = results.filter(result => !chosen || result.machine.machineId === chosen.machineId)
   const searching = statuses.some(result => result.phase === 'loading')
+  const several = machines.length > 1
   const unavailable = statuses.filter(result => result.phase === 'offline' || result.phase === 'error')
+  const troubled = unavailable.filter(result => chosen || result.phase === 'error').map(result => result.phase === 'offline' ? `${shortMachineName(result.machine.name)} is offline.` : `Unable to look on ${shortMachineName(result.machine.name)}. Trying again…`)
+  const trouble = troubled.length > 1 ? `Unable to look on ${troubled.length} machines. Trying again…` : troubled[0]
   const listVisible = !entry && !s.busy && !s.permission && visible
   useEffect(() => onWindowVisibility(setVisible), [])
   useEffect(() => { if (entry || !recents.length || !visible) return; const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer) }, [!!entry, !!recents.length, visible])
@@ -105,43 +106,60 @@ export function PreviewPane({ threadId }: { threadId: string }) {
     {s.error && <div testId="preview-error" style={{ padding: 12 }}><Label color={t.red} size={12}>{s.error}</Label></div>}
     {s.forwardOpen && <PortForwardBar threadId={threadId} />}
     {entry?.machine && <SlowLoadStrip threadId={threadId} />}
-    {!entry && !sandbox && <ServersBar threadId={threadId} chosenId={s.serversOn} />}
     {s.wsFailed && !s.wsNoticeDismissed && entry?.proxy && <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 12, height: 28 }}><Label color={t.textSecondary} size={11} truncate>{`Live reload isn't connected through ${environment.name}. Reload to see changes.`}</Label><Button variant="ghost" size="sm" onClick={() => previewCommand(threadId, 'reload')}>Reload</Button><IconButton icon={N.x} label="Dismiss" size="sm" onClick={() => setPreview(threadId, { wsNoticeDismissed: true })} /></div>}
     {s.permission ? <PreviewStateView threadId={threadId} />
     : s.busy && s.load.phase !== 'waiting' ? <DockEmpty icon={N.globe} title="Opening preview…" />
     : entry ? s.floating ? <FloatingState><Button size="sm" testId="preview-return" onClick={() => setPreview(threadId, { floating: false })}>Return to tab</Button></FloatingState> : s.load.phase !== 'ready' || !webHost.available ? <PreviewStateView threadId={threadId} /> : <PreviewSlot threadId={threadId} kind="dock" />
-    : sorted.length || recents.length || unavailable.length ? <virtual-list style={{ flexGrow: 1, minHeight: 0, width: '100%' }}><div style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 16, paddingBottom: 16 }}>
-      <DockSection label={sandbox ? 'Servers in the sandbox' : chosen ? `Servers on ${shortMachineName(chosen.name)}` : 'Servers on all machines'} count={sorted.length} />
-      {searching && <Label color={t.textSecondary} size={12} style={{ paddingLeft: 14, paddingBottom: 8 }}>Looking for servers…</Label>}
-      {unavailable.map(result => <Label key={result.machine.machineId} color={t.textSecondary} size={12} lineHeight={18} style={{ paddingLeft: 14, paddingBottom: 8 }}>{`${shortMachineName(result.machine.name)} · ${result.phase === 'offline' ? 'Offline' : 'Could not scan. Retrying…'}`}</Label>)}
-      <div style={{ display: 'flex', flexDirection: 'column', marginLeft: 12, marginRight: 12, padding: 4, borderRadius: 10, backgroundColor: t.buttonSecondary }}>
-        {shown.map(server => <div key={`${server.machine.machineId}:${server.url}`} testId={serverTestId(server)} role="button" tabIndex={0} onClick={() => openServer(server)} onKeyDown={e => { if (e.key === 'enter') openServer(server) }} style={{ display: 'flex', alignItems: 'center', gap: 10, height: 44, paddingLeft: 10, paddingRight: 10, borderRadius: 6, cursor: 'pointer', hover: { backgroundColor: t.hover }, ...pressRow(t, t.hover) }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 5, backgroundColor: t.v('--color-background-elevated-secondary'), position: 'relative', flexShrink: 0 }}><Icon source={N.globe} size={13} color={t.textSecondary} />{/* `size-1.5 bg-emerald-500 ring-[1.5px] ring-(button-secondary)` */}<div style={{ position: 'absolute', right: -3.5, bottom: -3.5, width: 9, height: 9, borderRadius: 4.5, backgroundColor: t.buttonSecondary, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: 'oklch(0.696 0.17 162.48)' }} /></div></div>
-          <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><Label color={tone(t, 0.9)} size={14} lineHeight={21} truncate>{server.title && server.title.length <= 48 ? server.title : server.process_name ?? server.host}</Label><Label color={muted(t, 0.7)} size={13} lineHeight={19.5} truncate>{[server.process_name, server.cwd?.split('/').filter(Boolean).slice(-3).join('/')].filter(Boolean).join(' · ')}</Label></div>
-          {!sandbox && <Badge size="sm" variant="secondary">{shortMachineName(server.machine.name)}</Badge>}<Label color={t.textSecondary} size={13}>{new URL(server.url).host}</Label>
-        </div>)}
-      </div>
+    : sorted.length || recents.length || unavailable.length ? <virtual-list style={{ flexGrow: 1, minHeight: 0, width: '100%' }}><div style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 8, paddingBottom: 16 }}>
+      <ServersHeader threadId={threadId} chosenId={s.serversOn} sandbox={!!sandbox} />
+      {searching && !sorted.length && <Label color={t.textSecondary} size={13} lineHeight={18} style={{ paddingLeft: 10, paddingTop: 4, paddingBottom: 8 }}>Looking for servers…</Label>}
+      {/* Every machine's list leaves out the ones that are off; choosing one says why it is empty. */}
+      {trouble && <Label color={t.textSecondary} size={13} lineHeight={18} style={{ paddingLeft: 10, paddingTop: 4, paddingBottom: 8 }}>{trouble}</Label>}
+      {shown.map(server => <div key={`${server.machine.machineId}:${server.url}`} testId={serverTestId(server)} role="button" tabIndex={0} onClick={() => openServer(server)} onKeyDown={e => { if (e.key === 'enter') openServer(server) }} style={{ ...placeRow, cursor: 'pointer', hover: { backgroundColor: t.hover }, ...pressRow(t, t.hover) }}>
+        <Icon source={N.globe} size={14} color={t.iconTertiary} />
+        <PlaceText title={server.title && server.title.length <= 48 ? server.title : server.process_name ?? server.host} detail={[server.title ? server.process_name : null, server.cwd?.split('/').filter(Boolean).slice(-2).join('/')].filter(Boolean).join(' · ')} />
+        <PlaceText end title={new URL(server.url).host} detail={several && !chosen ? shortMachineName(server.machine.name) : ''} />
+      </div>)}
       {!showAll && sorted.length > 12 && <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>{`Show ${sorted.length - 12} more`}</Button>}
-      {recents.length > 0 && <><DockSection label="Recent" /><div style={{ display: 'flex', flexDirection: 'column', marginLeft: 12, marginRight: 12, padding: 4, borderRadius: 10, backgroundColor: t.buttonSecondary }}>
+      {recents.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', marginTop: 16 }}>
+        <PlacesTitle>Recent</PlacesTitle>
         {recents.map((recent, index) => <RecentRow key={recentIdentity(recent)} recent={recent} offline={!!recent.machine && (machines.find(machine => machine.machineId === recent.machine!.id)?.offline ?? true)} index={index} now={now} open={() => void (recent.machine ? openRemoteServer(threadId, recent.machine) : openPreview(threadId, recent.value))} forget={() => forgetRecent(key, recent)} />)}
-      </div></>}
-      <Label color={muted(t, 0.6)} size={13} lineHeight={16} style={{ paddingLeft: 14, paddingTop: 2, paddingBottom: 8 }}>Servers in this project come first. Updated every few seconds.</Label>
+      </div>}
     </div></virtual-list> : sandbox && !awake ? <DockEmpty icon={N.globe} {...sandbox.state === 'starting' ? { title: 'The sandbox is starting', body: 'Its servers appear here while they run.' }
       : sandbox.state === 'asleep' ? { title: 'The sandbox is asleep', body: 'Send a message to wake it. Its servers appear here while they run.' } : { title: 'The sandbox was deleted', body: 'Send a message to start a new one.' }} />
-    : <DockEmpty icon={N.globe} title={searching || !results.length ? 'Looking for servers…' : chosen ? `No servers running on ${shortMachineName(chosen.name)}` : 'No servers running'} body="Start a dev server or enter a file path above. Servers appear here while they run." />}
+    : <>{!sandbox && several && <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}><ServersHeader threadId={threadId} chosenId={s.serversOn} sandbox={false} /></div>}<DockEmpty icon={N.globe} title={searching || !results.length ? 'Looking for servers…' : chosen ? `No servers running on ${shortMachineName(chosen.name)}` : 'No servers running'} body="Start a dev server or enter a file path above." /></>}
 
   </div>
 }
-/** Which machine's servers the empty Browser lists, and the way to forward a port by hand. */
-function ServersBar({ threadId, chosenId }: { threadId: string; chosenId?: string }) {
+const placeRow = { display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, flexShrink: 0, paddingLeft: 10, paddingRight: 10, borderRadius: 8 } as const
+
+function PlacesTitle({ children }: { children: string }) {
+  const t = useTheme()
+  return <Label color={t.textSecondary} size={13} lineHeight={28} weight={500} style={{ paddingLeft: 10 }}>{children}</Label>
+}
+
+/** A place's name over where it is; `end` is the address and its machine, at the row's trailing edge. */
+function PlaceText({ title, detail, end = false }: { title: string; detail: string; end?: boolean }) {
+  const t = useTheme()
+  return <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, ...(end ? { alignItems: 'flex-end', flexShrink: 0 } : { flexGrow: 1, flexShrink: 1, flexBasis: 0 }) }}>
+    <Label color={end ? t.textSecondary : t.text} size={end ? 13 : 14} lineHeight={20} truncate>{title}</Label>
+    {detail && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{detail}</Label>}
+  </div>
+}
+
+/** What the empty Browser lists, whose servers they are, and the way to forward a port by hand. */
+function ServersHeader({ threadId, chosenId, sandbox }: { threadId: string; chosenId?: string; sandbox: boolean }) {
   const machines = useMachines(), chosen = machines.find(m => m.machineId === chosenId)
-  return <div testId="preview-servers-bar" style={{ display: 'flex', alignItems: 'center', gap: 6, height: 36, flexShrink: 0, paddingLeft: 8, paddingRight: 8 }}>
-    <Menu testId="preview-servers-machine" trigger={open => <PickerChip size="sm" square open={open}>{chosen ? (chosen.isLocal ? `${shortMachineName(chosen.name)} (this machine)` : shortMachineName(chosen.name)) : 'All machines'}</PickerChip>}>
-      <MenuItem id="all" testId="preview-servers-all" label="All machines" checked={!chosenId} onSelect={() => setPreview(threadId, { serversOn: undefined })} />
-      {machines.map(m => <MenuItem key={m.machineId} id={m.machineId} testId={`preview-servers-${m.machineId}`} label={`${shortMachineName(m.name)}${m.offline ? ' · Offline' : m.isLocal ? ' (this machine)' : ''}`} checked={m.machineId === chosenId} onSelect={() => setPreview(threadId, { serversOn: m.machineId })} />)}
-    </Menu>
+  return <div testId="preview-servers-bar" style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, flexShrink: 0 }}>
+    <PlacesTitle>Running</PlacesTitle>
     <div style={{ flexGrow: 1 }} />
-    <Button size="sm" variant="ghost" testId="preview-forward-open" onClick={() => setPreview(threadId, { forwardOpen: true, forwardMachine: chosenId && chosenId !== machines.find(m => m.isLocal)?.machineId ? chosenId : undefined })}>Forward a port…</Button>
+    {!sandbox && machines.length > 1 && <>
+      <Button size="sm" variant="ghost" testId="preview-forward-open" onClick={() => setPreview(threadId, { forwardOpen: true, forwardMachine: chosenId && chosenId !== machines.find(m => m.isLocal)?.machineId ? chosenId : undefined })}>Forward a port…</Button>
+      <Menu testId="preview-servers-machine" align="end" trigger={open => <PickerChip size="sm" square open={open}>{chosen ? shortMachineName(chosen.name) : 'All machines'}</PickerChip>}>
+        <MenuItem id="all" testId="preview-servers-all" label="All machines" checked={!chosenId} onSelect={() => setPreview(threadId, { serversOn: undefined })} />
+        {machines.map(m => <MenuItem key={m.machineId} id={m.machineId} testId={`preview-servers-${m.machineId}`} label={shortMachineName(m.name)} detail={m.offline ? 'Offline' : m.isLocal ? 'This computer' : undefined} checked={m.machineId === chosenId} onSelect={() => setPreview(threadId, { serversOn: m.machineId })} />)}
+      </Menu>
+    </>}
   </div>
 }
 function RecentRow({ recent, offline, index, now, open, forget }: { recent: PreviewRecent; offline: boolean; index: number; now: number; open: () => void; forget: () => void }) {
@@ -149,9 +167,10 @@ function RecentRow({ recent, offline, index, now, open, forget }: { recent: Prev
   const title = recent.title ?? (recent.kind === 'file' ? recent.value.split('/').pop() : new URL(recent.value).host) ?? recent.value
   const location = recent.kind === 'file' ? `…/${recent.value.split('/').filter(Boolean).slice(0, -1).slice(-2).join('/')}` : (() => { const url = new URL(recent.value); return `${url.host}${url.pathname === '/' ? '' : url.pathname}` })()
   const relative = relativeTime(new Date(recent.at).toISOString(), now), ago = relative === 'now' ? 'just now' : relative.includes(' ') || /^[A-Z]/.test(relative) ? relative : `${relative} ago`
-  return <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ display: 'flex', alignItems: 'center', height: 44, gap: 8, paddingLeft: 10, paddingRight: 10, borderRadius: 6, hover: { backgroundColor: t.hover } }}>
+  return <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ ...placeRow, hover: { backgroundColor: t.hover } }}>
     <div testId={`preview-recent-${index}`} role="button" tabIndex={0} onClick={open} onFocus={() => setHover(true)} onBlur={() => setHover(false)} onKeyDown={e => { if (e.key === 'enter') open() }} style={{ display: 'flex', flexGrow: 1, minWidth: 0, alignItems: 'center', gap: 10, cursor: 'pointer', borderRadius: 6, ...pressRow(t, t.hover) }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 5, backgroundColor: t.v('--color-background-elevated-secondary') }}><Icon source={recent.kind === 'file' ? ICONS.file : N.globe} size={13} color={t.textSecondary} /></div><div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><Label color={tone(t, 0.9)} size={14} lineHeight={21} truncate>{title}</Label><Label color={muted(t, 0.7)} size={13} lineHeight={19.5} truncate>{`${recent.machine ? `${recent.machine.name} · ` : ''}${location} · ${offline ? 'Offline' : ago}`}</Label></div>
+      <Icon source={recent.kind === 'file' ? ICONS.file : N.globe} size={14} color={t.iconTertiary} />
+      <PlaceText title={title} detail={`${recent.machine ? `${recent.machine.name} · ` : ''}${location} · ${offline ? 'Offline' : ago}`} />
     </div>{offline && <Button size="sm" variant="ghost" testId={`preview-recent-retry-${index}`} onClick={open}>Retry</Button>}<div paintTransform={revealTransform(hover)} style={{ ...(hover ? {} : { pointerEvents: 'none' }), ...(PATCHED_NATIVE ? {} : { opacity: hover ? 1 : 0 }) }}><IconButton testId={`preview-forget-${index}`} icon={N.x} label={`Remove ${title} from recent`} size="sm" onFocus={() => setHover(true)} onBlur={() => setHover(false)} onClick={forget} /></div>
   </div>
 }

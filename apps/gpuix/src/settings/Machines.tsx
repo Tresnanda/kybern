@@ -89,13 +89,13 @@ export function Machines() {
     {!net.unavailable && <Outbox items={net.outbox} machines={cards} />}
     {!net.unavailable && <Updates busy={net.busy === 'update'} following={status ? !!status.follow_updates : undefined} machines={cards} />}
     {!net.unavailable && status && <Section title="Your network" accessory={<Button testId="machines-intro" size="sm" variant="ghost" onClick={() => openIntro(true)}>What is this?</Button>}>
-      <Row title="Let your machines find each other" description="Machines signed in to the same Tailscale account join without a code. Turn this off to leave the network and keep your machines separate."><Switch aria-label="Use your network" testId="machines-enabled" checked={status.enabled} disabled={net.busy === 'enabled'} onCheckedChange={(enabled) => void setNetworkEnabled(enabled).catch((e) => toastProblem(e, { action: 'change the network' }))} /></Row>
+      <Row title="Let your machines find each other" description="Machines on the same Tailscale account join without a code."><Switch aria-label="Use your network" testId="machines-enabled" checked={status.enabled} disabled={net.busy === 'enabled'} onCheckedChange={(enabled) => void setNetworkEnabled(enabled).catch((e) => toastProblem(e, { action: 'change the network' }))} /></Row>
       <KeepReachable status={status.keep_reachable} busy={net.busy === 'reachable'} />
-      {settingsState.settings?.network && <Row title="Keep network data" description="Keep cached project and thread lists from your other machines on this computer.">
+      {settingsState.settings?.network && <Row title="Keep network data">
         <Switch aria-label="Keep network data" testId="machines-keep-network-data" checked={settingsState.settings.network.keep_network_data !== false}
           onCheckedChange={(enabled) => void updateSettings({ network: { ...settingsState.settings!.network!, keep_network_data: enabled } })} />
       </Row>}
-      <Row title="Check the network" description="Looks at Tailscale, the pairing and each machine, and says what to fix."><Button testId="machines-doctor" busy={net.busy === 'doctor'} onClick={() => void runDoctor()}>Run check</Button></Row>
+      <Row title="Check the network"><Button testId="machines-doctor" busy={net.busy === 'doctor'} onClick={() => void runDoctor()}>Run check</Button></Row>
       {net.doctor && <DoctorResults report={net.doctor} names={new Map(cards.map((card) => [card.machineId, card.name]))} />}
     </Section>}
     {net.error && !net.unavailable && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
@@ -149,7 +149,7 @@ function ClipboardAuto({ machineId }: { machineId: string | undefined }) {
     void setClipboardAuto(machineId, next).then(() => setOn(next), (e) => toastProblem(e, { action: 'change the clipboard setting' })).finally(() => setBusy(false))
   }
   return <Section title="This machine">
-    <Row title="Share clipboard automatically" description="Copies you make here appear on your other machines that also turned this on. Anything that looks like a password or a key is never shared."><Switch aria-label="Share clipboard automatically" testId="machines-clipboard-auto" checked={!!on} disabled={on === null || busy} onCheckedChange={change} /></Row>
+    <Row title="Share clipboard automatically" description="Passwords and keys are never shared."><Switch aria-label="Share clipboard automatically" testId="machines-clipboard-auto" checked={!!on} disabled={on === null || busy} onCheckedChange={change} /></Row>
   </Section>
 }
 
@@ -279,8 +279,8 @@ function AddByCode({ busy }: { busy: boolean }) {
       <TextField testId="machines-address" label="Address" width="100%" shell={{ flexGrow: 1 }} value={address} onChange={setAddress} placeholder="https://machine.ts.net" onSubmit={() => void add()} />
       <Button testId="machines-add" variant="primary" disabled={!ready} busy={busy} onClick={() => void add()}>Add</Button>
     </div>
-    <Row title="Add over SSH or an address" description="For a machine that is not on your Tailscale network, or one that runs an older Kybern. Kybern can install and start the daemon there over SSH."><Button testId="machines-add-ssh" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add a machine</Button></Row>
-    <Row title="Show a code for this machine" description="Another machine of yours enters it to add this one."><Button testId="machines-show-code" onClick={() => void show()}>Show a code</Button></Row>
+    <Row title="Add over SSH or an address" description="For a machine that isn’t on your Tailscale network. Kybern can set it up there."><Button testId="machines-add-ssh" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add a machine</Button></Row>
+    <Row title="Show a code for this machine"><Button testId="machines-show-code" onClick={() => void show()}>Show a code</Button></Row>
     {shown && <Row title="" description={<div testId="machines-shown-code" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><Label color={t.text} size={22} lineHeight={28} weight={600} font={FONT_MONO}>{shown.code}</Label><Hint>{shown.endpoints.length ? `Address: ${shown.endpoints.join(' · ')}` : 'No reachable address yet.'} The code works for ten minutes.</Hint></div>} />}
     {error && <Row title="" description={<ErrorText testId="machines-error">{error}</ErrorText>} />}
   </Section>

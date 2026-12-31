@@ -21,9 +21,9 @@ for (const theme of ['dark', 'light']) for (const width of [760, 420]) {
     await waitForPainted(app, 'Install and connect')
     await app.screenshot({ path: path.join(out, `${theme}-${width}.png`) })
     await app.getByTestId('machine-setup-install-missing').click()
-    await waitForPainted(app, 'Installing the daemon and CLI')
+    await waitForPainted(app, 'Installing Kybern')
     await app.getByTestId('machine-setup-cancel-missing').click()
-    await waitForPainted(app, 'Setup canceled. Retry when you are ready.')
+    await waitForPainted(app, 'Canceled.')
     assert.equal(await app.getByTestId('machine-setup-retry-missing').count(), 1)
     // Keyboard activation uses the same kit button, without an extra pointer click.
     await app.getByTestId('machine-setup-retry-missing').press('enter')

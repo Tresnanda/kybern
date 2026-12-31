@@ -10,9 +10,9 @@ import { Button } from '../kit/Button.tsx'
 import { FieldShell } from '../kit/Field.tsx'
 import { FONT_MONO, FONT_UI } from '../theme.ts'
 import { respondApproval } from '../transcript/store.ts'
-import { Label, ProviderMark } from '../ui.tsx'
+import { Label } from '../ui.tsx'
 import { Icon } from '../icons.tsx'
-import { CardShell, CodeWell, HintText, Hints, Kbd, KeyValueWell, RequestHeader, useCardTokens } from './Card.tsx'
+import { CardShell, CodeWell, HintText, Hints, KeyValueWell, RequestHeader, useCardTokens } from './Card.tsx'
 import { actionFailed, agentFor, ChoiceRows, useChoices, type Choice } from './choices.tsx'
 import { threadProvider } from './actions.ts'
 import { agentName } from './model.ts'
@@ -34,13 +34,11 @@ export function PromptRequestPanel({ approval, input, count, threadId }: { appro
   const copy = passwordCopy(input)
   const hostKey = passwordPurpose(input) === 'ssh_host_key'
   const title = useApp((s) => s.threads.find((t) => t.id === approval.thread_id)?.title ?? (s.open.thread?.id === approval.thread_id ? s.open.thread.title : null))
-  const provider = harnessKind(input.harness) ?? threadProvider(approval.thread_id)
   const [expanded, setExpanded] = useState(false)
   const header = (
     <RequestHeader
       glyph={RG[copy.glyph]} title={copy.title} badge={count > 1 ? `1 of ${count}` : undefined}
-      chip={{ label: input.harness }} chipMark={provider ? <ProviderMark kind={provider} size={12} /> : undefined}
-      meta={passwordMeta(input, title ?? null)}
+      meta={passwordMeta(input, title ?? null).replace(/ Kybern never answers this on its own.*$/, '')}
     />
   )
   const command = input.command ? <CodeWell command={input.command} expanded={expanded} onToggle={() => setExpanded((v) => !v)} /> : null
@@ -144,7 +142,7 @@ function HostKeyCard({ approval, input, threadId, header, command }: { approval:
       <ChoiceRows approval={approval} title="Trust this server?" choices={choices} state={state} />
       <Hints
         error={state.ui.error}
-        left={state.ui.sending !== null ? <HintText>Sending your choice…</HintText> : <><Kbd keys={['1']} /><HintText>or</HintText><Kbd keys={['2']} /><HintText>to choose</HintText><HintText>·</HintText><Kbd keys={['↵']} /><HintText>is off for this choice</HintText></>}
+        left={state.ui.sending !== null ? <HintText>Sending your choice…</HintText> : null}
       />
     </CardShell>
   )

@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { COORDINATOR_DRAFT_HINT } from '../../../../packages/kybern-client/src/coordinator.ts'
 import type { Project } from '../../../../packages/kybern-client/src/types.ts'
 import { G } from '../composer/glyphs.ts'
-import { CheckMark, PickerItem, PickerMenu, PickerSeparator } from '../composer/Menu.tsx'
+import { PickerItem, PickerMenu, PickerSeparator } from '../composer/Menu.tsx'
 import { RADIUS } from '../kit/controls.ts'
 import { Swap } from '../motion/kit.tsx'
 import { Tip } from '../nav/overlay.tsx'
@@ -48,19 +48,17 @@ export function Headline({ projects, projectId, name, coordinator, onPick, froze
               : hero(open)}
           >
             {projects.map((p) => (
-              <PickerItem key={p.id} id={p.id} testId={`heading-project-${p.id}`} onSelect={() => onPick(p.id)}>
+              <PickerItem selected={p.id === projectId} key={p.id} id={p.id} testId={`heading-project-${p.id}`} onSelect={() => onPick(p.id)}>
                 <MenuIcon source={G.folder} />
                 <Label color={t.text} truncate style={{ flexGrow: 1 }}>{p.name}</Label>
-                <CheckMark color={t.text} visible={p.id === projectId} />
               </PickerItem>
             ))}
             {/* A Coordinator always has a project. */}
             {!coordinator && <PickerSeparator />}
             {!coordinator && (
-              <PickerItem id="free" testId="heading-project-free" onSelect={() => onPick(null)}>
+              <PickerItem selected={!projectId} id="free" testId="heading-project-free" onSelect={() => onPick(null)}>
                 <MenuIcon source={G.message} />
                 <Label color={t.text} truncate style={{ flexGrow: 1 }}>Free chat</Label>
-                <CheckMark color={t.text} visible={!projectId} />
               </PickerItem>
             )}
           </PickerMenu>

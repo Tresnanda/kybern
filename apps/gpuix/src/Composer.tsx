@@ -83,7 +83,7 @@ import { PickerChip } from './kit/PickerChip.tsx'
 import { G } from './composer/glyphs.ts'
 import { TOOLS } from './composer/tools.ts'
 import { MenuText, MenuTrail } from './kit/menuRow.tsx'
-import { CheckMark, muted, PickerItem, PickerMenu } from './composer/Menu.tsx'
+import { muted, PickerItem, PickerMenu } from './composer/Menu.tsx'
 import { clipboardSources, sendTargets } from '../../../packages/kybern-client/src/machineUtilities.ts'
 import { glyphOfMachine, useMachines } from './machines/index.ts'
 import { readClipboardFrom, sendClipboardTo } from './machines/clipboard.ts'
@@ -1599,14 +1599,12 @@ function RunningControls({
             <IconButton icon="chevronDown" label="Delivery" glyph={12} active={open} />
           )}
         >
-          <PickerItem id="queue" onSelect={() => onPromptMode('queue')} style={{ paddingTop: 6, paddingBottom: 6 }}>
+          <PickerItem selected={!steering} id="queue" onSelect={() => onPromptMode('queue')} style={{ paddingTop: 6, paddingBottom: 6 }}>
             <MenuText description="Send when this work finishes">Queue</MenuText>
-            <CheckMark color={t.text} visible={!steering} />
           </PickerItem>
-          <PickerItem id="steer" onSelect={() => onPromptMode('steer')} style={{ paddingTop: 6, paddingBottom: 6 }}>
+          <PickerItem selected={steering} id="steer" onSelect={() => onPromptMode('steer')} style={{ paddingTop: 6, paddingBottom: 6 }}>
             <MenuText description="Send now, into this work">Steer</MenuText>
             <MenuTrail>{shortcutLabel('⌘+Enter')}</MenuTrail>
-            <CheckMark color={t.text} visible={steering} />
           </PickerItem>
         </PickerMenu>
       )}

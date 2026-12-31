@@ -2,11 +2,10 @@
 // it is on, one click to make it the default everywhere, and sign-in for an account signed in nowhere ("+ Add account"
 // below the card adds the rest). `nav/NavRail.tsx` mounts
 // it between the card header and the limits.
+import { menuFill } from '../kit/menuRow.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
-import { Icon } from '../icons.tsx'
 import { Button } from '../kit/Button.tsx'
-import { N } from '../nav/glyphs.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { PROVIDER_NAMES } from '../shared/lib/providerUsage.ts'
 import { AccountMarkStack, AccountUsageRing } from './AccountMark.tsx'
@@ -90,7 +89,7 @@ function CardAccountRow({ account, view, onChoose }: { account: UnifiedAccount; 
       {detail && <Label color={t.textSecondary} size={13} lineHeight={19.5} truncate>{detail}</Label>}
     </div>
   </>
-  const row = { display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderRadius: 8, ...(account.isDefault ? { backgroundColor: t.buttonSecondary } : {}) } as const
+  const row = { display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderRadius: 8, ...(account.isDefault ? menuFill(t, { selected: true }) : {}) } as const
   if (!usable) {
     const here = missing.find((chip) => chip.machineId === view.primaryId) ?? missing[0]
     return <div testId={`rail-account-${account.id}`} style={row}>
@@ -98,11 +97,10 @@ function CardAccountRow({ account, view, onChoose }: { account: UnifiedAccount; 
       {here && <Button testId={`rail-account-signin-${account.id}`} size="sm" onClick={() => signIn([planOnMachine(account, { machineId: here.machineId, name: here.machine })])}>Sign in</Button>}
     </div>
   }
-  return <div testId={`rail-account-${account.id}`} style={{ display: 'flex', alignItems: 'center', gap: 2, borderRadius: 8, ...(account.isDefault ? { backgroundColor: t.buttonSecondary } : {}) }}>
-    <div testId={`rail-account-choose-${account.id}`} role="radio" aria-checked={account.isDefault} aria-label={account.name} tabIndex={0} onClick={onChoose} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onChoose() }} style={{ ...row, flexGrow: 1, flexShrink: 1, minWidth: 0, backgroundColor: 'transparent', cursor: 'pointer', ...(account.isDefault ? {} : { hover: { backgroundColor: t.buttonSecondaryHover } }) }}>
+  return <div testId={`rail-account-${account.id}`} style={{ display: 'flex', alignItems: 'center', gap: 2, borderRadius: 8, ...(account.isDefault ? menuFill(t, { selected: true }) : {}) }}>
+    <div testId={`rail-account-choose-${account.id}`} role="radio" aria-checked={account.isDefault} aria-label={account.name} tabIndex={0} onClick={onChoose} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onChoose() }} style={{ ...row, flexGrow: 1, flexShrink: 1, minWidth: 0, backgroundColor: 'transparent', cursor: 'pointer', ...(account.isDefault ? {} : { hover: menuFill(t, { active: true }) }) }}>
       {body}
       {left !== null && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}><AccountUsageRing left={left} size={16} /><Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label></div>}
-      <div style={{ display: 'flex', width: 14, height: 14, flexShrink: 0 }}>{account.isDefault && <Icon source={N.check} size={14} color={t.text} />}</div>
     </div>
   </div>
 }

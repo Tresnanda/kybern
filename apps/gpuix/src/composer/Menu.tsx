@@ -28,7 +28,6 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Icon } from '../icons.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
 import type { Theme } from '../theme.ts'
 import { MENU, MenuGroup, menuRow } from '../kit/menuRow.tsx'
@@ -37,7 +36,6 @@ import { EXIT, exitsInstantly, nextPresenceGeneration, presenceTransform } from 
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { REDUCED_MOTION } from '../ui.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
-import { G } from './glyphs.ts'
 import { WebLayer, useWebOcclusion } from '../native/web-occlusion.ts'
 
 export const PICKER_RADIUS = MENU.radius
@@ -480,6 +478,7 @@ export function PickerMenu({
 export function PickerItem({
   id,
   onSelect,
+  selected,
   disabled = false,
   keepOpen = false,
   children,
@@ -488,6 +487,8 @@ export function PickerItem({
 }: {
   id: string
   onSelect: () => void
+  /** The current choice: the row keeps its fill. */
+  selected?: boolean
   disabled?: boolean
   keepOpen?: boolean
   children: ReactNode | ((state: { active: boolean }) => ReactNode)
@@ -506,11 +507,13 @@ export function PickerItem({
   return (
     <div
       testId={testId}
+      role={selected === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={selected}
       onMouseMove={() => {
         if (!disabled && menu.active !== id) menu.setActive(id)
       }}
       onClick={() => menu.pick(id)}
-      style={{ ...menuRow(t, { active, disabled }), cursor: 'default', ...style }}
+      style={{ ...menuRow(t, { active, selected, disabled }), cursor: 'default', ...style }}
     >
       {typeof children === 'function' ? children({ active }) : children}
     </div>
@@ -539,12 +542,3 @@ export function SectionLabel({ children, first, inset = 10 }: { children: string
 export const SECTION_LABEL = { firstTop: 4, top: 10, bottom: 4, line: 12 * 1.618034 } as const
 
 export { MenuLine as PickerSeparator } from '../kit/menuRow.tsx'
-
-/** The radio indicator: a 12px check (put it after a `flexGrow: 1` label). */
-export function CheckMark({ color, visible = true }: { color: string; visible?: boolean }) {
-  return (
-    <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0 }}>
-      {visible && <Icon source={G.check} size={12} color={color} />}
-    </div>
-  )
-}

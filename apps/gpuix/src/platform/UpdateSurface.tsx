@@ -170,7 +170,6 @@ function UpdateAnnouncement({ version, notes, leaving, onGone }: { version: stri
       <ReleaseArtwork compact />
       <ArtworkClose testId="update-announcement-dismiss" label="Dismiss update announcement" onClick={dismissUpdateAnnouncement} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 20 }}>
-        <Label color={muted(t, 1)} size={12} weight={500}>{`New · v${version.replace(/^v/, '')}`}</Label>
         <Label color={t.text} size={18} lineHeight={24} weight={500}>{release.title}</Label>
         <Label color={muted(t, 1)} size={14} lineHeight={22} style={{ lineClamp: 3 }}>{release.summary}</Label>
         <Button testId="update-announcement-details" variant="ghost" iconAfter={ICON.arrowRight} onClick={openUpdateDetails} style={{ alignSelf: 'flex-start', marginTop: 8, marginLeft: -12 }}>See what’s new</Button>
@@ -203,9 +202,9 @@ function UpdateDetails({ version, notes }: { version: string; notes: string | nu
     <div style={{ display: 'flex', flexDirection: 'column', position: 'relative', maxHeight: size.height - 32, minHeight: 0 }}>
       <ReleaseArtwork />
       <ArtworkClose testId="update-details-close" label="Close release details" onClick={closeUpdateDetails} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 12, flexShrink: 0 }}>
-        <Label color={muted(t, 1)} size={12} weight={500}>{`New · v${version.replace(/^v/, '')}`}</Label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 12, flexShrink: 0 }}>
         <Label color={t.text} size={20} lineHeight={26} weight={500}>{release.title}</Label>
+        <Label color={muted(t, 1)} size={13} lineHeight={18}>{`Version ${version.replace(/^v/, '')}`}</Label>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 24, paddingRight: 24, paddingBottom: 16, minHeight: 0, flexShrink: 1, overflowY: 'scroll' }}>
         {release.notes

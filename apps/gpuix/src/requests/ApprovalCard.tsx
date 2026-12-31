@@ -66,7 +66,7 @@ export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId
         left={sending ? <HintText>Sending your choice…</HintText> : ui.note
           // A harness that drops a deny's reason gets the note as the next message (`sendDecline`): say so before it goes.
           ? <><Kbd keys={['↵']} /><HintText>{forwardsDeclineReason(approval, provider) ? 'to send your note' : 'to send it as your next message'}</HintText><HintText>·</HintText><Kbd keys={['esc']} /><HintText>to go back</HintText></>
-          : <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(rows.length)]} /><HintText>or</HintText><Kbd keys={['↵']} /><HintText>to choose</HintText></>}
+          : null}
         right={sending || ui.note || card.noTurn ? undefined : <CancelLink onClick={() => cancelTurn(threadId, false)} />}
       />
     </CardShell>

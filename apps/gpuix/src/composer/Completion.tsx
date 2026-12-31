@@ -56,7 +56,6 @@ import { getSkillsView, subscribeSkills, watchSkills } from '../skills/store.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { copyKey, copySkillHere, isCopying, useCopies } from './copyHere.ts'
 import { Icon } from '../icons.tsx'
-import { useControls } from '../kit/controls.ts'
 import { removalEdit, standingTokens, type Range } from './attached.ts'
 import { getState, localClient, ownProjectId, projectClientOrNull, threadClientOrNull, useApp } from '../state.ts'
 import { useMachineLive } from '../machines/away.ts'
@@ -64,7 +63,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { G } from './glyphs.ts'
 import { AttachedGroup, type AttachedRow } from './AttachedGroup.tsx'
-import { MENU, MenuIcon } from '../kit/menuRow.tsx'
+import { MENU, menuFill, MenuIcon } from '../kit/menuRow.tsx'
 import { muted, PICKER_RADIUS, PopupLayer, popoverStyle, SectionLabel } from './Menu.tsx'
 
 export interface SlashCommand {
@@ -727,7 +726,6 @@ function CompletionList({
   onPick: (i: number) => void
 }) {
   const t = useTheme()
-  const controls = useControls()
   const { width: windowWidth, height: windowHeight } = useNativeWindowSize()
   const lookups = useMemo(() => ({
     projects: Object.fromEntries(projects.map((p) => [p.id, p])),
@@ -807,8 +805,8 @@ function CompletionList({
                   borderRadius: MENU.rowRadius,
                   cursor: 'pointer',
                   // Attached rows carry the selected tint (spec §5); the keyboard or pointer row steps it up.
-                  ...(isAttached ? { backgroundColor: active ? controls.ink(0.1) : controls.optionSelected } : active ? { backgroundColor: t.buttonSecondary } : {}),
-                  hover: { backgroundColor: isAttached ? controls.ink(0.1) : active ? t.buttonSecondary : t.buttonSecondaryHover },
+                  ...menuFill(t, { active, selected: isAttached }),
+                  hover: menuFill(t, { active: true, selected: isAttached }),
                 }}
               >
                 <div style={{ display: 'flex', width: 16, height: 16, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
@@ -827,7 +825,7 @@ function CompletionList({
                     )}
                   </div>
                   <Trailing item={item} projectName={projectName} scopeLabel={item.type === 'note' ? noteScopeLabel(item.note, lookups.projects as never, lookups.threads as never) : ''} />
-                  {isAttached && <AttachedMark testId={`completion-attached-${i}`} />}
+                  {isAttached && <AttachedMark testId={`completion-attached-${i}`} active={active} />}
                 </div>
               </div>
             </div>
@@ -871,10 +869,10 @@ function CopyHere({ copying }: { copying: boolean }) {
   </div>
 }
 
-/** A picked row outside the leading group (a `$` or `/` list): the check, which Enter turns into a removal. */
-function AttachedMark({ testId }: { testId: string }) {
-  const controls = useControls()
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-    <Icon source={G.check} size={14} color={controls.neutral.selFg} />
+/** A picked row outside the leading group (a `$` or `/` list) keeps the chosen fill; under the pointer or the keys it shows what Enter does. */
+function AttachedMark({ testId, active }: { testId: string; active: boolean }) {
+  const t = useTheme()
+  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', width: 12, height: 12, flexShrink: 0 }}>
+    {active && <Icon source={G.x} size={12} color={t.textSecondary} />}
   </div>
 }

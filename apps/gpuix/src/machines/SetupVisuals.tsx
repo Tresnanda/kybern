@@ -1,42 +1,23 @@
-import { AlertCircleIcon, AppleIcon, ComputerIcon, Download04Icon, PauseCircleIcon, WindowsNewIcon } from '@hugeicons/core-free-icons'
+import { AppleIcon, ComputerIcon, WindowsNewIcon } from '@hugeicons/core-free-icons'
 import { glyph, Icon, ICONS } from '../icons.tsx'
-import { Badge } from '../kit/Badge.tsx'
-import { N } from '../nav/glyphs.ts'
+import { toneColor } from '../kit/tone.ts'
 import { Label, useTheme } from '../ui.tsx'
 
-export const SETUP_ICONS = {
-  computer: glyph(ComputerIcon), apple: glyph(AppleIcon), windows: glyph(WindowsNewIcon),
-  download: glyph(Download04Icon), attention: glyph(AlertCircleIcon), pause: glyph(PauseCircleIcon),
-}
+const COMPUTER = glyph(ComputerIcon), APPLE = glyph(AppleIcon), WINDOWS = glyph(WindowsNewIcon)
 
 /** Platform marks use known metadata; an unknown host keeps the neutral computer. */
-export function MachineSymbol({ os, size = 36 }: { os?: string; size?: number }) {
+export function MachineSymbol({ os }: { os?: string }) {
   const t = useTheme()
-  const source = os === 'linux' ? ICONS.console : os === 'windows' ? SETUP_ICONS.windows : os === 'darwin' || os === 'macos' ? SETUP_ICONS.apple : SETUP_ICONS.computer
-  return <div aria-hidden style={{ width: size, height: size, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: t.hover }}>
-    <Icon source={source} size={size * .58} color={t.iconSecondary} />
+  return <div aria-hidden style={{ display: 'flex', width: 20, height: 20, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+    <Icon source={os === 'linux' ? ICONS.console : os === 'windows' ? WINDOWS : os === 'darwin' || os === 'macos' ? APPLE : COMPUTER} size={14} color={t.iconSecondary} />
   </div>
 }
 
-export function SetupStatus({ kind, text }: { kind: 'ready' | 'error' | 'off' | 'install' | 'waiting'; text: string }) {
-  const icon = kind === 'ready' ? N.circleCheck : kind === 'error' ? SETUP_ICONS.attention : kind === 'off' ? SETUP_ICONS.pause : kind === 'install' ? SETUP_ICONS.download : ICONS.clock
-  return <Badge size="lg" icon={icon} variant={kind === 'ready' ? 'success' : kind === 'error' ? 'error' : kind === 'install' ? 'info' : 'outline'}>{text}</Badge>
-}
-
-/** A compact source → destination picture gives the setup sheet a clear reading order. */
-export function SetupRoute({ source, destination }: { source: string; destination: string }) {
+/** A dot and a word, like a machine's state everywhere else in Settings. */
+export function SetupStatus({ kind, text }: { kind: 'ready' | 'error' | 'waiting'; text: string }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 8, paddingBottom: 8 }}>
-    <Icon name="folder" size={28} color={t.textSecondary} />
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-      <Label color={t.textTertiary} size={12} lineHeight={18}>From</Label>
-      <Label color={t.text} size={13} lineHeight={20} weight={500}>{source}</Label>
-    </div>
-    <Icon name="arrowRight" size={18} color={t.iconTertiary} />
-    <MachineSymbol />
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-      <Label color={t.textTertiary} size={12} lineHeight={18}>To</Label>
-      <Label color={t.text} size={13} lineHeight={20} weight={500}>{destination}</Label>
-    </div>
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+    <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: toneColor(t, kind === 'ready' ? 'success' : kind === 'error' ? 'danger' : 'neutral') }} />
+    <Label color={kind === 'error' ? t.red : t.textSecondary} size={13} lineHeight={18}>{text}</Label>
   </div>
 }

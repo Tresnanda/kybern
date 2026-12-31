@@ -9,7 +9,7 @@ import { Label, useTheme } from '../ui.tsx'
 import type { PermissionMode, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { onlyFullAccess, permissionLockNote } from '../../../../packages/kybern-client/src/permissionModes.ts'
 import { G } from './glyphs.ts'
-import { CheckMark, PickerItem, PickerMenu } from './Menu.tsx'
+import { PickerItem, PickerMenu } from './Menu.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { useFooterFit } from './footerWidth.tsx'
 import { usePaneCompact } from '../state.ts'
@@ -84,7 +84,7 @@ export function PermissionPicker({
         const checked = m.mode === mode
         const tone = m.mode === 'full-access' ? t.fullAccess : null
         return (
-          <PickerItem
+          <PickerItem selected={checked}
             key={m.mode}
             id={m.mode}
             testId={`mode-${m.mode}`}
@@ -96,7 +96,6 @@ export function PermissionPicker({
           >
             <MenuIcon source={m.icon} color={tone ?? undefined} />
             <MenuText color={tone ?? undefined} description={m.description} truncate={false}>{m.label}</MenuText>
-            <CheckMark color={tone ?? t.text} visible={checked} />
           </PickerItem>
         )
       })}

@@ -45,7 +45,7 @@ function Chip({ chip, index, since }: { chip: ChipInfo; index: number; since: nu
           ? <MatrixLoader variant="orbit" />
           : failed
             ? <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.red, pointerEvents: 'none' }} />
-            : <SuccessCheck size={14} color={t.green} play={drew && motion} />}
+            : <SuccessCheck size={14} color={t.textTertiary} play={drew && motion} />}
       </Swap>
     </div>
   )

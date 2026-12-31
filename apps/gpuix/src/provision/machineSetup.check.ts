@@ -31,7 +31,6 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
     // The row under a machine without the project opens setup; Escape leaves the draft and current target unchanged.
     await click('machine-picker')
     await click('machine-pc')
-    await click('run-add')
     await app.getByTestId('machine-setup-sheet').waitFor({ timeoutMs: 12000 })
     await app.getByTestId('machine-setup-sheet').press('escape')
     await until(async () => await app.getByTestId('machine-setup-sheet').count() === 0, 'Escape dismisses setup')
@@ -40,7 +39,7 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
     // Escape restores the picker trigger: Enter reopens it, arrow keys reach the missing machine.
     await app.call('keystrokes', { keys: 'enter' })
     await app.getByTestId('machine-pc').waitFor({ timeoutMs: 5000 })
-    for (const keys of ['down', 'enter', 'enter']) { await app.call('keystrokes', { keys }); await tick() }
+    for (const keys of ['down', 'enter']) { await app.call('keystrokes', { keys }); await tick() }
     await app.getByTestId('machine-setup-sheet').waitFor({ timeoutMs: 5000 })
     await app.getByTestId('machine-setup-sheet').press('escape')
     await until(async () => await app.getByTestId('machine-setup-sheet').count() === 0, 'keyboard setup cancelled')
@@ -55,7 +54,7 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
     await click('machine-setup-all')
     await ready()
     const targets = await app.getByTestId('machine-setup-sheet').textContent()
-    assert.ok(targets.includes('Targets: Windows PC, Build server, Travel laptop'))
+    for (const name of ['Windows PC', 'Build server', 'Travel laptop']) assert.ok(targets.includes(name))
     assert.ok(!targets.includes('Already complete'))
     await click('machine-setup-env-pc-api/.env.local')
     await app.getByTestId('machine-setup-folder-pc').fill('D:\\work\\launch-custom')
@@ -80,11 +79,12 @@ for (const [appearance, width, reduced] of [['dark', '860', '0'], ['light', '460
     await app.getByTestId('machine-setup-submit-vps').waitFor(); await new Promise((resolve) => setTimeout(resolve, 700))
     await click('machine-setup-submit-vps')
     await until(() => state().requests.length === 4, 'only failed target retried')
-    await until(async () => (await app.getByTestId('machine-setup-vps').textContent()).includes('Added to Build server'), 'retry completed')
+    await until(async () => (await app.getByTestId('machine-setup-vps').textContent()).includes('Added'), 'retry completed')
     assert.equal(state().requests.filter((call: any) => call.machine === 'pc').length, 1)
     assert.equal(state().requests.filter((call: any) => call.machine === 'offline').length, 1)
     assert.equal(state().selected, 'Windows PC')
     assert.equal(state().selections, 1)
+    await until(() => state().mappings.length === 2, 'both mappings reported')
     assert.deepEqual(state().mappings, ['pc', 'vps'])
     assert.equal(state().draft, 'Keep this draft and its repository choices')
     await app.screenshot({ path: path.join(out, `complete-${appearance}-${width}-${reduced}.png`) })

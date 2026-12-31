@@ -511,7 +511,9 @@ export function OptionRow({ n, label, description, highlighted, dim, sending, on
         paddingLeft: 8, paddingRight: 8, paddingTop: 7, paddingBottom: tall ? 8 : 7,
         opacity: dim ? 0.38 : 1, cursor: disabled ? 'default' : editing ? 'text' : 'pointer',
         backgroundColor: editing ? k.editFill : highlighted ? k.highlight : cursor ? k.hover : 'rgba(0, 0, 0, 0)',
-        ...(focused || editing ? { outlineWidth: 2, outlineColor: k.c.focus, outlineOffset: 0 } : {}),
+        // The chosen row's fill already shows where the keyboard is; only a row that is not chosen needs the ring. The answer
+        // field has a quiet edge and its caret.
+        ...(editing ? { boxShadow: rimShadow(k.c.ink(0.14)) } : focused && !highlighted ? { outlineWidth: 2, outlineColor: k.c.focus, outlineOffset: 0 } : {}),
         ...(highlighted || disabled || editing ? {} : { hover: { backgroundColor: k.hover } }),
       }}
     >
@@ -587,10 +589,10 @@ export function Hints({ left, right, error, actions = false }: { left: ReactNode
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       {error && <text style={{ color: k.t.red, fontSize: 12, lineHeight: 17, fontFamily: '.SystemUIFont', marginTop: 6, minWidth: 0 }}>{error}</text>}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: actions ? 10 : 8, minHeight: actions ? 28 : 22, minWidth: 0 }}>
+      {(left || right) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: actions ? 10 : 8, minHeight: actions ? 28 : 22, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, overflow: 'hidden' }}>{left}</div>
         {right}
-      </div>
+      </div>}
     </div>
   )
 }

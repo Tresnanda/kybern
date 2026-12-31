@@ -79,7 +79,6 @@ export function PermissionRequestPanel({ approval, input, count, threadId }: { a
     // Asking: Esc cancels the turn. Waiting: it stops waiting (the tool returns `declined`).
     onEscape: () => { if (view === 'wait') void stop(true); else if (view !== 'done') cancelTurn(threadId); return true },
   })
-  const chip = { label: 'macOS' }
   const badge = count > 1 ? `1 of ${count}` : undefined
   const tile = <Icon source={paneGlyph(input.pane)} size={14} color={k.t.text} />
   const error = actError || state.ui.error || progress?.error || undefined
@@ -87,20 +86,19 @@ export function PermissionRequestPanel({ approval, input, count, threadId }: { a
   if (view === 'done') {
     return (
       <CardShell testId="permission-panel" stealFocus={false}>
-        <RequestHeader glyph={ICONS.window} tone="success" title={permissionGrantedTitle(input)} chip={chip} badge={badge} />
-        <PhaseIn phase="done"><StatusRow tone="done" testId="permission-done" label={`${agent} is continuing.`} /></PhaseIn>
+        <RequestHeader glyph={ICONS.window} tone="success" title={permissionGrantedTitle(input)} badge={badge} />
       </CardShell>
     )
   }
   if (view === 'wait') {
     return (
       <CardShell testId="permission-panel" onKey={(e) => (e.key === 'escape' ? (void stop(true), true) : false)}>
-        <RequestHeader glyph={ICONS.window} tileMark={tile} title={permissionTitle(input)} chip={chip} badge={badge} error={error} />
+        <RequestHeader glyph={ICONS.window} tileMark={tile} title={permissionTitle(input)} badge={badge} error={error} />
         <PhaseIn phase="wait">
           <AppWell input={input} />
           <StatusRow testId="permission-status" label={permissionWaitingLine(input)} />
           <Hints
-            left={<HintText>{input.detects ? 'Kybern checks every 2 s and continues on its own.' : 'Turn it on, then choose I’ve granted it.'}</HintText>}
+            left={input.detects ? null : <HintText>Turn it on, then choose I’ve granted it.</HintText>}
             right={
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                 <Button variant="ghost" size="sm" testId="permission-stop" onKeyboard={keyboardAnswer} onClick={() => void stop(false)}>Stop waiting</Button>
@@ -118,14 +116,14 @@ export function PermissionRequestPanel({ approval, input, count, threadId }: { a
   const meta = off ? permissionStillOffMeta(input) : `${agent}: “${input.reason}”${input.needs_app_added ? ` ${permissionPane(input.pane).name} lists only apps you add, so add ${input.app} first.` : ''}`
   return (
     <CardShell testId="permission-panel" onKey={(e) => state.onKey(e.key ?? '')}>
-      <RequestHeader glyph={ICONS.window} tileMark={tile} title={off ? permissionStillOffTitle(input) : permissionTitle(input)} chip={chip} badge={badge} meta={input.reason || off ? meta : undefined} error={error} />
+      <RequestHeader glyph={ICONS.window} tileMark={tile} title={off ? permissionStillOffTitle(input) : permissionTitle(input)} badge={badge} meta={input.reason || off ? meta : undefined} error={error} />
       <PhaseIn phase={view}>
         <AppWell input={input} />
         <ChoiceRows approval={approval} title={permissionTitle(input)} choices={choices} state={state} />
         <Hints
           left={state.ui.sending !== null ? <HintText>Opening System Settings…</HintText> : state.ui.note
             ? <><Kbd keys={['↵']} /><HintText>to send your note</HintText><HintText>·</HintText><Kbd keys={['esc']} /><HintText>to go back</HintText></>
-            : <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(choices.length)]} /><HintText>or</HintText><Kbd keys={['↵']} /><HintText>to choose</HintText>{input.needs_app_added && <><HintText>·</HintText><HintText>drag it into the list or use +</HintText></>}</>}
+            : input.needs_app_added ? <HintText>Drag it into the list or use +</HintText> : null}
           right={state.ui.sending !== null || state.ui.note ? undefined : <CancelLink onClick={() => cancelTurn(threadId, false)} />}
         />
       </PhaseIn>

@@ -101,8 +101,6 @@ function Thumb({ src, width = 132, height = 60 }: { src: string; width?: number;
   )
 }
 
-const KEYS_HINT = (rows: number) => <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(rows)]} /><HintText>or</HintText><Kbd keys={['↵']} /><HintText>to choose</HintText></>
-
 // ---- element ----
 
 function ElementPick({ approval, input, badge }: { approval: ApprovalRequest; input: PickRequestInput; badge?: string }) {
@@ -158,7 +156,7 @@ function ElementPick({ approval, input, badge }: { approval: ApprovalRequest; in
       )}
       <Hints
         error={ui.error}
-        left={ui.phase === 'picking' ? <HintText>{`Picking in the ${where}…`}</HintText> : ui.phase === 'capturing' ? <HintText>Cropping what you picked…</HintText> : ui.phase === 'sending' ? <HintText>Sending your choice…</HintText> : KEYS_HINT(rows.length)}
+        left={ui.phase === 'picking' ? <HintText>{`Picking in the ${where}…`}</HintText> : ui.phase === 'capturing' ? <HintText>Cropping what you picked…</HintText> : ui.phase === 'sending' ? <HintText>Sending your choice…</HintText> : null}
         right={ui.phase === 'picking' ? <QuietAction testId="pick-stop" label="Stop picking" keys={['esc']} onClick={() => stopElementPick(approval.id)} /> : waiting || ui.phase === 'sending' ? undefined : <CancelLink onClick={() => cancelTurn(approval.thread_id, false)} />}
       />
     </CardShell>
@@ -409,7 +407,7 @@ function ScreenRecordingStep({ approval, input, badge, onReady }: { approval: Ap
         <AppWell input={permission} />
         {waiting && <StatusRow testId="pick-permission-status" label={permissionWaitingLine(permission)} />}
         <Hints
-          left={<HintText>{waiting ? 'If macOS offers Quit & Reopen, this card is still here after.' : 'Kybern checks every 2 s once System Settings is open.'}</HintText>}
+          left={waiting ? <HintText>If macOS offers Quit & Reopen, this card is still here after.</HintText> : null}
           right={
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               <Button variant="ghost" size="sm" testId="pick-decline" onKeyboard={keyboardAnswer} onClick={() => void declinePick(approval)}>{DECLINE}</Button>

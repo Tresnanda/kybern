@@ -27,7 +27,7 @@ import { copyText, readClipboardText } from '../transcript/store.ts'
 import { Label } from '../ui.tsx'
 import { cancelTurn } from './actions.ts'
 import { CancelLink, CardShell, HintText, Hints, Kbd, KeyValueWell, RequestHeader, StatusRow, useCardTokens, Well } from './Card.tsx'
-import { actionFailed, ChoiceRows, declineLabel, agentFor, useChoices, type Choice } from './choices.tsx'
+import { actionFailed, ChoiceRows, declineLabel, useChoices, type Choice } from './choices.tsx'
 import { serviceMark } from './glyphs.ts'
 import { keyboardAnswer } from './Panel.tsx'
 import { actOnRequest, followThreadProgress, useRequestProgress } from './progress.ts'
@@ -90,7 +90,6 @@ export function LoginRequestPanel({ approval, input, count, threadId }: { approv
   const k = useCardTokens()
   const progress = useRequestProgress(approval.id)
   const view = loginView(progress?.phase)
-  const agent = agentFor(approval)
   const where = loginWhere(approval.thread_id, input)
   const [actError, setActError] = useState('')
   const [fallback, setFallback] = useState<CallbackFallback>(null)
@@ -131,14 +130,12 @@ export function LoginRequestPanel({ approval, input, count, threadId }: { approv
   })
   const error = actError || state.ui.error
   const mark = <Icon source={serviceMark(input.cli)} size={14} color={k.t.text} />
-  const chip = { label: input.cli, mono: true }
   const badge = count > 1 ? `1 of ${count}` : undefined
 
   if (view === 'done') {
     return (
       <CardShell testId="login-panel" stealFocus={false}>
-        <RequestHeader glyph={T.terminal} tone="success" title={loginDoneTitle(input.service, progress?.account) + (where.remote ? ` on ${where.remote}` : '')} chip={chip} badge={badge} />
-        <PhaseIn phase="done"><StatusRow tone="done" testId="login-done" label={`${agent} is continuing.`} /></PhaseIn>
+        <RequestHeader glyph={T.terminal} tone="success" title={loginDoneTitle(input.service, progress?.account) + (where.remote ? ` on ${where.remote}` : '')} badge={badge} />
       </CardShell>
     )
   }
@@ -148,7 +145,7 @@ export function LoginRequestPanel({ approval, input, count, threadId }: { approv
   if (view === 'wait') return <LoginWaiting approvalId={approval.id} threadId={threadId} input={input} title={title} where={where} fallback={fallback} badge={badge} error={error || stepLine} act={act} reopen={() => { if (progress) openPage(progress) }} />
   return (
     <CardShell testId="login-panel" onKey={(e) => state.onKey(e.key ?? '')}>
-      <RequestHeader glyph={T.terminal} tileMark={mark} title={title} chip={chip} badge={badge} meta={input.reason || undefined} error={error || undefined} />
+      <RequestHeader glyph={T.terminal} tileMark={mark} title={title} badge={badge} meta={input.reason || undefined} error={error || undefined} />
       <PhaseIn phase="ask">
         {failure ? (
           <div style={{ display: 'flex', flexDirection: 'column', marginTop: 12 }}>
@@ -165,7 +162,7 @@ export function LoginRequestPanel({ approval, input, count, threadId }: { approv
         <Hints
           left={state.ui.sending !== null ? <HintText>Starting the sign-in…</HintText> : state.ui.note
             ? <><Kbd keys={['↵']} /><HintText>to send your note</HintText><HintText>·</HintText><Kbd keys={['esc']} /><HintText>to go back</HintText></>
-            : <><Kbd keys={['↑', '↓']} /><HintText>to move</HintText><HintText>·</HintText><Kbd keys={['1']} /><HintText>–</HintText><Kbd keys={[String(choices.length)]} /><HintText>or</HintText><Kbd keys={['↵']} /><HintText>to choose</HintText></>}
+            : null}
           right={state.ui.sending !== null || state.ui.note ? undefined : <CancelLink onClick={() => cancelTurn(threadId, false)} />}
         />
       </PhaseIn>
@@ -215,14 +212,14 @@ function LoginWaiting({ approvalId, threadId, input, title, where, fallback, bad
       if (e.key === 'c' && isPrimaryNotAltGr(e.modifiers) && progress?.user_code) { copyText(progress.user_code); return true }
       return false
     }}>
-      <RequestHeader glyph={T.terminal} tileMark={<WaitingMark cli={input.cli} />} title={title} chip={{ label: input.cli, mono: true }} badge={badge}
+      <RequestHeader glyph={T.terminal} tileMark={<WaitingMark cli={input.cli} />} title={title} badge={badge}
         meta={pasteAddress && progress?.callback && where.remote ? loginCallbackWhy(progress.callback, { ...where, remote: where.remote }, fallback === 'busy') : undefined} error={failure || error || undefined} />
       <PhaseIn phase="wait">
         {!terminal && progress?.user_code && <DeviceCode code={progress.user_code} url={progress.url} />}
         {pasteAddress && progress?.callback && <CallbackAddress port={progress.callback.port} act={act} />}
         <StatusRow testId="login-status" label={progress ? loginWaitingLine(progress) : 'Waiting for you to finish in the browser…'} trailing={progress?.ends_at ? <TimeLeft endsAt={progress.ends_at} /> : undefined} />
         <Hints
-          left={<HintText>Kybern checks every 2 s and continues on its own.</HintText>}
+          left={null}
           right={
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               <Button variant="ghost" size="sm" testId="login-cancel" disabled={busy} onKeyboard={keyboardAnswer} onClick={() => void cancel(false)}>Cancel</Button>
@@ -254,7 +251,7 @@ function LoginPasteForm({ approval, input, title, badge, error, act }: { approva
   }
   return (
     <CardShell testId="login-paste-panel" stealFocus={false}>
-      <RequestHeader glyph={T.terminal} tileMark={<WaitingMark cli={input.cli} />} title={title} chip={{ label: input.cli, mono: true }} badge={badge} meta={`${input.service} shows a verification code in the browser. Paste it here.`} error={failure || error || undefined} />
+      <RequestHeader glyph={T.terminal} tileMark={<WaitingMark cli={input.cli} />} title={title} badge={badge} meta={`${input.service} shows a verification code in the browser. Paste it here.`} error={failure || error || undefined} />
       <PhaseIn phase="paste">
         <TextField
           label="Verification code" testId="login-code-input" size="lg" mono value={value} disabled={!!busy} autoFocus={autoFocus} placeholder="Paste the code"

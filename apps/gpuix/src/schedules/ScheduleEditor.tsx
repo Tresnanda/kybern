@@ -3,6 +3,7 @@
 // a cron line) is under More options. An existing schedule leads with that sentence, a fix for a failed last run, and ends
 // with its past runs. The agent row reuses the new chat's model picker (`composer/ModelPicker.tsx`), so a schedule is set up
 // the way a chat is started.
+import { MenuIcon, MenuLead, MenuText } from '../kit/menuRow.tsx'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { onlyFullAccess } from '../../../../packages/kybern-client/src/permissionModes.ts'
 import { findModel, modelQualifier, selectorEffort, triggerTraits } from '../../../../packages/kybern-client/src/models.ts'
@@ -20,7 +21,7 @@ import { ensureLoaded, loadProviders, useComposer } from '../composer/store.ts'
 import { accountLead, ModelPicker, ModelTriggerLabel } from '../composer/ModelPicker.tsx'
 import { PermissionPicker } from '../composer/PermissionPicker.tsx'
 import { ProjectPickChip } from '../composer/Tray.tsx'
-import { CheckMark, PickerItem, PickerMenu } from '../composer/Menu.tsx'
+import { PickerItem, PickerMenu } from '../composer/Menu.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine, machineHub, useMachines } from '../machines/index.ts'
@@ -563,7 +564,6 @@ function MoreOptions({ open: forced, children }: { open?: boolean; children: Rea
 /** A chip that opens a menu of choices, each with an optional line explaining it. */
 /** `shown` replaces the chip's text when the choice reads on into the control after it ("Every [4] hours"). */
 function MenuChip({ value, options, onChange, label, testId, shown }: { value: string; options: readonly { value: string; label: string; detail?: string }[]; onChange: (value: string) => void; label: string; testId?: string; shown?: string }) {
-  const t = useTheme()
   const current = options.find((option) => option.value === value)
   const detailed = options.some((option) => option.detail)
   return (
@@ -573,17 +573,11 @@ function MenuChip({ value, options, onChange, label, testId, shown }: { value: s
       align="start"
       width={detailed ? 300 : undefined}
       minWidth={200}
-      padding={6}
-      gap={2}
       trigger={(open) => <PickerChip open={open} label={label}>{shown ?? current?.label ?? value}</PickerChip>}
     >
       {options.map((option) => (
-        <PickerItem key={option.value} id={option.value} testId={testId && `${testId}-${option.value}`} onSelect={() => onChange(option.value)} style={detailed ? { minHeight: 40, paddingTop: 4, paddingBottom: 4, paddingLeft: 10, paddingRight: 10 } : { minHeight: 30, paddingLeft: 10, paddingRight: 10 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            <Label color={t.text} size={13} lineHeight={18}>{option.label}</Label>
-            {option.detail && <Label color={t.textSecondary} size={12} lineHeight={16}>{option.detail}</Label>}
-          </div>
-          <CheckMark color={t.text} visible={option.value === value} />
+        <PickerItem selected={option.value === value} key={option.value} id={option.value} testId={testId && `${testId}-${option.value}`} onSelect={() => onChange(option.value)} style={detailed ? { paddingTop: 6, paddingBottom: 6 } : undefined}>
+          <MenuText description={option.detail}>{option.label}</MenuText>
         </PickerItem>
       ))}
     </PickerMenu>
@@ -825,15 +819,9 @@ function MachinePicker({ value, projectName, onChange }: { value: ScheduleMachin
   }
   const label = value.kind === 'any' ? 'Any computer that’s online' : value.kind === 'fixed' ? (fixed?.name ?? value.name) : 'This computer'
   const item = (id: string, name: string, detail: string, checked: boolean, pick: () => void, badge?: string) => (
-    <PickerItem key={id} id={id} testId={`schedule-machine-${id}`} onSelect={pick} style={{ minHeight: 40, paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexGrow: 1, minWidth: 0 }}>
-        {badge ? <MachineBadge glyph={glyphOfMachine(badge)} size={18} /> : <div style={{ display: 'flex', width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}><Icon source={N.globe} size={14} color={t.textSecondary} /></div>}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flexShrink: 1 }}>
-          <Label color={t.text} weight={500} size={13} lineHeight={18}>{name}</Label>
-          <Label color={t.textSecondary} size={12} lineHeight={16}>{detail}</Label>
-        </div>
-      </div>
-      <CheckMark color={t.text} visible={checked} />
+    <PickerItem selected={checked} key={id} id={id} testId={`schedule-machine-${id}`} onSelect={pick} style={{ paddingTop: 6, paddingBottom: 6 }}>
+      {badge ? <MenuLead><MachineBadge glyph={glyphOfMachine(badge)} size={16} /></MenuLead> : <MenuIcon source={N.globe} />}
+      <MenuText description={detail}>{name}</MenuText>
     </PickerItem>
   )
   return (

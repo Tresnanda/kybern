@@ -83,7 +83,7 @@ function SshForm({ close, chooser, busy, setBusy, initialTarget, initialName }: 
   const suggestions = !!target && hosts.some(host => host.startsWith(target) && host !== target) ? hosts.filter(host => host.startsWith(target) && host !== target).slice(0, 4) : []
   const host = target.trim().replace(/^ssh:\/\//, '').replace(/^[^@]*@/, '')
   return <>
-    <DialogHeader title="Add a machine" description="It joins your list of machines. Each keeps its own projects and threads, and you see them all together." onClose={close} />
+    <DialogHeader title="Add a machine" onClose={close} />
     <DialogBody footer>
       {chooser}
       <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" autoFocus value={name} onChange={setName} disabled={busy} placeholder="Dev server" onSubmit={() => void submit()} /></Field>
@@ -134,7 +134,7 @@ function AddressForm({ close, chooser, busy, setBusy }: { close: () => void; cho
     } finally { setBusy(false) }
   }
   return <>
-    <DialogHeader title="Add a machine" description="It joins your list of machines. Each keeps its own projects and threads, and you see them all together." onClose={close} />
+    <DialogHeader title="Add a machine" onClose={close} />
     <DialogBody footer>
       {chooser}
       <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" autoFocus label="Name" value={name} onChange={setName} disabled={busy} placeholder="Dev server" onSubmit={() => void submit()} /></Field>

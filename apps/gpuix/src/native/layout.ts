@@ -48,3 +48,16 @@ export function onWindowResize(renderer: object, callback: (event: WindowResizeE
 export function observeElementBounds(renderer: object, target: BoundsTarget, callback: (event: ElementBoundsEvent) => void) {
   return observe(renderer, typeof target === 'object' && 'id' in target ? target.id : target, callback)
 }
+
+/**
+ * Where a scroller stands, or null when the window is too busy to say. The native query throws after 2 s, and an effect that throws
+ * takes the whole window down with it; not scrolling a tab into view is the smaller loss.
+ */
+export function scrollOffsetOf(renderer: { getScrollOffset?: (id: number) => readonly number[] | null | undefined } | null | undefined, id: number): readonly number[] | null {
+  try { return renderer?.getScrollOffset?.(id) ?? null } catch { return null }
+}
+
+/** An element's box, or null when the window is too busy to say (see `scrollOffsetOf`). */
+export function boundsOf(renderer: { getElementBounds?: (id: number) => LayoutRect | null | undefined } | null | undefined, id: number): LayoutRect | null {
+  try { return renderer?.getElementBounds?.(id) ?? null } catch { return null }
+}

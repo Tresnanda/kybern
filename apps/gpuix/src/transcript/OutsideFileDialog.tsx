@@ -20,8 +20,8 @@ export function OutsideFileDialog() {
         <AlertDialogTitle>{`Open ${current.path} read-only?`}</AlertDialogTitle>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="outside-file-cancel">Cancel</AlertDialogClose>
-        {second && <AlertDialogClose variant="outline" testId={`outside-file-${second}`} onClick={choose(second)}>{LABEL[second]}</AlertDialogClose>}
+        <AlertDialogClose variant="secondary" testId="outside-file-cancel">Cancel</AlertDialogClose>
+        {second && <AlertDialogClose variant="secondary" testId={`outside-file-${second}`} onClick={choose(second)}>{LABEL[second]}</AlertDialogClose>}
         <AlertDialogClose variant="primary" testId={`outside-file-${first}`} onClick={choose(first!)}>{LABEL[first!]}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>

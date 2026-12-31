@@ -4,7 +4,7 @@
 import { useGpuix, type PublicInstance, type StyleDesc } from '@gpuix/react'
 import { memo, useCallback, useRef, type ReactNode } from 'react'
 import { useControls } from '../kit/controls.ts'
-import { MENU } from '../kit/menuRow.tsx'
+import { MENU, menuFill } from '../kit/menuRow.tsx'
 import type { Theme } from '../theme.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { popoverStyle, PopupLayer } from './Menu.tsx'
@@ -116,7 +116,7 @@ export function railStyle(ink: (alpha: number) => string, bordered: boolean, roo
   return { display: 'flex', flexDirection: 'column', width: RAIL_WIDTH + room, flexShrink: 0, padding: RAIL_PAD, gap: RAIL_GAP, ...(bordered ? { borderRightWidth: 1, borderColor: ink(0.07) } : {}) }
 }
 
-/** A list row's box: the current choice keeps a soft fill, the row under the pointer or the keys a lighter one. */
+/** A list row's box, with a menu row's fills. */
 export const listRowStyle = (t: Theme, { selected, active }: { selected: boolean; active: boolean }): StyleDesc => ({
   display: 'flex',
   alignItems: 'center',
@@ -126,7 +126,7 @@ export const listRowStyle = (t: Theme, { selected, active }: { selected: boolean
   paddingRight: MENU.px,
   borderRadius: ROW_RADIUS,
   cursor: 'default',
-  ...(selected ? { backgroundColor: t.buttonSecondary } : active ? { backgroundColor: t.buttonSecondaryHover } : {}),
+  ...menuFill(t, { active, selected }),
 })
 
 /** A section's label over its rows ("Favorites", "New sandbox"). */

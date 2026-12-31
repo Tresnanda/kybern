@@ -82,7 +82,7 @@ function Confirm({ title, body, confirm, onConfirm, testId }: { title: string; b
       <AlertDialogDescription>{body}</AlertDialogDescription>
     </AlertDialogHeader>
     <AlertDialogFooter>
-      <AlertDialogClose variant="outline" testId={`${testId}-cancel`}>Cancel</AlertDialogClose>
+      <AlertDialogClose variant="secondary" testId={`${testId}-cancel`}>Cancel</AlertDialogClose>
       <AlertDialogClose variant="destructive" testId={`${testId}-confirm`} onClick={onConfirm}>{confirm}</AlertDialogClose>
     </AlertDialogFooter>
   </AlertDialog>

@@ -90,7 +90,7 @@ function FolderChooser({ plan, start, disabled, onPick, onCancel }: { plan: Prov
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 10, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderTopWidth: 1, borderColor: c.ink(0.08) }}>
       <Label color={t.textSecondary} size={12.5} lineHeight={18} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{listing ? `Creates ${displayPath(joinPath(listing.path, name, plan.target.os), plan.target_home, plan.target.os)}` : ''}</Label>
       <Button size="sm" variant="ghost" testId="provision-chooser-cancel" onClick={onCancel}>Cancel</Button>
-      <Button size="sm" variant="primary" testId="provision-chooser-use" disabled={!listing || busy || disabled} onClick={() => listing && onPick(listing.path)}>Put it here</Button>
+      <Button size="sm" variant="secondary" testId="provision-chooser-use" disabled={!listing || busy || disabled} onClick={() => listing && onPick(listing.path)}>Put it here</Button>
     </div>
   </div>
 }

@@ -26,7 +26,7 @@ export function CloseDirtyDialog() {
         <div style={{ display: 'flex', flexGrow: 1 }}>
           <AlertDialogClose variant="destructive-outline" testId="close-dirty-discard" onClick={() => { discardBuffer(current.buffer); close() }}>Don't save</AlertDialogClose>
         </div>
-        <AlertDialogClose variant="outline" testId="close-dirty-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="close-dirty-cancel">Cancel</AlertDialogClose>
         <AlertDialogClose variant="primary" testId="close-dirty-save" onClick={() => {
           void saveBuffer(current.buffer).then((saved) => { if (saved && !getBuffer(current.buffer)?.dirty) close() })
         }}>Save</AlertDialogClose>

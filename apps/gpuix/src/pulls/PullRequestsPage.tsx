@@ -1,3 +1,4 @@
+import { ListEmpty } from './ListEmpty.tsx'
 import { useContentWidth } from '../shell/panel.ts'
 import { openPullTab } from './openTab.ts'
 import { targetOf } from './tabTargets.ts'
@@ -159,7 +160,7 @@ function PullRequestsList() {
       <virtual-list {...PR_SCROLL_LAYOUT} testId="pr-list" estimatedItemHeight={72} style={{ flexGrow: 1, minHeight: 0 }}>
         {failure ? <div key="gh-error" style={{ padding: 20 }}><Problem error={failure.error} projectId={failure.projectId} refresh={() => refresh(n => n + 1)} /></div> : !data ? <div key="loading" style={{ padding: 24 }}><PrLoading label="Loading pull requests…" kind="list" rows={5} /></div> : <>
           {data.errors.length > 0 && <div key="errors" style={{ padding: 12 }}><PartialProblem failures={data.errors} anyLoaded={data.rows.length > 0} refresh={() => refresh(n => n + 1)} /></div>}
-          {flat.length === 0 && <div key="empty" style={{ ...column, gap: 10, padding: 24, paddingTop: 64 }}><Label color={t.text} size={16} weight={500}>{!targets.length ? 'No GitHub projects' : query.trim() ? `No results for “${query.trim()}”` : `No ${stateWord}pull requests`}</Label><Label color={t.textSecondary} size={13}>{!targets.length ? 'Add a project with a GitHub remote to review its pull requests here.' : query.trim() ? '' : `Pull requests from ${scope.project ? targets[0]?.name : 'your GitHub projects'} appear here.`}</Label>{query.trim() && <Button size="sm" style={{ alignSelf: 'flex-start' }} onClick={() => setQuery('')}>Clear search</Button>}</div>}
+          {flat.length === 0 && <div key="empty"><ListEmpty title={!targets.length ? 'No GitHub projects' : query.trim() ? `No results for “${query.trim()}”` : `No ${stateWord}pull requests`} body={targets.length ? undefined : 'Add a project with a GitHub remote to review its pull requests here.'}>{query.trim() && <Button size="sm" onClick={() => setQuery('')}>Clear search</Button>}</ListEmpty></div>}
           {groups.flatMap(group => [
             ...(group.label ? [<div key={`group-${group.group ?? 'done'}`} testId={`pr-group-${group.group ?? 'done'}`} style={{ ...row, gap: 6, height: 30, paddingLeft: 16, paddingRight: 8, paddingTop: 8 }}><Label color={t.textSecondary} size={12} lineHeight={16} weight={500}>{group.label}</Label><Label color={t.textTertiary} size={12} lineHeight={16}>{String(group.rows.length)}</Label></div>] : []),
             ...group.rows.map(r => <PrListRow key={keyFor(r)} item={r} selected={!!selection && refOf(selection.project.id, selection.number, selection.repo) === keyFor(r)} focused={focus === keyFor(r)} onOpen={() => open(r)} onOpenInTab={() => openPullTab(targetOf(r.project,r.pr))} onFocus={() => setFocus(keyFor(r))} onKey={key => {
@@ -173,7 +174,7 @@ function PullRequestsList() {
       {wide && <ResizeHandle testId="pr-list-resize" edge="right" label="Resize pull request list" dragging={list.dragging} onPointerDown={list.onPointerDown} onReset={list.reset}
         onKeyDown={(e) => { const step = e.modifiers?.shift ? 64 : 16; if (e.key === 'left') list.setWidth(list.width - step); else if (e.key === 'right') list.setWidth(list.width + step) }} />}
     </div>}
-    {selection ? <Detail key={refOf(selection.project.id, selection.number, selection.repo)} project={selection.project} number={selection.number} repo={selection.repo} onBack={back} showBack={!wide} width={contentWidth - (wide ? list.width : 0)} onChanged={() => refresh(n => n + 1)} /> : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}><Label color={t.textTertiary} size={15}>Select a pull request</Label></div>}
+    {selection ? <Detail key={refOf(selection.project.id, selection.number, selection.repo)} project={selection.project} number={selection.number} repo={selection.repo} onBack={back} showBack={!wide} width={contentWidth - (wide ? list.width : 0)} onChanged={() => refresh(n => n + 1)} /> : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>{flat.length > 0 && <Label color={t.textTertiary} size={15}>Select a pull request</Label>}</div>}
   </div>
 }
 

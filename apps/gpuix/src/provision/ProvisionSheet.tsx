@@ -72,14 +72,16 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   if (status) {
     const done = status.phase === 'done'
     const failed = status.phase === 'failed' || status.phase === 'cancelled'
+    // The title already says it was added; what is left to say is the env files.
+    const doing = done ? provisionStatusText(status).split(' · ')[1] ?? '' : provisionStatusText(status)
     const where = status.result?.project.path ?? status.path ?? ''
     return <Frame onClose={dismiss} width={560} testId="provision-sheet">
-      <DialogHeader title={done ? `Added to ${status.target_name}` : failed ? `Unable to add ${project}` : COPY.adding(status.target_name)} description={done ? `${project} is in the sidebar on ${status.target_name} now.` : failed ? 'Nothing else changed on either machine.' : 'You can close this; it keeps going and waits if the machine goes offline.'} onClose={dismiss} />
+      <DialogHeader title={done ? `Added to ${status.target_name}` : failed ? `Unable to add ${project}` : COPY.adding(status.target_name)} description={done ? undefined : failed ? 'Nothing else changed on either machine.' : 'You can close this; it keeps going.'} onClose={dismiss} />
       <DialogBody footer>
         <div testId="provision-status" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <TargetSummary machineId={status.target} name={status.target_name} line={where ? displayPath(where, plan?.target_home, plan?.target.os) : ''} />
           {!done && <ProgressBar fraction={provisionFraction(status)} failed={failed} />}
-          {failed ? <ErrorText testId="provision-error">{provisionStatusText(status)}</ErrorText> : <Label color={t.textSecondary} size={13} lineHeight={20}>{provisionStatusText(status)}</Label>}
+          {failed ? <ErrorText testId="provision-error">{provisionStatusText(status)}</ErrorText> : doing && <Label color={t.textSecondary} size={13} lineHeight={20}>{doing}</Label>}
         </div>
       </DialogBody>
       <DialogFooter>
@@ -90,7 +92,7 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   }
 
   return <Frame onClose={dismiss} busy={busy} width={560} testId="provision-sheet">
-    <DialogHeader title={title} description={COPY.sheetDescription(target?.machineName ?? 'The machine', source?.machineName ?? 'this machine')} onClose={dismiss} />
+    <DialogHeader title={title} onClose={dismiss} />
     <DialogBody footer scroll>
       {!context || !source ? <Hint>{context ? `No machine that has ${project} is online to send it.` : 'This project is not on any machine of your network.'}</Hint> : <>
         {context.instances.length > 1 && <Field label={COPY.from}><div role="radiogroup" aria-label={COPY.from} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

@@ -51,7 +51,7 @@ function HandoffBody({ threadId, target }: { threadId: string; target: string | 
     <Dialog onClose={close} width={448} testId="handoff-dialog">
       <DialogHeader
         title="Hand off to another agent"
-        description="Starts a new thread in the same project. The new agent gets the conversation so far and continues from there."
+        description="The new agent gets the conversation so far, in a new thread."
         onClose={close}
       />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 0, paddingBottom: 16 }}>

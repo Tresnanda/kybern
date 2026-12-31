@@ -145,14 +145,14 @@ function PillText({ children, strong = false }: { children: string; strong?: boo
   return <Label color={strong ? t.text : muted(t, 1)} size={12} lineHeight={16} weight={strong ? 500 : 400} style={{ whiteSpace: 'nowrap' }}>{children}</Label>
 }
 
-const FEATURES: { id: string; title: string; description: string; piece: () => ReactNode }[] = [
-  { id: 'agents', title: 'Run agents on any machine', description: 'Start a chat or hand off a task to whichever machine fits it.',
+const FEATURES: { id: string; title: string; piece: () => ReactNode }[] = [
+  { id: 'agents', title: 'Run agents on any machine',
     piece: () => <Pill><MachineBadge glyph={EXAMPLE.windows.glyph} size={14} /><PillText strong>{EXAMPLE.windows.name}</PillText><PieceIcon source={ICON.arrowUp} /></Pill> },
-  { id: 'move', title: 'Fork or continue elsewhere', description: 'Take a thread, with its changes, to another machine.',
+  { id: 'move', title: 'Move threads between machines',
     piece: () => <Pill><PieceIcon source={ICON.fork} /><PillText>Continue on</PillText><MachineBadge glyph={EXAMPLE.server.glyph} size={14} /><PillText strong>{EXAMPLE.server.name}</PillText></Pill> },
-  { id: 'terminals', title: 'Terminals and previews', description: 'Open a shell or a dev server running on another machine.',
+  { id: 'terminals', title: 'Open terminals and previews there',
     piece: () => <Pill><PieceIcon source={ICON.terminal} /><PillText strong>zsh</PillText><PillText>on</PillText><MachineBadge glyph={EXAMPLE.laptop.glyph} size={14} /></Pill> },
-  { id: 'projects', title: 'Projects, files and sign-ins', description: 'Add a project to another machine. Env files travel encrypted.',
+  { id: 'projects', title: 'Copy projects to other machines',
     piece: () => <Pill><MachineBadge glyph={EXAMPLE.laptop.glyph} size={14} /><PieceIcon source={ICON.arrowRight} /><MachineBadge glyph={EXAMPLE.server.glyph} size={14} /><PillText strong>kybern</PillText></Pill> },
 ]
 
@@ -161,14 +161,11 @@ function PieceIcon({ source }: { source: string }) {
   return <Icon source={source} size={13} color={muted(t, 1)} />
 }
 
-function Feature({ title, description, piece, index }: { title: string; description: string; piece: ReactNode; index: number }) {
+function Feature({ title, piece, index }: { title: string; piece: ReactNode; index: number }) {
   const t = useTheme()
   return <div paintTransform={riseTransform({ y: 8, delay: 0.08 + index * 0.05, duration: 0.4 })} style={{ display: 'flex', flexDirection: 'column', gap: 10, flexBasis: 0, flexGrow: 1, minWidth: 0, padding: 14, borderRadius: 13, backgroundColor: ink(t, 0.035) }}>
     <div style={{ display: 'flex', alignItems: 'center', height: 24 }}>{piece}</div>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <Label color={t.text} size={13} lineHeight={18} weight={500}>{title}</Label>
-      <Label color={muted(t, 1)} size={12} lineHeight={17}>{description}</Label>
-    </div>
+    <Label color={t.text} size={13} lineHeight={18}>{title}</Label>
   </div>
 }
 
@@ -185,13 +182,12 @@ function IntroStepView({ onDismiss }: { onDismiss: () => void }) {
   return <>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 4, minHeight: 0, flexShrink: 1, overflowY: 'scroll' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <Label color={muted(t, 1)} size={12} lineHeight={16} weight={500}>New · Machines</Label>
         <Label color={t.text} size={20} lineHeight={26} weight={500}>Use all your computers from one window</Label>
-        <Label color={muted(t, 1)} size={14} lineHeight={22}>Kybern on each of your computers joins one private network over Tailscale, with one sidebar for all of them. Nothing passes through a cloud.</Label>
+        <Label color={muted(t, 1)} size={14} lineHeight={22}>One private network over Tailscale, with no cloud in between.</Label>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 8 }}>{FEATURES.slice(0, 2).map((f, i) => <Feature key={f.id} title={f.title} description={f.description} piece={f.piece()} index={i} />)}</div>
-        <div style={{ display: 'flex', gap: 8 }}>{FEATURES.slice(2).map((f, i) => <Feature key={f.id} title={f.title} description={f.description} piece={f.piece()} index={i + 2} />)}</div>
+        <div style={{ display: 'flex', gap: 8 }}>{FEATURES.slice(0, 2).map((f, i) => <Feature key={f.id} title={f.title} piece={f.piece()} index={i} />)}</div>
+        <div style={{ display: 'flex', gap: 8 }}>{FEATURES.slice(2).map((f, i) => <Feature key={f.id} title={f.title} piece={f.piece()} index={i + 2} />)}</div>
       </div>
       <Requirement note={note} />
     </div>
@@ -232,9 +228,8 @@ function OnStepView() {
   const openMachines = () => { closeIntro(); void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('machines')) }
   return <>
     <div paintTransform={riseTransform({ y: 8, duration: 0.4 })} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 4 }}>
-      <Label color={muted(t, 1)} size={12} lineHeight={16} weight={500}>Machines</Label>
       <Label color={t.text} size={20} lineHeight={26} weight={500}>{joined ? `${joined + 1} machines are connected` : 'Your network is on'}</Label>
-      <Label color={muted(t, 1)} size={14} lineHeight={22}>{'Kybern checks your saved pairing and SSH connections. Machines that have never been configured turn on and join over Tailscale; machines you switched off stay off. Open Machines to install Kybern where it is missing or retry a connection.'}</Label>
+      <Label color={muted(t, 1)} size={14} lineHeight={22}>Machines that run Kybern join by themselves over Tailscale. Set up the others in Machines.</Label>
     </div>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 20, flexShrink: 0 }}>
       <Button size="lg" variant="ghost" testId="network-intro-settings" onClick={openMachines}>Open Machines</Button>

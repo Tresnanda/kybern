@@ -5,13 +5,21 @@ import type { StyleDesc } from '@gpuix/react'
 import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
 import type { Theme } from '../theme.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme } from '../ui.tsx'
+import { useControls } from './controls.ts'
 
 /** The panel's corner is its row's corner plus the padding between them. */
 export const MENU = { radius: 12, pad: 4, rowRadius: 8, row: 30, px: 10, gap: 9, icon: 14, slot: 16 } as const
 
+/** A row's fill: the current choice keeps one, the row under the pointer or the keys has a lighter one. No tick: the fill is the mark. */
+export function menuFill(t: Theme, { active = false, selected = false }: { active?: boolean; selected?: boolean }): StyleDesc {
+  const dark = t.variant === 'dark'
+  if (selected) return { backgroundColor: ink(t, active ? (dark ? 0.14 : 0.105) : dark ? 0.1 : 0.075) }
+  return active ? { backgroundColor: ink(t, dark ? 0.055 : 0.04) } : {}
+}
+
 /** A row's box. `tall`: a title with a line under it. */
-export function menuRow(t: Theme, { active = false, disabled = false, tall = false }: { active?: boolean; disabled?: boolean; tall?: boolean } = {}): StyleDesc {
+export function menuRow(t: Theme, { active = false, selected = false, disabled = false, tall = false }: { active?: boolean; /** The current choice. */ selected?: boolean; disabled?: boolean; tall?: boolean } = {}): StyleDesc {
   return {
     display: 'flex',
     alignItems: 'center',
@@ -24,7 +32,7 @@ export function menuRow(t: Theme, { active = false, disabled = false, tall = fal
     paddingBottom: tall ? 6 : 1,
     borderRadius: MENU.rowRadius,
     opacity: disabled ? 0.5 : 1,
-    ...(active ? { backgroundColor: t.buttonSecondaryHover } : {}),
+    ...menuFill(t, { active, selected }),
   }
 }
 
@@ -63,6 +71,16 @@ export function MenuText({ children, description, color, weight, truncate = true
 export function MenuTrail({ children }: { children: string }) {
   const t = useTheme()
   return <Label color={t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{children}</Label>
+}
+
+/** A row that turns something on or off says which: a small switch at its end. The row is the control; this only shows it. */
+export function MenuSwitch({ on }: { on: boolean }) {
+  const c = useControls()
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: on ? 'flex-end' : 'flex-start', width: 24, height: 14, padding: 2, borderRadius: 7, flexShrink: 0, pointerEvents: 'none', backgroundColor: on ? c.switch.on : c.switch.off }}>
+      <div style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: on ? c.switch.thumb : '#ffffff' }} />
+    </div>
+  )
 }
 
 /** A group's title. Only where the rows don't already say what they are. */

@@ -25,6 +25,7 @@ import { useSettingsModal } from '../settings/controls.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { draftErrors, firstToEnter, hasErrors, offersSignIn, serverFromDraft, statusLabel, statusTone, variableDraft, type ServerDraft, type VariableDraft } from './model.ts'
+import { shownName } from './catalog.ts'
 import { AccountsField, showsAccounts } from './Accounts.tsx'
 import { InSandboxes } from './InSandboxes.tsx'
 import { ServerTile } from './ServerTile.tsx'
@@ -63,6 +64,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
   const errors = draftErrors(draft, taken)
   const change = (patch: Partial<ServerDraft>) => { setDraft((current) => ({ ...current, ...patch })); setError(null) }
   const editing = !!initial.previousName
+  const title = entry ? shownName(entry) : initial.previousName ?? ''
   const name = draft.name.trim()
   const save = async () => {
     setTried(true)
@@ -81,7 +83,7 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
   const variables = draft.kind === 'stdio' ? draft.env : draft.headers
   const setVariables = (next: VariableDraft[]) => change(draft.kind === 'stdio' ? { env: next } : { headers: next })
   return <Dialog onClose={onClose} width={560} testId="mcp-server-dialog">
-    <DialogHeader title={editing ? initial.previousName! : initial.name ? `Add ${initial.name}` : 'Add server'} onClose={onClose} />
+    <DialogHeader title={editing ? title : initial.name ? `Add ${initial.name}` : 'Add server'} onClose={onClose} />
     <DialogBody footer scroll>
       {entry && <StatusWell entry={entry} onSignOut={(entry.server.accounts?.length ?? 0) > 0 ? undefined : onSignOut} onCheck={onCheck} />}
       {entry && onAccountsChanged && showsAccounts(entry) && <AccountsField entry={entry} onChanged={onAccountsChanged} />}
@@ -148,12 +150,12 @@ export function ServerDialog({ initial, entry, taken, dropped = [], onClose, onS
     </DialogFooter>
     {editing && onRemove && <AlertDialog open={confirming} onOpenChange={setConfirming} width={420} testId="mcp-server-remove-confirm-dialog">
       <AlertDialogHeader>
-        <AlertDialogTitle>{`Remove ${initial.previousName}?`}</AlertDialogTitle>
+        <AlertDialogTitle>{`Remove ${title}?`}</AlertDialogTitle>
         <AlertDialogDescription>{entry?.signed_in ? 'Agents lose it in their next session, and Kybern forgets its sign-in and saved values.' : 'Agents lose it in their next session, and Kybern forgets its saved values.'}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="mcp-server-remove-cancel">Cancel</AlertDialogClose>
-        <AlertDialogClose variant="destructive" testId="mcp-server-remove-confirm" onClick={() => void onRemove(initial.previousName!)}>{`Remove ${initial.previousName}`}</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="mcp-server-remove-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="destructive" testId="mcp-server-remove-confirm" onClick={() => void onRemove(initial.previousName!)}>{`Remove ${title}`}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>}
   </Dialog>

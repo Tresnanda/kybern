@@ -39,7 +39,7 @@ export const PANE_SCREEN = 'x-apple.systempreferences:com.apple.preference.secur
 export function driverHint(os: OsName, selectable: boolean): string {
   const where = thisComputer(os)
   return selectable
-    ? `Chosen for ${where} only. Other machines keep their own. Applies to new conversations.`
+    ? `Chosen for ${where} only.`
     : `The program Kybern uses to see and control apps on ${where}.`
 }
 
@@ -76,8 +76,8 @@ export function checkTitle(name: string): string {
 /** Agents that get Kybern's computer tools here: Codex keeps OpenAI's own on macOS and Windows. */
 export function readyHint(os: OsName): string {
   return os === 'linux'
-    ? 'Ready. Ask any agent to use an app, like “Add milk to my shopping list in Notes.”'
-    : 'Ready. Ask any agent except Codex to use an app, like “Add milk to my shopping list in Notes.”'
+    ? 'Ready.'
+    : 'Ready. Codex uses its own.'
 }
 
 /** What agents can never reach here, and who keeps their own tools (mirrors the daemon's `policy.rs`). */

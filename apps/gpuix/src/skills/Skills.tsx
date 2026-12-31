@@ -12,6 +12,7 @@ import { toneColor } from '../kit/tone.ts'
 import { useControls } from '../kit/controls.ts'
 import { Tip } from '../nav/overlay.tsx'
 import { toast } from '../shell/toasts.tsx'
+import { MachineCell } from '../machines/MachineCell.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine } from '../machines/index.ts'
 import { ErrorText, Hint } from '../kit/Dialog.tsx'
@@ -96,37 +97,21 @@ function SkillRow({ row, several, onCopy }: { row: SkillRowModel; several: boole
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{row.title}</Label>
       {row.description && <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{row.description}</Label>}
-      {several && <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 2 }}>
-        {tone && <div style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: tone }} />}
+      {/* The same everywhere is what the machine letters already say. */}
+      {several && tone && <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 2 }}>
+        <div style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: tone }} />
         <Label color={row.status === 'different' ? t.text : t.textSecondary} size={12.5} lineHeight={17} truncate>{row.statusText}</Label>
       </div>}
     </div>
-    {several && <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>{row.cells.map((cell) => <Cell key={cell.machine.id} cell={cell} />)}</div>}
+    {several && <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>{row.cells.map((cell) => <MachineCell key={cell.machine.id} machine={cell.machine} state={cell.state} pending={cell.pending} />)}</div>}
     <Button testId={`skill-copy-${row.name}`} size="sm" variant="secondary" onClick={onCopy}>Copy…</Button>
   </div>
-}
-
-const CELL_WORDS: Record<SkillMachineCell['state'], string> = { same: 'Has it', different: 'Has a different version', missing: 'Doesn’t have it', unknown: 'Didn’t report' }
-
-/** A machine's badge for one skill: full for a copy, faint where it is missing or unknown, an amber dot for a different version. */
-function Cell({ cell }: { cell: SkillMachineCell }) {
-  const t = useTheme()
-  const c = useControls()
-  const has = cell.state === 'same' || cell.state === 'different'
-  const words = cell.pending ? 'A copy is on its way' : CELL_WORDS[cell.state]
-  return <Tip label={`${cell.machine.name} · ${words}`}>
-    <div aria-label={`${cell.machine.name}: ${words}`} style={{ display: 'flex', position: 'relative', width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ display: 'flex', opacity: has ? 1 : 0.28 }}><MachineBadge glyph={glyphOfMachine(cell.machine.id)} size={18} /></div>
-      {cell.state === 'different' && <div style={{ position: 'absolute', right: 0, bottom: 0, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: t.v('--popover'), backgroundColor: toneColor(t, 'warning') }} />}
-      {cell.pending && <div style={{ position: 'absolute', right: 0, bottom: 0, width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: t.v('--popover'), backgroundColor: c.accent }} />}
-    </div>
-  </Tip>
 }
 
 function EmptyRows({ view, query, filter, clear }: { view: SkillsNetworkView; query: string; filter: SkillFilter; clear: () => void }) {
   const t = useTheme()
   const filtered = query.trim() !== '' || filter !== 'all'
-  if (!view.skills.length) return <Row title="No user skills yet" description="A skill is a folder with a SKILL.md in one of the folders below. Add one there, and it shows up here for every machine." />
+  if (!view.skills.length) return <Row title="No user skills yet" description="Add a folder with a SKILL.md to one of the folders below." />
   return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
     <Label color={t.textSecondary} size={14} lineHeight={21}>{query.trim() ? `No skills match “${query.trim()}”.` : filter === 'different' ? 'Every machine has the same version of each skill.' : 'No machine is missing a skill.'}</Label>
     {filtered && <Button testId="skills-clear" size="sm" variant="ghost" onClick={clear}>Show all skills</Button>}

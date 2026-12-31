@@ -31,7 +31,7 @@ import { useFooterFit } from './footerWidth.tsx'
 import { revealItem } from './listReveal.ts'
 import { finishMachineSetup } from './machineSetup.ts'
 import { chooseMachine, loadGroupPaths, type MachineTarget } from './machineTarget.ts'
-import { CheckMark, muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
+import { muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
 import { listRowStyle, PickerPanel, RailRowContent, railStyle, SectionHeader, useRailRow } from './PickerPanel.tsx'
 import { LIST_PAD, PANE_WIDTH, PANEL_WIDTH, RAIL_GAP, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 import {
@@ -339,7 +339,6 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
           {row.detail && <Label color={t.textTertiary} size={12} lineHeight={17} truncate>{row.detail}</Label>}
         </div>
       )}
-      <CheckMark color={t.text} visible={row.checked} />
     </div>
   )
 })

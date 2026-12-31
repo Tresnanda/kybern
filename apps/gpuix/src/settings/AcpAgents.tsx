@@ -131,7 +131,7 @@ function AgentRow({ agent, icon, changed }: { agent: AcpAgentSummary; icon?: str
         <AlertDialogDescription>{agent.agent.source === 'registry' ? 'Its keys and the files Kybern installed are deleted. Threads that used it keep their history.' : 'Its keys are deleted. Your program stays where it is, and threads that used it keep their history.'}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="acp-remove-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="acp-remove-cancel">Cancel</AlertDialogClose>
         <AlertDialogClose variant="destructive" testId="acp-remove-confirm" onClick={() => void remove()}>{`Remove ${agent.name}`}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>
@@ -458,7 +458,7 @@ function InstallConfirm({ open, pending, icon, onClose, onInstall }: { open: boo
       </div>
     </div>
     <AlertDialogFooter variant="bare">
-      <AlertDialogClose variant="outline" testId="acp-install-cancel" block>Cancel</AlertDialogClose>
+      <AlertDialogClose variant="secondary" testId="acp-install-cancel" block>Cancel</AlertDialogClose>
       <AlertDialogClose variant="default" testId="acp-install-go" block onClick={() => onInstall(agent, program)}>{program ? 'Add agent' : 'Install'}</AlertDialogClose>
     </AlertDialogFooter>
   </AlertDialog>

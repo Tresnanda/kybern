@@ -64,7 +64,7 @@ export function MachineFilter() {
   return <div style={{ display: 'flex' }}>
     <Menu testId="machine-filter" open={open} onOpenChange={setOpen} width={304} align="end" trigger={(shown) =>
       <div style={{ position: 'relative', display: 'flex' }}>
-        <SidebarIconButton icon={N.laptop} size="sm" glyph={15} label="Filter threads by machine" tooltip={shown ? undefined : chosen ? chosen.name : footerText(machines, waiting)} active={!!chosen || shown}>
+        <SidebarIconButton quiet icon={N.laptop} size="sm" glyph={15} label="Filter threads by machine" tooltip={shown ? undefined : chosen ? chosen.name : footerText(machines, waiting)} active={!!chosen || shown}>
           {chosen && <MachineBadge glyph={chosen.glyph} size={16} />}
         </SidebarIconButton>
         {/* Only what needs a look has a dot. */}

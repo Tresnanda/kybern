@@ -10,7 +10,7 @@ import { ATTENTION_RANK, attentionKind, type AttentionKind } from '../../../../p
 import { N } from '../nav/glyphs.ts'
 import { ContextMenu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../nav/overlay.tsx'
 import { useNav, type NavState } from '../nav/store.ts'
-import { observeElementBounds } from '../native/layout.ts'
+import { observeElementBounds, scrollOffsetOf } from '../native/layout.ts'
 import { pressTransform } from '../motion/press.ts'
 import { SHORTCUT } from '../platform/keys.ts'
 import { DURATION, EASE } from '../motion/kit.tsx'
@@ -80,7 +80,7 @@ export function RailSpaces() {
   // The rail's only scroller: hairlines say there is more above or below.
   const measure = () => {
     if (!scroller) return
-    const offset = renderer.getScrollOffset?.(scroller.id)
+    const offset = scrollOffsetOf(renderer, scroller.id)
     const bounds = renderer.getElementBounds?.(scroller.id)
     if (!offset || !bounds) return
     const content = (spaces.length >= 2 ? spaces.length * ROW : 0) + TILE + 8

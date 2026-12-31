@@ -14,7 +14,7 @@ import {
 import { addWindowKeyHandler } from '../nav/keys.ts'
 import { isMacKeys } from '../platform/keys.ts'
 import { getNav, setNav } from '../nav/store.ts'
-import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
 import { useCurrentSpaceId, useSpaceProjects } from '../spaces/current.ts'
 import { inSpace } from '../../../../packages/kybern-client/src/spaces.ts'
 import { useApp } from '../state.ts'
@@ -349,7 +349,7 @@ export function DisplayMenu({ trigger }: { trigger?: () => React.ReactNode } = {
       sideOffset={6}
       trigger={trigger ?? (() => <Button chevron>Display</Button>)}
     >
-      <MenuItem id="group-label" label="Group by" disabled onSelect={() => {}} />
+      <MenuLabel>Group by</MenuLabel>
       {(['status', 'project', 'priority'] as TaskGrouping[]).map((grouping) => (
         <MenuItem
           testId={`task-grouping-${grouping}`}
@@ -362,7 +362,7 @@ export function DisplayMenu({ trigger }: { trigger?: () => React.ReactNode } = {
         />
       ))}
       <MenuSeparator />
-      <MenuItem id="sort-label" label="Order by" disabled onSelect={() => {}} />
+      <MenuLabel>Order by</MenuLabel>
       {(['manual', 'priority', 'updated'] as TaskOrdering[]).map((ordering) => (
         <MenuItem
           key={ordering}
@@ -373,7 +373,7 @@ export function DisplayMenu({ trigger }: { trigger?: () => React.ReactNode } = {
         />
       ))}
       <MenuSeparator />
-      {machineCount > 1 && <MenuItem id="all-machines" testId="task-all-machines" label="Tasks of all machines" checked={allMachines} keepOpen onSelect={() => setAllMachines(!allMachines)} />}
+      {machineCount > 1 && <MenuItem id="all-machines" testId="task-all-machines" label="Tasks of all machines" on={allMachines} keepOpen onSelect={() => setAllMachines(!allMachines)} />}
       {(
         [
           { key: 'showDone', label: 'Show done' },
@@ -381,7 +381,7 @@ export function DisplayMenu({ trigger }: { trigger?: () => React.ReactNode } = {
           { key: 'showHints', label: 'Show keyboard hints' },
         ] as const
       ).map(({ key, label }) => (
-        <MenuItem key={key} id={key} label={label} checked={p[key]} keepOpen onSelect={() => prefs({ [key]: !p[key] })} />
+        <MenuItem key={key} id={key} label={label} on={p[key]} keepOpen onSelect={() => prefs({ [key]: !p[key] })} />
       ))}
     </Menu>
   )

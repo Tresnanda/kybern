@@ -41,8 +41,8 @@ export function NotesHeaderActions() {
         <MenuLabel>Order by</MenuLabel>
         {(['edited', 'created', 'title'] as const).map((value) => <MenuItem key={value} id={value} label={value === 'edited' ? 'Last edited' : value === 'created' ? 'Created' : 'Title'} checked={prefs.sort === value} onSelect={() => display({ sort: value })} />)}
         <MenuSeparator />
-        <MenuItem id="global-home" testId="notes-global-home" label="Share Global notes across machines" checked={globalNotesHome() === 'shared'} onSelect={() => { setGlobalNotesHome(globalNotesHome() === 'shared' ? 'separate' : 'shared'); setNotes({ selected: null, loaded: false }); void refreshNotes() }} />
-        <MenuItem id="hints" label="Show keyboard hints" checked={prefs.hints} onSelect={() => display({ hints: !prefs.hints })} />
+        <MenuItem id="global-home" testId="notes-global-home" label="Share Global notes across machines" on={globalNotesHome() === 'shared'} onSelect={() => { setGlobalNotesHome(globalNotesHome() === 'shared' ? 'separate' : 'shared'); setNotes({ selected: null, loaded: false }); void refreshNotes() }} />
+        <MenuItem id="hints" label="Show keyboard hints" on={prefs.hints} onSelect={() => display({ hints: !prefs.hints })} />
       </Menu>
       <Tip label="New note" shortcut={['⌘', 'N']} side="bottom"><div><SplitButton variant="secondary" testId="notes-new" menuTestId="notes-new-more" menuLabel="New note in a project" onClick={() => void newNote()} menu={<><MenuLabel>New note in</MenuLabel><MenuItem id="global" label="Global" onSelect={() => void newNoteIn('')} />{projects.map((p) => <MenuItem key={p.id} id={p.id} label={p.name} onSelect={() => void newNoteIn(p.id)} />)}</>}>New note</SplitButton></div></Tip>
     </>

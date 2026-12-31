@@ -126,7 +126,7 @@ export function Agents({ thread }: { thread: Thread }) {
 
   return <>
     {error?.action === 'remove the worktree' ? <div style={{ padding: 8 }}><WorktreeProblem error={error.error} action={error.action} /></div> : <ErrorLine error={error?.error} action={error?.action} retry={() => setReload((n) => n + 1)} projectId={ownProjectId(thread)} />}
-    {!rows.length ? loaded && !error ? <DockEmpty lineage instant={dockInstant} icon={N.users} title="No agents yet" body="Ask the agent to delegate work to another agent; children appear here." /> : null : <>
+    {!rows.length ? loaded && !error ? <DockEmpty lineage instant={dockInstant} icon={N.users} title="No agents yet" body="Agents this thread delegates to show up here." /> : null : <>
       <Section label={lineageSummary(counts) || `${counts.total} ${counts.total === 1 ? 'agent' : 'agents'}`}>
         {stoppable.length >= 2 && <Button variant="ghost" size="sm" danger disabled={busy} onClick={() => void run('stop the agents', () => Promise.all(stoppable.map((th) => requireThreadClient(thread.id).call('threads.interrupt', { thread_id: th.id }))))}>Stop all</Button>}
       </Section>
