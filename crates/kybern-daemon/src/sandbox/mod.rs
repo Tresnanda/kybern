@@ -81,6 +81,7 @@ use link::Link;
 use service::{SandboxService, ServiceError, ServiceErrorKind};
 
 use crate::state::AppState;
+use crate::ws_lanes;
 
 /// Every wait of the connection, so tests can run on short ones.
 #[derive(Debug, Clone)]
@@ -89,6 +90,8 @@ pub struct SandboxTiming {
     pub connect: Duration,
     /// One call to a box daemon.
     pub call: Duration,
+    /// The wait before a call is made again that a box had no room for. It is given up after `call`.
+    pub no_room: Duration,
     pub ping_every: Duration,
     /// Nothing arrived for this long: the connection is dead.
     pub dead_after: Duration,
@@ -108,6 +111,7 @@ impl Default for SandboxTiming {
         Self {
             connect: Duration::from_secs(15),
             call: Duration::from_secs(60),
+            no_room: Duration::from_millis(ws_lanes::RETRY_AFTER_MS),
             ping_every: Duration::from_secs(20),
             dead_after: Duration::from_secs(60),
             first_retry: Duration::from_secs(1),
