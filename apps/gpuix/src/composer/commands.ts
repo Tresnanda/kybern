@@ -7,7 +7,7 @@ import { threadCommandSpecs, type ThreadCommandId } from '@/lib/threadCommands'
 import { isFreeChatProject, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { chooseTab, setDock, type DockTab } from '../dock/store.ts'
 import { N } from '../nav/glyphs.ts'
-import { goPage, newThread } from '../nav/history.ts'
+import { goPage, newFreeChat, newThread } from '../nav/history.ts'
 import { archiveThread } from '../nav/actions.ts'
 import { setNav } from '../nav/store.ts'
 import { launchBrowser } from '../preview/browser.ts'
@@ -41,7 +41,7 @@ export function useThreadCommands(thread: StateThread | null, attach: () => void
       clear: { icon: G.workflow, run: () => {
         void call('threads.session.clear', { thread_id: thread.id }).catch(error => toastProblem(error, { action: 'start a new session' }))
       } },
-      new: { icon: N.newThread, run: () => newThread(freeChat ? undefined : thread.project_id) },
+      new: { icon: N.newThread, run: () => (freeChat ? newFreeChat() : newThread(thread.project_id)) },
       reconnect: { icon: G.workflow, run: () => {
         void call('threads.release', { thread_id: thread.id }).then(() => toast('Agent released', { description: 'Your next message resumes the saved conversation.' })).catch(error => toastProblem(error, { action: 'release the agent' }))
       } },

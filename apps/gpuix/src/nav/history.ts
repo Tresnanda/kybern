@@ -10,6 +10,8 @@ import { traceThreadClick } from '../perf/startup.ts'
 import { useSyncExternalStore } from 'react'
 import { getState, selectDraft, selectThread, subscribe } from '../state.ts'
 import { patchDraft } from '../composer/store.ts'
+import { addWindowKeyHandler } from './keys.ts'
+import { newChatProject, noteThreadUse } from './recentProjects.ts'
 import { getNav, setNav, subscribeNav, type NavEntry, type NavHistory, type Page } from './store.ts'
 import { loadView, saveView } from '../environments/workspace.ts'
 
@@ -119,6 +121,8 @@ export function isNavEntryValid(entry: NavEntry): boolean {
 let restoring = false
 let nextMode: NavMode = 'push'
 let lastKey: string | null = null
+/** The open thread whose project's use is noted. */
+let noted: string | null = null
 /** Set once boot has chosen (or restored) a view; only then is the view remembered for this environment. */
 let booted = false
 
@@ -136,6 +140,12 @@ export function replaceNavigation(run: () => void) {
 function record() {
   const entry = currentEntry()
   if (!entry) return
+  if (entry.kind !== 'thread') noted = null
+  else if (entry.id !== noted) {
+    // Set first: noting a use changes the nav state, which records again.
+    noted = entry.id
+    if (!noteThreadUse(entry.id)) noted = null
+  }
   const key = navEntryKey(entry)
   if (key === lastKey) return
   const previous = getNav().history.entries[getNav().history.index]
@@ -167,7 +177,7 @@ export function startNavHistory() {
   if (started) return
   started = true
   stops.push(subscribe(record), subscribeNav(record))
-  // Boot picks the first project's draft (desktop `hydrate`); it is not a step to come back to.
+  // Boot opens a new chat; it is not a step to come back to.
   const stopBoot = subscribe(() => {
     const s = getState()
     if (!s.projects.length && !s.threads.length) return
@@ -176,11 +186,13 @@ export function startNavHistory() {
     // An open thread comes back with the split view; the saved view adds the page it was left on.
     const saved = process.env.KYBERN_GPUIX_THREAD ? null : loadView()
     const page = saved && saved.kind !== 'thread' && saved.kind !== 'draft'
-    if (saved && (page || !(s.selectedId || s.draft.projectId)) && isNavEntryValid(saved)) { replaceNavigation(() => applyEntry(saved)); booted = true; record(); return }
+    // A draft without a project says nothing about the next one.
+    const blank = saved?.kind === 'draft' && !saved.draft.projectId
+    if (saved && !blank && (page || !(s.selectedId || s.draft.projectId)) && isNavEntryValid(saved)) { replaceNavigation(() => applyEntry(saved)); booted = true; record(); return }
     if (s.selectedId || s.draft.projectId || process.env.KYBERN_GPUIX_THREAD) { booted = true; return }
-    const first = s.projects[0]
-    if (first) replaceNavigation(() => selectDraft(first.id))
+    replaceNavigation(selectNewChat)
     booted = true
+    followLateProject()
   })
   stops.push(stopBoot)
   record()
@@ -192,7 +204,8 @@ export function applyEntry(entry: NavEntry) {
     if (getState().selectedId !== entry.id) void selectThread(entry.id)
   } else if (entry.kind === 'draft') {
     setNav({ page: 'home' })
-    selectDraft(entry.draft.projectId, entry.draft.purpose)
+    if (entry.draft.projectId) selectDraft(entry.draft.projectId, entry.draft.purpose)
+    else selectFreeDraft()
   } else {
     setNav({ page: entry.kind as Page })
   }
@@ -260,11 +273,17 @@ export function openThread(id: string, machineId?: string) {
   if (getState().selectedId !== id) void selectThread(id, machineId)
 }
 
-/** `newThread()` (`state/nav.ts`): a project's draft, or a free chat. */
+/** A new chat in a project, or without one in the project used last (`recentProjects.ts`). */
 export function newThread(projectId?: string, purpose?: 'thread' | 'coordinator') {
   setNav({ page: 'home' })
   if (projectId) selectDraft(projectId, purpose)
-  else selectFreeDraft()
+  else selectNewChat()
+}
+
+/** A new chat without a project, from another one. */
+export function newFreeChat() {
+  setNav({ page: 'home' })
+  selectFreeDraft()
 }
 
 /**
@@ -278,7 +297,31 @@ export function selectChat(entry: NavEntry | undefined) {
   else selectFreeDraft()
 }
 
-/** `selectFreeDraft`: without a project the composer would fall back to the most recent one. */
+function selectNewChat() {
+  const projectId = newChatProject()
+  if (!projectId) return selectFreeDraft()
+  selectDraft(projectId)
+  patchDraft({ projectId, worktree: null, baseBranch: null })
+}
+
+/** The project used last can be on a machine whose lists arrive after this one's: the draft of the launch moves to it, unless the
+ *  reader typed or went elsewhere by then. */
+function followLateProject() {
+  const chosen = getState().draft.projectId
+  const stop = () => { clearTimeout(timer); stopKeys(); stopLists() }
+  const timer = setTimeout(() => stop(), 10_000)
+  const stopKeys = addWindowKeyHandler(() => { stop() })
+  const stopLists = subscribe(() => {
+    const s = getState()
+    if (s.selectedId || getNav().page !== 'home' || s.draft.projectId !== chosen) return stop()
+    if (newChatProject() === chosen) return
+    stop()
+    replaceNavigation(selectNewChat)
+  })
+  stops.push(stop)
+}
+
+/** Without a project the composer would fall back to the one used last. */
 function selectFreeDraft() {
   selectDraft()
   patchDraft({ projectId: null, worktree: null, baseBranch: null })
@@ -287,16 +330,16 @@ function selectFreeDraft() {
 /**
  * The sidebar's places (`sidebar/Nav.tsx`). From Settings,
  * Home returns to the workspace; from another page, to the chat it left; on
- * Home itself, Home starts a free chat.
+ * Home itself, Home starts a new chat.
  */
 export function goPage(page: Page) {
   const nav = getNav()
   setNav({ settingsOpen: false })
   if (page !== 'home') return setNav({ page })
   if (nav.settingsOpen && nav.page === 'home') return
-  if (nav.page === 'home') return selectFreeDraft()
+  if (nav.page === 'home') return selectNewChat()
   const s = getState()
-  if (s.selectedId && !s.threads.some((t) => t.id === s.selectedId) && !getNav().children[s.selectedId]) selectDraft()
+  if (s.selectedId && !s.threads.some((t) => t.id === s.selectedId) && !getNav().children[s.selectedId]) selectNewChat()
   setNav({ page: 'home' })
 }
 

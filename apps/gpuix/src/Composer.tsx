@@ -57,7 +57,7 @@ import { MatrixLoader } from './MatrixLoader.tsx'
 import { Spinner } from './kit/Spinner.tsx'
 import { upsert as upsertTask } from './tasks/store.ts'
 import { localClient, requireThreadClient, ownProjectId, type StateThread, getState, refreshLists, setThreadOpen, usePaneCompact, focusPane, getFocusedPaneId, usePaneAccess, getPane, selectPaneThread, setPane, set, useApp, machineOfThreadId } from './state.ts'
-import { useCurrentSpaceId } from './spaces/current.ts'
+import { newChatProject } from './nav/recentProjects.ts'
 import { FONT_UI } from './theme.ts'
 import { ink, Label, REDUCED_MOTION, useTheme } from './ui.tsx'
 import { GlassEdge } from './kit/GlassEdge.tsx'
@@ -300,16 +300,11 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
 export function useDraftTarget(stayLocal = false) {
   const draft = useComposer((d) => d.draft)
   const projects = useApp((s) => s.projects)
-  // The most recently active thread's project, or the first project.
-  const spaceId = useCurrentSpaceId()
-  const recentProject = useApp((s) => {
-    // Runs on every store update (streaming included): one pass over each list.
-    const here = s.projects.filter((p) => !isFreeChatProject(p.id) && (spaceId === null || p.space_id === spaceId))
-    const ids = new Set(here.map((p) => p.id))
-    return s.threads.find((th) => ids.has(th.project_id))?.project_id ?? here[0]?.id
-  })
   const entry = useApp(s => s.draft)
-  const projectId = entry.projectId ? entry.projectId : draft.projectId === undefined ? recentProject ?? null : draft.projectId
+  // Until a draft names its project (the first frames of a launch) it is the one a new chat starts in.
+  const unnamed = !entry.projectId && draft.projectId === undefined
+  const fallback = useApp(() => (unnamed ? newChatProject() : undefined))
+  const projectId = entry.projectId || (unnamed ? fallback ?? null : draft.projectId ?? null)
   const listed = projectId ? projects.find((p) => p.id === projectId) : undefined
   // Where the chat runs (`composer/machineTarget.ts`): with one machine this is the machine you are at, at no cost. A project that
   // only another machine has runs there. A Coordinator or a task's run stays on the machine you are at.

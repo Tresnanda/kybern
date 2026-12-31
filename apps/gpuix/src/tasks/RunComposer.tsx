@@ -11,6 +11,7 @@ import type {
 import { ComposerView } from '../Composer.tsx'
 import { ensureLoaded, loadProviders, useComposer } from '../composer/store.ts'
 import { openThread } from '../nav/history.ts'
+import { noteProjectUse } from '../nav/recentProjects.ts'
 import { getClient, useApp } from '../state.ts'
 import { load, save } from '../shell/persist.ts'
 import { toast } from '../shell/toasts.tsx'
@@ -155,6 +156,7 @@ export function RunComposer({ ids, onEmptyChange }: { ids: string[]; onEmptyChan
       })
       setTasks({ selected: new Set(result.skipped.map((item) => item.id)) })
     }
+    noteProjectUse(projectId)
     save(SEND_KEY, {
       ...load<Record<string, SendPrefs>>(SEND_KEY, {}),
       [projectId || 'global']: { ...choices, provider, permissionMode: permission },

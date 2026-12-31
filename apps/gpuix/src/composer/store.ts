@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { useRef, useSyncExternalStore } from 'react'
 import { clientFor, machineHub } from '../machines/index.ts'
+import { noteThreadUse } from '../nav/recentProjects.ts'
 import type { SandboxTarget } from '../sandboxes/model.ts'
 import { localClient, threadClient, projectClient, machineOfThreadId, getState, refreshLists, selectPaneThread, getFocusedPaneId, getPane, getPaneState, setPane, usePaneAccess, useApp } from '../state.ts'
 import type { MentionPart } from '../../../../packages/kybern-client/src/userInput.ts'
@@ -54,7 +55,7 @@ export interface DraftChoices {
   mode: PermissionMode | null
   provider: (ProviderInstance & { pinAccount?: boolean }) | null
   models: Partial<Record<ProviderKind, { model?: string; effort?: string }>>
-  /** `undefined` is the most recently active project; `null` is Free chat. */
+  /** `undefined` is the project used last (`nav/recentProjects.ts`); `null` is Free chat. */
   projectId: ProjectId | null | undefined
   worktree: boolean | null
   baseBranch: string | null
@@ -382,6 +383,7 @@ export async function loadQueue(threadId: ThreadId) {
  * a rejection stays on that block as "Not sent" with Retry (`pending.ts`). A queued follow-up joins the queue list at
  * once and rejects (the composer gets the text back) when `queue.add` fails. */
 export async function sendToThread(threadId: ThreadId, message: UserMessage, delivery: 'send' | 'queue' | 'steer') {
+  noteThreadUse(threadId)
   if (delivery === 'queue') {
     const client = rpc(threadId), item: QueuedMessage = { id: crypto.randomUUID(), thread_id: threadId, message }
     queueing.add(item.id)

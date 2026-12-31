@@ -280,6 +280,7 @@ const prefsFile = () => prefsFileFor(environmentKey())
 interface Prefs {
   collapsed?: Record<string, boolean>
   projectOrder?: string[]
+  projectUses?: NavState['projectUses']
   machineFilter?: string | null
   filter?: NavState['filter']
   sidebarOpen?: boolean
@@ -306,6 +307,7 @@ function persistPrefs() {
   const prefs: Prefs = {
     collapsed: getState().collapsed,
     projectOrder: getNav().projectOrder,
+    projectUses: getNav().projectUses,
     machineFilter: getNav().machineFilter,
     filter: getNav().filter,
     sidebarOpen: getState().sidebarOpen,
@@ -356,7 +358,7 @@ export function startLive() {
   const prefs = readPrefs()
   lastPrefs = JSON.stringify(prefs)
   set({ collapsed: prefs.collapsed ?? {}, ...(prefs.sidebarOpen === undefined ? {} : { sidebarOpen: prefs.sidebarOpen }) })
-  setNav({ projectOrder: prefs.projectOrder ?? [], machineFilter: prefs.machineFilter ?? null, filter: prefs.filter ?? DEFAULT_FILTER, unread: prefs.unread ?? {}, attentionDismissals: prefs.attentionDismissals ?? {}, olderOpen: prefs.olderOpen ?? {}, spaceId: prefs.spaceId ?? null, spaceViews: prefs.spaceViews ?? {} })
+  setNav({ projectOrder: prefs.projectOrder ?? [], projectUses: prefs.projectUses ?? {}, machineFilter: prefs.machineFilter ?? null, filter: prefs.filter ?? DEFAULT_FILTER, unread: prefs.unread ?? {}, attentionDismissals: prefs.attentionDismissals ?? {}, olderOpen: prefs.olderOpen ?? {}, spaceId: prefs.spaceId ?? null, spaceViews: prefs.spaceViews ?? {} })
   stops.push(subscribe(persistPrefs), subscribeNav(persistPrefs))
 
   const events = client.subscribeEvents({ include_tool_output: false }, (event) => { if (getClient() === client) onEvent(event) })
