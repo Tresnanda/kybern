@@ -264,6 +264,11 @@ function AddByCode({ busy }: { busy: boolean }) {
   const [error, setError] = useState('')
   const [shown, setShown] = useState<{ code: string; endpoints: string[] } | null>(null)
   const ready = /^\d{6}$/.test(code.trim()) && !!address.trim()
+  /** Both copied together from the other machine: pasting into either field fills both. */
+  const fill = (text: string, own: (value: string) => void) => {
+    const digits = /(?:^|\D)(\d{6})(?!\d)/.exec(text)?.[1], link = /https?:\/\/\S+/.exec(text)?.[0]
+    if (digits && link) { setCode(digits); setAddress(link) } else own(text)
+  }
   const add = async () => {
     setError('')
     try { const card = await joinByCode(code, address); toast.success(`Added ${card.name}`); setCode(''); setAddress('') } catch (e) { setError(problemLine(e, { action: 'add that machine' })) }
@@ -275,8 +280,8 @@ function AddByCode({ busy }: { busy: boolean }) {
   return <Section title="Add by code">
     <Row title="Add a machine" description="On the other machine, choose Show a code for this machine (or run kybern machines code), then enter the code and its address here." />
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}>
-      <TextField testId="machines-code" label="Code" width={110} mono value={code} onChange={setCode} placeholder="123456" onSubmit={() => void add()} />
-      <TextField testId="machines-address" label="Address" width="100%" shell={{ flexGrow: 1 }} value={address} onChange={setAddress} placeholder="https://machine.ts.net" onSubmit={() => void add()} />
+      <TextField testId="machines-code" label="Code" width={110} mono value={code} onChange={(value) => fill(value, setCode)} placeholder="123456" onSubmit={() => void add()} />
+      <TextField testId="machines-address" label="Address" width="100%" shell={{ flexGrow: 1 }} value={address} onChange={(value) => fill(value, setAddress)} placeholder="https://machine.ts.net" onSubmit={() => void add()} />
       <Button testId="machines-add" variant="primary" disabled={!ready} busy={busy} onClick={() => void add()}>Add</Button>
     </div>
     <Row title="Add over SSH or an address" description="For a machine that isn’t on your Tailscale network. Kybern can set it up there."><Button testId="machines-add-ssh" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add a machine</Button></Row>

@@ -70,27 +70,29 @@ function SshForm({ close, chooser, busy, setBusy, initialTarget, initialName }: 
   const [steps, setSteps] = useState<Partial<Record<BootstrapStep, BootstrapProgress>>>({})
   const [error, setError] = useState<Error | null>(null)
   useEffect(() => { let live = true; void listSshHosts(process.env.KYBERN_SSH_CONFIG).then(found => { if (live) setHosts(found) }); return () => { live = false } }, [])
-  const ready = !!name.trim() && !!target.trim()
+  const ready = !!target.trim()
+  const usual = machineNameFrom(target)
   const submit = async () => {
     if (busy || !ready) return
     setBusy(true); setError(null); setSteps({}); controller.current = new AbortController()
     try {
-      const saved = await setupSshEnvironment({ name, target, data_dir: dataDir }, progress => setSteps(old => ({ ...old, [progress.step]: progress })), controller.current.signal)
+      const saved = await setupSshEnvironment({ name: name.trim() || usual, target, data_dir: dataDir }, progress => setSteps(old => ({ ...old, [progress.step]: progress })), controller.current.signal)
       toast.success(`Added ${saved.name}`); close()
     }
     catch (e) { setError(asError(e)) } finally { setBusy(false) }
   }
-  const suggestions = !!target && hosts.some(host => host.startsWith(target) && host !== target) ? hosts.filter(host => host.startsWith(target) && host !== target).slice(0, 4) : []
+  // The machines this computer already reaches over SSH, to pick instead of typing.
+  const suggestions = hosts.filter(host => host.startsWith(target.trim()) && host !== target.trim()).slice(0, 6)
   const host = target.trim().replace(/^ssh:\/\//, '').replace(/^[^@]*@/, '')
   return <>
     <DialogHeader title="Add a machine" onClose={close} />
     <DialogBody footer>
       {chooser}
-      <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" autoFocus value={name} onChange={setName} disabled={busy} placeholder="Dev server" onSubmit={() => void submit()} /></Field>
-      <Field label="Machine"><TextField size="lg" width="100%" testId="environment-machine" label="SSH machine" value={target} onChange={setTarget} disabled={busy} placeholder="user@host" onSubmit={() => void submit()} />
-        {suggestions.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{suggestions.map(item => <Button key={item} variant="ghost" size="sm" testId={`ssh-host-${item}`} onClick={() => setTarget(item)}>{item}</Button>)}</div>}
+      <Field label="Machine"><TextField size="lg" width="100%" testId="environment-machine" label="SSH machine" autoFocus value={target} onChange={value => setTarget(sshTarget(value))} disabled={busy} placeholder="user@host" onSubmit={() => void submit()} />
+        {suggestions.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{suggestions.map(item => <Button key={item} size="sm" testId={`ssh-host-${item}`} onClick={() => setTarget(item)}>{item}</Button>)}</div>}
       </Field>
-      <Hint>Kybern signs in with your SSH keys, never a password, installs and starts the daemon there, and pairs this device through a tunnel it keeps open. Aliases from ~/.ssh/config and host:port work too.</Hint>
+      <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" value={name} onChange={setName} disabled={busy} placeholder={usual || 'Dev server'} onSubmit={() => void submit()} /></Field>
+      <Hint>Kybern signs in with your SSH keys and sets itself up there.</Hint>
       <Disclosure testId="environment-advanced" label="Advanced" open={advanced} toggle={() => setAdvanced(!advanced)} />
       {advanced && <Field label="Data directory on that machine (optional)"><TextField size="lg" width="100%" testId="environment-data-dir" label="Data directory on that machine (optional)" value={dataDir} onChange={setDataDir} disabled={busy} placeholder="~/.kybern" onSubmit={() => void submit()} /></Field>}
       {!!Object.keys(steps).length && <div testId="environment-setup-progress" aria-label="Setup progress" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: ink(t, t.variant === 'dark' ? .06 : .08) }}>{BOOTSTRAP_STEPS.map(step => { const state = steps[step.id]?.state ?? 'pending'; return <div key={step.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, marginTop: 2 }}>{state === 'running' ? <Spinner size={13} color={t.text} /> : state === 'done' ? <Icon source={N.check} size={14} color="#10b981" /> : state === 'failed' ? <div style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.red }} /> : <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: ink(t, .4 * .58) }} />}</div><div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><Label color={state === 'pending' ? t.textSecondary : t.text} size={13} lineHeight={17.5}>{step.label}</Label>{steps[step.id]?.detail && state !== 'failed' && <Hint>{steps[step.id]!.detail!}</Hint>}</div></div> })}</div>}
@@ -98,6 +100,21 @@ function SshForm({ close, chooser, busy, setBusy, initialTarget, initialName }: 
     </DialogBody>
     <DialogFooter><Button size="lg" variant="primary" testId="environment-save" disabled={!ready} busy={busy} onClick={() => void submit()}>{busy ? 'Setting up' : 'Set up and connect'}</Button></DialogFooter>
   </>
+}
+
+/** What a machine is called until the person names it: `ana@dev-box.local:2222` → "dev-box". */
+export function machineNameFrom(address: string): string {
+  const host = address.trim().replace(/^[a-z]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '')
+  return /^[\d.]+$|^\[/.test(host) ? host : host.split('.')[0] ?? ''
+}
+/** A pasted `ssh -p 2222 ana@dev-box` is the machine in it. */
+export function sshTarget(text: string): string {
+  const command = /^\s*ssh\s+(.+)$/.exec(text)
+  if (!command) return text
+  const words = command[1]!.trim().split(/\s+/)
+  const port = words[words.indexOf('-p') + 1]
+  const target = words.find((word, i) => !word.startsWith('-') && !/^-[a-zA-Z]$/.test(words[i - 1] ?? ''))
+  return target ? (words.includes('-p') && port ? `${target}:${port}` : target) : text
 }
 
 /** `isLoopbackAddress` for the address a user typed, tolerant of scheme-less input. */
@@ -122,12 +139,13 @@ function AddressForm({ close, chooser, busy, setBusy }: { close: () => void; cho
     if (invitation) { setAddress(invitation.url); setCode(invitation.code); setToken(''); setExpectedIdentity(invitation.environmentId) }
     else { setAddress(value); setExpectedIdentity(undefined) }
   }
-  const ready = !!name.trim() && !!address.trim() && (code.length === 6 || !!token.trim())
+  const usual = machineNameFrom(address)
+  const ready = !!address.trim() && (code.length === 6 || !!token.trim())
   const submit = async () => {
     if (busy || !ready || !validateAddress()) return
     setBusy(true); setError(null)
     try {
-      const saved = await saveMachine({ name, address, code: code || undefined, token: token || undefined, expectedIdentity })
+      const saved = await saveMachine({ name: name.trim() || usual || 'Machine', address, code: code || undefined, token: token || undefined, expectedIdentity })
       toast.success(`Added ${saved.name}`); close()
     } catch (e) {
       setError(asError(e))
@@ -137,10 +155,10 @@ function AddressForm({ close, chooser, busy, setBusy }: { close: () => void; cho
     <DialogHeader title="Add a machine" onClose={close} />
     <DialogBody footer>
       {chooser}
-      <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" autoFocus label="Name" value={name} onChange={setName} disabled={busy} placeholder="Dev server" onSubmit={() => void submit()} /></Field>
-      <Field label="Address or pairing invitation"><TextField size="lg" width="100%" testId="environment-address" label="Address or pairing invitation" value={address} onChange={setAddressOrInvitation} disabled={busy} invalid={!!addressError} onBlur={() => { if (address.trim()) validateAddress() }} placeholder="https://machine.example.ts.net" onSubmit={() => void submit()} />
+      <Field label="Address or pairing invitation"><TextField size="lg" width="100%" testId="environment-address" autoFocus label="Address or pairing invitation" value={address} onChange={setAddressOrInvitation} disabled={busy} invalid={!!addressError} onBlur={() => { if (address.trim()) validateAddress() }} placeholder="https://machine.example.ts.net" onSubmit={() => void submit()} />
         {!!addressError && <ErrorText testId="environment-address-error">{addressError}</ErrorText>}</Field>
       <Field label="Pairing code"><TextField size="lg" width="100%" testId="environment-code" label="Pairing code" value={code} onChange={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setToken('') }} disabled={busy} placeholder="000000" onSubmit={() => void submit()} /></Field>
+      <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" value={name} onChange={setName} disabled={busy} placeholder={usual || 'Dev server'} onSubmit={() => void submit()} /></Field>
       <Hint>On the other machine, open Settings → Paired devices and choose Pair a device. For a server or VPS, run kybern pair over SSH.</Hint>
       <Disclosure testId="environment-token-toggle" label="Use an existing device token" open={advanced} toggle={() => setAdvanced(!advanced)} />
       {advanced && <Field label="Device token"><TextField size="lg" width="100%" secure testId="environment-token" label="Device token" value={token} onChange={value => { setToken(value); setCode('') }} disabled={busy} placeholder="Device token" onSubmit={() => void submit()} /></Field>}

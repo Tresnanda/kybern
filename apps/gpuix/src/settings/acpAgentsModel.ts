@@ -64,8 +64,6 @@ export function agentFacts(agent: AcpAgentSummary): { can: string[]; cannot: str
   return { can, cannot: imports ? 'No fork, rewind, subagents or usage meter' : 'No fork, rewind, subagents, usage meter or session import' }
 }
 
-/** One argument per non-empty line, without the spaces around it: no shell splitting, quoting or expansion. */
-export const splitArguments = (text: string): string[] => text.split('\n').map((line) => line.trim()).filter(Boolean)
 
 /**
  * Where an added agent stands, in a few words, and the one fix its row offers: `update` (a newer registry version),

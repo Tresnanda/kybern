@@ -1,5 +1,6 @@
 // Scoped composer setup. Each target keeps its own folder, explicit env consent and operation;
-// retrying one machine never resubmits a successful or queued operation on another.
+// retrying one machine never resubmits a successful or queued operation on another. Several machines are asked about one at a
+// time (Back, Continue); once started, they are one list of what happens on each.
 import { problemSentence } from '../problems/sentence.ts'
 import { useWindowSize } from '@gpuix/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -59,6 +60,7 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
   }, [])
   const [started, setStarted] = useState(() => !!source && targets.some((item) => setupAttempts.get(setupAttempts.key(source.machineId, source.projectId, item.machineId))))
   const [adding, setAdding] = useState(false)
+  const [step, setStep] = useState(0)
   const submitting = useRef(false)
   const [choosing, setChoosing] = useState(false)
   const busy = adding || choosing
@@ -68,7 +70,10 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
   const mounted = useRef(true)
   useEffect(() => () => { mounted.current = false }, [])
   const add = async () => {
-    if (submitting.current || selecting.current || !targets.length || !targets.every((item) => prepared.current.get(item.machineId)?.ready)) return
+    if (submitting.current || selecting.current || !targets.length) return
+    // A folder can stop being usable after its step: go back to it.
+    const unready = targets.findIndex((item) => !prepared.current.get(item.machineId)?.ready)
+    if (unready >= 0) { setStep(unready); return }
     submitting.current = true; setStarted(true); setAdding(true)
     try { await Promise.all(targets.map((item) => prepared.current.get(item.machineId)!.start())) }
     finally { submitting.current = false; if (mounted.current) setAdding(false) }
@@ -82,6 +87,8 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
   const done = statuses[targetId]?.phase === 'done'
   const dismiss = () => { if (!submitting.current && !selecting.current) close() }
   useEffect(() => { if (done && !adding) void useTarget() }, [done, adding])
+  const steps = started ? 1 : targets.length
+  const at = Math.min(step, steps - 1)
   const where = all ? `${targets.length} machines` : chosen?.machineName ?? 'this machine'
   const finished = started && targets.length > 0 && targets.every((item) => statuses[item.machineId]?.phase === 'done')
   const title = !chosen ? 'Connect this machine first' : finished ? `Added ${name} to ${where}` : started ? `Adding ${name} to ${where}` : `Add ${name} to ${where}`
@@ -89,11 +96,12 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
     <DialogHeader title={title} onClose={dismiss} />
     <DialogBody testId="machine-setup-body" footer scroll>
       {!chosen ? <Hint>{`It isn’t in your network, or it is paused. Then ${name} can be added to it.`}</Hint> : !client || !source ? <Hint>No machine with the complete project is online. Connect a machine that has it and reopen this sheet.</Hint> : <>
-        {!started && context!.instances.length > 1 && <Field label="From"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {!started && at === 0 && context!.instances.length > 1 && <Field label="From"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {context!.instances.map((item) => <PickerChip key={item.machineId} chevron={false} selected={sourceId === item.machineId} disabled={!item.online} label={`From ${item.machineName}`} onClick={() => setSourceId(item.machineId)}>{item.machineName}</PickerChip>)}
         </div></Field>}
-        {targets.map((item) => <SetupTarget key={`${source.machineId}:${item.machineId}`} sourceId={source.machineId} client={client} projectId={source.projectId} target={item} named={targets.length > 1} started={started} register={register} report={report} />)}
-        {!started && missing.length > 1 && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* Every machine stays mounted: each keeps its folder and choices while another one's step shows. */}
+        {targets.map((item, index) => <SetupTarget key={`${source.machineId}:${item.machineId}`} sourceId={source.machineId} client={client} projectId={source.projectId} target={item} named={targets.length > 1} hidden={!started && index !== at} step={steps > 1 ? `${index + 1} of ${steps}` : undefined} started={started} register={register} report={report} />)}
+        {!started && at === 0 && missing.length > 1 && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Checkbox testId="machine-setup-all" aria-label="Add to every machine without it" checked={all} onCheckedChange={setAll} />
           <Label color={t.text} size={13} lineHeight={20}>Add to every machine without it</Label>
         </div>}
@@ -101,9 +109,13 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
       {error && <ErrorText>{error}</ErrorText>}
     </DialogBody>
     <DialogFooter>
-      <Button size="lg" variant="secondary" testId="machine-setup-cancel" disabled={busy} onClick={dismiss}>{started ? 'Close' : 'Cancel'}</Button>
+      {/* Back takes Cancel's place after the first step; the header's X still leaves. */}
+      {at > 0
+        ? <Button size="lg" variant="secondary" testId="machine-setup-back" onClick={() => setStep(at - 1)}>Back</Button>
+        : <Button size="lg" variant="secondary" testId="machine-setup-cancel" disabled={busy} onClick={dismiss}>{started ? 'Close' : 'Cancel'}</Button>}
       {!chosen && <Button size="lg" variant="primary" testId="machine-setup-settings" onClick={() => { close(); void import('../settings/SettingsScreen.tsx').then((m) => m.openSettingsTab('machines')) }}>Open Machines settings</Button>}
-      {chosen && !started && <Button size="lg" variant="primary" testId="machine-setup-add" busy={busy} disabled={!client || !targets.length || !targets.every((item) => readiness[item.machineId])} onClick={() => void add()}>{`Add to ${where}`}</Button>}
+      {chosen && !started && at < steps - 1 && <Button size="lg" variant="primary" testId="machine-setup-continue" disabled={!client || !readiness[targets[at]!.machineId]} onClick={() => setStep(at + 1)}>Continue</Button>}
+      {chosen && !started && at === steps - 1 && <Button size="lg" variant="primary" testId="machine-setup-add" busy={busy} disabled={!client || !targets.length || !readiness[targets[at]!.machineId]} onClick={() => void add()}>{`Add to ${where}`}</Button>}
       {done && !selected && <Button size="lg" variant="primary" testId="machine-setup-use" busy={busy} onClick={() => void useTarget()}>Use this machine</Button>}
     </DialogFooter>
   </>
@@ -111,8 +123,8 @@ export function MachineSetupSheet({ projectId, targetId, close, onReady, onProvi
     : <Dialog testId="machine-setup-sheet" width={560} onClose={dismiss}>{content}</Dialog>
 }
 
-function SetupTarget({ client, sourceId, projectId, target, named, started, register, report }: {
-  client: KybernClient; sourceId: string; projectId: string; target: ProvisionTarget; /** One of several: it needs its name over its fields. */ named: boolean; started: boolean
+function SetupTarget({ client, sourceId, projectId, target, named, hidden, step, started, register, report }: {
+  client: KybernClient; sourceId: string; projectId: string; target: ProvisionTarget; /** One of several: it needs its name over its fields. */ named: boolean; /** Another machine's step shows. */ hidden: boolean; /** "1 of 3". */ step?: string; started: boolean
   register: (id: string, next: Prepared | null) => void; report: (status: ProvisionStatus, plan: ProvisionPlan | null) => void
 }) {
   const t = useTheme()
@@ -178,10 +190,12 @@ function SetupTarget({ client, sourceId, projectId, target, named, started, regi
   // The dot beside the name says it was added; what is left to say is the env files. An offline machine has its own line.
   const line = !status ? '' : status.phase === 'done' ? provisionStatusText(status).split(' · ')[1] ?? '' : status.phase === 'queued' && !target.online ? '' : provisionStatusText(status)
   const retry = () => { if (inFlight.current) return; setupAttempts.forget(key); attemptRecord.current = undefined; operation.current = null; pendingRequest.current = null; pendingPlan.current = null; setStatus(null); setError(''); setAttempt((n) => n + 1) }
-  return <div testId={`machine-setup-${target.machineId}`} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+  if (hidden) return null
+  return <div testId={`machine-setup-${target.machineId}`} style={{ display: 'flex', flexDirection: 'column', gap: named && !started ? 16 : 8 }}>
     {(named || status) && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <MachineBadge glyph={glyphOfMachine(target.machineId)} size={20} />
       <Label color={t.text} size={14} lineHeight={20} weight={600} style={{ flexGrow: 1, flexShrink: 1 }}>{target.machineName}</Label>
+      {step && !status && <Label color={t.textTertiary} size={13} lineHeight={20}>{step}</Label>}
       {status && <SetupStatus kind={status.phase === 'done' ? 'ready' : failed ? 'error' : 'waiting'} text={status.phase === 'done' ? 'Added' : failed ? 'Needs attention' : status.phase === 'queued' ? 'Queued' : 'Adding'} />}
     </div>}
     {!target.online && (!status || status.phase === 'queued') && <Hint>Offline. It is added when this machine returns.</Hint>}

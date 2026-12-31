@@ -573,6 +573,10 @@ export async function pickFolderDialog(ctx: OsContext = osContext()): Promise<st
     return null
   }
 }
+/** Ask for a program with the system picker; null when canceled or where the addon has no picker. */
+export async function pickProgramDialog(ctx: OsContext = osContext()): Promise<string | null> {
+  return (await native(ctx)?.promptForPaths?.({ directories: false, files: true, multiple: false, prompt: 'Choose' }))?.[0] ?? null
+}
 /** Ask where to save; null when dismissed. Prefers the addon's panel, which every platform has in the patched build. */
 export async function savePanelDialog(hostObject: object | null | undefined, directory: string, suggestedName: string | null | undefined, ctx: OsContext = osContext()): Promise<string | null> {
   const prompt = (hostObject as OsHost | null | undefined)?.promptForNewPath ?? host?.promptForNewPath

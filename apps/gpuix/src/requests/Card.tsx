@@ -507,7 +507,8 @@ export function OptionRow({ n, label, description, highlighted, dim, sending, on
       onClick={disabled || editing ? undefined : onClick}
       paintTransform={pressTransform(!disabled && !children && !editing, SCALE.tiny)}
       style={{
-        display: 'flex', alignItems: 'flex-start', gap: 10, minHeight: 32, borderRadius: 10, minWidth: 0,
+        // The digit and ↵ sit in the middle of the row; beside a field that grows they stay with its first line.
+        display: 'flex', alignItems: children || editing ? 'flex-start' : 'center', gap: 10, minHeight: 32, borderRadius: 10, minWidth: 0,
         paddingLeft: 8, paddingRight: 8, paddingTop: 7, paddingBottom: tall ? 8 : 7,
         opacity: dim ? 0.38 : 1, cursor: disabled ? 'default' : editing ? 'text' : 'pointer',
         backgroundColor: editing ? k.editFill : highlighted ? k.highlight : cursor ? k.hover : 'rgba(0, 0, 0, 0)',
