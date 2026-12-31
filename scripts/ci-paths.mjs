@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // `full` adds the macOS test legs, which pull requests and ordinary main pushes skip (macOS still runs
-// clippy there): the nightly schedule, manual runs, stable version bumps (the release gate,
+// clippy there): manual runs, stable version bumps (the release gate,
 // scripts/check-release-ci.mjs, requires them) and changes to CI itself run them.
 // `engine` rebuilds the desktop's block engine with a 190 MB toolchain, so it runs only when the module or what it is
 // built from changed (or when the changes are unknown), never for its own sake on a full run.
@@ -66,7 +66,7 @@ function versionOnly(file, event, repository, run) {
 }
 
 export function selectJobs(eventName, event, repository, run = command) {
-  if (eventName === 'workflow_dispatch' || eventName === 'schedule') return { ...everything }
+  if (eventName === 'workflow_dispatch') return { ...everything }
   try {
     if (eventName === 'pull_request') {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(event.number) || event.number < 1) {
@@ -105,10 +105,60 @@ export function selectJobs(eventName, event, repository, run = command) {
   }
 }
 
+// A job that only runs when its group does, so its success says that the group passed.
+const proof = {
+  rust: 'test (ubuntu-24.04, daemon)', release: 'release checks', gpuix: 'gpuix (typecheck + test)',
+  engine: 'ui engine (reproduce)', full: 'test (macos-15, daemon)',
+}
+
+// The groups that already passed for exactly this code. A successful CI run leaves an artifact named after the git tree
+// it tested (a pull request's run tests its merge with main, so the tree is main's own once it is merged unchanged).
+// The name alone proves nothing: the run must be ci.yml's, of this repository and successful, and its jobs say the rest.
+export function passedJobs(tree, repository, run = command) {
+  const passed = Object.fromEntries(Object.keys(proof).map(group => [group, false]))
+  try {
+    if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error('No tree')
+    const api = path => JSON.parse(run('gh', ['api', `repos/${repository}/actions/${path}`]))
+    const { artifacts } = api(`artifacts?name=ci-passed-${tree}&per_page=10`)
+    const runs = artifacts.map(({ workflow_run }) => workflow_run)
+      .filter(from => from && from.head_repository_id === from.repository_id)
+    for (const { id } of runs) {
+      const { path, status, conclusion } = api(`runs/${id}`)
+      if (path?.split('@')[0] !== '.github/workflows/ci.yml' || status !== 'completed' || conclusion !== 'success') continue
+      const { jobs } = api(`runs/${id}/jobs?per_page=100`)
+      for (const [group, name] of Object.entries(proof)) {
+        passed[group] ||= jobs.some(job => job.name === name && job.conclusion === 'success')
+      }
+    }
+    return passed
+  } catch {
+    console.warn('Could not tell what already passed for this code; skipping nothing.')
+    return Object.fromEntries(Object.keys(proof).map(group => [group, false]))
+  }
+}
+
+// What is left to run. A manual run always runs everything, and so does a push that needs the full suite: the release
+// gate wants every job of a stable version in main's own run.
+export function withoutPassed(eventName, jobs, passed) {
+  if (eventName === 'workflow_dispatch' || (eventName === 'push' && jobs.full)) return jobs
+  const left = Object.fromEntries(Object.entries(jobs).map(([group, needed]) => [group, needed && !passed[group]]))
+  // The macOS tests are legs of the Rust jobs.
+  if (left.full) left.rust = true
+  return left.rust ? { ...left, full: jobs.full } : left
+}
+
+// A draft runs no Rust jobs: marking it ready does.
+export function planJobs(eventName, event, repository, tree, run = command) {
+  const jobs = selectJobs(eventName, event, repository, run)
+  if (eventName === 'pull_request' && event.pull_request?.draft === true) Object.assign(jobs, { rust: false, full: false })
+  return withoutPassed(eventName, jobs, passedJobs(tree, repository, run))
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
-  const jobs = selectJobs(process.env.GITHUB_EVENT_NAME, event, process.env.GITHUB_REPOSITORY)
-  const output = Object.entries(jobs).map(([job, enabled]) => `${job}=${enabled}`).join('\n') + '\n'
+  const tree = command('git', ['rev-parse', 'HEAD^{tree}']).trim()
+  const jobs = planJobs(process.env.GITHUB_EVENT_NAME, event, process.env.GITHUB_REPOSITORY, tree)
+  const output = Object.entries({ ...jobs, tree }).map(([name, value]) => `${name}=${value}`).join('\n') + '\n'
   console.log(output.trimEnd())
   appendFileSync(process.env.GITHUB_OUTPUT, output)
 }
