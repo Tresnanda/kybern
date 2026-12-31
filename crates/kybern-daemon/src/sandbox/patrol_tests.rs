@@ -274,6 +274,7 @@ async fn a_service_is_asked_once_for_all_boxes_and_only_while_one_is_not_connect
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(not(target_os = "linux"), ignore = "reads /proc, as a sandbox does")]
 async fn a_prepared_box_that_runs_is_counted_and_put_to_sleep_but_not_while_it_is_copied() {
     let world = World::fresh().await;
     world.keep();
