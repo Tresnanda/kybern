@@ -5,6 +5,7 @@ import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgen
 import { listedName, listedWord, sandboxesInOrder } from '../../../../packages/kybern-client/src/sandboxList.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { SandboxSystem } from './systems.ts'
 
 // ---- setup ----
 
@@ -53,7 +54,7 @@ export { agentBlocker }
 
 /** Where the next chat runs when it isn't a computer: a new sandbox, or one that is there (`boxId`). Without a `size` the
  *  service's sizes aren't known yet, and it gives its usual one. */
-export interface SandboxTarget { service: string; size?: string; boxId?: string; /** The person chose a new one: the daemon doesn't take one that was made ahead of time (`sandboxes.create`) instead. */ fresh?: true; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
+export interface SandboxTarget { service: string; size?: string; /** Unset for the usual one. */ system?: SandboxSystem; boxId?: string; /** The person chose a new one: the daemon doesn't take one that was made ahead of time (`sandboxes.create`) instead. */ fresh?: true; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
 
 /** A connected service and what it offers; no sizes while they aren't known yet. */
 export interface SandboxOffer { service: string; name: string; sizes: readonly SandboxSizeInfo[] }
@@ -173,7 +174,7 @@ export function settledTarget(target: SandboxTarget, offers: readonly SandboxOff
   const offer = offers.find((item) => item.service === target.service)
   if (!offer) return defaultSandbox(offers, last, existing)
   const made = target.fresh ? undefined : madeAhead(existing, target.service)
-  return made ? joining(made) : { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.fresh ? { fresh: true } : {}) }
+  return made ? joining(made) : { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.system ? { system: target.system } : {}), ...(target.fresh ? { fresh: true } : {}) }
 }
 
 // ---- agents ----

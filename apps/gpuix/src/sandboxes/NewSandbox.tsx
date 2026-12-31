@@ -4,7 +4,7 @@ import { menuFill } from '../kit/menuRow.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { defaultEnvFiles } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import { SANDBOX_SUBJECTS, type SandboxProjectInfo } from '../../../../packages/kybern-client/src/types.ts'
+import { SANDBOX_SUBJECTS, type SandboxProjectInfo, type SandboxSizeInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { listRowStyle, RailRowContent, railStyle, useRailRow } from '../composer/PickerPanel.tsx'
 import { LIST_PAD, RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, ROW_HEIGHT } from '../composer/pickerSizes.ts'
 import { SizeLine } from '../composer/RunOnPicker.tsx'
@@ -24,13 +24,15 @@ import { Label, useTheme } from '../ui.tsx'
 import { preferredSize, sandboxOffers, type SandboxOffer } from './model.ts'
 import { likelyProject, sandboxProjects } from './projects.ts'
 import { ServiceTile } from './ServiceTile.tsx'
+import { SystemChoice } from './SystemChoice.tsx'
+import { serviceWith, sizesFor, systemsAt, type SandboxSystem } from './systems.ts'
 import { close, SheetStep } from './sheetParts.tsx'
 import { loadMissingSizes, useSandboxSource } from './store.ts'
 import { ProjectIcon } from '../projects/ProjectIcon.tsx'
 
 const lastUsed = () => { const { sandboxLast, sandboxSizes } = getData(getFocusedPaneId()).draft; return { service: sandboxLast?.service, sizes: sandboxSizes ?? {} } }
 
-export function NewSandbox() {
+export function NewSandbox({ system: asked }: { system?: SandboxSystem }) {
   const listed = useApp((s) => s.projects)
   const live = useLiveMachines()
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -41,13 +43,17 @@ export function NewSandbox() {
   const { services, sizes } = useSandboxSource(home)
   useEffect(() => loadMissingSizes(home), [home])
   const offers = useMemo(() => sandboxOffers(services, sizes), [services, sizes])
-  const [picked, setPicked] = useState(lastUsed)
+  // Asked for a system, the sheet opens at a service that has it.
+  const [picked, setPicked] = useState(() => ({ ...lastUsed(), ...(asked ? { service: serviceWith(asked) } : {}) }))
+  const [system, setSystem] = useState<SandboxSystem>(asked ?? 'standard')
   const offer = offers.find((item) => item.service === picked.service) ?? offers[0]
-  const size = offer && preferredSize(offer, picked.sizes[offer.service])
+  const systems = offer ? systemsAt(offer.service) : []
+  const sizesNow = offer ? sizesFor(systems.length ? system : 'standard', offer.sizes) : []
+  const size = offer && preferredSize({ ...offer, sizes: sizesNow }, picked.sizes[offer.service])
 
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Failure | null>(null)
-  const [asked, setAsked] = useState<SandboxProjectInfo | null>(null)
+  const [question, setQuestion] = useState<SandboxProjectInfo | null>(null)
   const [files, setFiles] = useState<string[]>([])
 
   const create = async (envFiles?: string[]) => {
@@ -60,7 +66,7 @@ export function NewSandbox() {
       try { await client.call('sandboxes.create', { ...about, ...(size ? { size } : {}) }) } catch (error) {
         if (envFiles || problemOf(error)?.subject !== SANDBOX_SUBJECTS.envFiles) throw error
         const info = await client.call('sandboxes.project.get', about)
-        setFiles(defaultEnvFiles(info)); setAsked(info); setBusy(false)
+        setFiles(defaultEnvFiles(info)); setQuestion(info); setBusy(false)
         return
       }
       patchDraft({ sandboxLast: { service: offer.service }, ...(size ? { sandboxSizes: { ...lastUsed().sizes, [offer.service]: size } } : {}) })
@@ -71,14 +77,14 @@ export function NewSandbox() {
   const shown = problem && problemProps(describe(problem.error, { action: problem.action }), {}, 'sandbox-new-problem')
   const trouble = shown && <ProblemRow {...shown} primary={shown.primary && { ...shown.primary, onClick: () => { close(); shown.primary!.onClick() } }} secondary={undefined} />
 
-  if (asked) {
+  if (question) {
     const none = !files.length
     return <SheetStep
       testId="sandbox-new-env" title={`Copy env files to ${offer?.name ?? 'the sandbox'}?`} description="Agents in the sandbox can read them."
       other={none ? undefined : { label: 'Don’t copy', testId: 'sandbox-new-env-none', onClick: () => void create([]) }}
       primary={{ label: none ? 'Don’t copy' : 'Copy', testId: 'sandbox-new-env-go', busy, focus: true, onClick: () => void create(files) }}
     >
-      <EnvFileList testId="sandbox-new-env" plan={asked} selected={files} onChange={setFiles} disabled={busy} hint={null} />
+      <EnvFileList testId="sandbox-new-env" plan={question} selected={files} onChange={setFiles} disabled={busy} hint={null} />
       {trouble}
     </SheetStep>
   }
@@ -88,7 +94,7 @@ export function NewSandbox() {
       options={projects.map((item) => ({ value: item.id, label: item.name, lead: (at) => <ProjectIcon projectId={item.id} group={item.group} {...at} /> }))}
     />
     <Sizes
-      offers={offers} service={offer?.service} size={size} disabled={busy} onEnter={() => void create()}
+      offers={offers} service={offer?.service} sizes={sizesNow} size={size} systems={systems} system={system} onSystem={setSystem} disabled={busy} onEnter={() => void create()}
       onService={(service) => { setPicked((now) => ({ ...now, service })); setProblem(null) }}
       onSize={(id) => { if (offer) setPicked((now) => ({ service: offer.service, sizes: { ...now.sizes, [offer.service]: id } })); setProblem(null) }}
     />
@@ -96,14 +102,20 @@ export function NewSandbox() {
   </SheetStep>
 }
 
+/** The line of systems over the sizes, for a service that has several. */
+const SYSTEMS_HEIGHT = 36
 /** Rows that show before a list scrolls; the edge cuts through the next one. */
 const MOST_ROWS = 6.6
 
 /** The Run on picker's two columns, standing in the sheet. Its height is that of the longest list, so choosing moves nothing. */
-function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: {
+function Sizes({ offers, service, sizes, size, systems, system, onSystem, disabled, onService, onSize, onEnter }: {
   offers: readonly SandboxOffer[]
   service: string | undefined
+  sizes: readonly SandboxSizeInfo[]
   size: string | undefined
+  systems: readonly SandboxSystem[]
+  system: SandboxSystem
+  onSystem: (system: SandboxSystem) => void
   disabled: boolean
   onService: (service: string) => void
   onSize: (size: string) => void
@@ -112,9 +124,8 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
   const t = useTheme()
   const c = useControls()
   const railed = offers.length > 1
-  const sizes = offers.find((offer) => offer.service === service)?.sizes ?? []
   const most = Math.max(1, ...offers.map((offer) => offer.sizes.length))
-  const height = Math.max(most > MOST_ROWS ? Math.round(MOST_ROWS * ROW_HEIGHT) + LIST_PAD : most * ROW_HEIGHT + 2 * LIST_PAD, railed ? offers.length * RAIL_ROW_HEIGHT + (offers.length - 1) * RAIL_GAP + 2 * RAIL_PAD : 0) + 2
+  const height = Math.max(most > MOST_ROWS ? Math.round(MOST_ROWS * ROW_HEIGHT) + LIST_PAD : most * ROW_HEIGHT + 2 * LIST_PAD, railed ? offers.length * RAIL_ROW_HEIGHT + (offers.length - 1) * RAIL_GAP + 2 * RAIL_PAD : 0) + 2 + (offers.some((offer) => systemsAt(offer.service).length) ? SYSTEMS_HEIGHT : 0)
   const cells = sizes.map((item) => ({ id: item.id, size: sizeCells(item, sizes) }))
   const cpus = digits(cells.map((item) => item.size.cpus)), memory = digits(cells.map((item) => item.size.memoryGb))
   const focus = { focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } }
@@ -130,7 +141,9 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
     {railed && <div role="tablist" aria-orientation="vertical" aria-label="Service" tabIndex={0} onKeyDown={keys(offers.map((offer) => offer.service), service, onService)} style={{ ...railStyle(c.ink, true), borderTopLeftRadius: RADIUS.lg, borderBottomLeftRadius: RADIUS.lg, ...focus }}>
       {offers.map((offer) => <ServiceRow key={offer.service} offer={offer} selected={offer.service === service} onClick={() => { if (!disabled) onService(offer.service) }} />)}
     </div>}
-    <div role="radiogroup" aria-label="Size" tabIndex={0} autoFocus onKeyDown={keys(sizes.map((item) => item.id), size, onSize)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, height: '100%', padding: LIST_PAD, borderRadius: RADIUS.lg, overflowY: 'scroll', ...focus }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, height: '100%' }}>
+    {systems.length > 0 && <div style={{ display: 'flex', alignItems: 'center', height: SYSTEMS_HEIGHT, flexShrink: 0, paddingLeft: 6 }}><SystemChoice systems={systems} value={system} onChange={onSystem} disabled={disabled} /></div>}
+    <div role="radiogroup" aria-label="Size" tabIndex={0} autoFocus onKeyDown={keys(sizes.map((item) => item.id), size, onSize)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: 0, padding: LIST_PAD, ...(systems.length ? { paddingTop: 0 } : {}), borderRadius: RADIUS.lg, overflowY: 'scroll', ...focus }}>
       {cells.map((item) => {
         const on = item.id === size
         return <div
@@ -143,6 +156,7 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
       })}
       {/* The service hasn't said what it has: it gives the size it usually does. */}
       {!cells.length && !!service && <div style={{ ...listRowStyle(t, { selected: true, active: false }), height: ROW_HEIGHT }}><Label color={t.text} lineHeight={18} style={{ flexGrow: 1 }}>Usual size</Label></div>}
+    </div>
     </div>
   </div>
 }

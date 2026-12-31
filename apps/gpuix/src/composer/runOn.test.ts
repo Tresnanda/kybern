@@ -125,3 +125,10 @@ describe('the chip', () => {
     expect(words(wants(null))).toEqual(['New sandbox', undefined])
   })
 })
+
+test('the chip names a system only when it is another one than Standard', () => {
+  const label = (system?: 'standard' | 'omarchy') => runOnLabel(input({ sandbox: { ...on, wanted: true, target: { service: 'boat', size: 'm', ...(system ? { system } : {}) } } })).detail
+  expect(label('omarchy')).toBe('Omarchy · 4 CPUs, 8 GB')
+  expect(label('standard')).toBe('4 CPUs, 8 GB')
+  expect(label()).toBe('4 CPUs, 8 GB')
+})

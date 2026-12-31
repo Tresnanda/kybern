@@ -53,6 +53,9 @@ const services: SandboxServiceInfo[] = [
 ]
 connectThere(services)
 if (process.env.SANDBOX_CONNECTED) for (const service of services) service.connected = process.env.SANDBOX_CONNECTED === 'both'
+/** `SANDBOX_ONLY=instabox`: the person uses that one service, and their threads with it. */
+const ONLY = process.env.SANDBOX_ONLY
+if (ONLY) for (const service of services) service.connected = service.id === ONLY
 if (process.env.SANDBOX_LEFT) Object.assign(services[0]!, { connected: process.env.SANDBOX_LEFT === 'other', problem: leftAt })
 const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'OPENCODE_API_KEY']
 const signedIn = DEMO === 'ready' || used
@@ -99,7 +102,8 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   ...(process.env.SANDBOX_AGENTS || OPEN === LEAD ? [leadThread] : []),
 ]
 if (process.env.SANDBOX_ALONE) threads.splice(0, threads.length, ...threads.filter((item) => !item.sandbox))
-let template = used
+if (ONLY) threads.splice(0, threads.length, ...threads.filter((item) => !item.sandbox || item.sandbox.service === ONLY))
+let template = used && !ONLY
 /** `sandboxes.list` of the machine that keeps the threads. */
 function listBoxes() {
   if (process.env.SANDBOX_LIST === 'fails') throw problem(-32010, 'refused', { kind: 'internal', detail: 'database is locked' })

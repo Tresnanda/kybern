@@ -95,7 +95,7 @@ export const startingSandbox = (target: SandboxTarget, existing: readonly Existi
 
 /** The chat went to `target`. The next one gets a new sandbox again, not a place in the same one. */
 export function keepNewSandbox(projectId: ProjectId, target: SandboxTarget, paneId: string) {
-  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}), ...(target.fresh ? { fresh: true } : {}) }, paneId)
+  chooseSandbox(projectId, { service: target.service, ...(target.size ? { size: target.size } : {}), ...(target.system ? { system: target.system } : {}), ...(target.fresh ? { fresh: true } : {}) }, paneId)
   patchDraft({ sandboxSignIns: undefined }, paneId)
 }
 

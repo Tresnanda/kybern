@@ -13,6 +13,8 @@ import { showDialog } from '../dialogs/store.ts'
 import { forkTargetsOf } from '../fork/targets.ts'
 import type { StateThread } from '../machines/merged.ts'
 import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
+import { ControlButton } from '../remote/Screen.tsx'
+import { desktopId } from '../remote/store.ts'
 import { PlacePill } from '../machines/ThreadMachine.tsx'
 import { ThreadContextChips } from '../coordinator/Header.tsx'
 import { latestRotation, refreshContext } from '../coordinator/rotation.ts'
@@ -401,6 +403,8 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
             ))}
           </Menu>
         )}
+        {/* Of the desktop that shows in this group: over the picture's corner, never on it. */}
+        {strip && group.active === 'desktop' && <ControlButton id={desktopId(thread) ?? ''} size={size === 'md' ? 'md' : 'sm'} />}
         <Menu
           align="end"
           minWidth={208}

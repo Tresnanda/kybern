@@ -36,7 +36,7 @@ const keyOf = (sheet: SandboxSheet) => (sheet.kind === 'connect' || sheet.kind =
 
 function Sheet({ sheet }: { sheet: SandboxSheet }) {
   switch (sheet.kind) {
-    case 'new': return <SandboxSheetFrame testId="sandbox-new" width={480}><NewSandbox /></SandboxSheetFrame>
+    case 'new': return <SandboxSheetFrame testId="sandbox-new" width={480}><NewSandbox system={sheet.system} /></SandboxSheetFrame>
     case 'connect': return <SandboxSheetFrame testId="sandbox-connect"><Connect service={sheet.service} /></SandboxSheetFrame>
     case 'sign_in': return <SandboxSheetFrame testId="sandbox-sign-in"><SignIn sheet={sheet} /></SandboxSheetFrame>
     case 'github_token': return <SandboxSheetFrame testId="sandbox-github"><LimitGithub /></SandboxSheetFrame>

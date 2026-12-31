@@ -5,6 +5,7 @@ import type { MachineChoice } from '../../../../packages/kybern-client/src/machi
 import { sandboxCpus, sandboxPrice, sandboxSpecs } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { MachineId, Project, SandboxSizeInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { preferredSize, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from '../sandboxes/model.ts'
+import { chatSystemsAt, SYSTEM_NAMES, type SandboxSystem } from '../sandboxes/systems.ts'
 import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANEL_HEIGHT, RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 
 export type RunOnAction =
@@ -12,7 +13,7 @@ export type RunOnAction =
   | { do: 'machine'; machineId?: MachineId }
   /** The machine has to get the project first. */
   | { do: 'add'; machineId: MachineId }
-  | { do: 'new'; service: string; size?: string }
+  | { do: 'new'; service: string; size?: string; system?: SandboxSystem }
   | { do: 'join'; service: string; boxId: string }
   | { do: 'setup' }
 
@@ -43,6 +44,8 @@ export interface RunOnPlace {
   label: string
   glyph: PlaceGlyph
   sections: RunOnSection[]
+  /** What a new sandbox here can start with, and which one is chosen; unset where there is only one. */
+  systems?: { options: readonly SandboxSystem[]; value: SandboxSystem }
   /** The row that is highlighted when the place is shown. */
   preferred: string
 }
@@ -103,8 +106,10 @@ function servicePlace(offer: SandboxOffer, { project, sandbox }: RunOnInput): Ru
       ...(size ? { hint: sandboxSpecs(size) } : {}), checked: target?.boxId === box.boxId, action: { do: 'join', service, boxId: box.boxId },
     }
   })
+  const systems = chatSystemsAt(service)
   return {
     id: `place-${service}`, group: 'sandboxes', label: offer.name, glyph: { kind: 'service', service },
+    ...(systems.length ? { systems: { options: systems, value: target?.system ?? 'standard' } } : {}),
     sections: [{ id: 'new', label: 'New sandbox', rows }, ...(boxes.length ? [{ id: 'join', label: `Already in ${project!.name}`, rows: boxes }] : [])],
     preferred: [...rows, ...boxes].find((row) => row.checked)?.id ?? newId(sizes.length ? preferredSize(offer, sandbox.last.sizes[service]) : undefined),
   }
@@ -191,7 +196,7 @@ export function runOnLabel({ chosen, sandbox }: RunOnInput): RunOnLabel {
     const offer = sandbox.offers.find((item) => item.service === target.service)
     const joined = target.boxId ? sandbox.existing.find((box) => box.boxId === target.boxId) : undefined
     if (joined) return { glyph: { kind: 'service', service: target.service }, name: joined.name }
-    return { glyph: { kind: 'service', service: target.service }, name: offer?.name ?? target.service, detail: sizeLabel(offer?.sizes ?? [], target.size) }
+    return { glyph: { kind: 'service', service: target.service }, name: offer?.name ?? target.service, detail: [target.system && target.system !== 'standard' ? SYSTEM_NAMES[target.system] : null, sizeLabel(offer?.sizes ?? [], target.size)].filter(Boolean).join(' · ') || undefined }
   }
   return { glyph: machineGlyph(chosen), name: nameOf(chosen) }
 }

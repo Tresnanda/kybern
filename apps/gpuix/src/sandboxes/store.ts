@@ -17,10 +17,11 @@ import { machineHub } from '../machines/index.ts'
 import { getClient, requireClient, requireThreadClient, useApp } from '../state.ts'
 import type { SandboxThread } from './actions.ts'
 import type { KeptSandbox } from './list.ts'
+import type { SandboxSystem } from './systems.ts'
 
 /** What is open over the window. */
 export type SandboxSheet =
-  | { kind: 'new' }
+  | { kind: 'new'; system?: SandboxSystem }
   | { kind: 'connect'; service: string }
   /** `row`: the agent's own row is in sight and shows how it went. */
   | { kind: 'sign_in'; agent: ProviderKind; method?: 'api_key'; row?: true; machineId?: MachineId }
