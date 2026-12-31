@@ -40,6 +40,7 @@ import { callThread, getState, set, useApp, usePaneAccess, focusPane, getFocused
 import { NotificationBell } from '../sidebar/NotificationBell.tsx'
 import { Label, ProviderMark, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { archiveThread, updateThread } from './actions.ts'
+import { doneStep, markDone, moveBack } from './done.ts'
 import { N } from './glyphs.ts'
 import { goBack, goForward, newThread, openThread, useNavigationAvailability } from './history.ts'
 import { Menu, MenuItem, MenuSeparator, muted, Tip } from './overlay.tsx'
@@ -311,6 +312,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
     if (next && next !== thread.title) void updateThread(thread.id, { title: next }).catch((e) => toastProblem(e, { action: 'rename the thread', projectId: thread.project_id }))
   }
   const strip = group.threadId === thread.id && !thread.subagent
+  const step = doneStep(thread)
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0, height: '100%' }}>
@@ -444,6 +446,8 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                 onSelect={() => void updateThread(thread.id, { pinned: !thread.pinned }).catch((e) => toastProblem(e, { action: thread.pinned ? 'unpin the thread' : 'pin the thread', projectId: thread.project_id }))}
               />
               <MenuSeparator />
+              {step === 'ready' && <MenuItem id="done" testId="header-done" icon={N.circleCheck} label="Mark as done" shortcut="⌘⇧D" onSelect={() => void markDone(thread)} />}
+              {step === 'done' && <MenuItem id="move-back" testId="header-move-back" icon={N.undo} label="Move back" shortcut="⌘⇧D" onSelect={() => moveBack(thread)} />}
               <MenuItem
                 id="archive"
                 icon={N.archive}

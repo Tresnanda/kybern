@@ -208,6 +208,7 @@ async fn give_messages(
             effort: Some(effort.unwrap_or_default()),
             keep_out_of_older: None,
             move_out_of_older: false,
+            done: None,
         };
         match link.call_typed::<ThreadsUpdate>(&update).await {
             Err(LinkError::Refused(error)) => notice(state, place, "The sandbox didn't take the new model or permissions", error),

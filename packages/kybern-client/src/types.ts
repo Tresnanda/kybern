@@ -436,6 +436,8 @@ export interface Thread {
   older_at?: string | null;
   /** The person chose "Never move to Older" for this thread. */
   keep_out_of_older?: boolean;
+  /** Set while the person has marked this thread done. It sits in Older for as long, whatever its opt-out says. */
+  done_at?: string | null;
   /**
    * Plain text of the latest completed main-agent reply, Markdown stripped and cut to about 240 characters with
    * "…". Filled on `threads.list`, `threads.get` and peer list snapshots, never on a thread inside an event: keep
@@ -451,6 +453,8 @@ export interface Thread {
 /** `DaemonInfo.features`: threads can run in a sandbox (`ThreadsCreateParams.sandbox`) once `Settings.sandboxes.enabled` is on. */
 export const SANDBOXES_FEATURE = "sandboxes.v1";
 /** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
+/** `threads.update` takes `done`. */
+export const THREADS_DONE_FEATURE = "threads.done.v1";
 export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
 /** `DaemonInfo.features`: a group of repositories can run in a sandbox like any other project. */
 export const SANDBOX_GROUPS_FEATURE = "sandboxes.groups.v1";
@@ -3666,6 +3670,9 @@ export interface ThreadsUpdateParams {
   keep_out_of_older?: boolean;
   /** "Move out of Older": back to the top of its list, with its inactivity clock started again. */
   move_out_of_older?: boolean;
+  /** "Mark as done" (`true`), which also unpins, or its undo. Neither moves the thread in its list; `pinned` in the same call wins. On a
+   *  daemon with `THREADS_DONE_FEATURE`, and never for a thread at work. */
+  done?: boolean;
 }
 
 export interface ThreadsArchiveParams {
@@ -3959,16 +3966,12 @@ export interface AccessSettings {
 /** `stable` gets a version once it has shipped on `dev`; `dev` gets every `vX.Y.Z-dev.N` prerelease first. Never a downgrade. */
 export type UpdateTrack = "stable" | "dev";
 
-/** When an idle thread settles. Archiving always settles one; the end of a turn never does. */
-export type SettleAfter = "never" | "thirty_minutes" | "two_hours" | "one_day";
-
 /** The folders "Clean build output" looks for when a project names none. */
 export const DEFAULT_BUILD_OUTPUT_FOLDERS = ["target", "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "dist", "build", "DerivedData", ".build"] as const;
 
 /** A project's cleanup when its threads settle (`Settings.thread_cleanup`). Everything is off by default. */
 export interface ThreadCleanupSettings {
-  settle_after?: SettleAfter;
-  /** Stop the processes and ports a thread started once it settles. */
+  /** Stop the processes and ports a thread started once it settles: archived, or in Done. */
   stop_on_settle?: boolean;
   /** Remove a thread's worktree build output when it is archived. */
   clean_on_archive?: boolean;

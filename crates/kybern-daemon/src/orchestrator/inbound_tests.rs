@@ -268,6 +268,7 @@ async fn below_full_access_a_call_may_change_only_threads_the_calling_machine_st
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None, sandbox: None,
             subagent: None,
             delegation: None,
@@ -756,6 +757,7 @@ async fn settings_and_messages_aimed_at_an_inbound_thread_are_refused_with_a_pro
         effort: None,
         keep_out_of_older: None,
         move_out_of_older: false,
+        done: None,
     };
     let orchestrator = &p.b.state.orchestrator;
     let refusals = [

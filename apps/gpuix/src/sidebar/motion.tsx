@@ -183,12 +183,16 @@ export function MarqueeLabel({ hover, text, color, lineHeight = 20 }: { hover: b
       return
     }
     setPhase('back')
+  }, [hover, phase, overflow])
+  // On its own: the change to 'back' would clear a timer set beside it, and the title would stay cut without its ellipsis.
+  useEffect(() => {
+    if (phase !== 'back') return
     const timer = setTimeout(() => {
       setPhase('rest')
       setOverflow(0)
     }, MARQUEE_BACK * 1000 + 40)
     return () => clearTimeout(timer)
-  }, [hover, phase, overflow])
+  }, [phase])
   const duration = Math.max(MARQUEE_MIN_MS, Math.round((overflow / MARQUEE_SPEED) * 1000)) / 1000
   useEffect(() => {
     if (!hover || overflow === 0 || REDUCED_MOTION) return

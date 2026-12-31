@@ -125,6 +125,8 @@ pub mod features {
     pub const SANDBOX_GROUPS_V1: &str = "sandboxes.groups.v1";
     /// Makes sandboxes ahead of time and renames them: `sandboxes.create`, `.ahead`, `.retry`, `.delete` and `.rename`.
     pub const SANDBOX_AHEAD_V1: &str = "sandboxes.ahead.v1";
+    /// "Mark as done": `threads.update` takes `done`, and threads carry `done_at`.
+    pub const THREADS_DONE_V1: &str = "threads.done.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
     /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.

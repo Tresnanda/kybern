@@ -36,6 +36,7 @@ import { useSandboxesPage } from '../sandboxes/store.ts'
 import { SpaceLogo } from '../spaces/SpaceLogo.tsx'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
 import { N } from './glyphs.ts'
+import { doneStep, toggleDone } from './done.ts'
 import { canMoveNavHistory, goBack, goForward, goPage, isNavEntryValid, newThread, openThread } from './history.ts'
 import { Dialog, muted } from './overlay.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
@@ -85,6 +86,7 @@ function PaletteDialog() {
     return id && !isFreeChatProject(id) ? (s.projects.find((p) => p.id === id) ?? null) : null
   })
   const selectedId = useApp((s) => s.selectedId)
+  const step = page === 'home' && !settingsOpen ? doneStep(listed.find((thread) => thread.id === selectedId)) : null
   const inSplit = useSplitRoot().kind === 'split'
   const groupsOn = useGroupsSupported()
   const [query, setQuery] = useState('')
@@ -156,6 +158,9 @@ function PaletteDialog() {
         : [{ id: 'dock', label: 'Toggle right sidebar', keywords: 'panel dock changes terminal', group: 'Suggested' as const, icon: <MenuIcon source={N.panelRight} />, meta: kbd(['⌘', 'J']), run: () => toggleDock() }]),
       ...(selectedId && page === 'home'
         ? [{ id: 'split', label: 'Split right', keywords: 'split pane thread column', group: 'Suggested' as const, icon: <MenuIcon source={N.splitRight} />, meta: kbd(['⌘', '\\']), run: () => void splitFocusedPane('horizontal') }]
+        : []),
+      ...(step === 'ready' || step === 'done'
+        ? [{ id: 'done', label: step === 'done' ? 'Move thread back from Done' : 'Mark thread as done', keywords: 'done finish complete settle clear put away move back', group: 'Suggested' as const, icon: <MenuIcon source={step === 'done' ? N.undo : N.circleCheck} />, meta: kbd(['⌘', '⇧', 'D']), run: () => void toggleDone() }]
         : []),
       // Runs after the palette closes, so the pane closes while the tabs are on screen.
       ...(inSplit && page === 'home' && !settingsOpen
@@ -300,7 +305,7 @@ function PaletteDialog() {
     const matched = q ? [...all.filter((item) => `${item.label} ${item.keywords}`.toLowerCase().includes(q)), ...archivedItems] : all
     const order: Item['group'][] = ['Suggested', 'Threads', 'Notes', 'Tasks', 'Projects', 'Themes']
     return order.map((group) => ({ group, items: matched.filter((item) => item.group === group) })).filter((g) => g.items.length > 0)
-  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer, sandboxesOn, oneList])
+  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer, sandboxesOn, oneList, step])
 
   const flat = groups.flatMap((g) => g.items)
   const active = Math.min(highlight, Math.max(0, flat.length - 1))

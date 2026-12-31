@@ -9,6 +9,11 @@ export const INSET = { paddingLeft: 8, paddingRight: 8 } as const
 export const THREAD_X = 28
 /** Where a thread's title starts: its 16px mark and an 8px gap further in. Rows about a project's threads share the edge. */
 export const THREAD_LABEL = THREAD_X + 24
+/** How far each level of agents steps in. */
+export const STEP = 20
+/** Where a row's mark starts. In the one list (`flat`) there is no project to stand under, so a thread starts at the edge and only
+ *  one with agents makes room for its arrow. */
+export const markX = (depth: number, flat: boolean, toggle: boolean) => THREAD_X + depth * STEP - (flat && !toggle ? STEP : 0)
 /** A 30px row with an 8px radius. */
 export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, flexShrink: 0, paddingLeft: 8, paddingRight: 8, borderRadius: 8, cursor: 'pointer' } as const
 /** A thread's row with where it runs under the title. The title's line stays where a 30px row has it, so marks, arrows and
