@@ -96,8 +96,9 @@ function rememberHeight(id: string, height: number) {
 const placements = new Map<string, () => void>()
 
 /** Places the visual's document over this box while `active`. Only the slot that placed it hides it again, so the
- * inline figure and the tab can hand one document between them without either hiding the other's placement. */
-export function VisualSlot({ id, height, active, radius = 0 }: { id: string; height: number; active: boolean; radius?: number }) {
+ * inline figure and the tab can hand one document between them without either hiding the other's placement. `passive`: a
+ * video takes no pointer of its own, so presses and the wheel go to what is under the slot. */
+export function VisualSlot({ id, height, active, radius = 0, passive = false }: { id: string; height: number; active: boolean; radius?: number; passive?: boolean }) {
   const renderer = useGpuixRequired(), ref = useRef<PublicInstance | null>(null), layer = useWebLayer(), slot = useId()
   useEffect(() => {
     if (!ref.current || !active) return
@@ -114,7 +115,7 @@ export function VisualSlot({ id, height, active, radius = 0 }: { id: string; hei
     const unsubscribe = webHost.subscribe(event => { if (event.id === id && (event.type === 'created' || event.type === 'loaded') && placements.get(id) === place) place() })
     return () => { stop(); unsubscribe(); if (placements.get(id) === place) { placements.delete(id); webHost.hide(id) } }
   }, [renderer, id, layer, active, radius, slot])
-  return <div ref={ref} testId="visual-frame" style={{ height, width: '100%', flexShrink: 0, ...WEB_SURFACE_HOST }}>{active && <WebSurface id={id} slot={slot} />}</div>
+  return <div ref={ref} testId="visual-frame" style={{ height, width: '100%', flexShrink: 0, ...(passive ? { pointerEvents: 'none' } : WEB_SURFACE_HOST) }}>{active && !passive && <WebSurface id={id} slot={slot} />}</div>
 }
 
 /** The document's owner and readiness, as one stable value per change. */

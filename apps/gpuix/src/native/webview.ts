@@ -10,6 +10,8 @@ import { getUiZoom, subscribeUiZoom } from '../shell/uiZoom.ts'
 export type WebEvent = { id: string; generation?: number; type: string; message?: string; url?: string; visible?: boolean; key?: string; modifiers?: { cmd: boolean; ctrl: boolean; alt: boolean; shift: boolean }; data?: Record<string, unknown>
   /** `outsidePress`: window points; `snapshot`: the PNG's pixel size. */
   x?: number; y?: number; width?: number; height?: number; path?: string; ok?: boolean; token?: number
+  /** `video`: what the system's player is doing, with `width` and `height` once it knows the picture. */
+  state?: 'playing' | 'paused' | 'waiting' | 'ended' | 'failed'; time?: number; duration?: number; muted?: boolean
   /** Linux browser UI Kybern draws (`WebPageUi.tsx`): `optionMenu` and `contextMenu` items. */
   items?: WebMenuItem[] }
 /** A `<select>` option (`optionMenu`) or a WebKit context menu item (`contextMenu`, with its `index`). */
@@ -256,6 +258,25 @@ export const webHost = {
     if (!bridge) return
     command({ op: 'present', id, opacity: to.opacity, scale: to.scale ?? 1, duration: motion.duration ?? 0, ease: motion.ease ? [...motion.ease] : undefined, originX: motion.origin?.[0] ?? 0.5, originY: motion.origin?.[1] ?? 0.5,
       ...(motion.from?.opacity !== undefined ? { fromOpacity: motion.from.opacity } : {}), ...(motion.from?.scale !== undefined ? { fromScale: motion.from.scale } : {}) })
+  },
+  /** macOS: the host plays a video file itself with the system's own player (AVFoundation), no page around it. */
+  playsVideo: SUPPORT.available && process.platform === 'darwin',
+  /** A paused video at a loopback address, placed, hidden and destroyed like a document; `video` events say what it does. */
+  createVideo(id: string, url: string, mime: string) {
+    const generation = ++nextGeneration
+    live.add(id)
+    command({ op: 'videoCreate', id, generation, url, mime })
+    return generation
+  },
+  playVideo(id: string) { if (bridge) command({ op: 'video', id, action: 'play' }) },
+  pauseVideo(id: string) { if (bridge) command({ op: 'video', id, action: 'pause' }) },
+  muteVideo(id: string, muted: boolean) { if (bridge) command({ op: 'video', id, action: 'mute', muted }) },
+  /** `exact`: that very frame (a release), else the nearest one that is quick to show (a drag). */
+  seekVideo(id: string, time: number, exact: boolean) { if (bridge) command({ op: 'video', id, action: 'seek', time, exact }) },
+  /** One frame of a video, saved to `path` as a JPEG at most `width` wide. */
+  videoPoster(url: string, mime: string, path: string, width: number): Promise<{ width: number; height: number; duration: number }> {
+    const rid = String(++requestId)
+    return request(rid, () => command({ op: 'poster', id: '', rid, url, mime, path, width }), 20_000) as Promise<{ width: number; height: number; duration: number }>
   },
   post(id: string, script: string) { command({ op: 'post', id, script }) },
   /** A message to the page (`bootstrap.js`: `kybern-visual-click`, `kybern-visual-lock`, `kybern-visual-select`). */
