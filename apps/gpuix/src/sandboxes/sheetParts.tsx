@@ -72,8 +72,8 @@ export function WaitingLine({ status, testId }: { status: string; testId: string
 }
 
 /** What went wrong in this step. The way on is the sheet's own button, so the row has none. */
-export function SheetProblem({ problem, testId, body }: { problem: Failure | { error: unknown; action: string }; testId: string; body?: string }) {
-  return <ProblemRow {...problemProps(describe(problem.error, { action: problem.action }), {}, testId)} {...(body ? { body } : {})} primary={undefined} secondary={undefined} />
+export function SheetProblem({ problem, machine, testId, body }: { problem: Failure | { error: unknown; action: string }; /** Another machine than this computer, where it happened. */ machine?: string; testId: string; body?: string }) {
+  return <ProblemRow {...problemProps(describe(problem.error, { action: problem.action, ...(machine ? { machine } : {}) }), {}, testId)} {...(body ? { body } : {})} primary={undefined} secondary={undefined} />
 }
 
 /** Under a field: what fits in it, or the page where the person gets it. */

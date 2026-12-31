@@ -84,6 +84,73 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     assert.match(await text('sandbox-agent-claude-code'), /Claude subscription$/)
     await shot('token-saved')
   }),
+  /** Antigravity with Google: the page, a refused code, which needs the new page, and the account in its row. */
+  google: (theme) => run(theme, { SANDBOX_DEMO: 'service', SANDBOX_AGY: 'google' }, async (tools) => {
+    const { a, click, shot, text, type, gone } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
+    await Bun.sleep(300)
+    await shot('google-signed-out')
+    await click('sandbox-agent-antigravity-sign-in')
+    await a.getByTestId('sandbox-sign-in-start').waitFor()
+    assert.match(await text('sandbox-sign-in-start'), /Sign in with Google/)
+    await shot('google-both-ways')
+    await click('sandbox-sign-in-paste-key')
+    await a.getByTestId('sandbox-agent-key-field').waitFor()
+    await shot('google-key')
+    await click('sandbox-agent-key-browser')
+    await click('sandbox-sign-in-start')
+    await a.getByTestId('sandbox-sign-in-code').waitFor()
+    await shot('google-waiting')
+    await type('sandbox-sign-in-code', 'wrong')
+    await click('sandbox-sign-in-send')
+    await a.getByText('That code didn’t work. Get a new one from the page.').waitFor({ timeoutMs: 8000 })
+    await shot('google-wrong-code')
+    await click('sandbox-sign-in-reopen')
+    await type('sandbox-sign-in-code', 'right')
+    await click('sandbox-sign-in-send')
+    await gone('sandbox-sign-in')
+    assert.match(await text('sandbox-agent-antigravity'), /sam@acme\.example$/)
+    await click('sandbox-agent-antigravity-menu')
+    await a.getByTestId('sandbox-agent-antigravity-remove').waitFor()
+    await shot('google-signed-in')
+  }),
+  'google-plans': (theme) => run(theme, { SANDBOX_DEMO: 'service', SANDBOX_AGY: 'plans' }, async (tools) => {
+    const { a, click, shot, type, gone } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
+    await Bun.sleep(300)
+    await click('sandbox-agent-antigravity-sign-in')
+    await click('sandbox-sign-in-start')
+    await type('sandbox-sign-in-code', 'right')
+    await click('sandbox-sign-in-send')
+    await click('sandbox-plan-1')
+    await shot('google-plans')
+    await click('sandbox-plan-use')
+    await gone('sandbox-plan')
+  }),
+  /** Without the program the main button gets it, and an older daemon offers the key as before. */
+  'google-missing': (theme) => run(theme, { SANDBOX_DEMO: 'service', SANDBOX_AGY: 'missing' }, async (tools) => {
+    const { a, click, shot, text } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
+    await Bun.sleep(300)
+    await click('sandbox-agent-antigravity-sign-in')
+    await click('sandbox-sign-in-start')
+    await a.getByTestId('sandbox-sign-in-setup').waitFor({ timeoutMs: 8000 })
+    assert.match(await text('sandbox-sign-in-setup'), /Install Antigravity/)
+    await shot('google-missing')
+  }),
+  'google-old-daemon': (theme) => run(theme, { SANDBOX_DEMO: 'service', SANDBOX_AGY: 'old' }, async (tools) => {
+    const { a, click, text } = tools
+    await settings(tools)
+    await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
+    await Bun.sleep(300)
+    assert.match(await text('sandbox-agent-antigravity-sign-in'), /Add API key/)
+    await click('sandbox-agent-antigravity-sign-in')
+    await a.getByTestId('sandbox-agent-key-field').waitFor()
+    assert.equal(await a.getByTestId('sandbox-agent-key-browser').count(), 0)
+  }),
   /** Codex: an account of this computer, or the other way an API key, and back. */
   'codex-key': (theme) => run(theme, { SANDBOX_DEMO: 'service' }, async (tools) => {
     const { a, click, shot, text, type, gone } = tools

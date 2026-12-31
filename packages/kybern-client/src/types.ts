@@ -1099,8 +1099,8 @@ export const SANDBOX_AGENTS_CHANGED_NOTIFICATION = "sandboxes.agents.changed";
  *  with `sandbox.sign_ins.set_key`), or with an account of the daemon's machine. */
 export type SandboxSignInMethod = "browser" | "setup_token" | "api_key" | "account";
 export type SandboxSignInSource =
-  /** Made for sandboxes in the browser, apart from the normal login. */
-  | { kind: "browser" }
+  /** Made for sandboxes in the browser, apart from the normal login. `account`: the Google account's email address. */
+  | { kind: "browser"; account?: string }
   /** A pasted `claude setup-token` token. Only its form was checked, and when it ends is unknown (no `expires_at`). */
   | { kind: "setup_token" }
   | { kind: "api_key"; variable: string }
@@ -1149,13 +1149,15 @@ export interface SandboxSignInModels {
 export interface SandboxSignInFlow {
   id: string;
   agent: ProviderKind;
-  phase: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "canceled";
+  phase: "starting" | "waiting" | "checking" | "choosing" | "signed_in" | "failed" | "canceled";
   /** For a browser on any computer. It ends with a code for `sandbox.sign_ins.submit_code`. */
   page?: string;
   /** Finishes by itself, but only in a browser on the daemon's own machine. */
   local_page?: string;
-  /** The last code didn't work; another one is awaited. */
+  /** The last code didn't work; another one is awaited. `page` can be a new one then, and only its code works. */
   code_rejected?: boolean;
+  /** While `phase` is `choosing`: the plans of the account. Answer with `sandbox.sign_ins.choose_plan`. */
+  plans?: string[];
   expires_at: string;
   /** While `phase` is `failed`. */
   problem?: Problem;
@@ -6659,6 +6661,8 @@ export interface Methods {
   "sandbox.sign_ins.start": [{ agent: ProviderKind }, SandboxSignInFlow];
   "sandbox.sign_ins.get": [{ id: string }, SandboxSignInFlow];
   "sandbox.sign_ins.submit_code": [{ id: string; code: string }, SandboxSignInFlow];
+  /** `plan`: its place in `SandboxSignInFlow.plans`, from 0. */
+  "sandbox.sign_ins.choose_plan": [{ id: string; plan: number }, SandboxSignInFlow];
   "sandbox.sign_ins.cancel": [{ id: string }, SandboxSignInFlow];
   /** `variable` is one of the agent's `key_variables`; left out, the first. The key is checked where its provider has a cheap way. */
   "sandbox.sign_ins.set_key": [{ agent: ProviderKind; variable?: string | null; key: string }, SandboxSignIn];

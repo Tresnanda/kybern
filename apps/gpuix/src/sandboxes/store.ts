@@ -303,12 +303,16 @@ export async function submitSignInCode(id: string, code: string) {
   const home = state.flowHome
   adoptFlow(await clientOf(home).call('sandbox.sign_ins.submit_code', { id, code }), home)
 }
+export async function choosePlan(id: string, plan: number) {
+  const home = state.flowHome
+  adoptFlow(await clientOf(home).call('sandbox.sign_ins.choose_plan', { id, plan }), home)
+}
 /** Closing the sheet ends a sign-in that still waits. */
 export function leaveAgentSignIn() {
   const flow = state.flow, home = state.flowHome
   if (!flow) return
   emit({ flow: null, flowHome: undefined })
-  if (flow.phase === 'starting' || flow.phase === 'waiting') void (home ? clientOrNull(home) : getClient())?.call('sandbox.sign_ins.cancel', { id: flow.id }).catch(() => {})
+  if (flow.phase === 'starting' || flow.phase === 'waiting' || flow.phase === 'choosing') void (home ? clientOrNull(home) : getClient())?.call('sandbox.sign_ins.cancel', { id: flow.id }).catch(() => {})
 }
 
 // ---- GitHub ----

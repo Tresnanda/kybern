@@ -24,6 +24,14 @@ test("a row names Kybern's own sign-in, and warns before it ends", () => {
   assert.equal(line({ ...key, key_variables: ["GROQ_API_KEY"] }), "API key");
 });
 
+test("Antigravity's row names the Google account, or its API key", () => {
+  const google = { agent: "antigravity", status: "signed_in", methods: ["browser", "api_key"], key_variables: ["GEMINI_API_KEY"], source: { kind: "browser", account: "sam@acme.example" } };
+  assert.equal(line(google), "sam@acme.example");
+  assert.equal(line({ ...google, source: { kind: "browser" } }), "Google account");
+  assert.equal(line({ ...google, source: { kind: "browser" }, services: [at("boat", "service", true), at("instabox", "kybern", false)] }), "Signed in at Boat, otherwise your Google account");
+  assert.equal(line({ ...google, source: { kind: "api_key", variable: "GEMINI_API_KEY" } }), "API key");
+});
+
 test("a row says where a service's own is used, and claims nothing for one that can't tell", () => {
   assert.equal(line(claude({ services: [at("boat", "service", true), at("instabox", "service", true)] })), "Signed in at Boat and instabox");
   assert.equal(line(claude({ ...own, services: [at("boat", "service", true)] })), "Signed in at Boat", "Kybern's isn't used anywhere");
