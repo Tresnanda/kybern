@@ -325,8 +325,11 @@ The daemon's unit tests run on an 8-core instabox box, and macOS clippy on an
 instabox Mac, while the repository variables `INSTABOX_LINUX`
 (`instabox-large`) and `INSTABOX_MACOS` name a label. If those jobs stay
 queued, `instabox ci` says why; to use GitHub's runners instead, run
-`gh variable delete <name>`, cancel the run and start it again. Fork pull
-requests, signing and publishing always use GitHub's runners.
+`gh variable delete <name>`, cancel the run and start it again. instabox costs
+money, so only this repository's pull requests use it; main, nightly, manual
+and fork runs, signing and publishing use GitHub's free runners. CI doesn't
+repeat a job that already passed for exactly the same code, so main after an
+up-to-date pull request, or the nightly run without new commits, takes seconds.
 The Rust tests run under cargo-nextest (`.config/nextest.toml`), each in its own
 process; the workspace has no doctests, which nextest skips, so the first one
 needs `cargo test --workspace --doc` added to `ci.yml`. Every workflow must
@@ -502,6 +505,12 @@ stops frames: wheel scrolls never land and captures fail.
 Every PR body, including release and delegated-agent PRs, uses this template
 (also in `.github/pull_request_template.md`). Skip preambles, keep prose brief,
 and use the project's own terms (`docs/architecture.md`).
+
+Open every PR as a draft (`gh pr create --draft`). Drafts skip the Rust jobs,
+which cost money. Push all your fixes, then run `gh pr ready` once and wait for
+the `CI` check; a draft's `CI (draft)` doesn't count for merging. If CI fails or
+more work comes up, run `gh pr ready --undo` before pushing again, collect every
+fix, and mark it ready once more.
 
 ```markdown
 ## Summary

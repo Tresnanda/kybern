@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assessCI, isDevTag, qualifies, requiredJobs, verifyJobs } from './check-release-ci.mjs'
+import { assessCI, isDevTag, qualifies, requiredJobs, successfulRuns, verifyJobs } from './check-release-ci.mjs'
 import { normalizeLock, normalizeManifest, rejectReason, targetJobDone, trustedRuns } from './dist-prebuilt.mjs'
 const sha = 'a'.repeat(40)
 const run = { id: 1, head_sha: sha, head_branch: 'main', event: 'push', run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success' }
@@ -18,6 +18,13 @@ test('latest run and attempt take precedence over prior success', () => {
   assert.equal(assessCI([run, { ...run, run_attempt: 2, conclusion: 'failure' }], sha).state, 'failed')
   assert.equal(assessCI([run, { ...run, run_number: 2, status: 'queued' }], sha).state, 'waiting')
   assert.equal(assessCI([run, { ...run, event: 'workflow_dispatch', run_number: 2, status: 'queued' }], sha).state, 'waiting')
+})
+test('a nightly run that had nothing left to do does not hide the full run before it', () => {
+  const nightly = { ...run, id: 2, event: 'schedule', run_number: 2 }
+  const others = [{ ...run, id: 3, conclusion: 'failure' }, { ...run, id: 4, event: 'pull_request' }, { ...run, id: 5, head_sha: 'b'.repeat(40) }]
+  assert.deepEqual(successfulRuns([run, nightly, ...others], sha).map(({ id }) => id), [2, 1])
+  // One that failed still blocks, whatever passed before it.
+  assert.equal(assessCI([run, { ...nightly, conclusion: 'failure' }], sha).state, 'failed')
 })
 test('every required job must complete successfully', () => {
   const jobs = requiredJobs.map(name => ({ name, status: 'completed', conclusion: 'success' }))
@@ -129,6 +136,13 @@ test('every required job is a job of ci.yml, with manual full runs and tested pa
   assert.match(workflow, /\n  workflow_dispatch:/)
   const changes = jobs.find(job => job.trimStart().startsWith('changes:'))
   assert.match(changes, /run: node scripts\/ci-paths\.mjs/)
+  // Paid runners are for pull requests of this repository only.
+  const paid = workflow.split('\n').filter(line => line.includes('vars.INSTABOX_'))
+  assert.equal(paid.length, 2)
+  for (const line of paid) assert.match(line, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.fork != true && vars\./)
+  // A draft's green check is not the one that branch protection waits for.
+  assert.match(workflow, /name: \$\{\{ github\.event\.pull_request\.draft && 'CI \(draft\)' \|\| 'CI' \}\}/)
+  assert.match(workflow, /types: \[opened, synchronize, reopened, ready_for_review\]/)
   assert.match(workflow, /node --test scripts\/ci-paths\.test\.mjs/)
   // Affected main checks still populate caches PRs and releases can restore.
   assert.match(workflow, /shared-key: check\n\s+save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/)

@@ -30,6 +30,13 @@ export function assessCI(runs, sha) {
   return { state: run.conclusion === 'success' ? 'success' : 'failed', reason: `CI concluded ${run.conclusion}.`, run }
 }
 
+// The runs that may hold the full suite, newest first. The nightly run skips what already passed, so on a commit that
+// had its full run it is the latest one and has none of the jobs.
+export function successfulRuns(runs, sha) {
+  return runs.filter(run => run.conclusion === 'success' && assessCI([run], sha).state === 'success')
+    .sort((a, b) => b.run_number - a.run_number)
+}
+
 export function verifyJobs(jobs) {
   return requiredJobs.every(name => jobs.some(job => job.name === name && job.status === 'completed' && job.conclusion === 'success'))
 }
@@ -44,7 +51,8 @@ async function main() {
   if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid release commit or repository.')
   const deadline = Date.now() + 90 * 60_000
   for (;;) {
-    const result = assessCI(api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=100`).workflow_runs, sha)
+    const runs = api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=100`).workflow_runs
+    const result = assessCI(runs, sha)
     console.log(`${sha}: ${result.reason}${result.run ? ` ${result.run.html_url}` : ''}`)
     if (result.state === 'failed') throw new Error('Release blocked: exact-commit CI did not pass.')
     if (result.state === 'success') {
@@ -52,8 +60,9 @@ async function main() {
         console.log(`Dev release gate passed for ${tag}: main's latest CI for this commit succeeded.`)
         return
       }
-      const jobs = api(`repos/${repo}/actions/runs/${result.run.id}/attempts/${result.run.run_attempt}/jobs?per_page=100`).jobs
-      if (!qualifies(tag, jobs)) throw new Error('Release blocked: required CI jobs are missing, skipped, or unsuccessful. Run CI manually on main at the release commit (gh workflow run ci.yml --ref main), wait for it to pass, then retry the release gate.')
+      const full = successfulRuns(runs, sha).some(run =>
+        qualifies(tag, api(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`).jobs))
+      if (!full) throw new Error('Release blocked: required CI jobs are missing, skipped, or unsuccessful. Run CI manually on main at the release commit (gh workflow run ci.yml --ref main), wait for it to pass, then retry the release gate.')
       console.log('Release CI gate passed.')
       return
     }

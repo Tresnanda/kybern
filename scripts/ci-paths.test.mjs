@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { affectedJobs, selectJobs, withoutWorkspaceVersion, workspaceVersion } from './ci-paths.mjs'
+import { affectedJobs, passedJobs, planJobs, selectJobs, withoutPassed, withoutWorkspaceVersion, workspaceVersion } from './ci-paths.mjs'
 
 const all = { rust: true, release: true, gpuix: true, engine: true, full: false }
 // `full` adds the macOS test legs on top of every job but the engine's rebuild, which follows its own files alone.
@@ -149,4 +149,47 @@ test('main compares the entire push, fetches a shallow base, and runs full check
   write('Cargo.toml', manifest('1.0.1'))
   const release = commit('release')
   assert.deepEqual(jobs(dev, release), everything)
+})
+
+const tree = 'd'.repeat(40)
+// GitHub's answers about one earlier run of the same code.
+const earlier = ({ from = {}, about = {}, jobs = ['test (ubuntu-24.04, daemon)'], files = ['crates/a.rs'] } = {}) => (bin, args) => {
+  assert.equal(bin, 'gh')
+  const path = args.at(-1)
+  if (path.includes('/pulls/')) return JSON.stringify([files.map(filename => ({ filename }))])
+  if (path.includes('/artifacts?')) {
+    assert.equal(path, `repos/owner/repo/actions/artifacts?name=ci-passed-${tree}&per_page=10`)
+    return JSON.stringify({ artifacts: [{ workflow_run: { id: 5, repository_id: 1, head_repository_id: 1, ...from } }] })
+  }
+  if (path.includes('/jobs?')) return JSON.stringify({ jobs: jobs.map(name => ({ name, conclusion: 'success' })) })
+  return JSON.stringify({ path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', ...about })
+}
+
+test('only a successful CI run of this repository proves that the same code passed', () => {
+  const nothing = { ...none }
+  assert.deepEqual(passedJobs(tree, 'owner/repo', earlier()), { ...nothing, rust: true })
+  assert.deepEqual(passedJobs(tree, 'owner/repo', earlier({ from: { head_repository_id: 2 } })), nothing)
+  assert.deepEqual(passedJobs(tree, 'owner/repo', earlier({ about: { conclusion: 'failure' } })), nothing)
+  assert.deepEqual(passedJobs(tree, 'owner/repo', earlier({ about: { path: '.github/workflows/spike.yml' } })), nothing)
+  assert.deepEqual(passedJobs(tree, 'owner/repo', () => { throw new Error('unavailable') }), nothing)
+  assert.deepEqual(passedJobs('', 'owner/repo', earlier()), nothing)
+})
+
+test('what passed is not run again, but manual runs and full pushes always run', () => {
+  const rust = { ...none, rust: true }
+  assert.deepEqual(withoutPassed('push', { ...rust, gpuix: true }, rust), { ...none, gpuix: true })
+  assert.deepEqual(withoutPassed('push', everything, everything), everything)
+  assert.deepEqual(withoutPassed('workflow_dispatch', everything, everything), everything)
+  // Without the macOS tests the nightly run runs whole.
+  assert.deepEqual(withoutPassed('schedule', everything, { ...everything, full: false }), everything)
+  assert.deepEqual(withoutPassed('schedule', everything, everything), none)
+  // The macOS tests are legs of the Rust jobs, so those run again with them.
+  assert.deepEqual(withoutPassed('pull_request', everything, all), { ...none, rust: true, full: true })
+})
+
+test('a draft runs no Rust jobs, and marking it ready runs what has not passed', () => {
+  const event = draft => ({ number: 7, pull_request: { draft } })
+  const files = ['crates/a.rs', 'apps/gpuix/a.ts']
+  assert.deepEqual(planJobs('pull_request', event(true), 'owner/repo', tree, earlier({ files, jobs: [] })), { ...none, gpuix: true })
+  assert.deepEqual(planJobs('pull_request', event(false), 'owner/repo', tree, earlier({ files, jobs: ['gpuix (typecheck + test)'] })), { ...none, rust: true })
 })

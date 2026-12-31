@@ -98,7 +98,10 @@ ends of the whole push, including deleted and renamed files. Version bumps on
 main, manual and nightly runs, and changes to CI selection/setup run the full
 suite with the macOS tests; unavailable or incomplete change lists run every
 job except the macOS tests. A new push to a pull request cancels its running
-checks; `main` runs are never cancelled. The `CI` job is red if any
+checks; `main` runs are never cancelled. A job that already passed for exactly
+the same code (the same git tree) is skipped, except in manual runs and the
+full run of a version bump; the release gate then accepts the earlier full run
+of that commit. Draft pull requests skip the Rust jobs. The `CI` job is red if any
 job failed and green when the skipped ones were not needed, so it is the one
 check a branch protection rule has to require.
 

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Marking a draft ready runs the Rust jobs that drafts skip.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Nightly: the full suite, with the macOS tests pull requests and ordinary
   # main pushes skip.
   schedule:
@@ -34,6 +36,9 @@ jobs:
     # only (macOS runs clippy). Stable version bumps on main, manual and
     # nightly runs, and changes to CI itself also run the macOS tests (`full`),
     # which the exact-commit release gate requires.
+    # Drafts skip the Rust jobs, and a job that already passed for exactly this
+    # code (the same git tree) is not run again: main after an up-to-date pull
+    # request, the nightly run without new commits.
     # scripts/ci-paths.mjs owns the paths, which are inputs of each job:
     #   rust     the Cargo workspace and the transcript fixtures its tests embed
     #   release  the scripts, workflows, dist config and Cursor SDK host the
@@ -49,12 +54,15 @@ jobs:
       contents: read
       # The pull request's file list.
       pull-requests: read
+      # Earlier runs of the same code.
+      actions: read
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
       release: ${{ steps.paths.outputs.release }}
       gpuix: ${{ steps.paths.outputs.gpuix }}
       engine: ${{ steps.paths.outputs.engine }}
       full: ${{ steps.paths.outputs.full }}
+      tree: ${{ steps.paths.outputs.tree }}
       # The runners the test job uses: Linux always, macOS on full runs.
       test-os: ${{ steps.paths.outputs.full == 'true' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]' }}
     steps:
@@ -89,7 +97,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     # INSTABOX_MACOS: see the test job.
-    runs-on: ${{ matrix.os == 'macos-15' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_MACOS || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_MACOS || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
@@ -143,9 +151,11 @@ jobs:
     # The daemon's 2,200 unit tests need cores: they take 2 minutes on
     # instabox's 8-core box and 4 to 6 on GitHub's 4-core runner. The repository
     # variables INSTABOX_LINUX and INSTABOX_MACOS name the instabox label to use;
-    # delete one to go back to GitHub's runners. Pull requests from forks stay
-    # on GitHub. Job names keep GitHub's label, which the release gate looks up.
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && matrix.part == 'daemon' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_LINUX || matrix.os }}
+    # delete one to go back to GitHub's runners. instabox costs money, so only
+    # pull requests use it: main, nightly and manual runs and pull requests from
+    # forks stay on GitHub. Job names keep GitHub's label, which the release
+    # gate looks up.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && matrix.part == 'daemon' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_LINUX || matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -321,8 +331,9 @@ jobs:
   ci:
     # One check that is red when any job failed or was cancelled, and green when
     # the jobs a change does not need were skipped. A branch protection
-    # rule needs only this name.
-    name: CI
+    # rule needs only this name. A draft's has another one, so its green check
+    # never lets a pull request merge between "ready" and the Rust jobs' start.
+    name: ${{ github.event.pull_request.draft && 'CI (draft)' || 'CI' }}
     if: always()
     needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper, ui-engine]
     runs-on: ubuntu-24.04
@@ -332,3 +343,13 @@ jobs:
         run: |
           echo "job results: $RESULTS"
           case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
+          echo "$RESULTS" > passed.txt
+      # scripts/ci-paths.mjs looks for it before it runs a job for the same code again.
+      - name: Note which code passed
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-passed-${{ needs.changes.outputs.tree }}
+          path: passed.txt
+          retention-days: 14
+          overwrite: true
