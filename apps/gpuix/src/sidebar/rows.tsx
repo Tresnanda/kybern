@@ -509,7 +509,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           <MenuItem
             id="remove"
             testId="project-menu-remove"
-            icon={N.archive}
+            icon={N.trash}
             label="Remove project"
             destructive
             onSelect={() => void removeProject(project.id).catch((e) => toastProblem(e, { action: 'remove the project', projectId: project.id }))}
@@ -721,7 +721,7 @@ export const ThreadRow = memo(function ThreadRow({
             <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label="Never move to Older" checked={!!thread.keep_out_of_older} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
           )}
           {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
-          {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+          {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.worktree} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
           {!thread.sandbox && !thread.moved && forkTargetsOf(remote).length > 0 && <MenuItem id="move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
           <MenuSeparator />
           <MenuItem id="right" icon={N.splitRight} label="Open to the right" disabled={!canOpenInSplit(thread.id, 'horizontal')} onSelect={() => { openThreadInSplit(thread.id, 'horizontal') }} />
@@ -730,7 +730,7 @@ export const ThreadRow = memo(function ThreadRow({
           <MenuSeparator />
           {thread.worktree && !thread.sandbox && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
           {thread.worktree && !thread.sandbox && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
-          <MenuItem id="archive" icon={N.archive} label="Archive" destructive onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />
+          <MenuItem id="archive" icon={N.archive} label="Archive" onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />
         </ContextMenu>
       )}
     </div>

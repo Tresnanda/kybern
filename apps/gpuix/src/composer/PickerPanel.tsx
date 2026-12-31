@@ -4,9 +4,10 @@
 import { useGpuix, type PublicInstance, type StyleDesc } from '@gpuix/react'
 import { memo, useCallback, useRef, type ReactNode } from 'react'
 import { useControls } from '../kit/controls.ts'
+import { MENU } from '../kit/menuRow.tsx'
 import type { Theme } from '../theme.ts'
 import { Label, ProviderMark, useTheme } from '../ui.tsx'
-import { muted, popoverStyle, PopupLayer } from './Menu.tsx'
+import { popoverStyle, PopupLayer } from './Menu.tsx'
 import { RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, RAIL_WIDTH, ROW_RADIUS } from './pickerSizes.ts'
 
 export interface PickerPanelProps {
@@ -119,10 +120,10 @@ export function railStyle(ink: (alpha: number) => string, bordered: boolean, roo
 export const listRowStyle = (t: Theme, { selected, active }: { selected: boolean; active: boolean }): StyleDesc => ({
   display: 'flex',
   alignItems: 'center',
-  gap: 8,
+  gap: MENU.gap,
   minWidth: 0,
-  paddingLeft: 8,
-  paddingRight: 8,
+  paddingLeft: MENU.px,
+  paddingRight: MENU.px,
   borderRadius: ROW_RADIUS,
   cursor: 'default',
   ...(selected ? { backgroundColor: t.buttonSecondary } : active ? { backgroundColor: t.buttonSecondaryHover } : {}),
@@ -132,9 +133,9 @@ export const listRowStyle = (t: Theme, { selected, active }: { selected: boolean
 export const SectionHeader = memo(function SectionHeader({ label, icon }: { label: string; icon?: string }) {
   const t = useTheme()
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 8, paddingTop: 10, paddingBottom: 4 }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 10, paddingBottom: 4 }}>
       {icon && <ProviderMark kind={icon} size={11} />}
-      <Label color={muted(t, 0.5)} size={13} truncate>
+      <Label color={t.textTertiary} size={12} lineHeight={21} truncate>
         {label}
       </Label>
     </div>

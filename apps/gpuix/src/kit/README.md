@@ -108,6 +108,11 @@ target, so a shared card with several triggers (the rail usage rings) survives G
 
 ## Menus (`nav/overlay.tsx`)
 
+Every menu, picker and list popup draws the row in `kit/menuRow.tsx`: 30px, a 14px glyph in the third ink with a lighter stroke, the
+label in the main ink at regular weight, and what stands beside or under it (description, shortcut, count, group title) at 12px in the
+third ink. Colour only where it says something: a destructive action, Full access. Use `MenuItem`/`PickerItem`; a popup with rows of its
+own uses `menuRow`, `MenuIcon`, `MenuLead` (the mark's column) and `MenuText`, never its own row height or icon size.
+
 `Menu`, `ContextMenu`, `MenuItem`, `MenuLabel`, `MenuSeparator`, `MenuCheckboxItem`/`MenuRadioItem` as before, plus
 `<MenuSub id label icon? width=192 testId? disabled? maxHeight?>…items…</MenuSub>`: a row with a trailing chevron that opens a
 nested popup (Base UI `SubmenuTrigger`: 100 ms hover open, a safe triangle from the pointer to the popup so a diagonal move

@@ -17,7 +17,7 @@ import { goPage, openThread } from './nav/history.ts'
 import { setNav } from './nav/store.ts'
 import { N } from './nav/glyphs.ts'
 import { activeEnvironment } from './shell/environment.ts'
-import { Tip } from './nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator, MenuSub, Tip } from './nav/overlay.tsx'
 import { load as loadEnvironmentPreference, save as saveEnvironmentPreference } from './shell/persist.ts'
 // The composer (`views/Composer.tsx`, `composerPickerStyles.ts`): a 19.2px-radius
 // card with the editor on top and a footer of 28px chips (+ menu, permission
@@ -81,7 +81,9 @@ import { useControls } from './kit/controls.ts'
 import { IconButton } from './kit/IconButton.tsx'
 import { PickerChip } from './kit/PickerChip.tsx'
 import { G } from './composer/glyphs.ts'
-import { muted, PickerItem, PickerLabel, PickerMenu } from './composer/Menu.tsx'
+import { TOOLS } from './composer/tools.ts'
+import { MenuText, MenuTrail } from './kit/menuRow.tsx'
+import { CheckMark, muted, PickerItem, PickerMenu } from './composer/Menu.tsx'
 import { clipboardSources, sendTargets } from '../../../packages/kybern-client/src/machineUtilities.ts'
 import { glyphOfMachine, useMachines } from './machines/index.ts'
 import { readClipboardFrom, sendClipboardTo } from './machines/clipboard.ts'
@@ -92,7 +94,7 @@ import { carryReferences, useCompletion, type AttachmentView } from './composer/
 import { findSecret, scanInsert, type SecretMatch } from './composer/secretCatcher.ts'
 import { isSummonedCard } from './shell/waitingLine.ts'
 import { SecretDetected, SecretNameForm, type SecretWorkspace, type StoredSecret } from './composer/SecretCatch.tsx'
-import { secretMentionPart, type MentionPart } from '../../../packages/kybern-client/src/userInput.ts'
+import { secretMentionPart, toolMentionPart, type MentionPart } from '../../../packages/kybern-client/src/userInput.ts'
 import { PanelEnter, PanelPresence } from './requests/Panel.tsx'
 import { useThreadCommands } from './composer/commands.ts'
 import { tokenIcon } from './composer/token-icons.ts'
@@ -928,6 +930,7 @@ export function ComposerView(input: ComposerViewProps) {
   // The @ list names a pasted image by its number ("Pasted image 1") and shows it as a thumbnail; the upload keeps its own name.
   const attachmentViews = useMemo(() => new Map(attachments.map((a): [string, AttachmentView] => [a.label, attachmentView(a)])), [attachments])
   const threadCommands = useThreadCommands(props.thread ?? null, () => void addFiles())
+  const inSandbox = !!props.thread?.sandbox || !!props.startsInSandbox
   const completion = useCompletion({
     draftKey: props.draftKey,
     text,
@@ -939,7 +942,7 @@ export function ComposerView(input: ComposerViewProps) {
     ...(props.listsOn ? { machine: props.listsOn } : {}),
     provider: provider ?? undefined,
     currentThreadId: props.currentThreadId,
-    inSandbox: !!props.thread?.sandbox || !!props.startsInSandbox,
+    inSandbox,
     attachments: attachmentRefs,
     attachmentViews,
     commands: props.thread ? threadCommands : [
@@ -1101,6 +1104,13 @@ export function ComposerView(input: ComposerViewProps) {
     // A composer whose tab is behind another has no laid-out editor to edit: the text state takes the chip instead.
     if (!edit(at, at, `${lead}${reference.token}${trail}`, [chip])) setText(`${source.slice(0, at)}${lead}${reference.token}${trail}${source.slice(at)}`)
   }
+  /** The + menu gives the focus back to its button as it closes; what it puts in the message comes after that. */
+  const afterMenu = (work: () => void) => { setTimeout(work, 0) }
+  /** The + menu's Mention and Command: types the mark, which opens its list. */
+  const openList = (mark: '@' | '/') => afterMenu(() => {
+    const at = tokenEditor.current?.selection().end ?? textNow.current.length
+    edit(at, at, `${at > 0 && !/\s/.test(textNow.current[at - 1]!) ? ' ' : ''}${mark}`)
+  })
   const insertChipLatest = useRef(insertChip)
   insertChipLatest.current = insertChip
   useEffect(() => onComposerInsertChip(props.draftKey, part => insertChipLatest.current(part)), [props.draftKey])
@@ -1361,33 +1371,39 @@ export function ComposerView(input: ComposerViewProps) {
         </div>
         <FooterRow style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingLeft: 12, paddingRight: 12, paddingBottom: 12, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, minWidth: 0 }}>
-            <PickerMenu
+            <Menu
               testId="composer-plus"
               side="top"
               align="start"
+              minWidth={232}
               trigger={(open) => (
                 <IconButton icon="plus" label="Add" active={open} />
               )}
             >
-              <PickerItem id="files" testId="add-files" onSelect={() => void addFiles()}>
-                <Icon source={G.paperclip} size={16} color={t.text} style={{ opacity: 0.8 }} />
-                <Label color={t.text}>Add files</Label>
-              </PickerItem>
-              {sendTargets(machines).length > 0 && <>
-                <PickerLabel>Send clipboard to…</PickerLabel>
-                {sendTargets(machines).map((target) => <PickerItem key={target.machineId} id={`clipboard-send-${target.machineId}`} testId={`clipboard-send-${target.machineId}`} onSelect={() => void sendClipboardTo(target)}>
-                  <MachineBadge glyph={glyphOfMachine(target.machineId)} size={16} />
-                  <Label color={t.text}>{target.name}</Label>
-                </PickerItem>)}
-              </>}
-              {clipboardSources(machines).length > 0 && <>
-                <PickerLabel>Paste from…</PickerLabel>
-                {clipboardSources(machines).map((source) => <PickerItem key={source.machineId} id={`clipboard-paste-${source.machineId}`} testId={`clipboard-paste-${source.machineId}`} disabled={props.readOnly} onSelect={() => void readClipboardFrom(source).then((text) => { if (text !== null && edit(selection.start, selection.end, text)) setFeedback('Pasted text') })}>
-                  <MachineBadge glyph={glyphOfMachine(source.machineId)} size={16} />
-                  <Label color={t.text}>{source.name}</Label>
-                </PickerItem>)}
-              </>}
-            </PickerMenu>
+              <MenuItem id="files" testId="add-files" icon={G.paperclip} label="Image, video or file…" onSelect={() => void addFiles()} />
+              <MenuItem id="mention" testId="add-mention" icon={G.at} label="Mention" shortcut="@" disabled={props.readOnly} onSelect={() => openList('@')} />
+              <MenuItem id="command" testId="add-command" icon={G.slash} label="Command or skill" shortcut="/" disabled={props.readOnly} onSelect={() => openList('/')} />
+              <MenuSeparator />
+              <MenuSub id="tools" testId="add-tools" icon={G.tools} label="Kybern tools" width={276} disabled={props.readOnly}>
+                {TOOLS.filter((tool) => tool.id !== 'computer' || !inSandbox).map((tool) => (
+                  <MenuItem key={tool.id} id={tool.id} testId={`add-tool-${tool.id}`} icon={tool.icon} label={tool.label} description={tool.does} onSelect={() => afterMenu(() => insertChip(toolMentionPart(tool.id, tool.label)))} />
+                ))}
+              </MenuSub>
+              {clipboardSources(machines).length > 0 && (
+                <MenuSub id="paste-from" testId="add-paste-from" icon={G.clipboardPaste} label="Paste from" disabled={props.readOnly}>
+                  {clipboardSources(machines).map((source) => (
+                    <MenuItem key={source.machineId} id={source.machineId} testId={`clipboard-paste-${source.machineId}`} iconNode={<MachineBadge glyph={glyphOfMachine(source.machineId)} size={16} />} label={source.name} onSelect={() => void readClipboardFrom(source).then((text) => { if (text !== null && edit(selection.start, selection.end, text)) setFeedback('Pasted text') })} />
+                  ))}
+                </MenuSub>
+              )}
+              {sendTargets(machines).length > 0 && (
+                <MenuSub id="send-to" testId="add-send-to" icon={G.clipboardSend} label="Send clipboard to">
+                  {sendTargets(machines).map((target) => (
+                    <MenuItem key={target.machineId} id={target.machineId} testId={`clipboard-send-${target.machineId}`} iconNode={<MachineBadge glyph={glyphOfMachine(target.machineId)} size={16} />} label={target.name} onSelect={() => void sendClipboardTo(target)} />
+                  ))}
+                </MenuSub>
+              )}
+            </Menu>
             <PermissionPicker locked={props.lockMode} mode={mode} kind={provider?.kind} status={status} offered={sessionModes} onChange={props.onModeChange} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, flexGrow: 1, minWidth: 0 }}>
@@ -1583,21 +1599,14 @@ function RunningControls({
             <IconButton icon="chevronDown" label="Delivery" glyph={12} active={open} />
           )}
         >
-          <PickerItem id="queue" onSelect={() => onPromptMode('queue')} style={{ paddingTop: 4, paddingBottom: 4 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <Label color={t.text}>{`Queue follow-up${!steering ? ' ✓' : ''}`}</Label>
-              <Label color={t.textSecondary} size={12}>
-                Send after the current work finishes · Enter
-              </Label>
-            </div>
+          <PickerItem id="queue" onSelect={() => onPromptMode('queue')} style={{ paddingTop: 6, paddingBottom: 6 }}>
+            <MenuText description="Send when this work finishes">Queue</MenuText>
+            <CheckMark color={t.text} visible={!steering} />
           </PickerItem>
-          <PickerItem id="steer" onSelect={() => onPromptMode('steer')} style={{ paddingTop: 4, paddingBottom: 4 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <Label color={t.text}>{`Steer now${steering ? ' ✓' : ''}`}</Label>
-              <Label color={t.textSecondary} size={12}>
-                {`Guide the current turn immediately · ${shortcutLabel('⌘+Enter')}`}
-              </Label>
-            </div>
+          <PickerItem id="steer" onSelect={() => onPromptMode('steer')} style={{ paddingTop: 6, paddingBottom: 6 }}>
+            <MenuText description="Send now, into this work">Steer</MenuText>
+            <MenuTrail>{shortcutLabel('⌘+Enter')}</MenuTrail>
+            <CheckMark color={t.text} visible={steering} />
           </PickerItem>
         </PickerMenu>
       )}

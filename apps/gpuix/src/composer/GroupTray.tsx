@@ -3,6 +3,7 @@
 // submenu picks that repository's branch (local: the checkout switches to it when the chat starts; worktree: the fork
 // point). In worktree mode a third chip picks the repositories the chat gets (all by default; the last one can't be
 // unticked). The choices live in the draft (`draft.group`) and reach `threads.create` as `members` / `base_branches`.
+import { MENU } from '../kit/menuRow.tsx'
 import { homedir } from 'node:os'
 import { useEffect, useState } from 'react'
 import {
@@ -194,7 +195,7 @@ export function ReposChip({ project, still = false, machineId, choiceProjectId =
           </PickerItem>
         )
       })}
-      <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 4 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 6, paddingBottom: 6 }}>
         <Label color={muted(t, 0.6)} size={12} lineHeight={16} style={{ maxWidth: 276 }}>{footer}</Label>
       </div>
     </PickerMenu>

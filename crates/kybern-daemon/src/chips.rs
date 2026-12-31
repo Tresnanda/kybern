@@ -2,7 +2,8 @@
 //! provider: `$NAME` (a pasted secret stored privately), an anchor (an element
 //! the user ⌥-clicked in the Preview or a visual) and a reply (an answer the user
 //! gave in a Kybern UI block: the reader sees its label, the agent also gets the
-//! text and the value).
+//! text and the value) and a tool (one of Kybern's own, picked under "Kybern tools"
+//! in the composer's + menu).
 //!
 //! The stored message keeps the chip. The provider's copy never holds a secret
 //! value (the chip carries a name and a file, nothing else) and frames anchor
@@ -19,6 +20,8 @@ use crate::pick::picked_result;
 
 pub(crate) const SECRET_PREFIX: &str = "kybern://secret/";
 pub(crate) const ANCHOR_PREFIX: &str = "kybern://anchor/";
+/// `@Computer` is older and has its own path (`computer::MENTION_PATH`).
+pub(crate) const TOOL_PREFIX: &str = "kybern://tool/";
 pub(crate) use kybern_protocol::REPLY_MENTION_PREFIX as REPLY_PREFIX;
 /// Anchors travel in the message, so keep one small.
 const MAX_ANCHOR_PATH_BYTES: usize = 16 * 1024;
@@ -28,7 +31,7 @@ const MAX_REPLY_PATH_BYTES: usize = 64 * 1024;
 const MAX_REPLY_VALUE_BYTES: usize = 16 * 1024;
 
 fn is_chip(part: &ContentPart) -> bool {
-    matches!(part, ContentPart::Mention { path, .. } if path.starts_with(SECRET_PREFIX) || path.starts_with(ANCHOR_PREFIX) || path.starts_with(REPLY_PREFIX))
+    matches!(part, ContentPart::Mention { path, .. } if [SECRET_PREFIX, ANCHOR_PREFIX, REPLY_PREFIX, TOOL_PREFIX].iter().any(|prefix| path.starts_with(prefix)))
 }
 
 /// The provider's copy of `message`, or `None` when it holds no chip.
@@ -49,10 +52,26 @@ pub(crate) fn expand(message: &UserMessage, asset_path: impl Fn(&str) -> Option<
             ContentPart::Mention { path, name, display_name } if path.starts_with(REPLY_PREFIX) => {
                 ContentPart::Text { text: reply_text(display_name.as_deref().unwrap_or(name), &path[REPLY_PREFIX.len()..]) }
             }
+            ContentPart::Mention { path, name, display_name } if path.starts_with(TOOL_PREFIX) => {
+                ContentPart::Text { text: tool_text(display_name.as_deref().unwrap_or(name), &path[TOOL_PREFIX.len()..]) }
+            }
             other => other.clone(),
         })
         .collect();
     Some(UserMessage { parts })
+}
+
+/// What asking for one of Kybern's tools tells the agent. A tool this daemon doesn't know keeps its name.
+fn tool_text(label: &str, tool: &str) -> String {
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ask = match tool {
+        "preview" => "show the page or app beside the chat with kybern_preview_open",
+        "agents" => "hand self-contained parts of the work to other agents with kybern_agent_delegate",
+        "schedule" => "propose the work as a schedule with kybern_schedule instead of doing it now",
+        "tasks" => "keep the work as Kybern tasks with the kybern_task_* tools",
+        _ => return format!("@{label}"),
+    };
+    format!("[@{label}] (The user asks you to {ask}.)")
 }
 
 /// A user message as history for another agent session: a block's reply keeps the text and value its provider received.
@@ -209,6 +228,21 @@ mod tests {
         let bad = text_of(&expand(&mention("kybern://secret/9x; rm -rf"), none).unwrap());
         assert!(bad.contains("unavailable") && !bad.contains("rm"));
         assert!(expand(&UserMessage { parts: vec![ContentPart::Text { text: "hi".into() }] }, none).is_none());
+    }
+
+    #[test]
+    fn tool_chips_name_the_tool_to_use() {
+        let none = |_: &str| None;
+        for (tool, call) in [
+            ("preview", "kybern_preview_open"),
+            ("agents", "kybern_agent_delegate"),
+            ("schedule", "kybern_schedule"),
+            ("tasks", "kybern_task_*"),
+        ] {
+            let text = text_of(&expand(&mention(&format!("{TOOL_PREFIX}{tool}")), none).unwrap());
+            assert!(text.starts_with("use [@x] (The user asks you to ") && text.contains(call), "{text}");
+        }
+        assert_eq!(text_of(&expand(&mention("kybern://tool/later"), none).unwrap()), "use @x");
     }
 
     #[test]

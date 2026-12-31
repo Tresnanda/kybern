@@ -1,12 +1,12 @@
 // The new chat's headline (ADE-62 round 2, variant "Title"): the project as the hero, which is the project picker.
 // Long names step down 34 → 28 → 24 pt by length, then truncate with
 // the full name in a tooltip. Free chat reads "Free chat"; its menu switches to a project.
+import { MenuIcon } from '../kit/menuRow.tsx'
 import { useState } from 'react'
 import { COORDINATOR_DRAFT_HINT } from '../../../../packages/kybern-client/src/coordinator.ts'
 import type { Project } from '../../../../packages/kybern-client/src/types.ts'
-import { Icon } from '../icons.tsx'
 import { G } from '../composer/glyphs.ts'
-import { PickerItem, PickerMenu, PickerSeparator } from '../composer/Menu.tsx'
+import { CheckMark, PickerItem, PickerMenu, PickerSeparator } from '../composer/Menu.tsx'
 import { RADIUS } from '../kit/controls.ts'
 import { Swap } from '../motion/kit.tsx'
 import { Tip } from '../nav/overlay.tsx'
@@ -49,18 +49,18 @@ export function Headline({ projects, projectId, name, coordinator, onPick, froze
           >
             {projects.map((p) => (
               <PickerItem key={p.id} id={p.id} testId={`heading-project-${p.id}`} onSelect={() => onPick(p.id)}>
-                <Icon name="folder" size={18} color={t.text} style={{ opacity: 0.8 }} />
+                <MenuIcon source={G.folder} />
                 <Label color={t.text} truncate style={{ flexGrow: 1 }}>{p.name}</Label>
-                {p.id === projectId && <Icon source={G.checkBold} size={14} color={t.text} />}
+                <CheckMark color={t.text} visible={p.id === projectId} />
               </PickerItem>
             ))}
             {/* A Coordinator always has a project. */}
             {!coordinator && <PickerSeparator />}
             {!coordinator && (
               <PickerItem id="free" testId="heading-project-free" onSelect={() => onPick(null)}>
-                <Icon source={G.message} size={18} color={t.text} style={{ opacity: 0.8 }} />
+                <MenuIcon source={G.message} />
                 <Label color={t.text} truncate style={{ flexGrow: 1 }}>Free chat</Label>
-                {!projectId && <Icon source={G.checkBold} size={14} color={t.text} />}
+                <CheckMark color={t.text} visible={!projectId} />
               </PickerItem>
             )}
           </PickerMenu>

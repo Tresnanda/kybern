@@ -1,8 +1,11 @@
 // Composer glyphs, the same Hugeicons the desktop maps in `lib/kit/icons.tsx`
 // (2.25 stroke unless noted). Pass to `<Icon source={…}>`.
 import {
+  AtIcon,
   Attachment01Icon,
   Cancel01Icon,
+  ClipboardCopyIcon,
+  ClipboardPasteIcon,
   Clock01Icon,
   Comment01Icon,
   CommandLineIcon,
@@ -29,7 +32,9 @@ import {
   ShieldIcon,
   StarIcon,
   SquareArrowDown01Icon,
+  SlashIcon,
   Tick02Icon,
+  Wrench01Icon,
 } from '@hugeicons/core-free-icons'
 import { filled, glyph, ICONS } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
@@ -85,6 +90,12 @@ export const G = {
   pointer: glyph(CursorPointer01Icon),
   image: glyph(Image01Icon),
   upload: glyph(Upload01Icon),
+  at: glyph(AtIcon),
+  slash: glyph(SlashIcon),
+  /** Kybern's own tools, in the composer's + menu. */
+  tools: glyph(Wrench01Icon),
+  clipboardSend: glyph(ClipboardCopyIcon),
+  clipboardPaste: glyph(ClipboardPasteIcon),
   /** The stop control's 10px rounded square. */
   background: glyph(SquareArrowDown01Icon),
   stop: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="#000"/></svg>',

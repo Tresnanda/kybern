@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { MENU, MenuIcon } from '../kit/menuRow.tsx'
 import type { ProjectsBrowseResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { DialogHeader } from '../kit/Dialog.tsx'
@@ -11,7 +12,6 @@ import { addProjectToCurrentSpace } from '../spaces/add.ts'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { GROUP_COPY } from '../../../../packages/kybern-client/src/groups.ts'
 import { showDialog } from './store.ts'
@@ -48,7 +48,6 @@ export function ProjectPicker({ close, group = false }: { close: () => void; gro
   }
   return <Dialog onClose={close} width={512} testId="project-picker"><DialogHeader title={group ? GROUP_COPY.chooseGroupFolder : 'Add project'} description={group ? GROUP_COPY.addMenuGroupDetail : `Choose a folder on ${activeEnvironment().name}.`} onClose={close} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft:16, paddingRight:16, paddingTop:0, paddingBottom:12 }}>
-      <Label color={t.text} size={14}>Folder path</Label>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><TextField testId="project-picker-path" autoFocus size="lg" label="Project folder path" value={path} onChange={setPath} onSubmit={() => void browse(path)} width="100%" /><Button size="lg" variant="secondary" testId="project-picker-open" disabled={busy || !path} onClick={() => void browse(path)}>Open folder</Button></div>
       <div style={{height:256,width:'100%',borderWidth:1,borderColor:t.border,borderRadius:RADIUS.field,padding:4}}><virtual-list testId="project-picker-folders" style={{height:246,width:'100%'}}>
         {listing?.parent && <div key="parent"><FolderRow testId="project-picker-parent" disabled={busy} onClick={() => void browse(listing.parent!)} name="Parent folder" /></div>}
@@ -65,5 +64,5 @@ export function ProjectPicker({ close, group = false }: { close: () => void; gro
 
 function FolderRow({name,onClick,disabled,testId}:{name:string;onClick:()=>void;disabled:boolean;testId?:string}) {
  const t=useTheme()
- return <div testId={testId} tabIndex={disabled?-1:0} aria-label={name} onClick={()=>{if(!disabled)onClick()}} onKeyDown={e=>{if(!disabled&&(e.key==='enter'||e.key==='space'))onClick()}} style={{display:'flex',alignItems:'center',gap:8,minHeight:34,paddingLeft:8,paddingRight:8,borderRadius:6,hover:{backgroundColor:t.hover}}}><Icon source={N.folder} size={14} color={t.text}/><Label color={t.text} size={14} lineHeight={22}>{name}</Label></div>
+ return <div testId={testId} tabIndex={disabled?-1:0} aria-label={name} onClick={()=>{if(!disabled)onClick()}} onKeyDown={e=>{if(!disabled&&(e.key==='enter'||e.key==='space'))onClick()}} style={{display:'flex',alignItems:'center',gap:MENU.gap,minHeight:32,flexShrink:0,paddingLeft:MENU.px,paddingRight:MENU.px,borderRadius:MENU.rowRadius,hover:{backgroundColor:t.hover}}}><MenuIcon source={N.folder}/><Label color={t.text} size={14} lineHeight={22}>{name}</Label></div>
 }

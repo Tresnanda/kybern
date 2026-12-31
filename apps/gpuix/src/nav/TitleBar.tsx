@@ -393,7 +393,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                 key={p.kind}
                 id={p.kind}
                 iconNode={<ProviderMark kind={p.kind} size={14} />}
-                label={`Hand off to ${providerLabel(p.kind) ?? p.display_name}`}
+                label={providerLabel(p.kind) ?? p.display_name}
                 onSelect={() => setNav({ handoff: { threadId: thread.id, target: p.kind } })}
               />
             ))}
@@ -421,7 +421,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
           {!thread.subagent && <SandboxMenuItems thread={thread} lead />}
           {thread.worktree && !thread.sandbox && !thread.subagent && <MenuItem id="cleanup" testId="header-worktree-cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {thread.coordinator_project_id && !thread.subagent && <><MenuSeparator /><RefreshContextItem thread={thread} /></>}
-          {!thread.subagent && !thread.sandbox && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.laptop} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
+          {!thread.subagent && !thread.sandbox && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="fork-machine" testId="header-fork-machine" icon={N.worktree} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {!thread.subagent && !thread.sandbox && !thread.moved && forkTargetsOf(thread as StateThread).length > 0 && <MenuItem id="move-machine" testId="header-move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...((thread as StateThread).machineId ? { machineId: (thread as StateThread).machineId! } : {}) })} />}
           {!thread.subagent && <ThreadToolsMenu threadId={thread.id} machineId={(thread as StateThread).machineId} sandbox={!!thread.sandbox} />}
           {/* A subagent thread is read-only: it cannot be renamed, pinned or archived. */}
@@ -448,7 +448,6 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                 id="archive"
                 icon={N.archive}
                 label="Archive"
-                destructive
                 testId="header-archive"
                 onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))}
               />

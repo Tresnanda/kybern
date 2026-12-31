@@ -7,11 +7,7 @@
 //   radius 8 (xs 6), `--color-background-control-opaque` fill, 14/21 text (xs 12/18), a 12px chevron at 50%.
 //   `ghost`: no border or fill, secondary text, the elevated fill and primary text on hover. Placeholder in
 //   `text-muted-foreground`. Disabled at 64%.
-// - `settings` surface: radius 10, 1px border, `bg-popover`, the composer shadow, no body padding, 21px rows
-//   (10px sides, radius 10). `composer` surface (`ComposerPickerSelectPopup`): radius 10.4, 4px body padding,
-//   26px rows (8px sides, radius 8). Group labels 12/18 medium muted, 8/6 padding; separators 1px with 8/4
-//   margins. The highlighted row takes `--color-background-button-secondary-hover`; the selected one a 12px
-//   check. Disabled rows at 64%.
+// - The popup's panel, rows, group titles and lines are every menu's (`menuRow.tsx`), on both surfaces.
 // - Placement: `alignItemWithTrigger` (the desktop default, mouse-opened) lays the popup over the trigger with
 //   the selected row's text on the trigger's value text (popup 1px right of the trigger, rows `anchor + 20`
 //   wide), kept 10px inside the window. Otherwise it opens 4px below (`side`/`align`, composer: `end`).
@@ -27,12 +23,13 @@
 // Escape belongs to the innermost overlay (`useEscapeLayer`): a select inside a sheet closes first.
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { muted, PopupLayer, surfaceShadow } from '../composer/Menu.tsx'
+import { menuShadow, PopupLayer } from '../composer/Menu.tsx'
 import { Icon } from '../icons.tsx'
 
 import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { useEscapeLayer } from './AlertDialog.tsx'
+import { MENU, MenuGroup, MenuIcon, MenuLine, menuRow } from './menuRow.tsx'
 import { SelectTrigger } from './SelectTrigger.tsx'
 
 export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string }
@@ -50,11 +47,8 @@ const TRIGGER = {
   xs: { height: 24, size: 'sm' },
 } as const
 
-const SURFACE = {
-  settings: { radius: 10, pad: 0, row: 21, rowPx: 10, rowRadius: 10, gap: 12 },
-  composer: { radius: 10.4, pad: 4, row: 26, rowPx: 8, rowRadius: 8, gap: 8 },
-} as const
-const LABEL_H = 30
+const SURFACE = { radius: MENU.radius, pad: MENU.pad, row: MENU.row, rowPx: MENU.px } as const
+const LABEL_H = 28
 const SEPARATOR_H = 9
 /** Base UI keeps an item-aligned popup this far inside the window. */
 const EDGE = 10
@@ -86,7 +80,7 @@ export function Select({
   variant?: 'default' | 'ghost'
   disabled?: boolean
   /** `SelectPopup surface` (`settings`) or `ComposerPickerSelectPopup` (`composer`). */
-  surface?: keyof typeof SURFACE
+  surface?: 'settings' | 'composer'
   /** Default: true on `settings` (SelectPopup), false on `composer` (ComposerPickerSelectPopup). */
   alignItemWithTrigger?: boolean
   side?: 'top' | 'bottom'
@@ -129,7 +123,7 @@ export function Select({
   } else if (present && instantClose.current) setPresent(false)
   const leaving = !open && present
 
-  const s = SURFACE[surface]
+  const s = SURFACE
   const m = TRIGGER[size]
   const aligned = alignItemWithTrigger ?? surface === 'settings'
   const enabled = options.filter(isOption).filter((o) => !o.disabled)
@@ -283,25 +277,21 @@ export function Select({
           style={{
             display: 'flex',
             flexDirection: 'column',
-            minWidth: aligned && at ? at.w + 22 : (at?.w ?? (width ?? 144)),
+            minWidth: aligned && at ? at.w + (s.pad + s.rowPx - 10) * 2 + 22 : (at?.w ?? (width ?? 144)),
             maxHeight,
             padding: s.pad,
             borderRadius: s.radius,
             borderWidth: 1,
             borderColor: t.border,
             backgroundColor: t.v('--popover'),
-            boxShadow: surfaceShadow(t),
+            boxShadow: menuShadow(t),
             overflowY: 'scroll',
           }}
         >
             {options.map((e, i) => {
               if (!isOption(e)) {
-                if ('group' in e) return (
-                  <div key={`g${i}`} style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6, flexShrink: 0 }}>
-                    <Label color={muted(t, 1)} size={12} lineHeight={18} weight={500}>{e.group}</Label>
-                  </div>
-                )
-                return <div key={`s${i}`} style={{ height: 1, flexShrink: 0, marginLeft: 8, marginRight: 8, marginTop: 4, marginBottom: 4, backgroundColor: t.border }} />
+                if ('group' in e) return <MenuGroup key={`g${i}`}>{e.group}</MenuGroup>
+                return <MenuLine key={`s${i}`} />
               }
               const on = active === e.value && !e.disabled
               return (
@@ -312,20 +302,9 @@ export function Select({
                   aria-selected={e.value === value}
                   onMouseMove={() => { if (!e.disabled && active !== e.value) setActive(e.value) }}
                   onClick={() => { if (!e.disabled) pick(e.value) }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: s.gap,
-                    flexShrink: 0,
-                    minHeight: s.row,
-                    paddingLeft: s.rowPx,
-                    paddingRight: s.rowPx,
-                    borderRadius: s.rowRadius,
-                    opacity: e.disabled ? 0.64 : 1,
-                    ...(on ? { backgroundColor: t.buttonSecondaryHover } : {}),
-                  }}
+                  style={menuRow(t, { active: on, disabled: e.disabled })}
                 >
-                  {e.icon && <Icon source={e.icon} size={16} color={t.iconSecondary} style={{ flexShrink: 0, pointerEvents: 'none' }} />}
+                  {e.icon && <MenuIcon source={e.icon} />}
                   <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{e.label}</Label>
                   <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0, pointerEvents: 'none' }}>
                     {e.value === value && <Icon source={SELECT_CHECK} size={12} color={t.text} />}

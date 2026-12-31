@@ -291,9 +291,9 @@ export const instructionsExistError = (file: string, folderName: string): string
 export const GROUP_COPY = {
   // Add menu and palette
   addMenuRepository: "Repository…",
-  addMenuRepositoryDetail: "One folder, usually one git repository.",
+  addMenuRepositoryDetail: "One folder",
   addMenuGroup: "Group of repositories…",
-  addMenuGroupDetail: "A parent folder with several git repositories inside. Agents see all of them.",
+  addMenuGroupDetail: "One folder with several repositories in it",
   paletteAddProject: "Add project…",
   paletteAddGroup: "Add group of repositories…",
   paletteEditRepositories: "Edit repositories…",

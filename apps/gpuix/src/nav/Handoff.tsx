@@ -1,5 +1,6 @@
 // "Hand off to another agent" (`views/Handoff.tsx`): pick an installed agent and
 // start a new thread in the same project, seeded with the conversation so far.
+import { useControls } from '../kit/controls.ts'
 import { oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { useState } from 'react'
@@ -36,6 +37,7 @@ export function HandoffDialog() {
 
 function HandoffBody({ threadId, target }: { threadId: string; target: string | null }) {
   const t = useTheme()
+  const c = useControls()
   const providers = useNav((s) => s.providers)
   const thread = useNav((s) => s.children[threadId])
   const [busy, setBusy] = useState<string | null>(null)
@@ -52,14 +54,16 @@ function HandoffBody({ threadId, target }: { threadId: string; target: string | 
         description="Starts a new thread in the same project. The new agent gets the conversation so far and continues from there."
         onClose={close}
       />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 20 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 0, paddingBottom: 16 }}>
         {choices.length === 0 && <Label color={muted(t, 1)}>No other agent is installed in this environment.</Label>}
-        {choices.map((p) => {
+        {choices.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', borderRadius: 10, borderWidth: 1, borderColor: c.ink(0.1), overflow: 'hidden' }}>
+        {choices.map((p, i) => {
           const model = p.models?.find((m) => m.is_default) ?? p.models?.[0]
           const lit = busy === p.kind || target === p.kind || hover === p.kind
           return (
+            <div key={p.kind} style={{ display: 'flex', flexDirection: 'column' }}>
+            {i > 0 && <div style={{ height: 1, marginLeft: 38, backgroundColor: c.ink(0.07) }} />}
             <div
-              key={p.kind}
               testId={`handoff-${p.kind}`}
               onMouseEnter={() => setHover(p.kind)}
               onMouseLeave={() => setHover((h) => (h === p.kind ? null : h))}
@@ -80,31 +84,23 @@ function HandoffBody({ threadId, target }: { threadId: string; target: string | 
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
-                paddingLeft: 10,
-                paddingRight: 10,
-                paddingTop: 6,
-                paddingBottom: 6,
-                borderRadius: 10,
+                minHeight: 40,
+                paddingLeft: 12,
+                paddingRight: 12,
                 cursor: busy ? 'default' : 'pointer',
                 opacity: busy && busy !== p.kind ? 0.5 : 1,
                 ...(lit ? { backgroundColor: t.buttonSecondaryHover } : {}),
               }}
             >
               <ProviderMark kind={p.kind} size={16} />
-              <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-                <Label color={t.text} truncate>
-                  {p.display_name}
-                </Label>
-                {model && (
-                  <Label color={muted(t, 1)} size={13} truncate>
-                    {model.display_name}
-                  </Label>
-                )}
-              </div>
+              <Label color={t.text} weight={500} truncate style={{ flexGrow: 1 }}>{p.display_name}</Label>
+              {model && <Label color={t.textSecondary} size={13} truncate>{model.display_name}</Label>}
               <HandoffTrailing busy={busy === p.kind} hover={hover === p.kind} />
+            </div>
             </div>
           )
         })}
+        </div>}
         {error && (
           <Label color={t.red} size={13}>
             {error}

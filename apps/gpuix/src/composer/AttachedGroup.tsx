@@ -62,7 +62,7 @@ export function AttachedGroup({
                 display: 'flex',
                 alignItems: 'center',
                 gap: GAP,
-                minHeight: 36,
+                minHeight: 32,
                 paddingLeft: PAD,
                 paddingRight: PAD,
                 paddingTop: 6,

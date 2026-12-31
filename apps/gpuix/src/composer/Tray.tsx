@@ -3,6 +3,7 @@
 // `views/Draft.tsx`): an attached Up next task, Checkout / New worktree, and
 // the branch to start from. The project is picked by the new chat's headline
 // (ADE-62), so it has no chip here. Menus open upward, 8px from the chip.
+import { MenuIcon } from '../kit/menuRow.tsx'
 import { useEffect, useState } from 'react'
 import { Presence } from '../motion/Presence.tsx'
 import { popTransform } from '../kit/Pop.tsx'
@@ -12,7 +13,6 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { PriorityGlyph } from '../tasks/Glyphs.tsx'
 import { ink } from '../ui.tsx'
-import { Icon } from '../icons.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -163,22 +163,22 @@ export function WorkspaceTrayChip({ useWorktree, isGit, checkoutHint, onChange }
     >
       <PickerLabel>Run in</PickerLabel>
       <PickerItem id="local" onSelect={() => onChange(false)}>
-        <Icon source={G.laptop} size={14} color={t.text} />
+        <MenuIcon source={G.laptop} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
           Checkout
         </Label>
-        <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+        <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
           {checkoutHint}
         </Label>
         <CheckMark color={t.text} visible={!useWorktree} />
       </PickerItem>
       <PickerItem id="worktree" disabled={!isGit} onSelect={() => onChange(true)}>
-        <Icon source={G.worktree} size={14} color={t.text} />
+        <MenuIcon source={G.worktree} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
           New worktree
         </Label>
         {!isGit && (
-          <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+          <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
             Needs git
           </Label>
         )}
@@ -279,12 +279,12 @@ export function BranchTrayChip({
         <div style={{ display: 'flex', flexDirection: 'column', maxHeight: LIST_HEIGHT, overflowY: 'scroll' }}>
           {matches.map((b) => (
             <PickerItem key={b.name} id={`branch:${b.name}`} onSelect={() => onBranch(b.name === branches.current ? null : b.name)}>
-              <Icon source={G.branch} size={14} color={t.text} />
+              <MenuIcon source={G.branch} />
               <Label color={t.text} truncate style={{ flexGrow: 1 }}>
                 {b.name}
               </Label>
               {(b.is_current || b.remote) && (
-                <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+                <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
                   {b.is_current ? 'current' : 'remote'}
                 </Label>
               )}
@@ -294,10 +294,10 @@ export function BranchTrayChip({
         </div>
       )}
       {onWorktree && <PickerSeparator />}
-      {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)} style={{ paddingLeft: 10, paddingRight: 10 }}>
-        <Icon source={G.worktree} size={14} color={t.text} />
+      {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)}>
+        <MenuIcon source={G.worktree} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-          Create a worktree from this branch
+          In a new worktree
         </Label>
         <CheckMark color={t.text} visible={useWorktree} />
       </PickerItem>}
@@ -321,11 +321,11 @@ export function ProjectPickChip({ projectId, projects, onPick }: { projectId: Pr
       <PickerLabel>Run in</PickerLabel>
       {projects.map((p) => (
         <PickerItem key={p.id} id={p.id} onSelect={() => onPick(p.id)}>
-          <Icon name="folder" size={18} color={t.text} style={{ opacity: 0.8 }} />
+          <MenuIcon source={G.folder} />
           <Label color={t.text} truncate style={{ flexGrow: 1 }}>
             {p.name}
           </Label>
-          {p.id === projectId && <Icon source={G.checkBold} size={14} color={t.text} />}
+          <CheckMark color={t.text} visible={p.id === projectId} />
         </PickerItem>
       ))}
     </PickerMenu>

@@ -13,7 +13,7 @@ export function MoveToSpaceMenu({ project }: { project: Pick<Project, 'id' | 'na
   const spaces = useSpaces((s) => s.spaces)
   if (!supported) return null
   return (
-    <MenuSub id="space" icon={N.arrowRight} label={SPACE_COPY.moveToSpace} testId="project-menu-space">
+    <MenuSub id="space" icon={N.columns} label={SPACE_COPY.moveToSpace} testId="project-menu-space">
       {spaces.filter((space) => space.id !== project.space_id).map((space) => (
         <MenuItem
           key={space.id}

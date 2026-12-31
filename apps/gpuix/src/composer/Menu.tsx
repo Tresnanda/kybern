@@ -2,9 +2,9 @@ import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import { isEmacsCtrl } from '../platform/keys.ts'
 // The composer's picker menus (`ComposerPickerMenuPopup` + `components/kit/menu.tsx`,
-// "normal" picker size in `kit.css:2960`): a 0.65rem-radius opaque popover with a
-// 1px border and the composer's soft shadow, 4px body padding, 26px option rows
-// at 8px radius, 12px group labels and 1px separators.
+// "normal" picker size in `kit.css:2960`): an opaque popover with a 1px border and
+// the composer's soft shadow. Rows, icons and labels take their sizes from
+// `kit/menuRow.tsx`, like every other menu.
 //
 // It sits on an `<anchored>` overlay (`PopupLayer`, GPUIX's `FloatingLayer` plus
 // motion), so it paints above the transcript. It opens like the desktop's
@@ -31,6 +31,7 @@ import {
 import { Icon } from '../icons.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
 import type { Theme } from '../theme.ts'
+import { MENU, MenuGroup, menuRow } from '../kit/menuRow.tsx'
 import { BLUR, DURATION, EASE, POPUP, popupOrigin, popupTransform, SCALE } from '../motion/kit.tsx'
 import { EXIT, exitsInstantly, nextPresenceGeneration, presenceTransform } from '../motion/Presence.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
@@ -39,15 +40,21 @@ import type { PaintTransformProps } from '@gpuix/native/host'
 import { G } from './glyphs.ts'
 import { WebLayer, useWebOcclusion } from '../native/web-occlusion.ts'
 
-/** `rounded-[0.65rem]` panels, `rounded-[0.5rem]` rows. */
-export const PICKER_RADIUS = 10.4
-export const OPTION_RADIUS = 8
+export const PICKER_RADIUS = MENU.radius
+export const OPTION_RADIUS = MENU.rowRadius
 
 /** `COMPOSER_SURFACE_SHADOW_CLASS_NAME`. */
 export function surfaceShadow(t: Theme) {
   return t.variant === 'dark'
     ? { offsetX: 0, offsetY: 6, blurRadius: 24, spreadRadius: -10, color: 'rgba(0, 0, 0, 0.30)' }
     : { offsetX: 0, offsetY: 4, blurRadius: 18, spreadRadius: -6, color: 'rgba(13, 13, 13, 0.07)' }
+}
+
+/** A menu's shadow: it floats over text, so it lifts further than the composer does. */
+export function menuShadow(t: Theme) {
+  return t.variant === 'dark'
+    ? { offsetX: 0, offsetY: 10, blurRadius: 32, spreadRadius: -8, color: 'rgba(0, 0, 0, 0.5)' }
+    : { offsetX: 0, offsetY: 8, blurRadius: 28, spreadRadius: -6, color: 'rgba(13, 13, 13, 0.14)' }
 }
 
 /** The opaque picker shell: `bg-popover`, `border-border`, picker radius and shadow. */
@@ -57,7 +64,7 @@ export function popoverStyle(t: Theme): StyleDesc {
     borderWidth: 1,
     borderColor: t.border,
     borderRadius: PICKER_RADIUS,
-    boxShadow: surfaceShadow(t),
+    boxShadow: menuShadow(t),
   }
 }
 
@@ -242,7 +249,8 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     : style
   return (
     <anchored
-      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass ? { blur: 0 } : undefined)}
+      // A dialog's layers never take GPUI's opaque backing: without motion (opened by a shortcut) the scrim would black out the app.
+      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass || appear ? { blur: 0 } : undefined)}
       {...((mode === 'layout' ? { motion } : {}) as object)}
       style={{ ...(radius !== undefined ? { borderRadius: radius } : {}), ...(fade?.opacity !== undefined ? { opacity } : {}), ...(backing ? { backgroundColor: backing } : {}) }}
       {...placement}
@@ -341,7 +349,7 @@ export function PickerMenu({
   alignOffset,
   width,
   minWidth = 128,
-  padding = 4,
+  padding = MENU.pad,
   gap = 0,
   disabled,
   testId,
@@ -502,62 +510,35 @@ export function PickerItem({
         if (!disabled && menu.active !== id) menu.setActive(id)
       }}
       onClick={() => menu.pick(id)}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        minHeight: 26,
-        paddingLeft: 8,
-        paddingRight: 8,
-        paddingTop: 1,
-        paddingBottom: 1,
-        borderRadius: OPTION_RADIUS,
-        cursor: 'default',
-        opacity: disabled ? 0.64 : 1,
-        ...(active ? { backgroundColor: t.buttonSecondaryHover } : {}),
-        ...style,
-      }}
+      style={{ ...menuRow(t, { active, disabled }), cursor: 'default', ...style }}
     >
       {typeof children === 'function' ? children({ active }) : children}
     </div>
   )
 }
 
-/** `MenuGroupLabel`: 12px, muted at 45%, 8px inset, `--picker-section-py`. */
-export function PickerLabel({ children }: { children: string }) {
-  const t = useTheme()
-  return (
-    <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}>
-      <Label color={muted(t, 0.45)} size={12} lineHeight={16}>
-        {children}
-      </Label>
-    </div>
-  )
-}
+/** A group's title in a picker. */
+export const PickerLabel = MenuGroup
 
 /**
- * A section label between kinds of rows (the `@` picker's Threads, Notes, Attachments; the composer tray's sections): 13px
- * medium, muted at 60%, aligned with the rows' icons (`inset`, the row's own left padding), with more room above a later
+ * A section label between kinds of rows (the `@` picker's Threads, Notes, Attachments; the composer tray's sections): a menu
+ * group's title, aligned with the rows' icons (`inset`, the row's own left padding), with more room above a later
  * section than above the first.
  */
 export function SectionLabel({ children, first, inset = 10 }: { children: string; first: boolean; inset?: number }) {
   const t = useTheme()
   return (
     <div style={{ display: 'flex', paddingLeft: inset, paddingRight: inset, paddingTop: first ? SECTION_LABEL.firstTop : SECTION_LABEL.top, paddingBottom: SECTION_LABEL.bottom }}>
-      <Label color={muted(t, 0.6)} size={13} weight={500}>
+      <Label color={t.textTertiary} size={12}>
         {children}
       </Label>
     </div>
   )
 }
-/** `SectionLabel`'s box: its height is `firstTop` or `top`, plus `line` (GPUI's default line height, φ × 13px) and `bottom`. */
-export const SECTION_LABEL = { firstTop: 4, top: 10, bottom: 4, line: 13 * 1.618034 } as const
+/** `SectionLabel`'s box: its height is `firstTop` or `top`, plus `line` (GPUI's default line height, φ × 12px) and `bottom`. */
+export const SECTION_LABEL = { firstTop: 4, top: 10, bottom: 4, line: 12 * 1.618034 } as const
 
-/** `MenuSeparator`: 1px `bg-border`, `--picker-separator-my/mx`. */
-export function PickerSeparator() {
-  const t = useTheme()
-  return <div style={{ height: 1, marginTop: 4, marginBottom: 4, marginLeft: 8, marginRight: 8, backgroundColor: t.border }} />
-}
+export { MenuLine as PickerSeparator } from '../kit/menuRow.tsx'
 
 /** The radio indicator: a 12px check (put it after a `flexGrow: 1` label). */
 export function CheckMark({ color, visible = true }: { color: string; visible?: boolean }) {

@@ -3,6 +3,7 @@
 // 44px two-line rows 4px apart, an 18px icon 12px from the text, and the check
 // on the selected mode. "Approve for me" reads in the accent when chosen; Full
 // access is orange throughout, and so is its trigger.
+import { MenuIcon, MenuText } from '../kit/menuRow.tsx'
 import { Icon } from '../icons.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import type { PermissionMode, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
@@ -65,8 +66,6 @@ export function PermissionPicker({
       side="top"
       align="start"
       width={416}
-      padding={6}
-      gap={4}
       disabled={locked}
       trigger={(open) => (
         <PickerChip
@@ -93,19 +92,10 @@ export function PermissionPicker({
             onSelect={() => {
               if (!checked) onChange(m.mode)
             }}
-            style={{ minHeight: 44, paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
+            style={{ paddingTop: 6, paddingBottom: 6 }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, minWidth: 0 }}>
-              <Icon source={m.icon} size={18} color={tone ?? t.text} />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flexShrink: 1 }}>
-                <Label color={tone ?? t.text} weight={500} lineHeight={17.5}>
-                  {m.label}
-                </Label>
-                <Label color={tone ?? t.textSecondary} size={12} lineHeight={16.5}>
-                  {m.description}
-                </Label>
-              </div>
-            </div>
+            <MenuIcon source={m.icon} color={tone ?? undefined} />
+            <MenuText color={tone ?? undefined} description={m.description} truncate={false}>{m.label}</MenuText>
             <CheckMark color={tone ?? t.text} visible={checked} />
           </PickerItem>
         )

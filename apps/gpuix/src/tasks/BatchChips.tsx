@@ -1,5 +1,6 @@
 // The batch composer's two tray chips, in the Draft tray's chip style (`PickerChip bare`, menus open upward 8px from the chip):
 // the tasks the run covers, with a remove control per task, and how the run goes ("Separate runs" or "One run").
+import { MenuText } from '../kit/menuRow.tsx'
 import type { TaskBatchMode, TaskItem } from '../../../../packages/kybern-client/src/types.ts'
 import { CheckMark, muted, PickerItem, PickerLabel, PickerMenu } from '../composer/Menu.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -56,11 +57,8 @@ export function BatchModeChip({ value, onChange }: { value: TaskBatchMode; onCha
     >
       <PickerLabel>Run tasks as</PickerLabel>
       {MODES.map((mode) => (
-        <PickerItem key={mode.value} id={mode.value} testId={`task-batch-mode-${mode.value}`} onSelect={() => onChange(mode.value)}>
-          <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, paddingTop: 3, paddingBottom: 3 }}>
-            <Label color={t.text} truncate>{mode.label}</Label>
-            <Label color={muted(t, 0.7)} size={12} lineHeight={16} truncate>{mode.hint}</Label>
-          </div>
+        <PickerItem key={mode.value} id={mode.value} testId={`task-batch-mode-${mode.value}`} onSelect={() => onChange(mode.value)} style={{ paddingTop: 6, paddingBottom: 6 }}>
+          <MenuText description={mode.hint}>{mode.label}</MenuText>
           <CheckMark color={t.text} visible={value === mode.value} />
         </PickerItem>
       ))}

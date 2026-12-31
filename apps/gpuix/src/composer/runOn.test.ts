@@ -95,17 +95,17 @@ describe('the panel’s height', () => {
   const height = (value: RunOnInput, at = 0) => { const places = runOnPlaces(value); return panelHeight(places[at]!, places) }
 
   test('is what the shown place needs', () => {
-    expect(height(input({ choices: [here, studio], chosen: here }))).toBe(4 + 2 * 28 + 4)
-    expect(height(input({ sandbox: { ...on, offers: [] } }))).toBe(4 + 28 + 9 + 28 + 4)
+    expect(height(input({ choices: [here, studio], chosen: here }))).toBe(4 + 2 * 30 + 4)
+    expect(height(input({ sandbox: { ...on, offers: [] } }))).toBe(4 + 30 + 9 + 30 + 4)
     const both = input({ choices: [here, studio], chosen: here, sandbox: on })
     // The rail: two places with a line between them.
     expect(height(both)).toBe(2 * 6 + 3 + 2 * 30 + 9 + 2 * 2)
-    expect(height(both, 1)).toBe(4 + 35 + 3 * 28 + 4)
+    expect(height(both, 1)).toBe(4 + 35 + 3 * 30 + 4)
   })
 
   test('stops at the model picker’s, where the edge cuts through a row', () => {
     const many = { ...boat, sizes: Array.from({ length: 20 }, (_, i) => size(String(i), i + 1, 4, 10_000)) }
-    expect(height(input({ sandbox: { ...on, offers: [many] } }), 1)).toBe(4 + 35 + 12 * 28 + 17)
+    expect(height(input({ sandbox: { ...on, offers: [many] } }), 1)).toBe(4 + 35 + 11 * 30 + 18)
   })
 })
 

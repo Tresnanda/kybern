@@ -1,0 +1,82 @@
+// How every menu, picker and list popup draws a row: one set of sizes and one ladder of inks, so the label is the thing that is read
+// and everything beside it (icon, description, shortcut, group title) stays a step back. `nav/overlay.tsx`, `composer/Menu.tsx`,
+// `Select` and `Combobox` all take their numbers from here; don't write a row height or an icon size in a popup.
+import type { StyleDesc } from '@gpuix/react'
+import type { ReactNode } from 'react'
+import { Icon } from '../icons.tsx'
+import type { Theme } from '../theme.ts'
+import { Label, useTheme } from '../ui.tsx'
+
+/** The panel's corner is its row's corner plus the padding between them. */
+export const MENU = { radius: 12, pad: 4, rowRadius: 8, row: 30, px: 10, gap: 9, icon: 14, slot: 16 } as const
+
+/** A row's box. `tall`: a title with a line under it. */
+export function menuRow(t: Theme, { active = false, disabled = false, tall = false }: { active?: boolean; disabled?: boolean; tall?: boolean } = {}): StyleDesc {
+  return {
+    display: 'flex',
+    alignItems: 'center',
+    gap: MENU.gap,
+    minHeight: MENU.row,
+    flexShrink: 0,
+    paddingLeft: MENU.px,
+    paddingRight: MENU.px,
+    paddingTop: tall ? 6 : 1,
+    paddingBottom: tall ? 6 : 1,
+    borderRadius: MENU.rowRadius,
+    opacity: disabled ? 0.5 : 1,
+    ...(active ? { backgroundColor: t.buttonSecondaryHover } : {}),
+  }
+}
+
+/** The kit's glyphs are drawn for 16px and up. Beside regular 14px text in a menu their stroke is lighter, like the text's own. */
+const light = new Map<string, string>()
+const lighter = (source: string) => {
+  let out = light.get(source)
+  if (!out) light.set(source, out = source.replace(/stroke-width="2(?:\.25)?"/g, 'stroke-width="1.85"'))
+  return out
+}
+
+/** A row's leading glyph. `color` only where the colour says something (a destructive action, Full access). */
+export function MenuIcon({ source, color }: { source: string; color?: string }) {
+  const t = useTheme()
+  return <MenuLead><Icon source={lighter(source)} size={MENU.icon} color={color ?? t.textTertiary} /></MenuLead>
+}
+
+/** The column a row's mark stands in, so labels line up whether the mark is a glyph, a logo or a machine's letter. */
+export function MenuLead({ children }: { children: ReactNode }) {
+  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: MENU.slot, height: MENU.slot, flexShrink: 0, pointerEvents: 'none' }}>{children}</div>
+}
+
+/** A row's title, with the line under it where the title alone can't say it. */
+export function MenuText({ children, description, color, weight, truncate = true }: { children: string; description?: string | null; color?: string; weight?: 400 | 500; truncate?: boolean }) {
+  const t = useTheme()
+  if (!description) return <Label color={color ?? t.text} weight={weight} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{children}</Label>
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <Label color={color ?? t.text} weight={weight} lineHeight={18} truncate>{children}</Label>
+      <Label color={t.textTertiary} size={12} lineHeight={16} truncate={truncate}>{description}</Label>
+    </div>
+  )
+}
+
+/** What stands at the end of a row: a shortcut, a branch, a count. */
+export function MenuTrail({ children }: { children: string }) {
+  const t = useTheme()
+  return <Label color={t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{children}</Label>
+}
+
+/** A group's title. Only where the rows don't already say what they are. */
+export function MenuGroup({ children }: { children: ReactNode }) {
+  const t = useTheme()
+  return (
+    <div style={{ display: 'flex', flexShrink: 0, paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 7, paddingBottom: 5 }}>
+      <Label color={t.textTertiary} size={12} lineHeight={16}>{children as string}</Label>
+    </div>
+  )
+}
+
+/** The line between groups, on the rows' own text edge. */
+export function MenuLine() {
+  const t = useTheme()
+  return <div style={{ height: 1, flexShrink: 0, marginTop: 4, marginBottom: 4, marginLeft: MENU.px, marginRight: MENU.px, backgroundColor: t.borderLight }} />
+}

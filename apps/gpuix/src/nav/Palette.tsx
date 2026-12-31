@@ -17,7 +17,7 @@ import { isFreeChatProject, type Thread } from '../../../../packages/kybern-clie
 import { isChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
 import { NotesOverlays } from '../notes/Overlays.tsx'
 import { newNote, openNote, openQuickNote, useNotes } from '../notes/store.ts'
-import { Icon } from '../icons.tsx'
+import { MenuGroup, MenuIcon, MenuLead, MenuLine, menuRow } from '../kit/menuRow.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { getClient, getState, useApp } from '../state.ts'
@@ -123,8 +123,8 @@ function PaletteDialog() {
         meta: spaces.length >= 2 && (index < 8 || (index === spaces.length - 1 && spaces.length > 8)) ? kbd([SHORTCUT.space, index === spaces.length - 1 && spaces.length > 8 ? '9' : String(index + 1)]) : undefined,
         run: () => { switchSpace(space.id, 'pointer') },
       }]),
-      ...(current ? [{ id: 'space-rename', label: SPACE_COPY.paletteRename, keywords: 'rename edit space name color icon', group: 'Suggested' as const, icon: <Icon source={N.pencil} size={15} color={muted(t, 1)} />, run: () => openSpaceEditor({ anchor: current.id, mode: 'edit', still: true }) }] : []),
-      { id: 'space-new', label: SPACE_COPY.paletteNew, keywords: 'new space create group projects', group: 'Suggested', icon: <Icon source={N.plus} size={15} color={muted(t, 1)} />, run: () => openSpaceEditor({ anchor: 'plus', mode: 'create', still: true }) },
+      ...(current ? [{ id: 'space-rename', label: SPACE_COPY.paletteRename, keywords: 'rename edit space name color icon', group: 'Suggested' as const, icon: <MenuIcon source={N.pencil} />, run: () => openSpaceEditor({ anchor: current.id, mode: 'edit', still: true }) }] : []),
+      { id: 'space-new', label: SPACE_COPY.paletteNew, keywords: 'new space create group projects', group: 'Suggested', icon: <MenuIcon source={N.plus} />, run: () => openSpaceEditor({ anchor: 'plus', mode: 'create', still: true }) },
     ]
     const actions: Item[] = [
       {
@@ -132,7 +132,7 @@ function PaletteDialog() {
         label: 'Resume session',
         keywords: 'resume sessions import saved external conversation',
         group: 'Suggested',
-        icon: <Icon source={N.clock} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={N.clock} />,
         run: () => {
           const s = getState()
           const thread = s.selectedId ? s.threads.find((x) => x.id === s.selectedId) : undefined
@@ -144,45 +144,45 @@ function PaletteDialog() {
         label: 'New thread',
         keywords: 'new thread create',
         group: 'Suggested',
-        icon: <Icon source={N.newThread} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={N.newThread} />,
         meta: page === 'notes' ? undefined : kbd(['⌘', 'N']),
         run: () => newThread(),
       },
       // Notes and Tasks have no dock.
       ...(page === 'notes' || page === 'tasks'
         ? []
-        : [{ id: 'dock', label: 'Toggle right sidebar', keywords: 'panel dock changes terminal', group: 'Suggested' as const, icon: <Icon source={N.panelRight} size={15} color={muted(t, 1)} />, meta: kbd(['⌘', 'J']), run: () => toggleDock() }]),
+        : [{ id: 'dock', label: 'Toggle right sidebar', keywords: 'panel dock changes terminal', group: 'Suggested' as const, icon: <MenuIcon source={N.panelRight} />, meta: kbd(['⌘', 'J']), run: () => toggleDock() }]),
       ...(selectedId && page === 'home'
-        ? [{ id: 'split', label: 'Split right', keywords: 'split pane thread column', group: 'Suggested' as const, icon: <Icon source={N.splitRight} size={15} color={muted(t, 1)} />, meta: kbd(['⌘', '\\']), run: () => void splitFocusedPane('horizontal') }]
+        ? [{ id: 'split', label: 'Split right', keywords: 'split pane thread column', group: 'Suggested' as const, icon: <MenuIcon source={N.splitRight} />, meta: kbd(['⌘', '\\']), run: () => void splitFocusedPane('horizontal') }]
         : []),
       // Runs after the palette closes, so the pane closes while the tabs are on screen.
       ...(inSplit && page === 'home' && !settingsOpen
-        ? [{ id: 'close-pane', label: 'Close pane', keywords: 'close pane split group column', group: 'Suggested' as const, icon: <Icon source={N.x} size={15} color={muted(t, 1)} />, meta: kbd(['⌘', '⇧', 'W']), run: () => void closeFocusedPane() }]
+        ? [{ id: 'close-pane', label: 'Close pane', keywords: 'close pane split group column', group: 'Suggested' as const, icon: <MenuIcon source={N.x} />, meta: kbd(['⌘', '⇧', 'W']), run: () => void closeFocusedPane() }]
         : []),
       ...(settingsOpen || canMoveNavHistory(history, -1, isNavEntryValid)
-        ? [{ id: 'go-back', label: 'Go back', keywords: 'back previous history navigate return', group: 'Suggested' as const, icon: <Icon source={N.arrowLeft} size={15} color={muted(t, 1)} />, meta: kbd(shortcutCaps(SHORTCUT.back)), run: () => void goBack() }]
+        ? [{ id: 'go-back', label: 'Go back', keywords: 'back previous history navigate return', group: 'Suggested' as const, icon: <MenuIcon source={N.arrowLeft} />, meta: kbd(shortcutCaps(SHORTCUT.back)), run: () => void goBack() }]
         : []),
       ...(!settingsOpen && canMoveNavHistory(history, 1, isNavEntryValid)
-        ? [{ id: 'go-forward', label: 'Go forward', keywords: 'forward next history navigate', group: 'Suggested' as const, icon: <Icon source={N.arrowRight} size={15} color={muted(t, 1)} />, meta: kbd(shortcutCaps(SHORTCUT.forward)), run: () => void goForward() }]
+        ? [{ id: 'go-forward', label: 'Go forward', keywords: 'forward next history navigate', group: 'Suggested' as const, icon: <MenuIcon source={N.arrowRight} />, meta: kbd(shortcutCaps(SHORTCUT.forward)), run: () => void goForward() }]
         : []),
       ...(spacesOn ? spaceCommands() : []),
       ...(renamable
-        ? [{ id: 'project-rename', label: PROJECT_RENAME_COPY.palette, keywords: `rename project name ${renamable.name}`, group: 'Suggested' as const, icon: <Icon source={N.pencil} size={15} color={muted(t, 1)} />, run: () => renameProjectInline(renamable.id) }]
+        ? [{ id: 'project-rename', label: PROJECT_RENAME_COPY.palette, keywords: `rename project name ${renamable.name}`, group: 'Suggested' as const, icon: <MenuIcon source={N.pencil} />, run: () => renameProjectInline(renamable.id) }]
         : []),
       // Sheet 1: the keyboard path to both kinds of project is one step.
-      { id: 'project-add', label: GROUP_COPY.paletteAddProject, keywords: 'add project folder repository open', group: 'Suggested', icon: <Icon source={N.folder} size={15} color={muted(t, 1)} />, run: () => void addRepository(renderer) },
+      { id: 'project-add', label: GROUP_COPY.paletteAddProject, keywords: 'add project folder repository open', group: 'Suggested', icon: <MenuIcon source={N.folder} />, run: () => void addRepository(renderer) },
       ...(groupsOn
-        ? [{ id: 'project-add-group', label: GROUP_COPY.paletteAddGroup, keywords: 'add group repositories multi repo monorepo folder', group: 'Suggested' as const, icon: <Icon source={N.folders} size={15} color={muted(t, 1)} />, run: () => void addGroup(renderer) }]
+        ? [{ id: 'project-add-group', label: GROUP_COPY.paletteAddGroup, keywords: 'add group repositories multi repo monorepo folder', group: 'Suggested' as const, icon: <MenuIcon source={N.folders} />, run: () => void addGroup(renderer) }]
         : []),
       ...(renamable && isGroupProject(renamable)
-        ? [{ id: 'project-repositories', label: GROUP_COPY.paletteEditRepositories, keywords: `repositories members group ${renamable.name}`, group: 'Suggested' as const, icon: <Icon source={N.repo} size={15} color={muted(t, 1)} />, run: () => showDialog({ kind: 'repositories', projectId: renamable.id }) }]
+        ? [{ id: 'project-repositories', label: GROUP_COPY.paletteEditRepositories, keywords: `repositories members group ${renamable.name}`, group: 'Suggested' as const, icon: <MenuIcon source={N.repo} />, run: () => showDialog({ kind: 'repositories', projectId: renamable.id }) }]
         : []),
       {
         id: 'settings',
         label: 'Settings',
         keywords: 'settings preferences',
         group: 'Suggested',
-        icon: <Icon source={N.settings} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={N.settings} />,
         meta: kbd(['⌘', ',']),
         run: () => setNav({ settingsOpen: true }),
       },
@@ -196,7 +196,7 @@ function PaletteDialog() {
         label: thread.title || 'Untitled',
         keywords: `${thread.title} ${projectName(thread.project_id)}`,
         group: 'Threads',
-        icon: thread.status === 'running' ? <MatrixLoader /> : <ProviderMark kind={thread.provider.kind} size={15} />,
+        icon: thread.status === 'running' ? <MatrixLoader /> : <ProviderMark kind={thread.provider.kind} size={14} />,
         meta: (
           <>
             <div style={{ display: 'flex', width: 96, justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -214,8 +214,8 @@ function PaletteDialog() {
         run: () => openThread(thread.id, (thread as { machineId?: string }).machineId),
       }))
     const taskItems: Item[] = [
-      { id: 'task-new', label: 'New task', keywords: 'new task create todo add', group: 'Tasks', icon: <Icon source={N.plus} size={15} color={muted(t, 1)} />, run: () => { goPage('tasks'); quickAdd() } },
-      { id: 'task-open', label: 'Open Tasks', keywords: 'tasks open list board todo', group: 'Tasks', icon: <Icon source={N.tasks} size={15} color={muted(t, 1)} />, run: () => goPage('tasks') },
+      { id: 'task-new', label: 'New task', keywords: 'new task create todo add', group: 'Tasks', icon: <MenuIcon source={N.plus} />, run: () => { goPage('tasks'); quickAdd() } },
+      { id: 'task-open', label: 'Open Tasks', keywords: 'tasks open list board todo', group: 'Tasks', icon: <MenuIcon source={N.tasks} />, run: () => goPage('tasks') },
       ...Object.values(taskMap)
         .filter((task) => inSpace(task.project_id, projects, spaceId))
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
@@ -231,14 +231,14 @@ function PaletteDialog() {
         })),
     ]
     // Found by name only: the list that opens is for what is used all day.
-    const sandboxItems: Item[] = sandboxesOn && query.trim() ? [{ id: 'sandboxes-open', label: 'Open Sandboxes', keywords: 'sandboxes cloud boat instabox asleep', group: 'Suggested', icon: <Icon source={N.sandboxes} size={15} color={muted(t, 1)} />, run: () => goPage('sandboxes') }] : []
+    const sandboxItems: Item[] = sandboxesOn && query.trim() ? [{ id: 'sandboxes-open', label: 'Open Sandboxes', keywords: 'sandboxes cloud boat instabox asleep', group: 'Suggested', icon: <MenuIcon source={N.sandboxes} />, run: () => goPage('sandboxes') }] : []
     const themeItems: Item[] = [
       {
         id: 'theme',
         label: 'Toggle theme',
         keywords: 'theme dark light appearance switch mode toggle',
         group: 'Themes',
-        icon: <Icon source={t.variant === 'dark' ? N.sun : N.moon} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={t.variant === 'dark' ? N.sun : N.moon} />,
         meta: <Label color={muted(t, 0.79)} size={10}>{t.variant === 'dark' ? 'Switch to light' : 'Switch to dark'}</Label>,
         run: () => setAppearance({ theme: t.variant === 'dark' ? 'light' : 'dark' }),
       },
@@ -250,7 +250,7 @@ function PaletteDialog() {
         label: p.name,
         keywords: `${p.name} ${p.path}`,
         group: 'Projects',
-        icon: <Icon source={N.folderOpen} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={N.folderOpen} />,
         meta: (
           <div style={{ display: 'flex', minWidth: 0, flexShrink: 1, justifyContent: 'flex-end' }}>
             <Label color={muted(t, 0.79)} size={12} truncate>
@@ -261,10 +261,10 @@ function PaletteDialog() {
         run: () => newThread(p.id),
       }))
     const noteItems: Item[] = [
-      { id: 'note-new', label: 'New note', keywords: 'new note create write notes', group: 'Notes', icon: <Icon source={N.plus} size={15} color={muted(t, 1)} />, meta: page === 'notes' ? kbd(['⌘', 'N']) : undefined, run: () => void newNote() },
-      { id: 'note-capture', label: 'Capture note…', keywords: 'quick note capture jot write notes', group: 'Notes', icon: <Icon source={N.pencil} size={15} color={muted(t, 1)} />, meta: kbd(['⌘', '⇧', 'N']), run: openQuickNote },
-      { id: 'note-open', label: 'Open Notes', keywords: 'notes open list pages', group: 'Notes', icon: <Icon source={N.note} size={15} color={muted(t, 1)} />, run: () => goPage('notes') },
-      ...notes.filter((n) => !n.deleted_at && inSpace(n.project_id, projects, spaceId)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 50).map((note): Item => ({ id: `note:${note.id}`, label: note.title || 'Untitled', keywords: `${note.title} ${note.preview}`, group: 'Notes', icon: <Icon source={N.note} size={15} color={muted(t, 1)} />, run: () => openNote(note.id) })),
+      { id: 'note-new', label: 'New note', keywords: 'new note create write notes', group: 'Notes', icon: <MenuIcon source={N.plus} />, meta: page === 'notes' ? kbd(['⌘', 'N']) : undefined, run: () => void newNote() },
+      { id: 'note-capture', label: 'Capture note…', keywords: 'quick note capture jot write notes', group: 'Notes', icon: <MenuIcon source={N.pencil} />, meta: kbd(['⌘', '⇧', 'N']), run: openQuickNote },
+      { id: 'note-open', label: 'Open Notes', keywords: 'notes open list pages', group: 'Notes', icon: <MenuIcon source={N.note} />, run: () => goPage('notes') },
+      ...notes.filter((n) => !n.deleted_at && inSpace(n.project_id, projects, spaceId)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 50).map((note): Item => ({ id: `note:${note.id}`, label: note.title || 'Untitled', keywords: `${note.title} ${note.preview}`, group: 'Notes', icon: <MenuIcon source={N.note} />, run: () => openNote(note.id) })),
     ]
     const all = [...actions, ...threadItems, ...noteItems, ...taskItems, ...sandboxItems, ...projectItems, ...themeItems]
     const q = query.trim().toLowerCase()
@@ -275,7 +275,7 @@ function PaletteDialog() {
         label: thread.title || 'Untitled',
         keywords: '',
         group: 'Threads',
-        icon: <Icon source={N.archive} size={15} color={muted(t, 1)} />,
+        icon: <MenuIcon source={N.archive} />,
         meta: (
           <>
             <div style={{ display: 'flex', width: 96, justifyContent: 'flex-end', flexShrink: 0 }}>
@@ -355,12 +355,8 @@ function PaletteDialog() {
           <div testId="palette-list" style={{ display: 'flex', flexDirection: 'column', maxHeight: 384, overflowY: 'scroll', paddingLeft: 6, paddingRight: 6, paddingBottom: 6 }}>
             {groups.map((group, groupIndex) => (
               <div key={group.group} style={{ display: 'flex', flexDirection: 'column' }}>
-                {groupIndex > 0 && <div style={{ height: 1, marginTop: 5, marginBottom: 5, marginLeft: 8, marginRight: 8, backgroundColor: t.border }} />}
-                <div style={{ display: 'flex', paddingLeft: 12, paddingTop: groupIndex === 0 ? 0 : 6, paddingBottom: 6 }}>
-                  <Label color={muted(t, 1)} size={12} weight={500}>
-                    {group.group}
-                  </Label>
-                </div>
+                {groupIndex > 0 && <MenuLine />}
+                <MenuGroup>{group.group}</MenuGroup>
                 {group.items.map((item) => {
                   index += 1
                   const at = index
@@ -376,21 +372,9 @@ function PaletteDialog() {
                         if (active !== at) setHighlight(at)
                       }}
                       onClick={() => run(item)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        minHeight: 28,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        paddingTop: item.group === 'Threads' ? 8 : 6,
-                        paddingBottom: item.group === 'Threads' ? 8 : 6,
-                        borderRadius: 10,
-                        cursor: 'pointer',
-                        ...(at === active ? { backgroundColor: t.buttonSecondaryHover } : {}),
-                      }}
+                      style={{ ...menuRow(t, { active: at === active }), minHeight: 34 }}
                     >
-                      <div style={{ display: 'flex', width: 20, height: 20, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{item.icon}</div>
+                      <MenuLead>{item.icon}</MenuLead>
                       <Label color={t.text} lineHeight={20} truncate style={{ flexGrow: 1 }}>
                         {item.label}
                       </Label>

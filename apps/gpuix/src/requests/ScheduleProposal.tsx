@@ -128,11 +128,11 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
       </div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 10, minWidth: 0 }}>
         {computers.length > 1 ? (
-          <PickerMenu testId="schedule-proposal-computers" side="top" align="start" width={260} padding={6} gap={2} disabled={busy} trigger={computerChip}>
+          <PickerMenu testId="schedule-proposal-computers" side="top" align="start" width={260} disabled={busy} trigger={computerChip}>
             {computers.map((choice, i) => (
-              <PickerItem key={key(i)} id={key(i)} testId={`schedule-proposal-computer-${i}`} onSelect={() => setDraft((d) => withScheduleComputer(d, choice))} style={{ minHeight: 30, paddingLeft: 10, paddingRight: 10 }}>
+              <PickerItem key={key(i)} id={key(i)} testId={`schedule-proposal-computer-${i}`} onSelect={() => setDraft((d) => withScheduleComputer(d, choice))}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
-                  <Label color={t.text} weight={500} lineHeight={17.5} truncate>{scheduleChoiceLabel(choice, here)}</Label>
+                  <Label color={t.text} truncate>{scheduleChoiceLabel(choice, here)}</Label>
                   {choice.offline && <Label color={t.textTertiary} size={12} lineHeight={16}>offline</Label>}
                 </div>
                 <CheckMark color={t.text} visible={i === chosen} />

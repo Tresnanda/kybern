@@ -6,9 +6,8 @@ import { useState } from 'react'
 import { useMachines, type MachineRow } from '../machines/index.ts'
 import { daemonLinkDown, footerText, LINK_DOWN_TEXT, shownStatus, statusText, statusTone, type Tone } from '../machines/format.ts'
 import { useNetwork } from '../machines/network.ts'
-import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Menu, MenuItem, MenuLabel, MenuSeparator, muted } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator, muted } from '../nav/overlay.tsx'
 import { setNav, useNav } from '../nav/store.ts'
 import { useTheme } from '../ui.tsx'
 import { SidebarIconButton } from './rows.tsx'
@@ -51,7 +50,6 @@ export function pickerDetail(machine: MachineRow): string | undefined {
 }
 
 export function MachineFilter() {
-  const t = useTheme()
   const net = useNetwork()
   const machines = pickerRows(useMachines(), net.status?.members)
   const filter = useNav((s) => s.machineFilter)
@@ -72,8 +70,7 @@ export function MachineFilter() {
         {/* Only what needs a look has a dot. */}
         {tone !== 'good' && <div style={{ position: 'absolute', top: 2, right: 2, pointerEvents: 'none' }}><StatusDot tone={tone} /></div>}
       </div>}>
-      <MenuLabel>Machines</MenuLabel>
-      <MenuItem id="all" testId="machine-filter-all" iconNode={<Icon source={N.laptop} size={16} color={t.text} />} label="All machines" checked={!chosen} onSelect={() => choose(null)} />
+      <MenuItem id="all" testId="machine-filter-all" icon={N.laptop} label="All machines" checked={!chosen} onSelect={() => choose(null)} />
       <MenuSeparator />
       {machines.map((machine) => <MenuItem key={machine.machineId} id={machine.machineId} testId={`machine-filter-${machine.machineId}`}
         iconNode={<MachineBadge glyph={machine.glyph} size={16} />} label={machine.name}

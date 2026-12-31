@@ -1,9 +1,10 @@
 // The glyph each inline token kind leads with (`InlineTokenIcon`), shared by sent messages and the composer.
 import { getFileIconName } from '../shared/lib/kit/fileIcons.ts'
-import type { InlineTokenKind } from '@/lib/inlineTokenLabel'
+import { inlineTokenLabel, type InlineTokenKind } from '@/lib/inlineTokenLabel'
 import { diffFileIcons } from '../native/diff-file-icons.ts'
 import { T } from '../transcript/glyphs.ts'
 import { G } from './glyphs.ts'
+import { TOOL_ICON } from './tools.ts'
 
 export function tokenIcon(kind: InlineTokenKind, token: string): string {
   switch (kind) {
@@ -15,6 +16,7 @@ export function tokenIcon(kind: InlineTokenKind, token: string): string {
     case 'task': return T.listChecks
     case 'secret': return G.key
     case 'anchor': return G.target
+    case 'tool': return TOOL_ICON[inlineTokenLabel('tool', token)] ?? G.tools
     case 'attachment': return diffFileIcons[token.startsWith('@image') ? 'file-jpg' : getFileIconName(token.slice(1))] ?? T.file
     default: return diffFileIcons[getFileIconName(token.slice(1))] ?? T.file
   }

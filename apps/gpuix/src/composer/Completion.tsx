@@ -64,6 +64,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { G } from './glyphs.ts'
 import { AttachedGroup, type AttachedRow } from './AttachedGroup.tsx'
+import { MENU, MenuIcon } from '../kit/menuRow.tsx'
 import { muted, PICKER_RADIUS, PopupLayer, popoverStyle, SectionLabel } from './Menu.tsx'
 
 export interface SlashCommand {
@@ -657,8 +658,7 @@ function sectionOf(item: Item | undefined): string | null {
 }
 
 /**
- * The row's leading glyph (`views/Composer.tsx`): `[&_[stroke]]:[stroke-width:2]` on everything but tasks and `text-foreground/85`
- * (full ink when active). Files and attachments are `FileEntryIcon`s and keep their own type colour (`FILE_ICON_COLOR_CLASS_BY_ICON_NAME`).
+ * The row's leading glyph, a menu's (`MenuIcon`) for everything but tasks. Files and attachments are `FileEntryIcon`s and keep their own type colour (`FILE_ICON_COLOR_CLASS_BY_ICON_NAME`).
  */
 function RowIcon({ item, active }: { item: Item; active: boolean }) {
   const t = useTheme()
@@ -666,10 +666,9 @@ function RowIcon({ item, active }: { item: Item; active: boolean }) {
   if (item.type === 'file' || item.type === 'attachment') {
     const kind = item.type === 'file' ? getFileIconName(item.path) : getAttachmentIconName({ name: item.name, mimeType: item.mediaType })
     const color = fileIconColors[kind] ?? (kind === 'vercel' ? t.text : fileIconColors['code-brackets']!)
-    return <Icon source={menuFileIcons[kind] ?? menuFileIcons['code-brackets']!} size={16} color={color} />
+    return <Icon source={menuFileIcons[kind] ?? menuFileIcons['code-brackets']!} size={MENU.icon} color={color} />
   }
   // A skill on another machine is dimmed until it is copied here.
-  const color = active ? t.text : t.v('--color-text-foreground'), style = { opacity: item.type === 'elsewhere' ? 0.45 : active ? 1 : 0.85 }
   const source =
     item.type === 'thread' ? G.message
       : item.type === 'note' ? G.note
@@ -677,7 +676,7 @@ function RowIcon({ item, active }: { item: Item; active: boolean }) {
           : item.type === 'skill' || item.type === 'elsewhere' ? G.skill
             : item.type === 'plugin' ? (item.skill.path === COMPUTER_MENTION_PATH ? G.laptop : G.plugin)
               : G.file
-  return <Icon source={source} size={16} color={color} style={style} />
+  return <MenuIcon source={source} color={item.type === 'elsewhere' ? muted(t, 0.3) : active ? t.textSecondary : undefined} />
 }
 
 /** What a row is called: its note, task or thread title, the file's name, an attachment's display name. */
@@ -747,7 +746,7 @@ function CompletionList({
       style={{ ...popoverStyle(t), borderRadius: PICKER_RADIUS, display: 'flex', flexDirection: 'column', ...(width === null ? {} : { width: Math.min(width, windowWidth - 16) }), maxWidth: windowWidth - 16, overflow: 'hidden' }}
     >
       {chips.length > 1 && <MentionChips chips={chips.map((id) => ({ id, label: MENTION_FILTER_LABEL[id] }))} active={filter} onSelect={onFilter} />}
-      <div style={{ display: 'flex', flexDirection: 'column', padding: 6, overflowY: 'scroll', minHeight: 0, maxHeight: Math.min(352, windowHeight * 0.45) }}>
+      <div style={{ display: 'flex', flexDirection: 'column', padding: MENU.pad, overflowY: 'scroll', minHeight: 0, maxHeight: Math.min(352, windowHeight * 0.45) }}>
       {items.length === 0 ? (
         <div style={{ display: 'flex', paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 8 }}>
           <Label color={muted(t, 0.6)} size={13} lineHeight={20}>
@@ -801,13 +800,11 @@ function CompletionList({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 10,
-                  minHeight: 36,
-                  paddingLeft: 10,
-                  paddingRight: 10,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderRadius: 8,
+                  gap: MENU.gap,
+                  minHeight: 32,
+                  paddingLeft: MENU.px,
+                  paddingRight: MENU.px,
+                  borderRadius: MENU.rowRadius,
                   cursor: 'pointer',
                   // Attached rows carry the selected tint (spec §5); the keyboard or pointer row steps it up.
                   ...(isAttached ? { backgroundColor: active ? controls.ink(0.1) : controls.optionSelected } : active ? { backgroundColor: t.buttonSecondary } : {}),
@@ -824,7 +821,7 @@ function CompletionList({
                       {title}
                     </Label>
                     {description && description !== title && (
-                      <Label color={muted(t, dim ? 0.4 : 0.7)} truncate style={{ flexGrow: 1 }}>
+                      <Label color={muted(t, dim ? 0.3 : 0.5)} size={13} truncate style={{ flexGrow: 1 }}>
                         {description}
                       </Label>
                     )}
@@ -851,7 +848,8 @@ function Trailing({ item, projectName, scopeLabel }: { item: Item; projectName: 
     case 'thread': return tail(isFreeChatProject(item.thread.project_id) ? 'Free chat' : projectName(item.thread.project_id) ?? 'Project')
     case 'file': return tail(parentPath(item.path))
     case 'attachment': return null
-    case 'command': return tail(`/${item.command.name}`, true)
+    // The name again only where the title is something else.
+    case 'command': return itemTitle(item).toLowerCase().replaceAll(' ', '-') === item.command.name.toLowerCase() ? null : tail(`/${item.command.name}`, true)
     case 'elsewhere': return <CopyHere copying={item.copying} />
     case 'note': return <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexShrink: 0, maxWidth: '38%' }}>
       {(item.note.checklist?.total ?? 0) > 0 && <Label color={muted(t, 0.45)} size={13} style={{ flexShrink: 0 }}>{`${item.note.checklist!.done}/${item.note.checklist!.total}`}</Label>}
