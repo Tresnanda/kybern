@@ -10,7 +10,7 @@ const done = { older_at: '2026-12-10T00:00:00Z', done_at: '2026-12-10T00:00:00Z'
 beforeEach(() => {
   setNav({ activity: {}, unread: {}, pending: {} })
   noteListed(['one', 'two', 'three'])
-  set({ sidebarOpen: true, threads: [thread('one'), thread('two'), thread('three')] })
+  set({ sidebarOpen: true, projects: [], threads: [thread('one'), thread('two'), thread('three')] })
 })
 
 describe('what opens after a thread is marked done', () => {
