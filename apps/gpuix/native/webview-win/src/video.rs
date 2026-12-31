@@ -91,8 +91,8 @@ impl Device {
                 Ok((device.ok_or(E_FAIL)?, context.ok_or(E_FAIL)?))
             };
             // Without a video processor of its own the adapter still draws frames decoded in memory.
-            let (device, context) =
-                make(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT).or_else(|_| make(D3D11_CREATE_DEVICE_BGRA_SUPPORT))?;
+            let (device, context) = make(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+                .or_else(|_| make(D3D11_CREATE_DEVICE_BGRA_SUPPORT))?;
             // The engine draws from threads of its own.
             let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
             let (mut token, mut manager) = (0, None);
@@ -172,7 +172,14 @@ impl Frames {
             slot.mutex.ReleaseSync(0)?;
         }
         self.newest = 1 - self.newest;
-        Ok(Frame { serial, handle: slot.handle.0, texture: slot.id, width: width as f32, height: height as f32, turn: [1.0, 0.0, 0.0, 1.0] })
+        Ok(Frame {
+            serial,
+            handle: slot.handle.0,
+            texture: slot.id,
+            width: width as f32,
+            height: height as f32,
+            turn: [1.0, 0.0, 0.0, 1.0],
+        })
     }
 }
 
@@ -450,7 +457,9 @@ impl Video {
             "ended"
         } else if !self.wanted {
             "paused"
-        } else if unsafe { engine.GetReadyState() } >= MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA.0 as u16 && !unsafe { engine.IsSeeking() }.as_bool() {
+        } else if unsafe { engine.GetReadyState() } >= MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA.0 as u16
+            && !unsafe { engine.IsSeeking() }.as_bool()
+        {
             "playing"
         } else {
             "waiting"
@@ -485,7 +494,12 @@ enum Order {
     Frame(String),
     /// The window draws on another adapter now.
     Adapter(String),
-    Event { id: String, engine: u64, event: MF_MEDIA_ENGINE_EVENT, param: usize },
+    Event {
+        id: String,
+        engine: u64,
+        event: MF_MEDIA_ENGINE_EVENT,
+        param: usize,
+    },
     Close(String),
 }
 
@@ -540,7 +554,9 @@ fn run(orders: mpsc::Receiver<Order>) {
                 }
             }
             Some(Order::Adapter(id)) => {
-                if let Some(video) = players.get_mut(&id).filter(|video| video.engine.device.adapter != video.shared.adapter.load(Ordering::Acquire)) {
+                if let Some(video) =
+                    players.get_mut(&id).filter(|video| video.engine.device.adapter != video.shared.adapter.load(Ordering::Acquire))
+                {
                     video.reopen();
                     video.settle();
                 }
