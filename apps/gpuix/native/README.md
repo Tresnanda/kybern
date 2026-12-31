@@ -241,6 +241,16 @@ measurements and the resolved width-measurement issue are recorded below.
 | `update.sh` | Fetch the pinned fork → build → unit tests → repair → sign → load check → capability checks |
 | `upstream/`, `build/` | Git-ignored checkout and build output |
 
+## Video in a reply (macOS and Windows)
+
+The web view host also plays videos with the system's own player: `videoCreate` makes an `AVPlayerLayer` (`webview.m`) or a
+`MediaPlayer` surface (`webview-win/src/video.rs`) where a document has its page, and `place`, `hide`, occlusion and
+`destroy` treat it like a document, so it scrolls, clips and goes under menus the same way. It takes no pointer: Kybern
+draws the controls. A video hidden for 0.4 s pauses, so moving it between the reply and the large player must place it anew
+without hiding it (`VisualSlot`'s `passive`). A host has either a page or a video, so code that reads the page must expect
+none. `poster` saves one frame. `src/transcript/video.check.ts` drives it with the real player (`VIDEO_NATIVE=1`).
+Windows Server has no WebM decoder; Windows 10 and 11 come with one.
+
 ## Changing the native module
 
 A native change is a commit on a fork, then a new pin:

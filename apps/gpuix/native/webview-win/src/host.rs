@@ -76,8 +76,10 @@ use crate::mask::{Mask, Occlusion, PixelRect, RoundedRect};
 use crate::pointer::{self, Owner, Route};
 use crate::policy::{
     FRAME_BINDING, FRAME_WORLD, FrameMessage, MIN_RUNTIME, WRAPPER_PREFIX, base64_decode, context_menu_keeps, frame_allows, frame_message,
-    is_webview2_override, js_string, origin_of, png_size, profile_name, snapshot_path_allowed, snapshot_path_allowed_in, wrapper_url,
+    is_webview2_override, js_string, origin_of, picture_path_allowed, png_size, profile_name, snapshot_path_allowed,
+    snapshot_path_allowed_in, wrapper_url,
 };
+use crate::video::{self, Video};
 use crate::wake::WakeFlag;
 
 /// Run in every top-level document at creation, in the wrapper only (served by us; child frames get nothing in their
@@ -447,6 +449,8 @@ struct Doc {
     clip: ContainerVisual,
     web: ContainerVisual,
     shade: SpriteVisual,
+    /// Set instead of a controller for a video.
+    video: Option<Video>,
     requested: bool,
     controller: Option<ICoreWebView2CompositionController>,
     webview: Option<ICoreWebView2>,
@@ -652,8 +656,24 @@ impl Host {
                 }
                 return;
             }
-            "create" => {
+            "create" | "videoCreate" => {
                 self.create(&id, &command);
+                return;
+            }
+            "poster" => {
+                std::thread::spawn(move || {
+                    let (path, roots) = (text(&command, "path"), snapshot_roots());
+                    let made = if picture_path_allowed(path, &roots.iter().map(PathBuf::as_path).collect::<Vec<_>>(), "jpg") {
+                        video::poster(text(&command, "url"), path.as_ref(), num(&command, "width") as u32)
+                    } else {
+                        Err("The frame could not be saved.".into())
+                    };
+                    let rid = command.get("rid").cloned().unwrap_or(Value::Null);
+                    emit(match made {
+                        Ok(value) => json!({"id": id, "type": "frameResult", "rid": rid, "ok": true, "value": value}),
+                        Err(message) => json!({"id": id, "type": "frameResult", "rid": rid, "ok": false, "message": message}),
+                    });
+                });
                 return;
             }
             "zoom" => {
@@ -679,6 +699,13 @@ impl Host {
                 let doc = self.doc(&id).unwrap();
                 doc.placed = false;
                 doc.visibility();
+            }
+            "video" => {
+                if let Some(video) = &self.doc(&id).unwrap().video
+                    && let Err(error) = video.command(&command)
+                {
+                    eprintln!("[kybern-webview] video: {error:?}");
+                }
             }
             "place" => {
                 let doc = self.doc(&id).unwrap();
@@ -813,7 +840,8 @@ impl Host {
     }
 
     fn create(&mut self, id: &str, command: &Map<String, Value>) {
-        let category = text(command, "category").to_owned();
+        let is_video = text(command, "op") == "videoCreate";
+        let category = if is_video { "video" } else { text(command, "category") }.to_owned();
         let generation = command.get("generation").cloned().unwrap_or(Value::Null);
         let previews = self.docs.iter().filter(|d| d.category == "preview").count();
         if self.doc(id).is_some() || (category == "preview" && previews >= 2) {
@@ -851,6 +879,18 @@ impl Host {
             emit(json!({"id": id, "type": "failed", "message": "The page could not be shown."}));
             return;
         };
+        let video = if is_video {
+            match Video::open(id, &generation, text(command, "url"), &compositor, &web) {
+                Ok(video) => Some(video),
+                Err(error) => {
+                    let _ = root.Children().and_then(|children| children.Remove(&clip));
+                    emit(json!({"id": id, "generation": generation, "type": "failed", "message": error.message()}));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let allowed = command
             .get("allowedOrigins")
             .and_then(Value::as_array)
@@ -873,7 +913,8 @@ impl Host {
             clip,
             web,
             shade,
-            requested: false,
+            video,
+            requested: is_video,
             controller: None,
             webview: None,
             pending: Vec::new(),
@@ -1208,6 +1249,9 @@ impl Host {
 /// `GotFocus`/`LostFocus` record, which can lag: the keyboard is in this window but not on GPUI's own HWND, and either
 /// this document claims it or no document of the window does (another page's keyboard is left alone).
 fn release_focus(doc: &Doc) {
+    if doc.video.is_some() {
+        return;
+    }
     let focus = unsafe { GetFocus() };
     if focus == doc.hwnd {
         return;
@@ -1295,6 +1339,10 @@ impl Doc {
     }
 
     fn hits(&self, x: f64, y: f64) -> bool {
+        // A video takes no pointer: Kybern draws its controls, and a press on the picture is Kybern's too.
+        if self.video.is_some() {
+            return false;
+        }
         let Some(placement) = &self.placement else { return false };
         self.placed && self.last_visible == Some(true) && self.mask.hit(x - placement.clip.x, y - placement.clip.y)
     }
@@ -1758,6 +1806,11 @@ impl Doc {
     }
 
     fn set_bounds(&mut self, placement: &Placement) {
+        if let Some(video) = &mut self.video {
+            let s = self.scale;
+            video.resize((placement.logical.0 * s).round() as i32, (placement.logical.1 * s).round() as i32);
+            return;
+        }
         let Some(controller) = self.controller.as_ref().and_then(|c| c.cast::<ICoreWebView2Controller>().ok()) else {
             return;
         };
@@ -1821,7 +1874,9 @@ impl Doc {
         self.placement = Some(placement);
         self.apply_mask(occlusions, d2d, compositor)?;
         // WebView2 bounds do not change the layout viewport; the wrapper sizes the iframe and scales it (device mode).
-        if let Some(layout) = command.get("layout").and_then(Value::as_str) {
+        if self.video.is_none()
+            && let Some(layout) = command.get("layout").and_then(Value::as_str)
+        {
             self.run(layout.to_owned());
         }
         self.placed = command.get("visible").and_then(Value::as_bool).unwrap_or(false) && width > 0.0 && height > 0.0;
@@ -1867,6 +1922,9 @@ impl Doc {
             release_focus(self);
         }
         let _ = self.clip.SetIsVisible(visible);
+        if let Some(video) = &self.video {
+            video.placed(visible);
+        }
         if self.category != "renderer"
             && let Some(controller) = self.controller.as_ref().and_then(|c| c.cast::<ICoreWebView2Controller>().ok())
         {
@@ -1884,6 +1942,9 @@ impl Doc {
             if let Ok(webview8) = webview.cast::<ICoreWebView2_8>() {
                 let _ = unsafe { webview8.SetIsMuted(!visible) };
             }
+        }
+        if self.video.is_some() {
+            return;
         }
         self.run(format!("window.kybernVisible && window.kybernVisible({visible})"));
     }
@@ -2094,8 +2155,11 @@ impl Doc {
         });
     }
 
-    fn dispose(self) {
+    fn dispose(mut self) {
         release_focus(&self);
+        if let Some(video) = self.video.take() {
+            video.close();
+        }
         FOCUS_OWNERS.with(|owners| owners.borrow_mut().remove(&self.id));
         if let Some(controller) = self.controller.as_ref().and_then(|c| c.cast::<ICoreWebView2Controller>().ok()) {
             let _ = unsafe { controller.Close() };
