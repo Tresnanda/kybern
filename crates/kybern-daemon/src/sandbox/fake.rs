@@ -545,7 +545,9 @@ impl FakeService {
             box_mode::remove_other_boxes(&dir, id)?;
             let mut drivers = DriverRegistry::default();
             drivers.register(Arc::new(script.clone()));
-            drivers.register(Arc::new(Codex(script.clone())));
+            for agent in [ProviderKind::Codex, ProviderKind::Antigravity] {
+                drivers.register(Arc::new(Other(agent, script.clone())));
+            }
             let state = AppState::initialize_box(&Paths::resolve(Some(data))?, drivers)?;
             state.skill_homes.set(Default::default(), dir.clone());
             std::fs::create_dir_all(dir.join("home"))?;
@@ -554,6 +556,9 @@ impl FakeService {
             state.settings.update(|settings| {
                 let mut settings = settings.clone();
                 settings.providers.entry(ProviderKind::ClaudeCode).or_default().env.insert("CLAUDE_CONFIG_DIR".into(), agent_home);
+                // Antigravity's sign-in is a file in the box's home, never in the home of whoever runs the tests.
+                let home = dir.join("home").to_string_lossy().into_owned();
+                settings.providers.entry(ProviderKind::Antigravity).or_default().env.insert("HOME".into(), home);
                 if let Some(tools) = &*script.missing.lock().unwrap() {
                     for agent in [ProviderKind::ClaudeCode, ProviderKind::Codex] {
                         let env = &mut settings.providers.entry(agent).or_default().env;
@@ -1063,8 +1068,8 @@ pub struct Script {
 /// What an agent signs in with, as its driver gets it.
 pub type Login = Arc<dyn kybern_drivers::login_lend::LoginSource>;
 
-/// The same agent as Codex.
-pub struct Codex(pub Script);
+/// The same agent under another name.
+pub struct Other(pub ProviderKind, pub Script);
 
 impl Script {
     /// From now on the agent leaves no files to resume a conversation from.
@@ -1216,21 +1221,21 @@ impl AgentDriver for Script {
 }
 
 #[async_trait::async_trait]
-impl AgentDriver for Codex {
+impl AgentDriver for Other {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Codex
+        self.0
     }
 
     async fn probe(&self, _: Option<&PathBuf>) -> ProviderStatus {
-        self.0.there(self.kind(), &Default::default())
+        self.1.there(self.0, &Default::default())
     }
 
     async fn probe_with_context(&self, context: &kybern_drivers::ProbeContext) -> ProviderStatus {
-        self.0.there(self.kind(), context)
+        self.1.there(self.0, context)
     }
 
     async fn spawn(&self, config: SessionConfig) -> kybern_drivers::Result<SpawnedSession> {
-        self.0.spawn(config).await
+        self.1.spawn(config).await
     }
 }
 

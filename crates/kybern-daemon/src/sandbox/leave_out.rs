@@ -53,10 +53,10 @@ pub fn is_secret(path: &str) -> bool {
             | ".vault-token"
             | "kubeconfig"
             | ".gitconfig"
-            // Antigravity's Google login where no keyring is
-            | "antigravity-oauth-token"
             | "oauth_creds.json"
     ) || name.starts_with(".git-credentials")
+        // Antigravity's Google login where no keyring is, under every name it had
+        || name.starts_with(kybern_drivers::antigravity::google_login::FILE_PREFIX)
         || parts.windows(2).any(|pair| matches!(pair, [".config", "gh" | "git"] | ["gh", "hosts.yml" | "config.yml"]))
         || (name == "config.json" && parts.contains(&".docker"))
         || parts.iter().any(|part| matches!(*part, ".kube" | ".gcloud" | ".azure"))
@@ -82,11 +82,11 @@ pub fn going_out(generated: &[String]) -> Rules<'_> {
     Rules { large_folders: false, ..rules(generated) }
 }
 
-/// What the tokens GitHub hands out begin with.
-const TOKENS: [&[u8]; 6] = [b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"];
+/// What the tokens GitHub hands out begin with, then Google's: one that works for an hour, and one that renews it.
+const TOKENS: [&[u8]; 8] = [b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_", b"ya29.", b"1//0"];
 const HIDDEN: &[u8] = b"***";
 
-/// Hide GitHub tokens and the logins in web addresses. `None` when there are none. What it writes is as valid as JSON
+/// Hide GitHub's and Google's tokens and the logins in web addresses. `None` when there are none. What it writes is as valid as JSON
 /// as the text was.
 pub fn hide_logins(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
@@ -109,11 +109,30 @@ pub fn hide_logins(text: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn token(text: &[u8], at: usize) -> Option<(usize, usize)> {
-    if text[at] != b'g' || !TOKENS.iter().any(|prefix| text[at..].starts_with(prefix)) {
+    if !matches!(text[at], b'g' | b'y' | b'1') {
         return None;
     }
-    let length = text[at..].iter().take_while(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(byte)).count();
+    let start = TOKENS.iter().find(|prefix| text[at..].starts_with(prefix))?.len();
+    let length = start + text[at + start..].iter().take_while(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(byte)).count();
     (length >= 20).then_some((at, at + length))
+}
+
+/// `text` with `instead` where a token of Google was. `None` when there is none.
+pub fn hide_google_tokens(text: &str, instead: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let (mut out, mut copied, mut at) = (String::new(), 0, 0);
+    while at < bytes.len() {
+        match token(bytes, at).filter(|_| bytes[at] != b'g') {
+            // Its ends are ASCII, so they are ends of characters too.
+            Some((start, end)) => {
+                out.push_str(&text[copied..start]);
+                out.push_str(instead);
+                (copied, at) = (end, end);
+            }
+            None => at += 1,
+        }
+    }
+    (copied > 0).then(|| out + &text[copied..])
 }
 
 /// The login of an address that starts with the `://` at `at`: all of it on the web, the password elsewhere
@@ -240,6 +259,8 @@ mod tests {
             (format!(r#"{{"out":"origin\thttps://{token}@github.com/o/r\nok"}}"#), r#"{"out":"origin\thttps://***@github.com/o/r\nok"}"#),
             (format!("GH_TOKEN={token} gh pr list"), "GH_TOKEN=*** gh pr list"),
             ("postgres://app:hunter2@db/app".into(), "postgres://app:***@db/app"),
+            (r#"{"refresh_token":"1//0gMaDe-Up_MaDe-Up-1234","n":1//0}"#.into(), r#"{"refresh_token":"***","n":1//0}"#),
+            ("Bearer ya29.a0MaDe-Up_MaDe-Up".into(), "Bearer ***"),
         ] {
             let hidden = hide_logins(text.as_bytes()).unwrap();
             assert_eq!(String::from_utf8(hidden.clone()).unwrap(), shown);
@@ -292,6 +313,8 @@ mod tests {
             "service/.credentials.json",
             ".codex/auth.json",
             ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified",
+            ".gemini/antigravity-cli/antigravity-oauth-token-unified.17.tmp",
             ".gemini/antigravity-cli/oauth_creds.json",
             ".docker/config.json",
             "secrets.yaml",

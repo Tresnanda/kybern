@@ -131,6 +131,9 @@ pub mod features {
     pub const THREADS_DONE_V1: &str = "threads.done.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
+    /// Antigravity signs in for sandboxes with Google: `sandbox.sign_ins.start` takes it, `.choose_plan` answers, and a
+    /// `sandbox.sign_in.antigravity` record can hold such a sign-in. An older daemon refuses that record.
+    pub const SANDBOX_GOOGLE_SIGN_IN_V1: &str = "sandbox.google_sign_in.v1";
     /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.
     pub const SANDBOX_SETTINGS_V1: &str = "sandbox.settings.v1";
     /// Lists its sandboxes themselves: `sandboxes.list`, `sandboxes.prepared.delete` and the `sandboxes.changed`
@@ -211,6 +214,7 @@ pub mod features {
         PREFERENCES_SYNC_V1,
         SECRETS_STORE_V1,
         SANDBOX_SIGN_INS_V1,
+        SANDBOX_GOOGLE_SIGN_IN_V1,
         SANDBOX_SETTINGS_V1,
         LOGIN_BROKER_V1,
         UPDATE_V1,

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::super::link::{Link, LinkError};
 use super::super::service::SandboxService;
-use super::{at_service, for_box, github, not_there, other_way, own, parse, renew_for_box, wants_missing};
+use super::{at_service, for_box, github, google, not_there, other_way, own, parse, renew_for_box, wants_missing};
 use crate::state::AppState;
 
 /// What a box was told over one connection. Its threads share it, as they share the box.
@@ -36,13 +36,24 @@ impl Told {
         let mut facts = self.0.lock().await;
 
         let used = agents_in(state, box_id).map_err(local)?;
-        let left: Vec<_> = facts.sign_ins.keys().copied().filter(|agent| !used.contains(agent)).collect();
+        let mut left: BTreeSet<_> = facts.sign_ins.keys().copied().filter(|agent| !used.contains(agent)).collect();
+        // The one that is in a file there is also there after a sleep or on another connection.
+        if google::given(&row).is_some() && !used.contains(&ProviderKind::Antigravity) {
+            left.insert(ProviderKind::Antigravity);
+        }
         for agent in left {
             link.call_typed::<BoxSignIn>(&BoxSignInParams { agent, sign_in: BoxAgentSignIn::Gone }).await?;
             facts.sign_ins.remove(&agent);
+            if agent == ProviderKind::Antigravity {
+                google::note_given(state, &row, &BoxAgentSignIn::Gone).map_err(local)?;
+            }
         }
 
         let agent = thread.provider.kind;
+        if agent == ProviderKind::Antigravity && !facts.sign_ins.contains_key(&agent) {
+            // What it was renewed to while nobody was connected, before it is given again.
+            google::bring_home(state, box_id, link).await?;
+        }
         let mut problem = None;
         if used.contains(&agent) {
             let sign_in = for_box(state, agent, &row).await.unwrap_or_else(|missing| {
@@ -57,6 +68,9 @@ impl Told {
             say_whose(state, thread, &row, &sign_in).map_err(local)?;
             if facts.sign_ins.get(&agent) != Some(&sign_in) {
                 link.call_typed::<BoxSignIn>(&BoxSignInParams { agent, sign_in: sign_in.clone() }).await?;
+                if agent == ProviderKind::Antigravity {
+                    google::note_given(state, &row, &sign_in).map_err(local)?;
+                }
                 // With another sign-in the agent can have other models.
                 super::super::models::ask_soon(state, link, box_id, thread.id, agent, &sign_in);
                 facts.sign_ins.insert(agent, sign_in);
@@ -270,8 +284,13 @@ pub async fn renew(state: &AppState, box_id: Uuid, thread_id: ThreadId, asked: B
 pub async fn take_sign_in(state: &AppState, params: Value) -> Result<Empty, RpcError> {
     let params = parse::<BoxSignIn>(params)?;
     let logins = state.orchestrator.box_logins().ok_or_else(|| RpcError::method_not_found("box.sign_in"))?;
-    if logins.give(params.agent, params.sign_in) {
+    let changed = logins.give(params.agent, params.sign_in);
+    if changed {
         state.orchestrator.end_login_sessions(params.agent, "default", true).await;
+    }
+    // After the sessions, which could save it once more.
+    if params.agent == ProviderKind::Antigravity && !logins.has_google() {
+        google::forget(state);
     }
     Ok(Empty {})
 }

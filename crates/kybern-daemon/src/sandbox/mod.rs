@@ -634,6 +634,11 @@ impl Sandboxes {
         ids.iter().filter_map(|id| self.service(id).ok()).collect()
     }
 
+    /// The connection to a box, if there is one now.
+    pub fn open_link(&self, box_id: Uuid) -> Option<Arc<Link>> {
+        lock(&self.boxes).get(&box_id)?.link()
+    }
+
     /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that
     /// isn't awake is an answer, given at once.
     pub async fn link(&self, store: &Store, thread_id: ThreadId, wake: bool) -> Result<Arc<Link>, Box<Problem>> {

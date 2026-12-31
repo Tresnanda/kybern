@@ -1,4 +1,5 @@
-//! The box's side: the sign-ins its home machine gave it, kept in memory only.
+//! The box's side: the sign-ins its home machine gave it, kept in memory only. Antigravity's Google sign-in is the one
+//! exception, since `agy` reads it from a file ([`google`]).
 //!
 //! An agent process gets the sign-in of its own agent and no other, in its environment or over its own connection.
 //! That keeps honest programs apart, no more: every process in a box can read the others, so whoever controls the box
@@ -13,12 +14,13 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
+use kybern_drivers::antigravity::google_login::GoogleLogin;
 use kybern_drivers::login_lend::{self, BORROW_ENV, LoginSource, RenewReason};
 use kybern_protocol::*;
 use serde_json::Value;
 
 use super::at_service::OPENCODE_KEY;
-use super::{github, lock, signed_out};
+use super::{github, google, lock, signed_out};
 use crate::network::broker::BorrowRefusal;
 
 /// A login with less left than this is asked for again before a session starts on it.
@@ -39,6 +41,8 @@ pub struct BoxLogins {
     asking: tokio::sync::Mutex<()>,
     /// What must not show up in an event, the newest last.
     secrets: Mutex<Vec<String>>,
+    /// Which Google sign-in was put into Antigravity's file last ([`google::put`]).
+    placed: Mutex<Option<String>>,
 }
 
 impl BoxLogins {
@@ -49,13 +53,14 @@ impl BoxLogins {
             ask_home,
             asking: tokio::sync::Mutex::default(),
             secrets: Mutex::default(),
+            placed: Mutex::default(),
         })
     }
 
     /// `box.sign_in`. Whether it differs from what was there, so sessions on the old one should end.
     pub fn give(&self, agent: ProviderKind, sign_in: BoxAgentSignIn) -> bool {
         if let BoxAgentSignIn::Login { login } = &sign_in {
-            self.remember(secret_of(login));
+            self.remember_all(secrets_of(login));
         }
         let mut given = lock(&self.given);
         let before = match sign_in {
@@ -63,6 +68,16 @@ impl BoxLogins {
             ref now => given.insert(agent, now.clone()),
         };
         before.is_some_and(|before| before != sign_in)
+    }
+
+    /// Whether Antigravity is signed in with Google here.
+    pub fn has_google(&self) -> bool {
+        let google = |sign_in: &BoxAgentSignIn| matches!(sign_in, BoxAgentSignIn::Login { login: SandboxAgentLogin::Google { .. } });
+        lock(&self.given).get(&ProviderKind::Antigravity).is_some_and(google)
+    }
+
+    pub fn remember_all(&self, secrets: Vec<String>) {
+        secrets.iter().for_each(|secret| self.remember(secret));
     }
 
     fn remember(&self, secret: &str) {
@@ -147,6 +162,11 @@ impl BoxLogins {
                 }
                 Ok(None)
             }
+            SandboxAgentLogin::Google { login } => {
+                env.insert(kybern_drivers::antigravity::account::FILE_STORAGE_ENV.into(), "1".into());
+                google::put(&login.0, env, &mut lock(&self.placed))?;
+                Ok(None)
+            }
             SandboxAgentLogin::Token { .. } => {
                 let handle = login_lend::register(Arc::new(InSession { logins: self.clone(), thread, agent, used: Mutex::default() }));
                 env.insert(BORROW_ENV.into(), handle.clone());
@@ -163,7 +183,9 @@ impl BoxLogins {
             return payload;
         }
         let Ok(mut value) = serde_json::to_value(&payload) else { return payload };
-        if !remove(&mut value, &secrets) {
+        // Each hour has another access token, and only `agy` knows it. All of them look alike.
+        let google = self.has_google();
+        if !remove(&mut value, &secrets, google) {
             return payload;
         }
         // Texts are only replaced by texts, so it reads back.
@@ -176,12 +198,13 @@ impl BoxLogins {
     }
 }
 
-fn secret_of(login: &SandboxAgentLogin) -> &str {
+fn secrets_of(login: &SandboxAgentLogin) -> Vec<String> {
     match login {
-        SandboxAgentLogin::ApiKey { key, .. } => &key.0,
+        SandboxAgentLogin::ApiKey { key, .. } => vec![key.0.clone()],
+        SandboxAgentLogin::Google { login } => GoogleLogin::parse(&login.0).map(|login| login.secrets()).unwrap_or_default(),
         SandboxAgentLogin::Token { login, .. } => match login {
-            BorrowedLogin::Claude { access_token, .. } | BorrowedLogin::Codex { access_token, .. } => access_token,
-            BorrowedLogin::Omp { token, .. } => token,
+            BorrowedLogin::Claude { access_token, .. } | BorrowedLogin::Codex { access_token, .. } => vec![access_token.clone()],
+            BorrowedLogin::Omp { token, .. } => vec![token.clone()],
         },
     }
 }
@@ -191,7 +214,7 @@ fn near_end(sign_in: &BoxAgentSignIn, now: DateTime<Utc>) -> bool {
         if *at <= now + chrono::Duration::minutes(NEAR_END_MINUTES))
 }
 
-fn remove(value: &mut Value, secrets: &[String]) -> bool {
+fn remove(value: &mut Value, secrets: &[String], google: bool) -> bool {
     match value {
         Value::String(text) => {
             let mut found = false;
@@ -199,10 +222,14 @@ fn remove(value: &mut Value, secrets: &[String]) -> bool {
                 *text = text.replace(secret.as_str(), HIDDEN);
                 found = true;
             }
+            if let Some(hidden) = google.then(|| crate::sandbox::leave_out::hide_google_tokens(text, HIDDEN)).flatten() {
+                *text = hidden;
+                found = true;
+            }
             found
         }
-        Value::Array(items) => items.iter_mut().fold(false, |found, item| remove(item, secrets) | found),
-        Value::Object(fields) => fields.values_mut().fold(false, |found, item| remove(item, secrets) | found),
+        Value::Array(items) => items.iter_mut().fold(false, |found, item| remove(item, secrets, google) | found),
+        Value::Object(fields) => fields.values_mut().fold(false, |found, item| remove(item, secrets, google) | found),
         _ => false,
     }
 }

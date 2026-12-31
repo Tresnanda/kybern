@@ -75,6 +75,34 @@ pub(in crate::sandbox) fn keep(state: &AppState, marker: &str, expires_at: DateT
     .unwrap();
 }
 
+/// What `agy login` saves. `renews` is the part that renews it.
+pub(in crate::sandbox) fn google_login(renews: &str, email: &str) -> String {
+    let token = json!({ "access_token": format!("ya29.{renews}"), "refresh_token": renews, "expiry": "2020-01-01T00:00:00Z" });
+    json!({ "token": token, "auth_method": "consumer", "unified": true, "id_token_email": email }).to_string()
+}
+
+pub(in crate::sandbox) fn keep_google(state: &AppState, renews: &str) {
+    keep_google_login(state, &GoogleLogin::parse(&google_login(renews, "person@example.com")).unwrap()).unwrap();
+}
+
+/// The part that renews the Google sign-in kept here.
+pub(in crate::sandbox) fn kept_google(state: &AppState) -> Option<String> {
+    match read(&crate::secret_store::store_of(state).unwrap(), ProviderKind::Antigravity).unwrap().credential {
+        Some(Credential::Google { login, .. }) => GoogleLogin::parse(&login.0).map(|login| login.secrets().remove(0)),
+        _ => None,
+    }
+}
+
+/// Google says that every token is `email`'s.
+#[cfg(unix)]
+pub(in crate::sandbox) async fn google_says(state: &AppState, email: &'static str) {
+    let app =
+        axum::Router::new().route("/oauth2/v2/userinfo", axum::routing::get(move || async move { axum::Json(json!({ "email": email })) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    *lock(&state.sandbox_sign_ins.keys.instead) = Some(format!("http://{}", listener.local_addr().unwrap()));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+}
+
 pub(in crate::sandbox) fn codex_login(marker: &str, lifetime: chrono::Duration) -> (String, Value) {
     use base64::Engine;
     let part = |value: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string());
@@ -143,6 +171,7 @@ exec sleep 600
     async fn until(changes: &mut tokio::sync::broadcast::Receiver<SandboxSignInFlow>, phase: SandboxSignInPhase) -> SandboxSignInFlow {
         loop {
             let view = changes.recv().await.unwrap();
+            assert!(view.phase == phase || view.phase != SandboxSignInPhase::Failed, "{view:?}");
             if view.phase == phase {
                 return view;
             }
@@ -172,7 +201,7 @@ exec sleep 600
 
         let listed = call::<SandboxSignInsList>(&a, Value::Null).await.unwrap();
         let claude = sign_in(&a, ProviderKind::ClaudeCode).await;
-        assert_eq!((claude.status, claude.source), (SandboxSignInStatus::SignedIn, Some(SandboxSignInSource::Browser)));
+        assert_eq!((claude.status, claude.source), (SandboxSignInStatus::SignedIn, Some(SandboxSignInSource::Browser { account: None })));
         assert!(claude.expires_at.is_some_and(|at| at > Utc::now() + chrono::Duration::days(360)));
         let given = for_box(&a.state, ProviderKind::ClaudeCode, &a_box("any", &[])).await.unwrap();
         let BoxAgentSignIn::Login { login: SandboxAgentLogin::Token { login: BorrowedLogin::Claude { access_token, .. }, .. } } = &given
@@ -207,6 +236,149 @@ exec sleep 600
         assert_eq!(sign_in(&a, ProviderKind::ClaudeCode).await.status, SandboxSignInStatus::SignedOut);
         let late = call::<SandboxSignInSubmitCode>(&a, json!({ "id": first["id"], "code": "a#b" })).await.unwrap_err();
         assert_eq!(late.problem().unwrap().title.as_deref(), Some("This sign-in has ended"));
+    }
+
+    // ---- Antigravity, with Google ----
+
+    const RENEWS: &str = "1//0MADE-UP-RENEWS";
+
+    /// `agy login --no-browser` with only what the flow needs; the rest of it is tested with the driver. The code `many`
+    /// is an account with two plans.
+    const FAKE_AGY: &str = r##"#!/bin/sh
+[ "$1" = --version ] && { cat "$(dirname "$0")/version"; exit 0; }
+[ "$1 $2" = "login --no-browser" ] || exit 9
+echo "$HOME" >> "$FAKE_OUT/homes"
+printf 'Sign in:\n\n  https://accounts.google.com/o/oauth2/auth?state=%s\n\nPaste the authorization code:\n' "$(wc -l < "$FAKE_OUT/homes" | tr -d ' ')"
+read -r code || exit 1
+case "$code" in good) ;; many) ;; *) echo 'Error: token exchange failed: oauth2: "invalid_grant" "Bad Request"' >&2; exit 1 ;; esac
+printf '\nSelect a plan for person@example.com:\n  1. Google AI Pro\n'
+if [ "$code" = many ]; then printf '  2. Gemini Enterprise\nEnter plan number (1-2, or q to cancel): '; else printf 'Enter plan number (1-1, or q to cancel): '; fi
+read -r plan || exit 1
+dir="$HOME/.gemini/antigravity-cli"
+mkdir -p "$dir"
+cp "$FAKE_OUT/login" "$dir/antigravity-oauth-token-unified"
+: > "$dir/antigravity-oauth-token-unified-session"
+echo "$plan" > "$FAKE_OUT/plan"
+"##;
+
+    fn fake_agy(node: &Node) -> std::path::PathBuf {
+        let out = node.root.parent().unwrap().join("fake-agy");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("version"), "1.6.7\n").unwrap();
+        std::fs::write(out.join("login"), google_login(RENEWS, "person@example.com")).unwrap();
+        write_executable(&out.join("agy"), FAKE_AGY).unwrap();
+        let mut settings = node.state.settings.get();
+        let provider = settings.providers.entry(ProviderKind::Antigravity).or_default();
+        provider.binary = Some(out.join("agy").to_string_lossy().into_owned());
+        provider.env.insert("FAKE_OUT".into(), out.to_string_lossy().into_owned());
+        node.state.settings.set(settings).unwrap();
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_google_sign_in_is_kept_sealed_beside_the_normal_one() {
+        let Some((_cluster, a)) = one().await else { return };
+        let out = fake_agy(&a);
+        fake_claude(&a);
+        let normal = a.root.join("home/.gemini/antigravity-cli");
+        std::fs::create_dir_all(&normal).unwrap();
+        std::fs::write(normal.join("antigravity-oauth-token-unified"), "the normal login").unwrap();
+
+        let mut changes = a.state.sandbox_sign_ins.flows.subscribe();
+        let start = json!({ "agent": "antigravity" });
+        let first = call::<SandboxSignInStart>(&a, start.clone()).await.unwrap();
+        let waiting = until(&mut changes, SandboxSignInPhase::Waiting).await;
+        assert_eq!(call::<SandboxSignInStart>(&a, start).await.unwrap()["id"], first["id"]);
+        let code = |code: &str| call::<SandboxSignInSubmitCode>(&a, json!({ "id": first["id"], "code": code }));
+
+        // A refused code ends its page: Google takes no second one for it.
+        code("MADE-UP-WRONG").await.unwrap();
+        let again = until(&mut changes, SandboxSignInPhase::Waiting).await;
+        assert!(again.code_rejected && again.page.is_some() && again.page != waiting.page, "{again:?}");
+
+        // Claude Code's can run at the same time.
+        let claude = call::<SandboxSignInStart>(&a, json!({ "agent": "claude-code" })).await.unwrap();
+        assert_eq!(a.state.sandbox_sign_ins.flows.running(), 2);
+        call::<SandboxSignInCancel>(&a, json!({ "id": claude["id"] })).await.unwrap();
+
+        code("many").await.unwrap();
+        let choosing = until(&mut changes, SandboxSignInPhase::Choosing).await;
+        assert_eq!(choosing.plans, ["Google AI Pro", "Gemini Enterprise"]);
+        assert!(call::<SandboxSignInChoosePlan>(&a, json!({ "id": first["id"], "plan": 2 })).await.is_err());
+        call::<SandboxSignInChoosePlan>(&a, json!({ "id": first["id"], "plan": 1 })).await.unwrap();
+        let done = until(&mut changes, SandboxSignInPhase::SignedIn).await;
+        assert!(done.page.is_none() && done.plans.is_empty());
+        assert_eq!(std::fs::read_to_string(out.join("plan")).unwrap(), "2\n");
+
+        let listed = call::<SandboxSignInsList>(&a, Value::Null).await.unwrap();
+        let view = sign_in(&a, ProviderKind::Antigravity).await;
+        let source = SandboxSignInSource::Browser { account: Some("person@example.com".into()) };
+        assert_eq!((view.status, view.source, view.expires_at), (SandboxSignInStatus::SignedIn, Some(source), None));
+        let given = for_box(&a.state, ProviderKind::Antigravity, &a_box("any", &[])).await.unwrap();
+        let BoxAgentSignIn::Login { login: SandboxAgentLogin::Google { login } } = &given else { panic!("{given:?}") };
+        assert_eq!(login.0, google_login(RENEWS, "person@example.com"));
+
+        let answers = format!("{listed}{given:?}{:?}", read(&store_of(&a), ProviderKind::Antigravity).unwrap());
+        let homes = std::fs::read_to_string(out.join("homes")).unwrap();
+        assert_eq!(homes.lines().count(), 2);
+        for home in homes.lines() {
+            assert!(home.starts_with(&*a.root.to_string_lossy()), "it ran in a home of its own: {home}");
+            eventually("the home of the sign-in is deleted", WAIT, || !Path::new(home).exists()).await;
+        }
+        for secret in [RENEWS, "MADE-UP-WRONG"] {
+            assert!(!answers.contains(secret));
+            assert_eq!(holds(&a.root, secret), Vec::<String>::new());
+        }
+
+        // Signing out for sandboxes leaves the normal login alone, and so did all of the above.
+        call::<SandboxSignInRemove>(&a, json!({ "agent": "antigravity" })).await.unwrap();
+        assert_eq!(sign_in(&a, ProviderKind::Antigravity).await.status, SandboxSignInStatus::SignedOut);
+        assert_eq!(std::fs::read_to_string(normal.join("antigravity-oauth-token-unified")).unwrap(), "the normal login");
+        assert_eq!(std::fs::read_dir(&normal).unwrap().count(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_missing_or_too_old_agy_comes_with_the_button_that_fixes_it() {
+        let Some((_cluster, a)) = one().await else { return };
+        let out = fake_agy(&a);
+        std::fs::write(out.join("version"), "1.5.27\n").unwrap();
+        let mut changes = a.state.sandbox_sign_ins.flows.subscribe();
+        let start = || call::<SandboxSignInStart>(&a, json!({ "agent": "antigravity" }));
+        start().await.unwrap();
+        let failed = loop {
+            let view = changes.recv().await.unwrap();
+            if view.phase == SandboxSignInPhase::Failed {
+                break view.problem.unwrap();
+            }
+        };
+        assert_eq!((failed.kind, failed.action.unwrap().id.as_str()), (ProblemKind::UpdateNeeded, "update_agent"));
+        assert!(!out.join("homes").exists(), "it wasn't tried");
+
+        let mut settings = a.state.settings.get();
+        settings.providers.get_mut(&ProviderKind::Antigravity).unwrap().binary = Some(out.join("gone").to_string_lossy().into_owned());
+        a.state.settings.set(settings).unwrap();
+        let missing = start().await.unwrap_err().problem().unwrap();
+        assert_eq!((missing.kind, missing.action.unwrap().id.as_str()), (ProblemKind::ToolMissing, "install_tool"));
+        assert_eq!(a.state.sandbox_sign_ins.flows.running(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn what_a_stopped_daemon_left_of_a_sign_in_is_gone_before_the_next_one() {
+        let Some((_cluster, a)) = one().await else { return };
+        fake_agy(&a);
+        let mut changes = a.state.sandbox_sign_ins.flows.subscribe();
+        let first = call::<SandboxSignInStart>(&a, json!({ "agent": "antigravity" })).await.unwrap();
+        until(&mut changes, SandboxSignInPhase::Waiting).await;
+        call::<SandboxSignInCancel>(&a, json!({ "id": first["id"] })).await.unwrap();
+        let run = a.root.join("run");
+        assert_eq!(std::fs::read_dir(run.join("sandbox-sign-in")).unwrap().count(), 0, "a canceled one leaves nothing");
+
+        for folder in ["sandbox-sign-in/one/home", "sandbox-renewal/two/home"] {
+            std::fs::create_dir_all(run.join(folder)).unwrap();
+            std::fs::write(run.join(folder).join("login"), RENEWS).unwrap();
+        }
+        clean_up(&a.state);
+        assert_eq!(holds(&a.root, RENEWS), Vec::<String>::new());
     }
 }
 
@@ -469,21 +641,52 @@ async fn each_agent_process_in_a_shared_box_gets_only_its_own_sign_in() {
     asks_to_sign_in(&crate::problem::typed(&error).unwrap(), ProviderKind::Cursor);
 }
 
-/// Antigravity's Google login renews itself wherever it is, so a box only ever gets a Gemini API key, which agy is told
-/// to use.
+#[test]
+fn a_google_sign_in_fits_only_antigravity_and_no_account_of_this_machine_does() {
+    let google = |login: String| Credential::Google { login: SecretText(login), email: None };
+    for agent in SANDBOX_AGENTS {
+        assert_eq!(google(google_login("1//0", "a@b.example")).fits(agent), agent == ProviderKind::Antigravity, "{agent:?}");
+    }
+    assert!(!google("{}".into()).fits(ProviderKind::Antigravity));
+    assert!(!Credential::Account { key: None, instance: "default".into() }.fits(ProviderKind::Antigravity));
+    assert_eq!(super::methods(ProviderKind::Antigravity), [SandboxSignInMethod::Browser, SandboxSignInMethod::ApiKey]);
+}
+
 #[tokio::test]
-async fn antigravity_runs_on_a_key_in_a_box_and_never_on_an_account() {
-    use kybern_drivers::antigravity::{API_KEY_ENV, KEY_LOGIN_ENV};
+async fn antigravity_in_a_box_uses_the_google_sign_in_or_the_key_and_never_both() {
+    use kybern_drivers::antigravity::{API_KEY_ENV, KEY_LOGIN_ENV, account::FILE_STORAGE_ENV, google_login as agy};
+    let home = crate::network::testutil::TempDir::new("box-google");
+    let google = |renews: &str| BoxAgentSignIn::Login {
+        login: SandboxAgentLogin::Google { login: SecretText(google_login(renews, "person@example.com")) },
+    };
+    let there = || agy::read_from(home.path()).map(|login| login.secrets().remove(0));
     let (logins, _) = in_a_box();
+    let start = async || {
+        let mut env = std::collections::BTreeMap::from([("HOME".to_string(), home.path().to_string_lossy().into_owned())]);
+        assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Antigravity, &mut env).await.unwrap(), None);
+        env
+    };
+
+    logins.give(ProviderKind::Antigravity, google("1//0one"));
+    let env = start().await;
+    assert_eq!((env[FILE_STORAGE_ENV].as_str(), env[API_KEY_ENV].as_str()), ("1", ""));
+    assert!(!kybern_drivers::antigravity::key_login(&env) && !format!("{env:?}").contains("1//0one"));
+    assert_eq!(there().as_deref(), Some("1//0one"));
+
+    // What agy renewed it to stays for the next session, until home says something else.
+    agy::put_into(home.path(), &GoogleLogin::parse(&google_login("1//0its-own", "person@example.com")).unwrap()).unwrap();
+    start().await;
+    assert_eq!(there().as_deref(), Some("1//0its-own"));
+    logins.give(ProviderKind::Antigravity, google("1//0two"));
+    start().await;
+    assert_eq!(there().as_deref(), Some("1//0two"));
+
     let key = SandboxAgentLogin::ApiKey { variable: API_KEY_ENV.into(), key: SecretText("made-up-key".into()) };
     logins.give(ProviderKind::Antigravity, BoxAgentSignIn::Login { login: key });
-    let mut env = std::collections::BTreeMap::new();
-    assert_eq!(logins.into_session(ThreadId::now_v7(), ProviderKind::Antigravity, &mut env).await.unwrap(), None);
+    let env = start().await;
     assert_eq!((env[API_KEY_ENV].as_str(), env[KEY_LOGIN_ENV].as_str()), ("made-up-key", "1"));
-    assert!(kybern_drivers::antigravity::key_login(&env));
-
-    assert_eq!(super::methods(ProviderKind::Antigravity), [SandboxSignInMethod::ApiKey]);
-    assert!(!Credential::Account { key: None, instance: "default".into() }.fits(ProviderKind::Antigravity));
+    assert!(kybern_drivers::antigravity::key_login(&env) && !env.contains_key(FILE_STORAGE_ENV));
+    assert!(!logins.has_google());
 }
 
 /// Codex reads no variable: the driver signs it in, and what Codex runs must not find the key.
@@ -554,6 +757,14 @@ fn a_sign_in_an_agent_prints_is_left_out_of_the_conversation() {
         assert!(!shown.contains("made-up-") && shown.contains("sign-in removed by Kybern"), "{shown}");
     }
     assert!(shown(&logins, printed).contains("PATH=/bin"));
+
+    // Google's access token is a new one each hour, which nobody told Kybern.
+    let google = "cat: 1//0MaDe-Up_MaDe-Up-1234 and ya29.a0MaDe-Up_MaDe-Up-later, done";
+    assert!(shown(&logins, google).contains("ya29."), "no such sign-in here");
+    let login = SandboxAgentLogin::Google { login: SecretText(google_login("1//0MaDe-Up_MaDe-Up-1234", "a@b.example")) };
+    logins.give(ProviderKind::Antigravity, BoxAgentSignIn::Login { login });
+    let shown = shown(&logins, google);
+    assert!(!shown.contains("MaDe-Up") && shown.contains(", done"), "{shown}");
 }
 
 // ---- API keys ----
@@ -634,6 +845,32 @@ async fn the_users_machines_share_the_sign_ins_and_the_newest_change_wins() {
     eventually("the removal reaches b", WAIT, || has(&b, None)).await;
     for node in [&a, &b] {
         assert_eq!(holds(&node.root, &token("")), Vec::<String>::new(), "sealed on both");
+    }
+}
+
+/// An older Kybern doesn't know a Google sign-in. It keeps what it has, goes on, and catches up after its update.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_machine_is_not_sent_a_google_sign_in() {
+    let Some(cluster) = Cluster::new(&[NodeSpec::owner("a"), NodeSpec::owner("b"), NodeSpec::owner("c")]) else { return };
+    let (a, b, c) = (node(&cluster, "a").await, node(&cluster, "b").await, node(&cluster, "c").await);
+    b.state.network.withhold_feature(features::SANDBOX_GOOGLE_SIGN_IN_V1);
+    cluster.form(&a, &[&b, &c], JoinVia::Auto).await;
+    eventually("linked", WAIT, || linked(&a, &b) && linked(&a, &c)).await;
+    let key = |node: &Node| match read(&store_of(node), ProviderKind::Antigravity).unwrap().credential {
+        Some(Credential::ApiKey { key, .. }) => Some(key.0),
+        _ => None,
+    };
+    call::<SandboxSignInSetKey>(&a, json!({ "agent": "antigravity", "key": "made-up-key" })).await.unwrap();
+    eventually("both have the key", WAIT, || key(&b).is_some() && key(&c).is_some()).await;
+
+    keep_google(&a.state, "1//0shared");
+    keep(&a.state, "after", Utc::now() + chrono::Duration::days(30));
+    eventually("the current one has it", WAIT, || kept_google(&c.state).as_deref() == Some("1//0shared")).await;
+    let claude = |node: &Node| read(&store_of(node), ProviderKind::ClaudeCode).unwrap().credential.is_some();
+    eventually("the older one has what was kept after it", WAIT, || claude(&b)).await;
+    assert_eq!(key(&b).as_deref(), Some("made-up-key"));
+    for node in [&a, &b, &c] {
+        assert_eq!(holds(&node.root, "1//0shared"), Vec::<String>::new());
     }
 }
 

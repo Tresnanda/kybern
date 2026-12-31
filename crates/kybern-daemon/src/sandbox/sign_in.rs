@@ -8,14 +8,14 @@
 //! threads, comes before the setting, and the other one never takes over by itself.
 //!
 //! They are separate from the user's accounts. Making, using or removing one never touches a normal login, and no
-//! harness folder is written.
+//! harness folder of this machine is written.
 //!
 //! | Agent | What a box gets |
 //! | --- | --- |
 //! | Claude Code | A token made for sandboxes with `claude setup-token` ([`flow`], or pasted), or an API key. Never the normal login: each renewal of that one ends every copy of it. |
 //! | Codex | The ChatGPT account of this machine, lent for a short time by the login broker. The part that renews it stays here. Or an OpenAI API key. |
 //! | Grok Build, OpenCode, Pi, Oh My Pi | An API key. |
-//! | Antigravity | A Gemini API key. `agy` takes no short-lived token from outside, and its Google login renews itself in the box: that one never goes there. |
+//! | Antigravity | A Google sign-in made for sandboxes with `agy login` ([`flow`]), or a Gemini API key. `agy` takes no short-lived token from outside, so the part that renews the sign-in is in the box too ([`google`]). Never the normal login or an account's. |
 //!
 //! * **Stored** as one sealed record per agent in the secret store (`sandbox.sign_in.<agent>`), and shared with the
 //!   user's other machines ([`share`]) so any of them can own a sandbox thread.
@@ -26,8 +26,8 @@
 //!
 //! The user's GitHub login goes to boxes beside them ([`github`]).
 //!
-//! A Claude subscription is only ever given to Claude Code: the record of another agent can't hold one
-//! ([`Credential::fits`]), however it got there.
+//! A Claude subscription is only ever given to Claude Code, and a Google sign-in to Antigravity: the record of another
+//! agent can't hold one ([`Credential::fits`]), however it got there.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
+use kybern_drivers::antigravity::google_login::GoogleLogin;
 use kybern_drivers::claude_setup_token::{SetupToken, TOKEN_PREFIX, VALID_FOR_DAYS};
 use kybern_protocol::methods::{AccountStatus, Method};
 use kybern_protocol::*;
@@ -51,13 +52,14 @@ pub mod at_service;
 mod flow;
 pub mod github;
 pub mod give;
+pub mod google;
 pub mod in_box;
 mod keys;
 pub mod share;
 #[cfg(test)]
 pub(super) mod tests;
 
-pub use flow::Flows;
+pub use flow::{Flows, clean_up};
 
 const NAME_PREFIX: &str = "sandbox.sign_in.";
 /// `Problem.subject` of a sign-in for sandboxes that didn't work; the daemon words it.
@@ -74,6 +76,8 @@ pub struct SandboxSignIns {
     renewals: Renewals,
     keys: keys::KeyChecks,
     pub github: github::Source,
+    /// One sign-in at a time comes home from a box ([`google::bring_home`]).
+    bringing: tokio::sync::Mutex<()>,
     /// One change to the stored records at a time.
     write: Mutex<()>,
 }
@@ -107,6 +111,12 @@ enum Credential {
         variable: String,
         key: SecretText,
     },
+    /// `agy login` for sandboxes: what it saved, which renews itself.
+    Google {
+        login: SecretText,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+    },
     /// An account of the machine that owns the thread. `key` finds the same account on another machine.
     Account {
         key: Option<String>,
@@ -122,6 +132,7 @@ impl Credential {
         match self {
             Self::SetupToken { token, .. } => agent == ProviderKind::ClaudeCode && token.0.starts_with(TOKEN_PREFIX),
             Self::ApiKey { variable, key } => key_variables(agent).contains(&variable.as_str()) && !is_subscription(&key.0),
+            Self::Google { login, .. } => agent == ProviderKind::Antigravity && GoogleLogin::parse(&login.0).is_some(),
             Self::Account { .. } | Self::Off => agent == ProviderKind::Codex,
         }
     }
@@ -188,6 +199,12 @@ fn keep_setup_token(state: &AppState, token: &SetupToken) -> Result<()> {
     })
 }
 
+/// Keep what a finished `agy login` saved.
+fn keep_google_login(state: &AppState, login: &GoogleLogin) -> Result<()> {
+    let credential = Credential::Google { login: SecretText(login.expose().to_string()), email: login.email() };
+    change(state, ProviderKind::Antigravity, |record| record.credential = Some(credential))
+}
+
 // ---- agents and what they take ----
 
 fn ensure_agent(agent: ProviderKind) -> Result<(), RpcError> {
@@ -207,9 +224,8 @@ fn methods(agent: ProviderKind) -> Vec<SandboxSignInMethod> {
     match agent {
         ProviderKind::ClaudeCode => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::SetupToken, SandboxSignInMethod::ApiKey],
         ProviderKind::Codex => vec![SandboxSignInMethod::Account, SandboxSignInMethod::ApiKey],
-        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Antigravity => {
-            vec![SandboxSignInMethod::ApiKey]
-        }
+        ProviderKind::Antigravity => vec![SandboxSignInMethod::Browser, SandboxSignInMethod::ApiKey],
+        ProviderKind::Cursor | ProviderKind::Opencode | ProviderKind::Pi | ProviderKind::Omp => vec![SandboxSignInMethod::ApiKey],
         // Not in `SANDBOX_AGENTS`: nothing signs them in.
         ProviderKind::Acp => vec![],
     }
@@ -403,6 +419,7 @@ async fn own(state: &AppState, agent: ProviderKind, renewing: bool) -> Result<Sa
             expires_at,
         }),
         Some(Credential::ApiKey { variable, key }) => Ok(SandboxAgentLogin::ApiKey { variable, key }),
+        Some(Credential::Google { login, .. }) => Ok(SandboxAgentLogin::Google { login }),
         Some(Credential::Off) => missing("sandboxes were told not to use this machine's account".into()),
         account @ (Some(Credential::Account { .. }) | None) if agent == ProviderKind::Codex => {
             let Some(instance) = account_here(state, account.as_ref()) else {
@@ -605,12 +622,19 @@ async fn view(state: &AppState, agent: ProviderKind) -> SandboxSignIn {
             let over = expires_at.is_some_and(|at| at <= Utc::now());
             sign_in.status = if over { SandboxSignInStatus::Expired } else { SandboxSignInStatus::SignedIn };
             // Kybern knows when one that it made itself ends.
-            sign_in.source = Some(if expires_at.is_some() { SandboxSignInSource::Browser } else { SandboxSignInSource::SetupToken });
+            sign_in.source = Some(match expires_at {
+                Some(_) => SandboxSignInSource::Browser { account: None },
+                None => SandboxSignInSource::SetupToken,
+            });
             sign_in.expires_at = *expires_at;
         }
         Some(Credential::ApiKey { variable, .. }) => {
             sign_in.status = SandboxSignInStatus::SignedIn;
             sign_in.source = Some(SandboxSignInSource::ApiKey { variable: variable.clone() });
+        }
+        Some(Credential::Google { email, .. }) => {
+            sign_in.status = SandboxSignInStatus::SignedIn;
+            sign_in.source = Some(SandboxSignInSource::Browser { account: email.clone() });
         }
         chosen @ (Some(Credential::Account { .. }) | None) if agent == ProviderKind::Codex => {
             if let Some(account) = account_here(state, chosen.as_ref()) {
@@ -668,6 +692,10 @@ pub async fn dispatch(state: &AppState, method: &str, params: Value) -> Result<V
         SandboxSignInSubmitCode::NAME => {
             let params = parse::<SandboxSignInSubmitCode>(params)?;
             answer::<SandboxSignInSubmitCode>(state.sandbox_sign_ins.flows.submit(&params.id, &params.code)?)
+        }
+        SandboxSignInChoosePlan::NAME => {
+            let params = parse::<SandboxSignInChoosePlan>(params)?;
+            answer::<SandboxSignInChoosePlan>(state.sandbox_sign_ins.flows.choose_plan(&params.id, params.plan)?)
         }
         SandboxSignInCancel::NAME => {
             answer::<SandboxSignInCancel>(state.sandbox_sign_ins.flows.cancel(&parse::<SandboxSignInCancel>(params)?.id).await?)
@@ -792,9 +820,7 @@ async fn use_account(state: &AppState, params: SandboxSignInAccountParams) -> Re
     ensure_agent(agent)?;
     if agent != ProviderKind::Codex {
         let hint = match agent {
-            ProviderKind::ClaudeCode => "Sign in for sandboxes instead, so your normal sign-in stays as it is.",
-            // agy takes no short-lived token, and the login that renews itself would be readable by everything in a box.
-            ProviderKind::Antigravity => "A Google login can't be lent to a sandbox safely. Add a Gemini API key instead.",
+            ProviderKind::ClaudeCode | ProviderKind::Antigravity => "Sign in for sandboxes instead, so your normal sign-in stays as it is.",
             _ => "Add an API key instead.",
         };
         return Err(refused_key(format!("Sandboxes can't use an account of {}", agent.display_name()), hint));

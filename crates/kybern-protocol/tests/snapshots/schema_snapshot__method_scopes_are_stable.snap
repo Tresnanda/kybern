@@ -66,6 +66,8 @@ expression: scopes
   - "accounts:write"
 - - sandbox.sign_ins.submit_code
   - "accounts:write"
+- - sandbox.sign_ins.choose_plan
+  - "accounts:write"
 - - sandbox.sign_ins.cancel
   - "accounts:write"
 - - sandbox.sign_ins.set_key
@@ -77,6 +79,8 @@ expression: scopes
 - - sandbox.sign_ins.remove
   - "accounts:write"
 - - box.sign_in
+  - "orchestration:operate"
+- - box.sign_in_now
   - "orchestration:operate"
 - - sandbox.github.get
   - "orchestration:read"

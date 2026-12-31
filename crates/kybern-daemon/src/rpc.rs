@@ -1760,6 +1760,7 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         BoxOpen::NAME => ok(crate::sandbox::box_mode::open(state, parse(params)?).await?),
         BoxAssetPut::NAME => ok(crate::network::asset_push::serve(state, parse(params)?)?),
         BoxSignIn::NAME => ok(crate::sandbox::sign_in::give::take_sign_in(state, params).await?),
+        BoxSignInNow::NAME => ok(crate::sandbox::sign_in::google::now(state, params).await?),
         BoxGit::NAME => ok(crate::sandbox::sign_in::give::take_git(state, params).await?),
         BoxAnswer::NAME => {
             if let Some(home) = &state.box_home {

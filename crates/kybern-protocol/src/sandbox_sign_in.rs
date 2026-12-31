@@ -51,8 +51,12 @@ pub enum SandboxSignInStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SandboxSignInSource {
-    /// Made for sandboxes in the browser (`claude setup-token`).
-    Browser,
+    /// Made for sandboxes in the browser: `claude setup-token`, or a Google sign-in for Antigravity.
+    Browser {
+        /// The email address of the Google account.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
     /// A token the user made with `claude setup-token` before and pasted. Only its form was checked, and nobody knows when
     /// it ends, so `expires_at` is absent: a turn that is refused is what tells.
     SetupToken,
@@ -174,8 +178,10 @@ pub enum SandboxSignInPhase {
     Starting,
     /// A page is ready to open.
     Waiting,
-    /// A pasted code is being checked.
+    /// A pasted code or a plan is being checked.
     Checking,
+    /// The account has several plans, and `plans` says which: go on with `choose_plan`.
+    Choosing,
     SignedIn,
     /// `problem` says why.
     Failed,
@@ -194,9 +200,12 @@ pub struct SandboxSignInFlow {
     /// The page that finishes by itself. It only works in a browser on the machine this daemon runs on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_page: Option<String>,
-    /// The last code didn't work; another one is awaited.
+    /// The last code didn't work; another one is awaited. `page` can be a new one then, and only its code works.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub code_rejected: bool,
+    /// While `phase` is `choosing`: the plans, as their maker names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<String>,
     /// The sign-in is given up then.
     pub expires_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +238,13 @@ pub struct SandboxSignInFlowParams {
 pub struct SandboxSignInCodeParams {
     pub id: String,
     pub code: SecretText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxSignInPlanParams {
+    pub id: String,
+    /// Its place in `SandboxSignInFlow.plans`, from 0.
+    pub plan: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -277,6 +293,13 @@ sign_in_method!(
     "sandbox.sign_ins.submit_code",
     Some(Scope::AccountsWrite),
     SandboxSignInCodeParams,
+    SandboxSignInFlow
+);
+sign_in_method!(
+    SandboxSignInChoosePlan,
+    "sandbox.sign_ins.choose_plan",
+    Some(Scope::AccountsWrite),
+    SandboxSignInPlanParams,
     SandboxSignInFlow
 );
 sign_in_method!(SandboxSignInCancel, "sandbox.sign_ins.cancel", Some(Scope::AccountsWrite), SandboxSignInFlowParams, SandboxSignInFlow);
@@ -420,8 +443,25 @@ sign_in_method!(BoxGit, "box.git", Some(Scope::OrchestrationOperate), BoxGitPara
 
 sign_in_method!(BoxSignIn, "box.sign_in", Some(Scope::OrchestrationOperate), BoxSignInParams, Empty);
 
+/// `box.sign_in_now`: whether an agent's sign-in that renews itself in the box is still the one `known` stands for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxSignInNowParams {
+    pub agent: ProviderKind,
+    /// A digest of the part that renews it.
+    pub known: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxSignInNowResult {
+    /// What the agent has now, when that is another one. The home machine trusts nothing in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<SecretText>,
+}
+
+sign_in_method!(BoxSignInNow, "box.sign_in_now", Some(Scope::OrchestrationOperate), BoxSignInNowParams, BoxSignInNowResult);
+
 /// What the home machine gives a box for its agent. It stays in the box daemon's memory and goes into the agent
-/// process's environment or over the agent's own connection, never into a file.
+/// process's environment or over the agent's own connection. Only [`Self::Google`] is written to a file.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SandboxAgentLogin {
@@ -435,6 +475,11 @@ pub enum SandboxAgentLogin {
         variable: String,
         key: SecretText,
     },
+    /// A Google sign-in made for sandboxes, as Antigravity keeps it. It renews itself, so it is in the agent's own file in
+    /// the box for as long as a thread there uses the agent.
+    Google {
+        login: SecretText,
+    },
 }
 
 impl std::fmt::Debug for SandboxAgentLogin {
@@ -442,6 +487,7 @@ impl std::fmt::Debug for SandboxAgentLogin {
         match self {
             Self::Token { login, .. } => write!(f, "SandboxAgentLogin::Token({login:?})"),
             Self::ApiKey { variable, .. } => write!(f, "SandboxAgentLogin::ApiKey({variable})"),
+            Self::Google { .. } => f.write_str("SandboxAgentLogin::Google"),
         }
     }
 }
@@ -456,6 +502,8 @@ mod tests {
             format!("{:?}", SandboxSignInKeyParams { agent: ProviderKind::Cursor, variable: None, key: SecretText("SENTINEL".into()) }),
             format!("{:?}", SandboxSignInCodeParams { id: "1".into(), code: SecretText("SENTINEL".into()) }),
             format!("{:?}", SandboxAgentLogin::ApiKey { variable: "CURSOR_API_KEY".into(), key: SecretText("SENTINEL".into()) }),
+            format!("{:?}", SandboxAgentLogin::Google { login: SecretText("SENTINEL".into()) }),
+            format!("{:?}", BoxSignInNowResult { login: Some(SecretText("SENTINEL".into())) }),
             format!(
                 "{:?}",
                 SandboxAgentLogin::Token {
@@ -472,6 +520,7 @@ mod tests {
                     page: Some("https://claude.ai/SENTINEL".into()),
                     local_page: Some("https://claude.ai/SENTINEL".into()),
                     code_rejected: false,
+                    plans: vec![],
                     expires_at: Utc::now(),
                     problem: None,
                 }

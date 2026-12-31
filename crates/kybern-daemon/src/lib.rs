@@ -273,14 +273,20 @@ pub(crate) async fn drain_queues(state: state::AppState) {
     }
 }
 
+/// What is logged: `RUST_LOG`, else `usual`. Never the messages on the sockets, which `tungstenite` writes out at `trace`:
+/// keys, pasted codes and sign-ins for sandboxes are among them.
+fn log_filter(usual: &str) -> EnvFilter {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(usual));
+    filter.add_directive("tungstenite=info".parse().expect("a directive"))
+}
+
 /// `kybernd --box-id …`: a daemon in a sandbox (`sandbox::box_mode`).
 async fn serve_box(args: &Args, id: uuid::Uuid) -> Result<()> {
     let work_dir = args.box_root.as_deref().ok_or_else(|| anyhow::anyhow!("--box-root is required with --box-id"))?;
     if args.box_start {
         return sandbox::box_mode::start(work_dir, id, args.port, &args.bind, args.box_probe.as_deref()).await;
     }
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_target(true).with_ansi(false).init();
+    tracing_subscriber::fmt().with_env_filter(log_filter("info")).with_target(true).with_ansi(false).init();
     widen_path();
     sandbox::box_mode::run(work_dir, id, args.port, &args.bind).await
 }
@@ -291,7 +297,7 @@ async fn serve() -> Result<()> {
         return serve_box(&args, id).await;
     }
     let paths = config::Paths::resolve(args.data_dir.clone())?;
-    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,kybern=debug"));
+    let filter = || log_filter("info,kybern=debug");
     // Windows' login item runs the daemon under a headless console, where its output goes nowhere:
     // it logs to `daemon.log` itself, as the app's own launch does. launchd and systemd keep the output.
     match login_service_log(args.login_service, &paths.root) {
@@ -324,6 +330,7 @@ async fn serve() -> Result<()> {
         println!("{}", state.bootstrap_token);
         return Ok(());
     }
+    sandbox::sign_in::clean_up(&state);
     state.login_service.use_platform().await;
     if args.login_service {
         state.login_service.mark_launched();

@@ -79,7 +79,7 @@ pub enum GithubCmd {
 pub enum SignInsCmd {
     /// Show which agents are signed in for sandboxes.
     List,
-    /// Sign Claude Code in with the browser.
+    /// Sign in with the browser: Claude Code, or Antigravity with Google.
     Start { agent: ProviderKind },
     /// Use an API key, or a token of `claude setup-token` for Claude Code, read from standard input.
     SetKey {
@@ -106,7 +106,8 @@ pub enum SignInsCmd {
 
 fn line(sign_in: &SandboxSignIn) -> String {
     let source = match &sign_in.source {
-        Some(SandboxSignInSource::Browser) => "  made for sandboxes".to_string(),
+        Some(SandboxSignInSource::Browser { account: Some(account) }) => format!("  made for sandboxes ({account})"),
+        Some(SandboxSignInSource::Browser { account: None }) => "  made for sandboxes".to_string(),
         Some(SandboxSignInSource::SetupToken) => "  pasted setup token, end unknown".to_string(),
         Some(SandboxSignInSource::ApiKey { variable }) => format!("  API key ({variable})"),
         Some(SandboxSignInSource::Account { account }) => format!("  account {account}"),
@@ -169,19 +170,29 @@ async fn sign_in(client: &Client, agent: ProviderKind, json: bool) -> Result<()>
                     eprintln!("Open this page and sign in:\n\n{}\n", flow.page.as_deref().unwrap_or_default());
                     page_shown = flow.page.clone();
                 }
-                eprint!("Paste the code it shows: ");
-                std::io::stderr().flush()?;
-                let code = tokio::task::spawn_blocking(|| {
-                    let mut code = String::new();
-                    std::io::stdin().lock().read_line(&mut code).map(|_| SecretText(code.trim().to_string()))
-                })
-                .await??;
-                if code.0.is_empty() {
+                let Some(code) = typed("Paste the code it shows: ").await? else {
                     client.call::<SandboxSignInCancel>(SandboxSignInFlowParams { id: id.clone() }).await?;
                     eprintln!("Canceled.");
                     return Ok(());
-                }
+                };
                 flow = client.call::<SandboxSignInSubmitCode>(SandboxSignInCodeParams { id: id.clone(), code }).await?;
+            }
+            SandboxSignInPhase::Choosing => {
+                eprintln!("\nYour account has several plans:");
+                for (at, plan) in flow.plans.iter().enumerate() {
+                    eprintln!("  {}. {plan}", at + 1);
+                }
+                let Some(plan) = typed(&format!("Use which one (1-{}): ", flow.plans.len())).await? else {
+                    client.call::<SandboxSignInCancel>(SandboxSignInFlowParams { id: id.clone() }).await?;
+                    eprintln!("Canceled.");
+                    return Ok(());
+                };
+                let Some(plan) = plan.0.parse::<u32>().ok().and_then(|n| n.checked_sub(1)).filter(|at| (*at as usize) < flow.plans.len())
+                else {
+                    eprintln!("Type the number of a plan.");
+                    continue;
+                };
+                flow = client.call::<SandboxSignInChoosePlan>(SandboxSignInPlanParams { id: id.clone(), plan }).await?;
             }
             SandboxSignInPhase::SignedIn => break,
             SandboxSignInPhase::Canceled => return Err(anyhow!("The sign-in was canceled.")),
@@ -194,6 +205,18 @@ async fn sign_in(client: &Client, agent: ProviderKind, json: bool) -> Result<()>
     }
     let all = client.call::<SandboxSignInsList>(Empty {}).await?.sign_ins;
     all.iter().find(|sign_in| sign_in.agent == agent).map_or(Ok(()), |sign_in| show(sign_in, json))
+}
+
+/// The line typed after `prompt`; `None` for an empty one.
+async fn typed(prompt: &str) -> Result<Option<SecretText>> {
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    let line = tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line).map(|_| SecretText(line.trim().to_string()))
+    })
+    .await??;
+    Ok(Some(line).filter(|line| !line.0.is_empty()))
 }
 
 /// A key or token from standard input.

@@ -323,6 +323,7 @@ pub fn allows(method: &str) -> bool {
                 | BoxAssetPut::NAME
                 | BoxAnswer::NAME
                 | BoxSignIn::NAME
+                | BoxSignInNow::NAME
                 | BoxGit::NAME
                 | BoxPrepare::NAME
                 | BoxCommits::NAME
