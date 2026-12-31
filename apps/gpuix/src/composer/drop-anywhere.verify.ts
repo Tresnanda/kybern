@@ -171,6 +171,7 @@ try {
     const packed = got.files.find((x) => x.name === 'designs.tar.gz')!
     assert.equal(execFileSync('tar', ['-xzOf', packed.path, 'designs/tokens.json'], { encoding: 'utf8' }), '{"radius":8}')
     assert(!existsSync(path.join(here.at, 'notes.txt')), 'nothing lands in the project')
+    await until(async () => (await mac.call('threads.get', { thread_id: here.thread })).thread.status === 'idle', 'the turn to end'); await Bun.sleep(1500); await settle(); await settle(); await shot('sent')
     pass('this machine: image, PDF, text, SVG and folder on the transcript reach the agent whole')
   })
 
