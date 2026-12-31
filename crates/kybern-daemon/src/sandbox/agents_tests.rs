@@ -303,8 +303,11 @@ async fn the_user_can_stop_all_agents_in_sandboxes() {
     assert_eq!(stopped["stopped"], json!([child.id]));
     assert_eq!(caller.finished(&child).await["status"], "cancelled");
     world.reaches(child.id, SandboxStage::Asleep).await;
-    let branch = format!("kybern/{}:half.txt", child.id);
-    assert_eq!(git(&caller.app(), &["show", &branch]), "done", "what it did is kept");
+    // Its work is at home before the box sleeps; the branch moves to it just after.
+    let branch = format!("kybern/{}", child.id);
+    let kept = async || git(&caller.app(), &["ls-tree", "--name-only", &branch]).lines().any(|file| file == "half.txt");
+    world.eventually("what it did is on its branch", kept).await;
+    assert_eq!(git(&caller.app(), &["show", &format!("{branch}:half.txt")]), "done", "what it did is kept");
     let line = world.call("sandboxes.agents.get", json!({ "thread_id": caller.id })).await;
     assert_eq!((&line["running"], &line["price_micros_per_hour"]), (&json!(0), &Value::Null), "{line}");
 

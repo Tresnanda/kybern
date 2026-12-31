@@ -277,8 +277,8 @@ Release order:
 2. Merge it.
 3. Wait for the full CI suite, macOS tests included, on that exact main commit;
    stable version bumps run it automatically. Otherwise dispatch
-   `gh workflow run ci.yml --ref main` while main points at the candidate (the
-   nightly run of that commit also counts). The release gate
+   `gh workflow run ci.yml --ref main` while main points at the candidate.
+   The release gate
    (`scripts/check-release-ci.mjs`) rejects filtered runs with skipped jobs and
    checks for a different commit.
 4. Wait for main's Dist prebuild run of that commit (and main's WPE run if the
@@ -314,13 +314,23 @@ point: review the diff, then `INSTA_UPDATE=always cargo test -p kybern-protocol`
 CI runs fmt and clippy on ubuntu and macos and the Rust tests on ubuntu, checks
 every Rust target on Windows without running tests, and runs the GPUIX,
 shared-client and release checks on ubuntu (see Cross-platform checks for the
-GPUIX on-screen checks). The macOS tests run nightly, on manual runs, on stable
+GPUIX on-screen checks). The macOS tests run on manual runs, on stable
 version bumps (the release gate needs them) and when CI itself changes, so a
-macOS-only test failure can surface a day late; clippy still catches macOS
+macOS-only test failure can surface at a stable release; before one, or after
+macOS-specific work, run `gh workflow run ci.yml --ref main`. Clippy still catches macOS
 compile errors on every change. The tests run in three legs per runner (the
 daemon's unit tests; the integration tests and binaries of the daemon and the
 shipped `kybern` package; every other crate), so no runner compiles the daemon
 twice at once, and sccache keeps the workspace's library crates between runs.
+The daemon's unit tests run on an 8-core instabox box, and macOS clippy on an
+instabox Mac, while the repository variables `INSTABOX_LINUX`
+(`instabox-large`) and `INSTABOX_MACOS` name a label. If those jobs stay
+queued, `instabox ci` says why; to use GitHub's runners instead, run
+`gh variable delete <name>`, cancel the run and start it again. instabox costs
+money, so only this repository's pull requests use it; main, manual and
+fork runs, signing and publishing use GitHub's free runners. CI doesn't
+repeat a job that already passed for exactly the same code, so main after an
+up-to-date pull request takes seconds.
 The Rust tests run under cargo-nextest (`.config/nextest.toml`), each in its own
 process; the workspace has no doctests, which nextest skips, so the first one
 needs `cargo test --workspace --doc` added to `ci.yml`. Every workflow must
@@ -496,6 +506,12 @@ stops frames: wheel scrolls never land and captures fail.
 Every PR body, including release and delegated-agent PRs, uses this template
 (also in `.github/pull_request_template.md`). Skip preambles, keep prose brief,
 and use the project's own terms (`docs/architecture.md`).
+
+Open every PR as a draft (`gh pr create --draft`). Drafts skip the Rust jobs,
+which cost money. Push all your fixes, then run `gh pr ready` once and wait for
+the `CI` check; a draft's `CI (draft)` doesn't count for merging. If CI fails or
+more work comes up, run `gh pr ready --undo` before pushing again, collect every
+fix, and mark it ready once more.
 
 ```markdown
 ## Summary

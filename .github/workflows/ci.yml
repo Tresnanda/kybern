@@ -4,18 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Nightly: the full suite, with the macOS tests pull requests and ordinary
-  # main pushes skip.
-  schedule:
-    - cron: '41 2 * * *'
-  # Full checks for a release candidate that did not itself bump the version.
+    # Marking a draft ready runs the Rust jobs that drafts skip.
+    types: [opened, synchronize, reopened, ready_for_review]
+  # The full suite, with the macOS tests that pull requests and ordinary main
+  # pushes skip: for a release candidate that did not itself bump the version,
+  # or whenever macOS needs a look.
   workflow_dispatch:
 
 # A new push to a pull request supersedes its running checks. Pushes to main
 # never cancel anything: each commit has its own group, because a release
 # waits for the exact commit's main run (scripts/check-release-ci.mjs) and a
-# shared group would drop the pending run of an intermediate commit. The
-# nightly run has its own group, so it never waits behind a push.
+# shared group would drop the pending run of an intermediate commit.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -31,9 +30,11 @@ env:
 jobs:
   changes:
     # PRs and ordinary main pushes run only affected jobs, and test on Linux
-    # only (macOS runs clippy). Stable version bumps on main, manual and
-    # nightly runs, and changes to CI itself also run the macOS tests (`full`),
-    # which the exact-commit release gate requires.
+    # only (macOS runs clippy). Stable version bumps on main, manual
+    # runs and changes to CI itself also run the macOS tests (`full`), which the exact-commit release gate requires.
+    # Drafts skip the Rust jobs, and a job that already passed for exactly this
+    # code (the same git tree) is not run again: main after an up-to-date pull
+    # request.
     # scripts/ci-paths.mjs owns the paths, which are inputs of each job:
     #   rust     the Cargo workspace and the transcript fixtures its tests embed
     #   release  the scripts, workflows, dist config and Cursor SDK host the
@@ -49,12 +50,15 @@ jobs:
       contents: read
       # The pull request's file list.
       pull-requests: read
+      # Earlier runs of the same code.
+      actions: read
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
       release: ${{ steps.paths.outputs.release }}
       gpuix: ${{ steps.paths.outputs.gpuix }}
       engine: ${{ steps.paths.outputs.engine }}
       full: ${{ steps.paths.outputs.full }}
+      tree: ${{ steps.paths.outputs.tree }}
       # The runners the test job uses: Linux always, macOS on full runs.
       test-os: ${{ steps.paths.outputs.full == 'true' && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]' }}
     steps:
@@ -88,7 +92,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    # INSTABOX_MACOS: see the test job.
+    runs-on: ${{ matrix.os == 'macos-15' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_MACOS || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
@@ -139,7 +144,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.test-os) }}
         part: [daemon, processes, workspace]
-    runs-on: ${{ matrix.os }}
+    # The daemon's 2,200 unit tests need cores: they take 2 minutes on
+    # instabox's 8-core box and 4 to 6 on GitHub's 4-core runner. The repository
+    # variables INSTABOX_LINUX and INSTABOX_MACOS name the instabox label to use;
+    # delete one to go back to GitHub's runners. instabox costs money, so only
+    # pull requests use it: main, manual runs and pull requests from
+    # forks stay on GitHub. Job names keep GitHub's label, which the release
+    # gate looks up.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && matrix.part == 'daemon' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.INSTABOX_LINUX || matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -148,8 +160,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       # sccache keeps the workspace's own library crates (which rust-cache does
       # not keep) in the Actions cache by content hash, so a crate a change did
-      # not touch is not compiled again. Only main and the nightly run write;
-      # pull requests read main's entries.
+      # not touch is not compiled again. Only main writes; pull requests
+      # read its entries.
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: 'true'
       SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
@@ -315,8 +327,9 @@ jobs:
   ci:
     # One check that is red when any job failed or was cancelled, and green when
     # the jobs a change does not need were skipped. A branch protection
-    # rule needs only this name.
-    name: CI
+    # rule needs only this name. A draft's has another one, so its green check
+    # never lets a pull request merge between "ready" and the Rust jobs' start.
+    name: ${{ github.event.pull_request.draft && 'CI (draft)' || 'CI' }}
     if: always()
     needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper, ui-engine]
     runs-on: ubuntu-24.04
@@ -326,3 +339,13 @@ jobs:
         run: |
           echo "job results: $RESULTS"
           case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
+          echo "$RESULTS" > passed.txt
+      # scripts/ci-paths.mjs looks for it before it runs a job for the same code again.
+      - name: Note which code passed
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-passed-${{ needs.changes.outputs.tree }}
+          path: passed.txt
+          retention-days: 14
+          overwrite: true
