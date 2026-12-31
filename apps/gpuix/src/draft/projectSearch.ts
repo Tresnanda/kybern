@@ -1,11 +1,15 @@
 // The project pickers' rules as plain functions: what a query matches, in which order, and what tells two projects of one name apart.
-import type { Project } from '../../../../packages/kybern-client/src/types.ts'
+import type { Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 type Named = Pick<Project, 'id' | 'name' | 'path'>
 
-/** Used last first, then the ones never used, by name. */
-export function orderByUse<P extends Named>(projects: readonly P[], uses: ReadonlyMap<string, number>): P[] {
-  return [...projects].sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || a.name.localeCompare(b.name))
+/** Used last first, then by their newest thread (nothing is noted before the first use), then by name. */
+export function orderByUse<P extends Named>(projects: readonly P[], uses: ReadonlyMap<string, number>, threads: readonly Pick<Thread, 'project_id' | 'updated_at'>[] = []): P[] {
+  const newest = new Map<string, string>()
+  for (const thread of threads) if (thread.updated_at > (newest.get(thread.project_id) ?? '')) newest.set(thread.project_id, thread.updated_at)
+  return [...projects].sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0)
+    || (newest.get(b.id) ?? '').localeCompare(newest.get(a.id) ?? '')
+    || a.name.localeCompare(b.name))
 }
 
 /** "my-app", "my_app" and "MyApp" are found as "my app". */

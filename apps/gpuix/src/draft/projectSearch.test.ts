@@ -9,6 +9,11 @@ test('used last first, then the never used ones by name', () => {
   expect(names(orderByUse(['c', 'b', 'a', 'd'].map((name) => project(name)), uses))).toEqual(['d', 'b', 'a', 'c'])
 })
 
+test('without a use noted, the newest thread decides, behind every used one', () => {
+  const threads = [{ project_id: 'c', updated_at: '2026-12-30T10:00:00Z' }, { project_id: 'a', updated_at: '2026-12-29T10:00:00Z' }, { project_id: 'c', updated_at: '2026-12-01T10:00:00Z' }]
+  expect(names(orderByUse(['a', 'b', 'c', 'd'].map((name) => project(name)), new Map([['d', 1]]), threads))).toEqual(['d', 'c', 'a', 'b'])
+})
+
 describe('search', () => {
   test('the start of the name, then of a word, then elsewhere in the name, then the path', () => {
     const list = [project('notes', '/home/sam/web/notes'), project('cobweb'), project('acme-web'), project('website')]

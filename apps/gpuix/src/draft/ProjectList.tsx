@@ -12,7 +12,7 @@ import { machineHub } from '../machines/index.ts'
 import { N } from '../nav/glyphs.ts'
 import { usesOf } from '../nav/recentProjects.ts'
 import { isEmacsCtrl } from '../platform/keys.ts'
-import { machinesOfProject } from '../state.ts'
+import { getState, machinesOfProject } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { matchRank, meansFreeChat, orderByUse, projectHints, searchProjects } from './projectSearch.ts'
 
@@ -45,7 +45,7 @@ export function ProjectList({ projects, current, onPick, onFree, onAdd, room, te
   const { renderer } = useGpuix()
   const close = useClosePicker()
   // The order holds while the list is open, whatever happens in the threads behind it.
-  const [order] = useState(() => new Map(orderByUse(projects, usesOf(projects)).map((project, index) => [project.id, index])))
+  const [order] = useState(() => new Map(orderByUse(projects, usesOf(projects), getState().threads).map((project, index) => [project.id, index])))
   const listed = useMemo(() => projects
     .filter((project) => !isFreeChatProject(project.id))
     .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || a.name.localeCompare(b.name)), [projects, order])
