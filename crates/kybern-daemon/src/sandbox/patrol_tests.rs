@@ -68,8 +68,10 @@ impl World {
         .await;
     }
 
+    /// Of the last days and not of this month: on its last day a test's clock passes into the next one.
     async fn spent(&self) -> SandboxSpend {
-        let cost: SandboxesCostResult = serde_json::from_value(self.call("sandboxes.cost", json!({})).await).unwrap();
+        let params = json!({ "since": self.now() - Time::days(7) });
+        let cost: SandboxesCostResult = serde_json::from_value(self.call("sandboxes.cost", params).await).unwrap();
         cost.total
     }
 
