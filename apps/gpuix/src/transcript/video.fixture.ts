@@ -24,16 +24,6 @@ if (process.env.VIDEO_NATIVE !== '1') {
   }
   setVideoEngine(engine)
 }
-// Where the app puts the player, one line per order: `at` is null where it takes it away. The player floats over the window, so
-// one that isn't told to leave stays over whatever comes next.
-if (process.env.VIDEO_PLACES) {
-  const { webHost } = await import('../native/webview.ts'), { appendFileSync } = await import('node:fs')
-  const place = webHost.place.bind(webHost), hide = webHost.hide.bind(webHost), destroy = webHost.destroy.bind(webHost)
-  const say = (id: string, at: unknown) => { if (id.startsWith('video:')) appendFileSync(process.env.VIDEO_PLACES!, JSON.stringify({ id, at }) + '\n') }
-  webHost.place = (id, rect, clip, ...rest) => { say(id, clip); place(id, rect, clip, ...rest) }
-  webHost.hide = id => { say(id, null); hide(id) }
-  webHost.destroy = id => { say(id, null); destroy(id) }
-}
 if (process.env.VIDEO_LOG === '1') {
   const { webHost } = await import('../native/webview.ts')
   webHost.subscribe(e => { if (e.id.startsWith('video:') && e.type !== 'visibility') console.error('[video]', Math.round(performance.now()), e.id.slice(-4), e.type, e.state ?? '', e.time?.toFixed(2) ?? '', e.message ?? '') })
@@ -45,3 +35,8 @@ if (process.env.VIDEO_RELAY === '1') {
   KybernClient.prototype.openPage = function (path) { const base = this.endpoint.url.replace(/^ws/, 'http').replace(/\/ws$/, ''); return openRelay(`${base}${path}`, base) }
 }
 await import('../main.tsx')
+// A notice as tall as they get, once the check asks for one with this file. After the app: it picks the native addon.
+if (process.env.VIDEO_NOTICE) {
+  const { existsSync, rmSync } = await import('node:fs'), { toast } = await import('../shell/toasts.tsx')
+  setInterval(() => { if (existsSync(process.env.VIDEO_NOTICE!)) { rmSync(process.env.VIDEO_NOTICE!); toast.info('The recording is ready', { description: 'It runs for twelve seconds and has sound. '.repeat(10), duration: 6000 }) } }, 200)
+}

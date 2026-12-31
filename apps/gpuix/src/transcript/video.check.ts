@@ -1,14 +1,17 @@
 // A reply's videos, driven in a real window: the thumbnail, play, pause, scrub, the large player, one at a time, a missing
-// file. Its own scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4`,
-// `clip.webm` and `turned.mp4` (filmed on a phone held upright: its picture is stored on its side).
+// file, and the picture as part of the chat: it scrolls and clips with it, and menus, dialogs and notices cover it. Its own
+// scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4`, `clip.webm` and `turned.mp4` (filmed on a
+// phone held upright: its picture is stored on its side), all of ffmpeg's `testsrc2`: its strong colours are how the check
+// finds a picture.
 //   VIDEO_FILES=<dir> KYBERND=<kybernd> VISUAL_SCRATCH=<…/gpuix-scratch/video> bun src/transcript/video.check.ts <out> [dark|light]
-// `VIDEO_STEP=send` only sends a message while one plays. `VIDEO_RELAY=1` brings them as another machine's come.
+// `VIDEO_STEP=send` only sends a message while one plays, `play` stops before the other thread. `VIDEO_RELAY=1` brings them as another machine's come.
 // On macOS and Windows `VIDEO_NATIVE=1` plays with the system's player; elsewhere the fixture's stand-in answers for it.
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { CLIENT_DIR, connect, CREDS_DIR, DATA_DIR, SCRATCH, startDaemon, stopPid } from '../../visual/fixture.ts'
+import { pixels } from '../../native/png.ts'
 import { launchFixture } from '../requests/harness.ts'
 
 const out = path.resolve(process.argv[2] ?? 'video-check'), theme = process.argv[3] ?? 'dark', native = process.env.VIDEO_NATIVE === '1'
@@ -34,31 +37,48 @@ const videos = await thread('Opening animation', 'Record the opening animation',
 await thread('Other takes', 'And the others?', 'Filmed on the phone:\n\n![Phone take](turned.mp4)\n\nAn older take, saved for the web:\n\n![Web take](clip.webm)\n\nThe last one is still rendering:\n\n![Final render](missing.mp4)')
 db.close()
 
-const places = path.join(SCRATCH, 'video-places.jsonl')
-rmSync(places, { force: true })
-/** Where the player was last put, null where it was taken away. */
-const placed = () => existsSync(places) ? (JSON.parse(readFileSync(places, 'utf8').trim().split('\n').pop()!) as { at: { y: number; height: number } | null }).at : null
+const notice = path.join(SCRATCH, 'video-notice')
+rmSync(notice, { force: true })
 
 const problems: string[] = [], began = Date.now()
 const check = (ok: unknown, what: string) => { console.log(ok ? 'ok  ' : 'FAIL', what, `${((Date.now() - began) / 1000).toFixed(1)}s`); if (!ok) problems.push(what) }
 async function open(threadId: string, more: Record<string, string> = {}) {
-  const f = await launchFixture(path.join(import.meta.dir, 'video.fixture.ts'), { GPUIX_BACKGROUND: native ? '0' : '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_DATA_DIR: DATA_DIR, KYBERN_URL: `ws://127.0.0.1:${state.port}/ws`, KYBERN_TOKEN: state.token, KYBERN_GPUIX_THREAD: threadId, VIDEO_PLACES: places, KYBERN_CLIENT_CONFIG_DIR: CLIENT_DIR, KYBERN_GPUIX_CREDENTIALS_DIR: CREDS_DIR, ...more })
+  const f = await launchFixture(path.join(import.meta.dir, 'video.fixture.ts'), { GPUIX_BACKGROUND: native ? '0' : '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_WINDOW_SIZE: `${whole.width}x${whole.height}`, KYBERN_DATA_DIR: DATA_DIR, KYBERN_URL: `ws://127.0.0.1:${state.port}/ws`, KYBERN_TOKEN: state.token, KYBERN_GPUIX_THREAD: threadId, VIDEO_NOTICE: notice, KYBERN_CLIENT_CONFIG_DIR: CLIENT_DIR, KYBERN_GPUIX_CREDENTIALS_DIR: CREDS_DIR, ...more })
   pid = f.pid
   await f.app.getByTestId('app-ready').waitFor({ timeoutMs: 40_000 })
   for (const end = Date.now() + 12_000; !await f.app.getByTestId('thread-video').count(); await Bun.sleep(100)) if (Date.now() > end) { await f.app.screenshot({ path: path.join(out, 'stuck.png') }); throw Error('The reply never showed its videos.') }
   return f
 }
-/** What is on screen: the window's own picture has no native video in it, so with one Windows composes the window alone (nothing
- *  else on the desktop is saved) and a Mac gives the whole screen. */
+/** With the system's player: the window as the system shows it, not one GPUI draws for the picture, so frames that are never
+ *  presented fail. Points are the window's own, at any display scale. */
 const windows = native && process.platform === 'win32' ? await import('../../native/win-input.ts') : null
-let pid = 0
-const compose = (name: string) => windows!.capture(windows!.windowOf(windows!.findWindow(pid)), path.join(out, `${name}-${theme}.png`))
-const shoot = async (app: Awaited<ReturnType<typeof open>>['app'], name: string) => {
+let pid = 0, macWindow = ''
+/** The window, and the part of it the chat scrolls in. */
+let whole: Box = { x: 0, y: 0, width: 1000, height: 720 }, chat = whole
+type App = Awaited<ReturnType<typeof open>>['app']
+type Look = { at(x: number, y: number): number[] }
+async function look(app: App, name: string): Promise<Look> {
   const file = path.join(out, `${name}-${theme}.png`)
-  if (windows) compose(name)
-  else if (native) Bun.spawnSync(['/usr/sbin/screencapture', '-x', file])
-  else await app.screenshot({ path: file })
+  if (windows) return windows.capture(windows.windowOf(windows.findWindow(pid)), file)
+  if (native) {
+    macWindow ||= Bun.spawnSync(['swift', path.join(import.meta.dir, '../tasks/round7-window-id.swift'), String(pid)]).stdout.toString().trim()
+    await Bun.spawn(['/usr/sbin/screencapture', '-x', '-o', '-l', macWindow, file]).exited
+  } else await app.screenshot({ path: file })
+  const image = pixels(file), scale = image.w / whole.width
+  return { at: (x, y) => image.at(Math.min(image.w - 1, Math.max(0, Math.round(x * scale))), Math.min(image.h - 1, Math.max(0, Math.round(y * scale)))) }
 }
+/** The test videos are pure colours, Kybern is greys and one calm blue. */
+const vivid = (color: number[]) => Math.max(...color) - Math.min(...color) > 130
+type Box = { x: number; y: number; width: number; height: number }
+/** How much of a box is a video's picture, 0 to 1. */
+const picture = (seen: Look, box: Box, across = 20, down = 20) => { let n = 0; for (let x = 0; x < across; x++) for (let y = 0; y < down; y++) if (vivid(seen.at(box.x + (x + 0.5) * box.width / across, box.y + (y + 0.5) * box.height / down))) n++; return n / across / down }
+/** Where the pictures in one column begin and end. */
+const runs = (seen: Look, x: number) => {
+  const found: [number, number][] = []
+  for (let y = 0; y < whole.height; y += 0.5) if (vivid(seen.at(x, y))) { const last = found.at(-1); if (last && y - last[1] < 14) last[1] = y; else found.push([y, y]) }
+  return found.filter(([from, to]) => to - from > 14)
+}
+const overlap = (a: Box, b: Box): Box => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y) } }
 function finish(): never {
   client.close?.()
   stopPid(state.daemonPid)
@@ -77,7 +97,7 @@ try {
   const expand = async () => { const b = (await app.getByTestId('thread-video-expand').all())[0]!.bounds!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
   const time = async () => (await app.getByTestId('video-time').textContent()).split(' / ')[0]!
   const seconds = async () => { const [m, s] = (await time()).split(':').map(Number); return m! * 60 + s! }
-  const runs = async () => { const before = await seconds(); await Bun.sleep(1200); return await seconds() > before }
+  const advances = async () => { const before = await seconds(); await Bun.sleep(1200); return await seconds() > before }
   const scroll = async (by: number) => { await app.mouse.wheel({ x: 700, y: 400 }, 0, by); await Bun.sleep(700) }
   /** The chat jumps to a message as it is sent, and the video is no longer in view. */
   const sending = async () => {
@@ -86,91 +106,142 @@ try {
     await Bun.sleep(1000)
     await scroll(900)
     await app.mouse.click(await middle(0))
-    await until('it plays again', runs)
+    await until('it plays again', advances)
     await scroll(-60)
-    check(!native || !!placed(), 'the player is over its picture')
-    await shoot(app, '13-before-sending')
+    check(picture(await look(app, '13-before-sending'), await box(0)) > 0.9, 'its picture is in the reply')
     await app.getByTestId('composer').fill('Thanks. Now make it a second shorter, please.')
     await app.getByTestId('composer').press('enter')
     await Bun.sleep(2500)
-    await shoot(app, '14-sent')
-    check(!placed(), 'sending a message takes the player away with its row')
+    check(picture(await look(app, '14-sent'), chat, 60, 60) < 0.005, 'sending a message takes the picture away with its row')
     await scroll(900)
-    await until('scrolling back brings it', async () => { const at = placed(), b = await box(0); return !!at && Math.abs(at.y + at.height - b.y - b.height) < 2 })
-    await shoot(app, '15-back')
+    await until('scrolling back brings it', async () => picture(await look(app, '15-back'), overlap(await box(0), chat)) > 0.9)
     await app.getByTestId('rail-settings').click()
     await app.getByTestId('settings-back').waitFor({ timeoutMs: 8000 })
-    check(!native || !placed(), 'Settings closes it')
+    check(picture(await look(app, '16-settings'), chat, 60, 60) < 0.005, 'Settings leaves nothing of it')
+  }
+  /** Scrolls until the first video's upper edge is there. */
+  const bring = async (y: number) => { for (let i = 0; i < 4; i++) { const by = y - (await box(0)).y; if (Math.abs(by) < 2) return; await scroll(by) } }
+  /** What a photo does: moves with the text, ends at the chat's edges, lies under what opens over it. */
+  const inTheChat = async () => {
+    // Its lower edge and the upper edge of the next video's thumbnail, which GPUI draws as an image, while the chat moves.
+    const right = first.x + first.width * 0.9, left = first.x + 100, gaps: number[] = [], edges: number[] = []
+    for (let i = 0; i < 8; i++) {
+      const wheel = app.mouse.wheel({ x: 700, y: 400 }, 0, i < 4 ? -45 : 45)
+      const seen = await look(app, `scroll-${i}`), lower = runs(seen, right)[0], next = runs(seen, left)[1]
+      await wheel
+      if (lower && next && next[0] > lower[1]) { gaps.push(next[0] - lower[1]); edges.push(lower[1]) }
+    }
+    check(gaps.length >= 5 && Math.max(...edges) - Math.min(...edges) > 40 && Math.max(...gaps) - Math.min(...gaps) <= 1, `it scrolls with the chat (at ${edges.join(', ')}; the next one ${[...new Set(gaps)].join(', ')} below)`)
+    await bring(chat.y - 60)
+    const high = await look(app, 'clip-top'), top = await box(0)
+    check(top.y < chat.y - 20 && picture(high, { ...top, y: 0, height: chat.y - 1 }) === 0 && picture(high, overlap(top, { ...chat, y: chat.y + 24 })) > 0.9, `it ends at the chat's upper edge (${Math.round(chat.y - top.y)} points of it are above)`)
+    const covered = async (name: string, what: string, testIds: string[]) => {
+      await Bun.sleep(500)
+      const seen = await look(app, name), video = overlap(await box(0), chat)
+      const parts = await Promise.all(testIds.map(async id => overlap(await app.getByTestId(id).bounds(), video)))
+      const over = parts.filter(part => part.width > 20 && part.height > 8)
+      check(over.length > 0 && over.every(part => picture(seen, part) < 0.02), `${what} covers it (${over.map(part => `${Math.round(part.width)}×${Math.round(part.height)}: ${(picture(seen, part) * 100).toFixed(1)} %`).join(', ') || 'they never met'})`)
+    }
+    if (!await advances()) await app.mouse.click(await middle(0))
+    const composer = await app.getByTestId('composer').bounds()
+    await bring(composer.y - 220)
+    await app.getByTestId('composer-plus').click()
+    await covered('over-menu', 'a menu', ['add-files', 'add-mention', 'add-command'])
+    await app.getByTestId('app-ready').press('escape')
+    await Bun.sleep(300)
+    await bring(chat.y + 80)
+    await app.getByTestId('app-ready').press(process.platform === 'darwin' ? 'cmd-k' : 'ctrl-k')
+    await app.getByTestId('palette').waitFor({ timeoutMs: 4000 })
+    await covered('over-dialog', 'a dialog', ['palette'])
+    await app.getByTestId('app-ready').press('escape')
+    await Bun.sleep(300)
+    await bring(composer.y - 300)
+    writeFileSync(notice, '')
+    await app.getByTestId('toast-info').waitFor({ timeoutMs: 4000 })
+    await covered('over-notice', 'a notice', ['toast-info'])
+    await scroll(900)
   }
   await Bun.sleep(2500)
+  whole = await app.getByTestId('app-ready').bounds()
+  chat = await app.getByTestId('transcript').bounds()
+  console.log('     window', JSON.stringify(whole), 'chat', JSON.stringify(chat))
   if (process.env.VIDEO_STEP === 'send') { await sending(); await f.close(); finish() }
   await scroll(900)
-  await shoot(app, '1-rest')
-  const first = await box(0)
+  const rest = await look(app, '1-rest'), first = await box(0)
   check(Math.abs(first.width / first.height - 16 / 9) < 0.02, `a wide video keeps its shape (${first.width}×${first.height})`)
   check(!await shows('video-controls') && await app.getByTestId('thread-video-play').count() === 2, 'at rest: a picture with ▶, no controls')
   await app.mouse.click(await middle(0))
-  if (!native) { await Bun.sleep(300); await shoot(app, '2-opening') }
-  await until('it plays in the reply', async () => await app.getByTestId('thread-video-play').count() === 1 && await runs())
-  await shoot(app, '3-playing')
-  if (windows) {
+  if (!native) { await Bun.sleep(300); await look(app, '2-opening') }
+  await until('it plays in the reply', async () => await app.getByTestId('thread-video-play').count() === 1 && await advances())
+  const one = await look(app, '3-playing')
+  if (native) {
     // The clock alone would run over a frozen or black picture.
-    const at = await box(0), one = compose('3-playing'); await Bun.sleep(600); const two = compose('3-later')
+    await Bun.sleep(300)
+    const two = await look(app, '3-later')
     let moved = 0
-    for (let x = 0; x < 20; x++) for (let y = 0; y < 10; y++) { const px = at.x + (x + 0.5) * at.width / 20, py = at.y + (y + 0.5) * at.height / 10, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) moved++ }
-    check(moved > 20, `the picture moves (${moved} of 200 points in 0.6 s)`)
+    for (let x = 0; x < 40; x++) for (let y = 0; y < 20; y++) { const px = first.x + (x + 0.5) * first.width / 40, py = first.y + (y + 0.5) * first.height / 20, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) moved++ }
+    check(moved > 40, `the picture moves (${moved} of 800 points)`)
   }
+  // The six columns of the picture, where nothing moves over them.
+  const columns = [0, 1, 2, 3, 4, 5].map(i => [first.x + (i + 0.5) * first.width / 6, first.y + first.height * 0.94] as const)
+  const off = Math.max(...columns.flatMap(([x, y]) => { const a = rest.at(x, y), b = one.at(x, y); console.log('     poster', a.join(' '), 'playing', b.join(' ')); return a.map((v, i) => Math.abs(v - b[i]!)) }))
+  check(off <= 8, `its colours are the thumbnail's (${off} of 255 apart at most)`)
+  const corner = (dx: number, dy: number) => [[first.x + dx, first.y + dy], [first.x + first.width - dx, first.y + dy], [first.x + dx, first.y + first.height - dy], [first.x + first.width - dx, first.y + first.height - dy]] as const
+  check(corner(1.5, 1.5).every(([x, y]) => !vivid(one.at(x, y))) && corner(1.5, 14).slice(2).every(([x, y]) => vivid(one.at(x, y))), 'its corners are round')
+  await inTheChat()
+  if (!await advances()) await app.mouse.click(await middle(0))
   // Clear of the composer on a small screen.
   await scroll(-90)
   const bar = await app.getByTestId('video-scrubber').bounds()
   await app.mouse.click({ x: bar.x + bar.width * 0.6, y: bar.y + bar.height / 2 })
   await Bun.sleep(400)
   check(await seconds() >= 6 && await seconds() <= 9, `a press on the bar goes there (${await time()} of 0:12)`)
-  await shoot(app, '4-scrubbed')
+  await look(app, '4-scrubbed')
   await app.mouse.click({ x: first.x + 40, y: (await box(0)).y + (await box(0)).height - 40 })
-  await until('a press on the picture pauses it', async () => !await runs() && await seconds() < 11)
+  await until('a press on the picture pauses it', async () => !await advances() && await seconds() < 11)
   console.log('     paused at', await time())
   await app.mouse.click(await expand())
   await app.getByTestId('video-viewer').waitFor({ timeoutMs: 4000 })
   console.log('     large at', await time())
   await app.getByTestId('video-viewer').press('space')
   console.log('     then', await time())
-  check(await runs(), 'Space plays it in the large player')
-  await shoot(app, '5-large')
+  check(await advances(), 'Space plays it in the large player')
+  await look(app, '5-large')
   await app.getByTestId('video-viewer').press('escape')
   await until('Escape closes the large player', async () => !await shows('video-viewer'))
-  check(await runs() || await seconds() === 12, 'and it carries on in the reply')
-  await shoot(app, '6-back')
+  check(await advances() || await seconds() === 12, 'and it carries on in the reply')
+  await look(app, '6-back')
   await until('it ends', async () => await seconds() === 12, 14_000)
   await app.getByTestId('video-toggle').click()
-  await until('and plays again from the start', async () => await seconds() < 4 && await runs())
+  await until('and plays again from the start', async () => await seconds() < 4 && await advances())
   await scroll(-900)
-  await shoot(app, '7-tall')
+  await look(app, '7-tall')
   await app.mouse.click(await middle(1))
-  await until('another video takes over', async () => await app.getByTestId('video-controls').count() === 1 && (!native || (await app.getByTestId('video-time').textContent()).endsWith('1:15')) && await runs(), 15_000)
-  await shoot(app, '8-tall-playing')
+  await until('another video takes over', async () => await app.getByTestId('video-controls').count() === 1 && (!native || (await app.getByTestId('video-time').textContent()).endsWith('1:15')) && await advances(), 15_000)
+  await look(app, '8-tall-playing')
+  if (process.env.VIDEO_STEP === 'play') { await f.close(); finish() }
   await app.getByText('Other takes').click()
   await until('a missing video says so', () => shows('thread-video-failed'))
   check(!await shows('video-controls'), 'leaving the thread ends its video')
   await Bun.sleep(2000)
-  await shoot(app, '9-others')
+  await look(app, '9-others')
   await scroll(1500)
   const turned = await box(0)
   check(turned.height > turned.width, `a video filmed upright stands upright (${turned.width}×${turned.height})`)
-  await shoot(app, '10-upright')
+  await look(app, '10-upright')
   if (native) {
     await app.mouse.click(await middle(0))
-    await until('and while it plays', runs)
-    await shoot(app, '11-upright-playing')
+    await until('and while it plays', advances)
+    await look(app, '11-upright-playing')
   }
   if (native && process.platform === 'win32') {
     await scroll(-420)
     await app.mouse.click(await middle(1))
     // Windows Server has no WebM decoder; Windows 10 and 11 come with one.
     let plays = false
-    await until('WebM plays, or offers another app', async () => await shows('thread-video-stopped') || (plays = await runs()))
+    await until('WebM plays, or offers another app', async () => await shows('thread-video-stopped') || (plays = await advances()))
     console.log(plays ? '     it plays' : '     it offers another app')
-    await shoot(app, '12-webm')
+    await look(app, '12-webm')
   }
   await sending()
   await f.close()
