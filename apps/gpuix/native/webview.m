@@ -2,8 +2,8 @@
 #import <WebKit/WebKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
-#import <AVFoundation/AVFoundation.h>
 #include <CommonCrypto/CommonDigest.h>
+#import "video.h"
 
 // This library never creates NSApplication. All AppKit/WebKit operations run on
 // GPUI's main queue; Bun receives queued events through a threadsafe wakeup.
@@ -16,7 +16,7 @@ static id keyMonitor, mouseMonitor, wheelMonitor;
 static BOOL pointerCaptured;
 // Interface zoom (#292): every page is zoomed like a browser page; placements arrive in window points already.
 static CGFloat uiZoom = 1;
-static void emit(NSDictionary *event) {
+void kybernEmit(NSDictionary *event) {
   NSData *data = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
   if (!data || data.length > 65536) return;
   BOOL wake = NO;
@@ -27,13 +27,11 @@ static BOOL releaseFocus(NSWindow *window);
 static void escapeFromWeb(NSWindow *window);
 @interface KybernWebClip : NSView
 @property NSArray<NSBezierPath *> *blocked;
-/// A video: only its picture is here, GPUI draws the controls and gets every press and wheel.
-@property BOOL passive;
 @end
 @implementation KybernWebClip
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point {
-  if (pointerCaptured || self.passive) return nil;
+  if (pointerCaptured) return nil;
   NSPoint local = [self convertPoint:point fromView:self.superview];
   CAShapeLayer *mask = (CAShapeLayer *)self.layer.mask;
   if (mask.path && !CGPathContainsPoint(mask.path, NULL, NSPointToCGPoint(local), false)) return nil;
@@ -73,22 +71,7 @@ static BOOL releaseFocus(NSWindow *window) {
   if (!window || !focusedWeb(window)) return NO;
   return [window makeFirstResponder:gpuiView(window)];
 }
-// The picture of a video in a reply (`src/transcript/videoPlayer.ts`): AVFoundation decodes it, Core Animation shows it.
-@interface KybernVideoView : NSView
-@end
-@implementation KybernVideoView
-- (CALayer *)makeBackingLayer { AVPlayerLayer *layer = [AVPlayerLayer layer]; layer.videoGravity = AVLayerVideoGravityResizeAspect; layer.backgroundColor = NSColor.blackColor.CGColor; return layer; }
-@end
 @interface KybernWebHost : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler>
-/// Set instead of `web` for a video.
-@property KybernVideoView *video;
-@property AVPlayer *player;
-@property id timeObserver;
-@property BOOL ended;
-/// Where a seek is on its way to, shown until it is there: the player still says the old time meanwhile.
-@property NSNumber *seekingTo;
-@property BOOL seekExact;
-@property BOOL seeking;
 @property NSString *identifier;
 @property NSString *category;
 @property WKWebView *web;
@@ -112,7 +95,7 @@ static BOOL releaseFocus(NSWindow *window) {
 /// origin: the per-install certificate of a port forward's Fast (HTTP/2) listener. Nothing else is trusted this way.
 @property NSArray<NSString *> *trustedCertificates;
 @end
-static BOOL isLoopbackHost(NSString *host) {
+BOOL kybernLoopbackHost(NSString *host) {
   host = host.lowercaseString;
   return [host isEqual:@"localhost"] || [host isEqual:@"127.0.0.1"] || [host isEqual:@"::1"] || [host isEqual:@"[::1]"];
 }
@@ -140,7 +123,7 @@ static NSString *leafFingerprint(SecTrustRef trust) {
 - (void)webView:(WKWebView *)web didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))done {
   NSURLProtectionSpace *space = challenge.protectionSpace;
   SecTrustRef trust = space.serverTrust;
-  if ([space.authenticationMethod isEqual:NSURLAuthenticationMethodServerTrust] && trust && self.trustedCertificates.count && isLoopbackHost(space.host)) {
+  if ([space.authenticationMethod isEqual:NSURLAuthenticationMethodServerTrust] && trust && self.trustedCertificates.count && kybernLoopbackHost(space.host)) {
     NSURLComponents *origin = [NSURLComponents new]; origin.scheme = @"https"; origin.host = space.host; origin.port = @(space.port); origin.path = @"/";
     NSString *fingerprint = leafFingerprint(trust);
     if (fingerprint && [self.trustedCertificates containsObject:fingerprint] && origin.URL && [self allowsURL:origin.URL]) {
@@ -170,8 +153,8 @@ static NSString *leafFingerprint(SecTrustRef trust) {
     self.childFrame = message.frameInfo;
     // A dictionary comes from the picker (`src/pick/pickerScript.ts`, run in this isolated world): the page's own scripts
     // cannot reach this handler. Its fields are page data and stay untrusted, so the client bounds them again.
-    if ([message.body isKindOfClass:NSDictionary.class]) { emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"frameMessage",@"data":message.body}); return; }
-    emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"navigation",@"url":message.frameInfo.request.URL.absoluteString ?: @""}); return;
+    if ([message.body isKindOfClass:NSDictionary.class]) { kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"frameMessage",@"data":message.body}); return; }
+    kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"navigation",@"url":message.frameInfo.request.URL.absoluteString ?: @""}); return;
   }
   // The untrusted child has the same handler name but cannot send host events.
   if (!message.frameInfo.isMainFrame || ![message.body isKindOfClass:NSDictionary.class]) return;
@@ -185,7 +168,7 @@ static NSString *leafFingerprint(SecTrustRef trust) {
     }
     self.scrollers = kept; return;
   }
-  emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"message",@"data":message.body});
+  kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"message",@"data":message.body});
 }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))done {
   // Only the wrapper may be top-level. Child navigation is additionally
@@ -195,19 +178,19 @@ static NSString *leafFingerprint(SecTrustRef trust) {
   if (allowed && ![scheme isEqual:@"about"]) allowed = [self allowsURL:action.request.URL];
   if (action.targetFrame.isMainFrame) allowed = [action.request.URL isEqual:self.wrapperURL];
   if (!action.targetFrame) allowed = NO;
-  if (!allowed) emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"externalNavigation",@"url":action.request.URL.absoluteString ?: @""});
+  if (!allowed) kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"externalNavigation",@"url":action.request.URL.absoluteString ?: @""});
   done(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response decisionHandler:(void (^)(WKNavigationResponsePolicy))done {
   NSURL *url = response.response.URL;
   BOOL allowed = [url isEqual:self.wrapperURL] || [url.scheme isEqual:@"about"] || (!response.isForMainFrame && [self allowsURL:url]);
-  if (!allowed) emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"externalNavigation",@"url":url.absoluteString ?: @""});
+  if (!allowed) kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"externalNavigation",@"url":url.absoluteString ?: @""});
   done(allowed ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web { emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"terminated"}); }
-- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation { self.hasVisibility = NO; [self visibility]; emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"loaded"}); }
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web { kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"terminated"}); }
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation { self.hasVisibility = NO; [self visibility]; kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"loaded"}); }
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-  if (error.code != NSURLErrorCancelled) emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"failed",@"message":error.localizedDescription});
+  if (error.code != NSURLErrorCancelled) kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"failed",@"message":error.localizedDescription});
 }
 - (void)visibility {
   BOOL visible = self.placed && self.clip.window.isVisible && !self.clip.window.isMiniaturized && (self.clip.window.occlusionState & NSWindowOcclusionStateVisible);
@@ -216,7 +199,7 @@ static NSString *leafFingerprint(SecTrustRef trust) {
   self.clip.hidden = !visible;
   if (self.hasVisibility && self.lastVisible == visible) return;
   self.hasVisibility = YES; self.lastVisible = visible;
-  emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"visibility",@"visible":@(visible)});
+  kybernEmit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"visibility",@"visible":@(visible)});
   [self.web setAllMediaPlaybackSuspended:!visible completionHandler:^{}];
   NSString *script = [NSString stringWithFormat:@"window.kybernVisible && window.kybernVisible(%@)", visible ? @"true" : @"false"];
   [self.web evaluateJavaScript:script completionHandler:nil];
@@ -259,106 +242,16 @@ static NSString *leafFingerprint(SecTrustRef trust) {
   CAShapeLayer *mask = [CAShapeLayer layer]; mask.path = path; self.clip.layer.mask = mask; CGPathRelease(path);
   self.shade.frame = self.clip.bounds; self.shade.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:dim].CGColor;
 }
-// What the controls show: sent when playback changes and ten times a second while it runs.
-- (void)reportVideo {
-  AVPlayerItem *item = self.player.currentItem;
-  if (!item) return;
-  double time = self.seekingTo ? self.seekingTo.doubleValue : CMTimeGetSeconds(item.currentTime), duration = CMTimeGetSeconds(item.duration);
-  NSString *state = item.status == AVPlayerItemStatusFailed ? @"failed" : self.ended ? @"ended"
-    : self.player.timeControlStatus == AVPlayerTimeControlStatusPlaying ? @"playing"
-    : self.player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate ? @"waiting" : @"paused";
-  emit(@{@"id":self.identifier,@"generation":self.generation,@"type":@"video",@"state":state,@"time":@(isfinite(time) ? MAX(0, time) : 0),@"duration":@(isfinite(duration) ? duration : 0),
-    @"muted":@(self.player.muted),@"width":@(item.presentationSize.width),@"height":@(item.presentationSize.height),@"message":item.error.localizedDescription ?: @""});
-}
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-  dispatch_async(dispatch_get_main_queue(), ^{ [self reportVideo]; });
-}
-/// One seek at a time, each followed by the newest wish: a press and its release ask twice within a millisecond, and
-/// AVPlayer can drop a seek that starts while another runs and carry on from the old place.
-- (void)seekTo:(double)seconds exact:(BOOL)exact {
-  self.ended = NO; self.seekingTo = @(seconds); self.seekExact = exact;
-  if (!self.seeking) [self chaseSeek:0];
-}
-- (void)chaseSeek:(int)tries {
-  if (!self.player || !self.seekingTo) { self.seeking = NO; return; }
-  self.seeking = YES;
-  double to = self.seekingTo.doubleValue; BOOL exact = self.seekExact;
-  // A drag asks for the nearest frame that is quick to show; letting go asks for the exact one.
-  CMTime slack = exact ? kCMTimeZero : CMTimeMakeWithSeconds(0.25, 600);
-  __weak KybernWebHost *weak = self;
-  [self.player seekToTime:CMTimeMakeWithSeconds(to, 600) toleranceBefore:slack toleranceAfter:slack completionHandler:^(BOOL finished) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      KybernWebHost *host = weak; if (!host) return;
-      BOOL newer = host.seekingTo.doubleValue != to || host.seekExact != exact;
-      if (newer || (!finished && tries < 3)) { [host chaseSeek:newer ? 0 : tries + 1]; return; }
-      host.seeking = NO; host.seekingTo = nil; [host reportVideo];
-    });
-  }];
-}
-- (void)videoEnded:(NSNotification *)note { self.ended = YES; [self reportVideo]; }
-- (void)openVideo:(NSURL *)url mime:(NSString *)mime {
-  NSMutableDictionary *options = [NSMutableDictionary new];
-  if (@available(macOS 14.0, *)) if (mime.length) options[AVURLAssetOverrideMIMETypeKey] = mime;
-  AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:[AVURLAsset URLAssetWithURL:url options:options]];
-  self.player = [AVPlayer playerWithPlayerItem:item];
-  ((AVPlayerLayer *)self.video.layer).player = self.player;
-  [item addObserver:self forKeyPath:@"status" options:0 context:NULL];
-  [item addObserver:self forKeyPath:@"presentationSize" options:0 context:NULL];
-  [self.player addObserver:self forKeyPath:@"timeControlStatus" options:0 context:NULL];
-  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(videoEnded:) name:AVPlayerItemDidPlayToEndTimeNotification object:item];
-  __weak KybernWebHost *weak = self;
-  self.timeObserver = [self.player addPeriodicTimeObserverForInterval:CMTimeMakeWithSeconds(0.1, 600) queue:dispatch_get_main_queue() usingBlock:^(CMTime time) { [weak reportVideo]; }];
-}
-- (void)closeVideo {
-  if (!self.player) return;
-  [self.player pause];
-  [self.player removeTimeObserver:self.timeObserver]; self.timeObserver = nil;
-  [self.player removeObserver:self forKeyPath:@"timeControlStatus"];
-  [self.player.currentItem removeObserver:self forKeyPath:@"status"];
-  [self.player.currentItem removeObserver:self forKeyPath:@"presentationSize"];
-  ((AVPlayerLayer *)self.video.layer).player = nil;
-  [self.player replaceCurrentItemWithPlayerItem:nil]; self.player = nil;
-}
 - (void)dispose {
-  [self closeVideo];
   [NSNotificationCenter.defaultCenter removeObserver:self];
   if (self.web && focusedWeb(self.web.window) == self.web) [self.web.window makeFirstResponder:gpuiView(self.web.window)];
   [self.web stopLoading]; self.web.navigationDelegate = nil;
   [self.web.configuration.userContentController removeScriptMessageHandlerForName:@"kybern"];
   [self.web.configuration.userContentController removeScriptMessageHandlerForName:@"kybernFrame" contentWorld:[WKContentWorld worldWithName:@"KybernPreview"]];
-  [self.clip removeFromSuperview]; self.web = nil; self.video = nil; self.clip = nil;
+  [self.clip removeFromSuperview]; self.web = nil; self.clip = nil;
 }
 @end
 
-/// A video's address: a file, or a ticket route on this computer (another machine's comes through a loopback relay).
-static NSURL *videoURL(NSString *address) {
-  NSURL *url = [address isKindOfClass:NSString.class] ? [NSURL URLWithString:address] : nil;
-  return url.isFileURL || ([url.scheme isEqual:@"http"] && isLoopbackHost(url.host)) ? url : nil;
-}
-/// One frame of a video as a JPEG at `path`, its size and its length: the reply's thumbnail. A frame a little way in: many
-/// videos open on black.
-static void videoPoster(NSURL *url, NSString *mime, NSString *path, double width, void (^done)(NSDictionary *value, NSString *error)) {
-  NSMutableDictionary *options = [NSMutableDictionary new];
-  if (@available(macOS 14.0, *)) if (mime.length) options[AVURLAssetOverrideMIMETypeKey] = mime;
-  AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:options];
-  [asset loadValuesAsynchronouslyForKeys:@[@"duration", @"tracks"] completionHandler:^{
-    NSError *error = nil;
-    if ([asset statusOfValueForKey:@"tracks" error:&error] != AVKeyValueStatusLoaded || ![asset tracksWithMediaType:AVMediaTypeVideo].count) { done(nil, error.localizedDescription ?: @"No picture in this file."); return; }
-    double duration = CMTimeGetSeconds(asset.duration); if (!isfinite(duration)) duration = 0;
-    AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    generator.appliesPreferredTrackTransform = YES;
-    // That very moment: left to itself the generator takes the nearest keyframe, often the black first one.
-    generator.requestedTimeToleranceBefore = kCMTimeZero; generator.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(0.5, 600);
-    generator.maximumSize = CGSizeMake(width, width);
-    CMTime at = CMTimeMakeWithSeconds(MIN(3, duration / 4), 600);
-    [generator generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:at]] completionHandler:^(CMTime requested, CGImageRef image, CMTime actual, AVAssetImageGeneratorResult result, NSError *failure) {
-      if (generator && result != AVAssetImageGeneratorSucceeded) { done(nil, failure.localizedDescription ?: @"No frame."); return; }
-      NSData *jpeg = [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @0.85}];
-      if (![jpeg writeToFile:path atomically:YES]) { done(nil, @"The frame could not be saved."); return; }
-      done(@{@"width":@(CGImageGetWidth(image)),@"height":@(CGImageGetHeight(image)),@"duration":@(duration)}, nil);
-    }];
-  }];
-}
 static WKWebView *focusedWeb(NSWindow *window) {
   NSResponder *responder = window.firstResponder;
   if (![responder isKindOfClass:NSView.class]) return nil;
@@ -370,7 +263,7 @@ static WKWebView *focusedWeb(NSWindow *window) {
 static void escapeFromWeb(NSWindow *window) {
   WKWebView *web = focusedWeb(window);
   if (!releaseFocus(window)) return;
-  for (KybernWebHost *host in hosts.allValues) if (host.web == web) emit(@{@"id":host.identifier,@"generation":host.generation,@"type":@"escape"});
+  for (KybernWebHost *host in hosts.allValues) if (host.web == web) kybernEmit(@{@"id":host.identifier,@"generation":host.generation,@"type":@"escape"});
 }
 // ---- The wheel over a visual ----
 // A visual's frame fits its page, which never scrolls itself, so the wheel over it scrolls the chat: GPUI's view gets
@@ -441,7 +334,7 @@ const char *kybern_web_next(void) {
 }
 void kybern_web_command(const char *json) {
   NSDictionary *cmd = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-  if (!cmd) return;
+  if (!cmd || kybernVideoCommand(cmd)) return;
   dispatch_async(dispatch_get_main_queue(), ^{
     NSString *identifier = cmd[@"id"], *op = cmd[@"op"];
     if ([op isEqual:@"capture"]) { pointerCaptured = [cmd[@"active"] boolValue]; return; }
@@ -455,28 +348,7 @@ void kybern_web_command(const char *json) {
       if ([cmd[@"rect"] isKindOfClass:NSDictionary.class]) occlusions[cmd[@"layer"]] = cmd; else [occlusions removeObjectForKey:cmd[@"layer"]];
       for (KybernWebHost *host in hosts.allValues) [host mask]; return;
     }
-    if ([op isEqual:@"poster"]) {
-      NSString *rid = cmd[@"rid"]; NSURL *url = videoURL(cmd[@"url"]);
-      if (!url) { emit(@{@"id":identifier,@"type":@"frameResult",@"rid":rid,@"ok":@NO,@"message":@"Not a video address."}); return; }
-      videoPoster(url, cmd[@"mime"], cmd[@"path"], [cmd[@"width"] doubleValue], ^(NSDictionary *value, NSString *error) {
-        emit(value ? @{@"id":identifier,@"type":@"frameResult",@"rid":rid,@"ok":@YES,@"value":value} : @{@"id":identifier,@"type":@"frameResult",@"rid":rid,@"ok":@NO,@"message":error});
-      });
-      return;
-    }
     KybernWebHost *host = hosts[identifier];
-    if ([op isEqual:@"videoCreate"]) {
-      NSWindow *window = nil; for (NSWindow *w in NSApp.windows) if (w.canBecomeKeyWindow) { window = w; break; }
-      NSURL *url = videoURL(cmd[@"url"]);
-      if (host || !window || !url) { emit(@{@"id":identifier,@"type":@"failed",@"message":@"The video can’t play here."}); return; }
-      host = [KybernWebHost new]; host.identifier = identifier; host.category = @"video"; host.generation = cmd[@"generation"];
-      host.clip = [KybernWebClip new]; host.clip.passive = YES; host.clip.wantsLayer = YES; host.clip.layer.masksToBounds = YES; host.clip.hidden = YES;
-      host.video = [[KybernVideoView alloc] initWithFrame:NSZeroRect]; host.video.wantsLayer = YES;
-      host.shade = [KybernWebShade new]; host.shade.wantsLayer = YES;
-      [host.clip addSubview:host.video]; [host.clip addSubview:host.shade]; [window.contentView addSubview:host.clip]; hosts[identifier] = host;
-      for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification]) [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(visibility) name:name object:window];
-      [host openVideo:url mime:cmd[@"mime"]];
-      emit(@{@"id":identifier,@"generation":host.generation,@"type":@"created",@"windowNumber":@(window.windowNumber)}); return;
-    }
     if ([op isEqual:@"create"]) {
       if (!keyMonitor) keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
         if (!(event.modifierFlags & NSEventModifierFlagCommand) || event.isARepeat) return event;
@@ -491,7 +363,7 @@ void kybern_web_command(const char *json) {
         for (KybernWebHost *h in hosts.allValues) {
           NSResponder *responder = event.window.firstResponder;
           if (h.web && [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:h.web]) {
-            emit(@{@"id":h.identifier,@"type":@"shortcut",@"key":key,@"modifiers":@{@"cmd":@YES,@"ctrl":@((event.modifierFlags & NSEventModifierFlagControl)!=0),@"alt":@(alt),@"shift":@((event.modifierFlags & NSEventModifierFlagShift)!=0)}}); return nil;
+            kybernEmit(@{@"id":h.identifier,@"type":@"shortcut",@"key":key,@"modifiers":@{@"cmd":@YES,@"ctrl":@((event.modifierFlags & NSEventModifierFlagControl)!=0),@"alt":@(alt),@"shift":@((event.modifierFlags & NSEventModifierFlagShift)!=0)}}); return nil;
           }
         }
         return event;
@@ -509,17 +381,17 @@ void kybern_web_command(const char *json) {
         for (KybernWebHost *h in hosts.allValues) {
           if (![h.category isEqual:@"visual"] || !h.placed || h.web.window != window) continue;
           // A press the reader made in the page (trusted: a page cannot fake one) lets it draft an answer.
-          if (hit && [hit isDescendantOf:h.web]) emit(@{@"id":h.identifier,@"generation":h.generation,@"type":@"press"});
-          else emit(@{@"id":h.identifier,@"generation":h.generation,@"type":@"outsidePress",@"x":@(at.x),@"y":@(top)});
+          if (hit && [hit isDescendantOf:h.web]) kybernEmit(@{@"id":h.identifier,@"generation":h.generation,@"type":@"press"});
+          else kybernEmit(@{@"id":h.identifier,@"generation":h.generation,@"type":@"outsidePress",@"x":@(at.x),@"y":@(top)});
         }
         if (!web) return event;
         for (KybernWebHost *h in hosts.allValues) if (hit && h.web && [hit isDescendantOf:h.web]) return event;
         releaseFocus(window); return event;
       }];
       NSUInteger count = 0; for (KybernWebHost *h in hosts.allValues) if ([h.category isEqual:@"preview"]) count++;
-      if (host || ([cmd[@"category"] isEqual:@"preview"] && count >= 2)) { emit(@{@"id":identifier,@"type":@"failed",@"message":@"Close another preview and try again."}); return; }
+      if (host || ([cmd[@"category"] isEqual:@"preview"] && count >= 2)) { kybernEmit(@{@"id":identifier,@"type":@"failed",@"message":@"Close another preview and try again."}); return; }
       NSWindow *window = nil; for (NSWindow *w in NSApp.windows) if (w.canBecomeKeyWindow) { window = w; break; }
-      if (!window) { emit(@{@"id":identifier,@"type":@"failed",@"message":@"The preview window is unavailable."}); return; }
+      if (!window) { kybernEmit(@{@"id":identifier,@"type":@"failed",@"message":@"The preview window is unavailable."}); return; }
       host = [KybernWebHost new]; host.identifier = identifier; host.category = cmd[@"category"]; host.generation = cmd[@"generation"];
       host.allowedOrigins = cmd[@"allowedOrigins"];
       host.trustedCertificates = [cmd[@"trustedCertificates"] isKindOfClass:NSArray.class] ? cmd[@"trustedCertificates"] : @[];
@@ -542,27 +414,10 @@ void kybern_web_command(const char *json) {
       [host.clip addSubview:host.web]; [host.clip addSubview:host.shade]; [window.contentView addSubview:host.clip]; hosts[identifier] = host;
       for (NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification, NSWindowDidDeminiaturizeNotification]) [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(visibility) name:name object:window];
       [host.web loadRequest:[NSURLRequest requestWithURL:host.wrapperURL]];
-      emit(@{@"id":identifier,@"generation":host.generation,@"type":@"created",@"windowNumber":@(window.windowNumber)}); return;
+      kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"created",@"windowNumber":@(window.windowNumber)}); return;
     }
     if (!host) return;
-    if ([op isEqual:@"hide"]) {
-      host.placed = NO; [host visibility];
-      // Gone from the screen: it stops. Moving between the reply and the large player hides it only for a moment.
-      if (host.player) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (!host.placed) [host.player pause]; });
-      return;
-    }
-    if ([op isEqual:@"video"]) {
-      NSString *action = cmd[@"action"]; AVPlayer *player = host.player;
-      if ([action isEqual:@"play"]) {
-        if (host.ended) [host seekTo:0 exact:YES];
-        [player play];
-      } else if ([action isEqual:@"pause"]) [player pause];
-      else if ([action isEqual:@"mute"]) player.muted = [cmd[@"muted"] boolValue];
-      else if ([action isEqual:@"seek"]) {
-        [host seekTo:[cmd[@"time"] doubleValue] exact:[cmd[@"exact"] boolValue]];
-      }
-      [host reportVideo]; return;
-    }
+    if ([op isEqual:@"hide"]) { host.placed = NO; [host visibility]; return; }
     if ([op isEqual:@"navigate"]) {
       NSURL *url = [NSURL URLWithString:cmd[@"url"]];
       if (![host allowsURL:url]) return;
@@ -580,7 +435,7 @@ void kybern_web_command(const char *json) {
       if (script && host.childFrame) [host.web evaluateJavaScript:script inFrame:host.childFrame inContentWorld:[WKContentWorld worldWithName:@"KybernPreview"] completionHandler:^(id value, NSError *error) {}];
       return;
     }
-    if ([op isEqual:@"destroy"]) { [host dispose]; [hosts removeObjectForKey:identifier]; if (!hosts.count && keyMonitor) { [NSEvent removeMonitor:keyMonitor]; keyMonitor = nil; } if (!hosts.count && mouseMonitor) { [NSEvent removeMonitor:mouseMonitor]; mouseMonitor = nil; } if (!hosts.count && wheelMonitor) { [NSEvent removeMonitor:wheelMonitor]; wheelMonitor = nil; } emit(@{@"id":identifier,@"generation":host.generation,@"type":@"destroyed"}); return; }
+    if ([op isEqual:@"destroy"]) { [host dispose]; [hosts removeObjectForKey:identifier]; if (!hosts.count && keyMonitor) { [NSEvent removeMonitor:keyMonitor]; keyMonitor = nil; } if (!hosts.count && mouseMonitor) { [NSEvent removeMonitor:mouseMonitor]; mouseMonitor = nil; } if (!hosts.count && wheelMonitor) { [NSEvent removeMonitor:wheelMonitor]; wheelMonitor = nil; } kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"destroyed"}); return; }
     if ([op isEqual:@"place"]) {
       NSView *content = host.clip.superview;
       double x = [cmd[@"x"] doubleValue], y = [cmd[@"y"] doubleValue], width = [cmd[@"width"] doubleValue], height = [cmd[@"height"] doubleValue];
@@ -589,8 +444,6 @@ void kybern_web_command(const char *json) {
       host.roundedClips = [cmd[@"roundedClips"] isKindOfClass:NSArray.class] ? cmd[@"roundedClips"] : @[];
       host.logicalClip = NSMakeRect(x,y,width,height); host.layer = [cmd[@"layer"] integerValue]; [host mask];
       host.web.frame = NSMakeRect([cmd[@"offsetX"] doubleValue], [cmd[@"offsetY"] doubleValue], [cmd[@"logicalWidth"] doubleValue], [cmd[@"logicalHeight"] doubleValue]);
-      // No implicit animation: the picture follows its slot in the same frame, like a page.
-      if (host.video) { [CATransaction begin]; [CATransaction setDisableActions:YES]; host.video.frame = NSMakeRect([cmd[@"offsetX"] doubleValue], [cmd[@"offsetY"] doubleValue], [cmd[@"logicalWidth"] doubleValue], [cmd[@"logicalHeight"] doubleValue]); [CATransaction commit]; }
       // WKWebView magnification does not change the layout viewport. The wrapper
       // sizes the iframe and scales its rendering, matching Tauri device mode.
       NSString *layout = cmd[@"layout"];
@@ -637,7 +490,7 @@ void kybern_web_command(const char *json) {
       CGRect drawn = base ? [shown convertRect:shown.bounds toLayer:base] : CGRectZero;
       if (root && !root.isFlipped) view.origin.y = root.bounds.size.height - view.origin.y - view.size.height;
       if (base && !base.contentsAreFlipped) drawn.origin.y = base.bounds.size.height - drawn.origin.y - drawn.size.height;
-      emit(@{@"id":identifier,@"type":@"probe",@"data":@{@"opacity":@(shown.opacity),@"scale":@(shown.transform.m11),@"animating":@([host.clip.layer animationForKey:@"kybern-present-opacity"] != nil || [host.clip.layer animationForKey:@"kybern-present-transform"] != nil),
+      kybernEmit(@{@"id":identifier,@"type":@"probe",@"data":@{@"opacity":@(shown.opacity),@"scale":@(shown.transform.m11),@"animating":@([host.clip.layer animationForKey:@"kybern-present-opacity"] != nil || [host.clip.layer animationForKey:@"kybern-present-transform"] != nil),
         @"hidden":@(host.clip.isHiddenOrHasHiddenAncestor),@"frame":@{@"x":@(view.origin.x),@"y":@(view.origin.y),@"width":@(view.size.width),@"height":@(view.size.height)},
         @"layer":@{@"x":@(drawn.origin.x),@"y":@(drawn.origin.y),@"width":@(drawn.size.width),@"height":@(drawn.size.height)},
         @"superview":NSStringFromClass(host.clip.superview.class) ?: @"",@"superlayer":@(host.clip.layer.superlayer == host.clip.superview.layer)}}); return;
@@ -655,7 +508,7 @@ void kybern_web_command(const char *json) {
         CGImageRef cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
         NSData *png = cg ? [[[NSBitmapImageRep alloc] initWithCGImage:cg] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
         BOOL written = png && [png writeToFile:path atomically:YES];
-        emit(@{@"id":identifier,@"generation":generation,@"type":@"snapshot",@"token":token,@"ok":@(written),@"path":written ? path : @"",
+        kybernEmit(@{@"id":identifier,@"generation":generation,@"type":@"snapshot",@"token":token,@"ok":@(written),@"path":written ? path : @"",
                @"width":@(cg ? CGImageGetWidth(cg) : 0),@"height":@(cg ? CGImageGetHeight(cg) : 0),@"message":error.localizedDescription ?: @""});
       }];
       return;
@@ -664,13 +517,13 @@ void kybern_web_command(const char *json) {
       // Runs `script` in the page's frame, in the isolated `KybernPreview` world: the DOM is shared, JavaScript globals are
       // not, so the page cannot call or replace what runs here. The result (when `rid` is set) comes back as `frameResult`.
       NSString *script = cmd[@"script"], *rid = cmd[@"rid"];
-      void (^fail)(NSString *) = ^(NSString *message) { if (rid) emit(@{@"id":identifier,@"generation":host.generation,@"type":@"frameResult",@"rid":rid,@"ok":@NO,@"message":message}); };
+      void (^fail)(NSString *) = ^(NSString *message) { if (rid) kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"frameResult",@"rid":rid,@"ok":@NO,@"message":message}); };
       if (![script isKindOfClass:NSString.class] || !host.childFrame) { fail(@"The page has not loaded yet."); return; }
       [host.web evaluateJavaScript:script inFrame:host.childFrame inContentWorld:[WKContentWorld worldWithName:@"KybernPreview"] completionHandler:^(id value, NSError *error) {
         if (!rid) return;
         if (error) { fail(error.localizedDescription ?: @"The page did not run the script."); return; }
         id result = value && [NSJSONSerialization isValidJSONObject:@[value]] ? value : [NSNull null];
-        emit(@{@"id":identifier,@"generation":host.generation,@"type":@"frameResult",@"rid":rid,@"ok":@YES,@"value":result});
+        kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"frameResult",@"rid":rid,@"ok":@YES,@"value":result});
       }];
       return;
     }
@@ -678,7 +531,7 @@ void kybern_web_command(const char *json) {
       // A PNG of a rectangle of the page (CSS pixels in the child frame's viewport) written to `path` under the temp folder.
       // The wrapper scales and offsets the child (device mode), so its box is read first.
       NSString *rid = cmd[@"rid"], *path = cmd[@"path"];
-      void (^fail)(NSString *) = ^(NSString *message) { if (rid) emit(@{@"id":identifier,@"generation":host.generation,@"type":@"snapshotRect",@"rid":rid,@"ok":@NO,@"message":message}); };
+      void (^fail)(NSString *) = ^(NSString *message) { if (rid) kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"snapshotRect",@"rid":rid,@"ok":@NO,@"message":message}); };
       if (![path isKindOfClass:NSString.class] || ![path hasPrefix:NSTemporaryDirectory()] || ![path.pathExtension isEqual:@"png"]) { fail(@"The snapshot path is not allowed."); return; }
       double rx = [cmd[@"x"] doubleValue], ry = [cmd[@"y"] doubleValue], rw = [cmd[@"width"] doubleValue], rh = [cmd[@"height"] doubleValue];
       NSString *probe = @"(()=>{const f=document.querySelector('iframe');if(!f)return null;const r=f.getBoundingClientRect();return [r.left,r.top,r.width/(f.offsetWidth||r.width||1)]})()";
@@ -697,7 +550,7 @@ void kybern_web_command(const char *json) {
           NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
           NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
           if (!png || ![png writeToFile:path atomically:YES]) { fail(@"The capture could not be saved."); return; }
-          emit(@{@"id":identifier,@"generation":host.generation,@"type":@"snapshotRect",@"rid":rid ?: @"",@"ok":@YES,@"path":path,@"width":@(wanted.size.width),@"height":@(wanted.size.height)});
+          kybernEmit(@{@"id":identifier,@"generation":host.generation,@"type":@"snapshotRect",@"rid":rid ?: @"",@"ok":@YES,@"path":path,@"width":@(wanted.size.width),@"height":@(wanted.size.height)});
         }];
       }];
       return;
