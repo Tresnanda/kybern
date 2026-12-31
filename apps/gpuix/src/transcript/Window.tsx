@@ -43,7 +43,7 @@ export function useRowOnScreen(): boolean {
 
 /** Mount ownership is separate from GPUI List's stable logical slots/heights.
  * No clock or polling: native paint/scroll observations advance the window. */
-export function useTranscriptWindow(keys: readonly string[], list: React.RefObject<PublicInstance | null>, viewport: number, identity: string | null, width = 0, estimates: readonly number[] = [], onReadPosition?: (index: number) => void) {
+export function useTranscriptWindow(keys: readonly string[], list: React.RefObject<PublicInstance | null>, viewport: number, identity: string | null, width = 0, estimates: readonly number[] = [], onReadPosition?: (index: number) => void, tail: () => number = () => 0) {
   const renderer = useGpuixRequired()
   const buffered = process.env.KYBERN_TRANSCRIPT_WINDOW_BUFFER !== '0'
   const [, refreshMeasurements] = useState(0)
@@ -56,8 +56,8 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
   anchorRef.current = anchor
   const previousWidth = useRef(width)
   if(previousWidth.current !== width) { previousWidth.current = width; heights.current.clear() }
-  const live = useRef({ keys, viewport, identity, estimates, onReadPosition })
-  live.current = { keys, viewport, identity, estimates, onReadPosition }
+  const live = useRef({ keys, viewport, identity, estimates, onReadPosition, tail })
+  live.current = { keys, viewport, identity, estimates, onReadPosition, tail }
   const previousIdentity = useRef(identity)
   const observedAnchor = useRef<readonly number[] | null>(null)
   if (previousIdentity.current !== identity) {
@@ -74,7 +74,7 @@ export function useTranscriptWindow(keys: readonly string[], list: React.RefObje
     has(key) {
       const at = position.current, { keys, estimates, viewport, identity } = live.current
       if (!at || at.identity !== identity) return true
-      return transcriptRowOnScreen(keys.length, i => heights.current.get(keys[i]!) ?? estimates[i] ?? 160, keys.indexOf(key), at.index, at.offset, viewport || 820)
+      return transcriptRowOnScreen(keys.length, i => heights.current.get(keys[i]!) ?? estimates[i] ?? 160, keys.indexOf(key), at.index, at.offset, viewport || 820, live.current.tail())
     },
     subscribe(listener) { watchers.current.add(listener); return () => { watchers.current.delete(listener) } },
   }), [])

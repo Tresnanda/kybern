@@ -57,11 +57,13 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function useComposerOverlayHeight(): number {
   const pane = usePaneAccess()
   useApp(s => s.selectedId)
-  return useSyncExternalStore(subscribe, () => {
-    const own = [...measurements.values()].filter(value => value.pane === pane.id)
-    const priority = Math.max(-1, ...own.map(value => value.priority))
-    return Math.max(0, ...own.filter(value => value.priority === priority).map(value => value.height))
-  })
+  return useSyncExternalStore(subscribe, () => composerOverlayHeight(pane.id))
+}
+/** The same, read once. */
+export function composerOverlayHeight(pane: string): number {
+  const own = [...measurements.values()].filter(value => value.pane === pane)
+  const priority = Math.max(-1, ...own.map(value => value.priority))
+  return Math.max(0, ...own.filter(value => value.priority === priority).map(value => value.height))
 }
 
 /** Attach to the card (priority 0) or complete floating stack (priority 1).

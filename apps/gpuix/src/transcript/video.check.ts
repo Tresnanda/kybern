@@ -2,11 +2,11 @@
 // file. Its own scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4`,
 // `clip.webm` and `turned.mp4` (filmed on a phone held upright: its picture is stored on its side).
 //   VIDEO_FILES=<dir> KYBERND=<kybernd> VISUAL_SCRATCH=<…/gpuix-scratch/video> bun src/transcript/video.check.ts <out> [dark|light]
-// `VIDEO_RELAY=1` brings them as another machine's come.
+// `VIDEO_STEP=send` only sends a message while one plays. `VIDEO_RELAY=1` brings them as another machine's come.
 // On macOS and Windows `VIDEO_NATIVE=1` plays with the system's player; elsewhere the fixture's stand-in answers for it.
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
-import { cpSync, mkdirSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { CLIENT_DIR, connect, CREDS_DIR, DATA_DIR, SCRATCH, startDaemon, stopPid } from '../../visual/fixture.ts'
 import { launchFixture } from '../requests/harness.ts'
@@ -34,10 +34,15 @@ const videos = await thread('Opening animation', 'Record the opening animation',
 await thread('Other takes', 'And the others?', 'Filmed on the phone:\n\n![Phone take](turned.mp4)\n\nAn older take, saved for the web:\n\n![Web take](clip.webm)\n\nThe last one is still rendering:\n\n![Final render](missing.mp4)')
 db.close()
 
+const places = path.join(SCRATCH, 'video-places.jsonl')
+rmSync(places, { force: true })
+/** Where the player was last put, null where it was taken away. */
+const placed = () => existsSync(places) ? (JSON.parse(readFileSync(places, 'utf8').trim().split('\n').pop()!) as { at: { y: number; height: number } | null }).at : null
+
 const problems: string[] = [], began = Date.now()
 const check = (ok: unknown, what: string) => { console.log(ok ? 'ok  ' : 'FAIL', what, `${((Date.now() - began) / 1000).toFixed(1)}s`); if (!ok) problems.push(what) }
 async function open(threadId: string, more: Record<string, string> = {}) {
-  const f = await launchFixture(path.join(import.meta.dir, 'video.fixture.ts'), { GPUIX_BACKGROUND: native ? '0' : '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_DATA_DIR: DATA_DIR, KYBERN_URL: `ws://127.0.0.1:${state.port}/ws`, KYBERN_TOKEN: state.token, KYBERN_GPUIX_THREAD: threadId, KYBERN_CLIENT_CONFIG_DIR: CLIENT_DIR, KYBERN_GPUIX_CREDENTIALS_DIR: CREDS_DIR, ...more })
+  const f = await launchFixture(path.join(import.meta.dir, 'video.fixture.ts'), { GPUIX_BACKGROUND: native ? '0' : '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_DATA_DIR: DATA_DIR, KYBERN_URL: `ws://127.0.0.1:${state.port}/ws`, KYBERN_TOKEN: state.token, KYBERN_GPUIX_THREAD: threadId, VIDEO_PLACES: places, KYBERN_CLIENT_CONFIG_DIR: CLIENT_DIR, KYBERN_GPUIX_CREDENTIALS_DIR: CREDS_DIR, ...more })
   pid = f.pid
   await f.app.getByTestId('app-ready').waitFor({ timeoutMs: 40_000 })
   for (const end = Date.now() + 12_000; !await f.app.getByTestId('thread-video').count(); await Bun.sleep(100)) if (Date.now() > end) { await f.app.screenshot({ path: path.join(out, 'stuck.png') }); throw Error('The reply never showed its videos.') }
@@ -54,6 +59,12 @@ const shoot = async (app: Awaited<ReturnType<typeof open>>['app'], name: string)
   else if (native) Bun.spawnSync(['/usr/sbin/screencapture', '-x', file])
   else await app.screenshot({ path: file })
 }
+function finish(): never {
+  client.close?.()
+  stopPid(state.daemonPid)
+  console.log(problems.length ? `FAILED ${problems.length}` : 'PASS')
+  process.exit(problems.length ? 1 : 0)
+}
 const until = async (what: string, test: () => Promise<boolean>, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (await test().catch(() => false)) { check(true, what); return } check(false, what) }
 
 try {
@@ -68,7 +79,31 @@ try {
   const seconds = async () => { const [m, s] = (await time()).split(':').map(Number); return m! * 60 + s! }
   const runs = async () => { const before = await seconds(); await Bun.sleep(1200); return await seconds() > before }
   const scroll = async (by: number) => { await app.mouse.wheel({ x: 700, y: 400 }, 0, by); await Bun.sleep(700) }
+  /** The chat jumps to a message as it is sent, and the video is no longer in view. */
+  const sending = async () => {
+    await app.getByTestId(`thread-${videos}`).click()
+    await until('the thread is back', async () => await app.getByTestId('thread-video').count() === 2)
+    await Bun.sleep(1000)
+    await scroll(900)
+    await app.mouse.click(await middle(0))
+    await until('it plays again', runs)
+    await scroll(-60)
+    check(!native || !!placed(), 'the player is over its picture')
+    await shoot(app, '13-before-sending')
+    await app.getByTestId('composer').fill('Thanks. Now make it a second shorter, please.')
+    await app.getByTestId('composer').press('enter')
+    await Bun.sleep(2500)
+    await shoot(app, '14-sent')
+    check(!placed(), 'sending a message takes the player away with its row')
+    await scroll(900)
+    await until('scrolling back brings it', async () => { const at = placed(), b = await box(0); return !!at && Math.abs(at.y + at.height - b.y - b.height) < 2 })
+    await shoot(app, '15-back')
+    await app.getByTestId('rail-settings').click()
+    await app.getByTestId('settings-back').waitFor({ timeoutMs: 8000 })
+    check(!native || !placed(), 'Settings closes it')
+  }
   await Bun.sleep(2500)
+  if (process.env.VIDEO_STEP === 'send') { await sending(); await f.close(); finish() }
   await scroll(900)
   await shoot(app, '1-rest')
   const first = await box(0)
@@ -137,9 +172,7 @@ try {
     console.log(plays ? '     it plays' : '     it offers another app')
     await shoot(app, '12-webm')
   }
+  await sending()
   await f.close()
 } catch (error) { check(false, String((error as Error).stack ?? error).slice(0, 600)) }
-client.close?.()
-stopPid(state.daemonPid)
-console.log(problems.length ? `FAILED ${problems.length}` : 'PASS')
-process.exit(problems.length ? 1 : 0)
+finish()

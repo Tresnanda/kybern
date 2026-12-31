@@ -47,7 +47,7 @@ import { focusThreadComposer } from '../composer/focus.ts'
 import { imageCachePath } from './imageFiles.ts'
 import { usePicture, type Picture } from './visualPicture.ts'
 import { claimDoc, docId, docState, freezeDoc, listenDoc, liveSlot, releaseDoc, reloadDoc, subscribeDocs, themeDoc, type DocOwner } from './visualDocs.ts'
-import { useTranscriptRowLease } from './Window.tsx'
+import { useRowOnScreen, useTranscriptRowLease } from './Window.tsx'
 import { AnswerBar, AnswerReceipt, registerAnswerReveal, setAnswerOnScreen, useVisualAnswer, type VisualAsk } from '../requests/VisualAnswer.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { OpenInBrowserButton, VisualStill } from './VisualStill.tsx'
@@ -176,6 +176,8 @@ export const VisualCard = memo(function VisualCard({ visual, threadId, answer }:
   const loading = !picture && !pictureError
   const narrow = (width ?? VISUAL_COLUMN_WIDTH) < NARROW
   const canLive = LIVE && !failed && shown
+  /** A row that a jump takes out of view paints nothing, so its last bounds still say visible: its page would stay over the chat. */
+  const rowShown = useRowOnScreen()
 
   // Theme changes reach a live or warm document at once.
   useEffect(() => { themeDoc(id, theme) }, [id, theme])
@@ -345,7 +347,7 @@ export const VisualCard = memo(function VisualCard({ visual, threadId, answer }:
       {hit && !inline && <div testId="visual-hit" style={{ position: 'absolute', left: hit.x * scale, top: hit.y * scale, width: hit.w * scale, height: hit.h * scale, borderRadius: hit.r * scale, backgroundColor: ink(t, t.variant === 'light' ? 0.06 : 0.07), pointerEvents: 'none' }} />}
       {loading && <div testId="visual-skeleton" role="status" aria-label="Rendering visual" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 10, backgroundColor: ink(t, t.variant === 'light' ? 0.035 : 0.04) }} />}
       {failed && <FigureError title={visual.title} reason={pictureError} onReload={reload} />}
-      <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown} /></div>
+      <div style={{ position: 'absolute', left: 0, top: 0, right: 0, height }}><VisualSlot id={id} height={height} active={inline && shown && rowShown} /></div>
     </div>
     {answerBar ? <AnswerBar ask={ask} live={live} tools={tools} onReply={() => focusThreadComposer(pane.id)} /> : answer && visual.ask ? <AnswerReceipt record={answer} ask={ask} title={visual.title} tools={tools &&
       <div paintTransform={fade(actionsShown)} style={{ display: 'flex', flexShrink: 0, pointerEvents: actionsShown ? 'auto' : 'none', ...still(actionsShown) }}>{tools}</div>} /> : (

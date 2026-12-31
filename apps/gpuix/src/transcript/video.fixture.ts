@@ -24,6 +24,16 @@ if (process.env.VIDEO_NATIVE !== '1') {
   }
   setVideoEngine(engine)
 }
+// Where the app puts the player, one line per order: `at` is null where it takes it away. The player floats over the window, so
+// one that isn't told to leave stays over whatever comes next.
+if (process.env.VIDEO_PLACES) {
+  const { webHost } = await import('../native/webview.ts'), { appendFileSync } = await import('node:fs')
+  const place = webHost.place.bind(webHost), hide = webHost.hide.bind(webHost), destroy = webHost.destroy.bind(webHost)
+  const say = (id: string, at: unknown) => { if (id.startsWith('video:')) appendFileSync(process.env.VIDEO_PLACES!, JSON.stringify({ id, at }) + '\n') }
+  webHost.place = (id, rect, clip, ...rest) => { say(id, clip); place(id, rect, clip, ...rest) }
+  webHost.hide = id => { say(id, null); hide(id) }
+  webHost.destroy = id => { say(id, null); destroy(id) }
+}
 if (process.env.VIDEO_LOG === '1') {
   const { webHost } = await import('../native/webview.ts')
   webHost.subscribe(e => { if (e.id.startsWith('video:') && e.type !== 'visibility') console.error('[video]', Math.round(performance.now()), e.id.slice(-4), e.type, e.state ?? '', e.time?.toFixed(2) ?? '', e.message ?? '') })

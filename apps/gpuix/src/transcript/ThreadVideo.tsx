@@ -27,6 +27,8 @@ import { useControls } from '../kit/controls.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { BAR, GAP, lightboxRect, PREVIEW_RADIUS, SCRIM } from '../motion/ImageMorph.tsx'
 import { useWebOcclusion, WebLayer } from '../native/web-occlusion.ts'
+import { webHost } from '../native/webview.ts'
+import { useChatHidden } from '../tabs/hidden.ts'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { openTarget, osLabels } from '../platform/os.ts'
@@ -111,13 +113,18 @@ export function ThreadVideo({ threadId, source, alt }: { threadId: string | null
   const local = video?.kind === 'local' ? reference(source) : null
   const info = useVideoInfo(threadId, local)
   const key = info.info ? `${(threadId && machineOfThreadId(threadId)) ?? ''}:${threadId}:${local}:${info.info.size}` : null
-  const poster = useVideoPoster(threadId, local, key, useRowOnScreen())
+  const seen = useRowOnScreen(), hidden = useChatHidden()
+  const poster = useVideoPoster(threadId, local, key, seen)
   const player = useVideoPlayer(key ?? '')
   const [large, setLarge] = useState(false)
   const [room, setRoom] = useState<number>(MAX.width)
   const block = useRef<PublicInstance | null>(null), picture = useRef<PublicInstance | null>(null)
   // The row stays while its video is open: scrolled away it is only paused.
   useTranscriptRowLease(!!player)
+  // The player floats over the window. A row that a jump takes out of view paints nothing, so nothing says that it moved: without
+  // this the video stayed where it was, over the message just sent.
+  const inView = seen && !hidden, playerId = player?.id
+  useEffect(() => { if (playerId && !inView && !large) webHost.hide(playerId) }, [playerId, inView, large])
   useEffect(() => { if (key) return () => closeVideo(key) }, [key])
   useEffect(() => block.current ? observeElementBounds(renderer, block.current.id, e => { const width = e.rect?.width; if (width) setRoom(old => Math.abs(old - width) < 1 ? old : width) }) : undefined, [renderer])
   if (!video) return null
@@ -142,7 +149,7 @@ export function ThreadVideo({ threadId, source, alt }: { threadId: string | null
         style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, width: box.width, height: box.height, borderRadius: 12, overflow: 'hidden',
           backgroundColor: poster ? '#000000' : ink(t, 0.06), ...(failure ? {} : { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } }) }}>
         {poster && <img src={poster.path} objectFit="cover" style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, borderRadius: 12, borderWidth: 1, borderColor: alpha(t.variant === 'dark' ? '#ffffff' : '#000000', 0.1), pointerEvents: 'none' }} />}
-        {player?.id && player.state !== 'failed' && <div style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={box.height} active={!large && player.started} radius={12} passive /></div>}
+        {player?.id && player.state !== 'failed' && <div style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={box.height} active={!large && inView && player.started} radius={12} passive /></div>}
         {failure ? <div testId="thread-video-failed" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 24 }}>
           <Label color={muted(t)} size={13} lineHeight={18}>{failure.reason}</Label>
           <div style={{ display: 'flex', gap: 8 }}>

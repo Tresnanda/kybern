@@ -22,3 +22,9 @@ it('says which rows are on screen, at the end of the list too', () => {
   expect(shown(5, 40)).toEqual([5, 6, 7, 8])
   expect(shown(21, 0)).toEqual([17, 18, 19])
 })
+
+it('counts the free space under the last row, so one it pushes out does not pass as on screen', () => {
+  const shown = (tail: number) => Array.from({ length: 20 }, (_, i) => i).filter(i => transcriptRowOnScreen(20, () => 100, i, 21, 0, 300, tail))
+  expect(shown(150)).toEqual([18, 19])
+  expect(shown(200)).toEqual([19])
+})

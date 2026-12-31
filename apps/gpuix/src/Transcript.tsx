@@ -42,7 +42,7 @@ import { moveLineOf, withCarriedTurns } from './transcript/moved.ts'
 import { RotationRow } from './transcript/Rotation.tsx'
 import { SessionClearedRow, SettingsChangedRow } from './transcript/SessionMarkers.tsx'
 import { IdleCompactionRow } from './transcript/IdleCompaction.tsx'
-import { useComposerOverlayHeight } from './composer/height.ts'
+import { composerOverlayHeight, useComposerOverlayHeight } from './composer/height.ts'
 import { GlassEdge } from './kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, frostHoverFill, useGlass } from './platform/glass.ts'
 import { loadEarlier, useEarlierError, usePacedBlocks } from './transcript/store.ts'
@@ -288,7 +288,7 @@ export function Transcript() {
   const rowKeys = useMemo(() => rows.map(row => row.key), [rows])
   const estimates = useMemo(() => rows.map(row => row.estimate ?? 160), [rows])
   const readIndex = useRef(0)
-  const mountWindow = useTranscriptWindow(rowKeys, list, paneHeight, threadId, paneWidth, estimates, index => { readIndex.current = index; setActiveId(rows[index]?.turn.user?.id ?? null) })
+  const mountWindow = useTranscriptWindow(rowKeys, list, paneHeight, threadId, paneWidth, estimates, index => { readIndex.current = index; setActiveId(rows[index]?.turn.user?.id ?? null) }, () => (composerOverlayHeight(pane.id) || OVERLAY_FALLBACK) + OVERLAY_GAP)
   // Find in thread (#297): the first jump goes forward from the row the reader is on.
   const readRows = useRef(rows)
   readRows.current = rows
