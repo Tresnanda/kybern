@@ -191,7 +191,7 @@ pub mod features {
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 44] = [
+    pub const ALL: [&str; 45] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
