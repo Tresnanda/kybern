@@ -16,7 +16,7 @@ test("the line counts sandboxes that are on, and is gone with the last agent", (
 });
 
 test("a price is only said when the daemon knows it", () => {
-  assert.equal(sandboxAgentsPrice({ price_micros_per_hour: 248_000, currency: "USD" }), "about $0.25 an hour");
+  assert.equal(sandboxAgentsPrice({ price_micros_per_hour: 70_000, currency: "USD" }), "about $0.070 an hour");
   assert.equal(sandboxAgentsPrice({}), null);
   assert.equal(sandboxAgentsPrice({ price_micros_per_hour: 0, currency: "USD" }), null);
 });

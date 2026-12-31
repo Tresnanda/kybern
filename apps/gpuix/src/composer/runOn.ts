@@ -3,9 +3,9 @@
 // computer there is), or a connected sandbox service.
 import type { MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
 import { sandboxCpus, sandboxPrice, sandboxSpecs } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import type { MachineId, Project, SandboxSizeInfo } from '../../../../packages/kybern-client/src/types.ts'
-import { preferredSize, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from '../sandboxes/model.ts'
-import { chatSystemsAt, SYSTEM_NAMES, type SandboxSystem } from '../sandboxes/systems.ts'
+import { unusualSystem } from '../../../../packages/kybern-client/src/sandboxSystems.ts'
+import type { MachineId, Project, SandboxSizeInfo, SandboxSystem } from '../../../../packages/kybern-client/src/types.ts'
+import { chatSystems, preferredSize, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from '../sandboxes/model.ts'
 import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANEL_HEIGHT, RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 
 export type RunOnAction =
@@ -102,14 +102,14 @@ function servicePlace(offer: SandboxOffer, { project, sandbox }: RunOnInput): Ru
   const boxes = sandbox.existing.filter((box) => box.service === service).map((box): RunOnRow => {
     const size = sizes.find((item) => item.id === box.size)
     return {
-      id: `sandbox-join-${box.boxId}`, title: box.name, detail: [box.state, box.title].filter(Boolean).join(' · '),
+      id: `sandbox-join-${box.boxId}`, title: box.name, detail: [unusualSystem(box.system), box.state, box.title].filter(Boolean).join(' · '),
       ...(size ? { hint: sandboxSpecs(size) } : {}), checked: target?.boxId === box.boxId, action: { do: 'join', service, boxId: box.boxId },
     }
   })
-  const systems = chatSystemsAt(service)
+  const systems = chatSystems(offer), system = sandbox.last.system
   return {
     id: `place-${service}`, group: 'sandboxes', label: offer.name, glyph: { kind: 'service', service },
-    ...(systems.length ? { systems: { options: systems, value: target?.system ?? 'standard' } } : {}),
+    ...(systems.length ? { systems: { options: systems, value: system && systems.includes(system) ? system : 'standard' as const } } : {}),
     sections: [{ id: 'new', label: 'New sandbox', rows }, ...(boxes.length ? [{ id: 'join', label: `Already in ${project!.name}`, rows: boxes }] : [])],
     preferred: [...rows, ...boxes].find((row) => row.checked)?.id ?? newId(sizes.length ? preferredSize(offer, sandbox.last.sizes[service]) : undefined),
   }
@@ -125,6 +125,9 @@ export function onlyRow(place: RunOnPlace): RunOnRow | undefined {
   const rows = rowsOf(place)
   return rows.length === 1 ? rows[0] : undefined
 }
+
+/** The system `by` steps from `from`, or undefined past an end. */
+export const stepSystem = (systems: readonly SandboxSystem[], from: SandboxSystem, by: 1 | -1): SandboxSystem | undefined => systems[systems.indexOf(from) + by]
 
 /** The row `by` steps from `from`, around the ends. */
 export function stepRow(rows: readonly Pick<RunOnRow, 'id'>[], from: string, by: 1 | -1): string {
@@ -196,7 +199,7 @@ export function runOnLabel({ chosen, sandbox }: RunOnInput): RunOnLabel {
     const offer = sandbox.offers.find((item) => item.service === target.service)
     const joined = target.boxId ? sandbox.existing.find((box) => box.boxId === target.boxId) : undefined
     if (joined) return { glyph: { kind: 'service', service: target.service }, name: joined.name }
-    return { glyph: { kind: 'service', service: target.service }, name: offer?.name ?? target.service, detail: [target.system && target.system !== 'standard' ? SYSTEM_NAMES[target.system] : null, sizeLabel(offer?.sizes ?? [], target.size)].filter(Boolean).join(' · ') || undefined }
+    return { glyph: { kind: 'service', service: target.service }, name: offer?.name ?? target.service, detail: [unusualSystem(target.system), sizeLabel(offer?.sizes ?? [], target.size)].filter(Boolean).join(' · ') || undefined }
   }
   return { glyph: machineGlyph(chosen), name: nameOf(chosen) }
 }

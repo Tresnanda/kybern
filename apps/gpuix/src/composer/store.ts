@@ -47,6 +47,7 @@ import type {
   ThreadTargetState,
   UserMessage,
   ContentPart,
+  SandboxSystem,
 } from '../../../../packages/kybern-client/src/types.ts'
 import type { DraftReferences } from './Completion.tsx'
 import type { FavoriteModel } from '../../../../packages/kybern-client/src/models.ts'
@@ -74,6 +75,8 @@ export interface DraftChoices {
   sandboxLast?: { service: string }
   /** The size that was chosen last at each service: an id from `sandboxes.sizes`. */
   sandboxSizes?: Record<string, string>
+  /** What a project's new sandboxes run: the system that was chosen last for it. */
+  sandboxSystems?: Record<ProjectId, SandboxSystem>
   /** The new chat was opened from the Sandboxes page. */
   sandboxNext?: boolean
   /** The agent a chat in a sandbox gets, apart from the computer's (`packages/kybern-client/src/sandboxAgentChoice.ts`). */

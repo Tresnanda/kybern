@@ -2,14 +2,16 @@ import { describe, expect, test } from 'bun:test'
 import type { MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
 import type { Project, SandboxSizeInfo } from '../../../../packages/kybern-client/src/types.ts'
 import type { ExistingSandbox, SandboxOffer } from '../sandboxes/model.ts'
-import { chosenPlace, onlyRow, paneItems, panelHeight, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow, type RunOnInput } from './runOn.ts'
+import { chosenPlace, onlyRow, paneItems, panelHeight, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow, stepSystem, type RunOnInput } from './runOn.ts'
 
 const web = { name: 'acme-web', path: '/home/sam/code/acme-web', is_git: true } as Project
 const choice = (machineId: string, more: Partial<MachineChoice> = {}): MachineChoice => ({ machineId, name: machineId, isLocal: false, state: 'online', selectable: true, detail: 'Online', project: web, ...more })
 const here = choice('mac', { isLocal: true })
 const studio = choice('Studio PC')
 const size = (id: string, cpus: number, gb: number, price: number): SandboxSizeInfo => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price })
-const boat: SandboxOffer = { service: 'boat', name: 'Boat', sizes: [size('s', 2, 4, 17_000), { ...size('m', 4, 8, 34_000), default: true }, size('m+', 4, 16, 51_000)] }
+const boat: SandboxOffer = { service: 'boat', name: 'Boat', sizes: [size('s', 2, 4, 18_000), { ...size('m', 4, 8, 36_000), default: true }] }
+/** Two sizes with the same CPUs, which no service has now. */
+const twice: SandboxOffer = { ...boat, sizes: [...boat.sizes, size('m+', 4, 16, 54_000)] }
 const box = (boxId: string, more: Partial<ExistingSandbox> = {}): ExistingSandbox => ({ boxId, service: 'boat', name: `acme-web-${boxId}`, title: `Thread ${boxId}`, state: 'Asleep', ...more })
 const off: RunOnInput['sandbox'] = { offered: false, offers: [], existing: [], last: { sizes: {} }, wanted: false, target: null }
 const on = { ...off, offered: true, offers: [boat] }
@@ -67,7 +69,7 @@ describe('your machines', () => {
 describe('a service', () => {
   test('has one row per size, and the service’s usual one is ready the first time, the last used one after that', () => {
     const boatPlace = place(input({ sandbox: on }), 'Boat')
-    expect(rowsOf(boatPlace).map((row) => [row.title, row.size?.price])).toEqual([['2 CPUs, 4 GB', '$0.017 an hour'], ['4 CPUs, 8 GB', '$0.034 an hour'], ['4 CPUs, 16 GB', '$0.051 an hour']])
+    expect(rowsOf(boatPlace).map((row) => [row.title, row.size?.price])).toEqual([['2 CPUs, 4 GB', '$0.018 an hour'], ['4 CPUs, 8 GB', '$0.036 an hour']])
     expect(boatPlace.preferred).toBe('sandbox-new-boat-m')
     expect(place(input({ sandbox: { ...on, last: { sizes: { boat: 's' } } } }), 'Boat').preferred).toBe('sandbox-new-boat-s')
   })
@@ -87,8 +89,8 @@ describe('a service', () => {
 
 test('the arrow keys go around the ends', () => {
   const sizes = rowsOf(place(input({ sandbox: on }), 'Boat'))
-  expect(stepRow(sizes, 'sandbox-new-boat-s', -1)).toBe('sandbox-new-boat-m+')
-  expect(stepRow(sizes, 'sandbox-new-boat-m+', 1)).toBe('sandbox-new-boat-s')
+  expect(stepRow(sizes, 'sandbox-new-boat-s', -1)).toBe('sandbox-new-boat-m')
+  expect(stepRow(sizes, 'sandbox-new-boat-m', 1)).toBe('sandbox-new-boat-s')
 })
 
 describe('the panel’s height', () => {
@@ -100,7 +102,7 @@ describe('the panel’s height', () => {
     const both = input({ choices: [here, studio], chosen: here, sandbox: on })
     // The rail: two places with a line between them.
     expect(height(both)).toBe(2 * 6 + 3 + 2 * 30 + 9 + 2 * 2)
-    expect(height(both, 1)).toBe(4 + 35 + 3 * 30 + 4)
+    expect(height(both, 1)).toBe(4 + 35 + 2 * 30 + 4)
   })
 
   test('stops at the model picker’s, where the edge cuts through a row', () => {
@@ -111,7 +113,7 @@ describe('the panel’s height', () => {
 
 describe('the chip', () => {
   const words = (value: RunOnInput) => { const { name, detail } = runOnLabel(value); return [name, detail] }
-  const wants = (target: RunOnInput['sandbox']['target']) => input({ sandbox: { ...on, wanted: true, target, existing: [box('1')] } })
+  const wants = (target: RunOnInput['sandbox']['target']) => input({ sandbox: { ...on, offers: [twice], wanted: true, target, existing: [box('1')] } })
 
   test('names the computer', () => {
     expect(words(input())).toEqual(['This computer', undefined])
@@ -126,9 +128,27 @@ describe('the chip', () => {
   })
 })
 
-test('the chip names a system only when it is another one than Standard', () => {
-  const label = (system?: 'standard' | 'omarchy') => runOnLabel(input({ sandbox: { ...on, wanted: true, target: { service: 'boat', size: 'm', ...(system ? { system } : {}) } } })).detail
-  expect(label('omarchy')).toBe('Omarchy · 4 CPUs, 8 GB')
-  expect(label('standard')).toBe('4 CPUs, 8 GB')
-  expect(label()).toBe('4 CPUs, 8 GB')
+describe('systems', () => {
+  const instabox: SandboxOffer = { service: 'instabox', name: 'instabox', sizes: [size('2x4', 2, 4, 17_000), size('4x8', 4, 8, 34_000)], systems: [{ system: 'standard', in_chats: true }, { system: 'omarchy', in_chats: true }, { system: 't3os', in_chats: true }, { system: 'android' }] }
+  const both = { ...on, offers: [boat, instabox] }
+
+  test('are a choice only where a service has several, without the phone, and the project’s last one is chosen', () => {
+    const at = (system?: 'omarchy' | 'android') => place(input({ sandbox: { ...both, last: { sizes: {}, system } } }), 'instabox').systems
+    expect(at()).toEqual({ options: ['standard', 'omarchy', 't3os'], value: 'standard' })
+    expect(at('omarchy')?.value).toBe('omarchy')
+    expect(at('android')?.value).toBe('standard')
+    expect(place(input({ sandbox: both }), 'Boat').systems).toBeUndefined()
+  })
+
+  test('the arrow keys stop at the ends', () => {
+    const { options } = place(input({ sandbox: both }), 'instabox').systems!
+    expect([stepSystem(options, 'standard', 1), stepSystem(options, 'standard', -1), stepSystem(options, 't3os', 1)]).toEqual(['omarchy', undefined, undefined])
+  })
+
+  test('are named only when it isn’t Standard', () => {
+    const label = (system?: 'omarchy') => runOnLabel(input({ sandbox: { ...both, wanted: true, target: { service: 'instabox', size: '4x8', ...(system ? { system } : {}) } } })).detail
+    expect([label(), label('omarchy')]).toEqual(['4 CPUs', 'Omarchy · 4 CPUs'])
+    const there = input({ sandbox: { ...both, existing: [box('1', { service: 'instabox', system: 'omarchy' }), box('2', { service: 'instabox' })] } })
+    expect(place(there, 'instabox').sections[1]!.rows.map((row) => row.detail)).toEqual(['Omarchy · Asleep · Thread 1', 'Asleep · Thread 2'])
+  })
 })

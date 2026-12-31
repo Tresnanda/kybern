@@ -6,7 +6,7 @@
 import { motion, useGpuix, type PublicInstance } from '@gpuix/react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shortSandboxName } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import type { Project, ProjectId } from '../../../../packages/kybern-client/src/types.ts'
+import type { Project, ProjectId, SandboxSystem } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { MenuIcon, MenuLead } from '../kit/menuRow.tsx'
@@ -24,7 +24,6 @@ import { MachineSetupSheet } from '../provision/MachineSetupSheet.tsx'
 import { chooseSandbox, NO_SANDBOX, startInSandbox, type SandboxChoice } from '../sandboxes/choice.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { SystemChoice } from '../sandboxes/SystemChoice.tsx'
-import { stepSystem, type SandboxSystem } from '../sandboxes/systems.ts'
 import { loadMissingSizes, openSandboxSetup } from '../sandboxes/store.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { usePaneCompact, usePaneId } from '../state.ts'
@@ -37,7 +36,7 @@ import { muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
 import { listRowStyle, PickerPanel, RailRowContent, railStyle, SectionHeader, useRailRow } from './PickerPanel.tsx'
 import { LIST_PAD, PANE_WIDTH, PANEL_WIDTH, RAIL_GAP, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 import {
-  chosenPlace, digits, itemHeight, onlyRow, paneItems, panelHeight, paneTop, RAIL_INSET, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow,
+  chosenPlace, digits, itemHeight, onlyRow, paneItems, panelHeight, paneTop, RAIL_INSET, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow, stepSystem,
   type PlaceGlyph, type RunOnAction, type RunOnInput, type RunOnPlace, type RunOnRow, type SizeCells,
 } from './runOn.ts'
 import { getData, loadMachineLists } from './store.ts'
@@ -100,7 +99,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
         // It starts from the computer the person is at when that has the project (`useDraftTarget`).
         const local = choices.find((choice) => choice.isLocal)
         if (local?.selectable && !chosen?.isLocal) chooseMachine(target.key, local.machineId, paneId, chosen?.machineId)
-        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : { fresh: true, ...(action.size ? { size: action.size } : {}), ...(action.system && action.system !== 'standard' ? { system: action.system } : {}) }) }, paneId)
+        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : { fresh: true, ...(action.size ? { size: action.size } : {}), ...(action.system ? { system: action.system } : {}) }) }, paneId)
       }
     }
   }

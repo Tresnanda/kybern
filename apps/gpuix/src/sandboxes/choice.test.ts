@@ -30,4 +30,9 @@ describe('what threads.create is asked for', () => {
     expect(sandboxRequest({ service: 'boat', size: 'm', fresh: true })).toEqual({ service: 'boat', size: 'm', new: true })
     expect(sandboxRequest({ service: 'boat', boxId: 'one', fresh: true })).toEqual({ service: 'boat', box_id: 'one' })
   })
+  test('another system than the standard one, for a new sandbox only', () => {
+    expect(sandboxRequest({ service: 'instabox', size: 'm', system: 'omarchy' })).toEqual({ service: 'instabox', size: 'm', system: 'omarchy' })
+    expect(sandboxRequest({ service: 'instabox', system: 'standard' })).toEqual({ service: 'instabox' })
+    expect(sandboxRequest({ service: 'instabox', boxId: 'one', system: 'omarchy' })).toEqual({ service: 'instabox', box_id: 'one' })
+  })
 })

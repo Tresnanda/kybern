@@ -13,7 +13,7 @@
 // `SANDBOX_STEP`, `SANDBOX_PROGRESS=40/190` and `SANDBOX_QUEUED=2` (messages that wait for it).
 // The Sandboxes page: `SANDBOX_NO_LIST` is a daemon without `sandboxes.list`, `SANDBOX_ALONE` leaves only the lead chat's agents in a
 // sandbox (with `SANDBOX_AGENTS=thirteen`), and `SANDBOX_LIST=fails` can't list them.
-// `SANDBOX_OLD` is a daemon without the choice between two sign-ins; `SANDBOX_CHOSEN` is the one every thread was started with.
+// `SANDBOX_SYSTEM=omarchy` has coupon-lab run it. `SANDBOX_OLD` is a daemon without the choice of a system or between two sign-ins; `SANDBOX_CHOSEN` is the one every thread was started with.
 //
 // Seen from another machine: `SANDBOX_OWNER=studio` has Studio PC keep every thread, with the services, sizes, sign-ins and limit,
 // while the daemon the app is at keeps none. `SANDBOX_HERE` is what that daemon has itself: `same` (the default: a person's machines
@@ -30,7 +30,7 @@ import { answerLimit, costHandlers, costOfBox, failedProblem, KEY_REFUSED, limit
 import { AT, connectThere, ENDED, endedTurn, withServices } from './signIns.fixture.ts'
 import { workHandlers } from './work.fixture.ts'
 import { sandboxesOfThreads } from '../../../../packages/kybern-client/src/sandboxList.ts'
-import { PROTOCOL_VERSION, type ProviderKind, type ProviderStatus, type SandboxConnectFlow, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type Thread } from '../../../../packages/kybern-client/src/types.ts'
+import { PROTOCOL_VERSION, type ProviderKind, type ProviderStatus, type SandboxConnectFlow, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type SandboxSystemInfo, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_CREDENTIALS_DIR']) if (!process.env[key]) throw Error(`Sandboxes fixture requires ${key}`)
 
@@ -47,9 +47,11 @@ const problem = (code: number, message: string, data: Record<string, unknown>) =
 
 const setUp = DEMO !== 'none'
 const used = DEMO === 'used'
+/** As instabox has them (`services/instabox.rs`). */
+const SYSTEMS: SandboxSystemInfo[] = [{ system: 'standard', in_chats: true }, { system: 'omarchy', in_chats: true, without_service_sign_ins: true }, { system: 't3os', in_chats: true }, { system: 'android', min_cpus: 4, min_memory_mb: 8192 }]
 const services: SandboxServiceInfo[] = [
   { id: 'boat', name: 'Boat', connected: setUp, ...(setUp ? { account: { label: 'sam@acme.example', plan: 'Starter' } } : {}) },
-  { id: 'instabox', name: 'instabox', connects_in_browser: true, connected: used, ...(used ? { account: { label: 'Acme workspace' } } : {}), ...(process.env.SANDBOX_PROBLEM === 'key' ? { problem: KEY_REFUSED } : {}) },
+  { id: 'instabox', name: 'instabox', connects_in_browser: true, connected: used, ...(used ? { account: { label: 'Acme workspace' } } : {}), ...(process.env.SANDBOX_PROBLEM === 'key' ? { problem: KEY_REFUSED } : {}), ...(process.env.SANDBOX_OLD ? {} : { systems: SYSTEMS }) },
 ]
 connectThere(services)
 if (process.env.SANDBOX_CONNECTED) for (const service of services) service.connected = process.env.SANDBOX_CONNECTED === 'both'
@@ -94,7 +96,7 @@ const threads: Thread[] = !used ? [thread('local', 'web', 'Tidy the release note
   thread('shared-1', 'web', 'Port the settings page', 14, { status: 'running', sandbox: box('instabox', 'working', 14, 'i2', { size: '8x16' }) }),
   thread('shared-2', 'web', 'Write tests for the settings page', 9, { status: 'running', provider: { kind: 'codex', instance: 'default' }, sandbox: box('instabox', 'working', 9, 'i2', { size: '8x16' }) }),
   thread('asleep', 'api', 'Explain the billing webhooks', 200, { sandbox: box('boat', 'asleep', 200, 'b3') }),
-  thread('asleep-pay', 'web', 'Fix the totals with a coupon', 700, { sandbox: box('instabox', 'asleep', 700, 'i3', { size: '4x8' }) }),
+  thread('asleep-pay', 'web', 'Fix the totals with a coupon', 700, { sandbox: box('instabox', 'asleep', 700, 'i3', { size: '4x8', ...(process.env.SANDBOX_SYSTEM ? { system: process.env.SANDBOX_SYSTEM } : {}) }) }),
   thread('asleep-web', 'web', 'Try the new router', 1500, { sandbox: box('boat', 'asleep', 1500, 'b4', { size: 's' }) }),
   ...(OPEN === 'lost' ? [thread('lost', 'web', 'Cache the product images', 5, { sandbox: box('boat', 'deleted', 5, null, { checkout: null, state: 'gone' }) })] : []),
   thread('local', 'web', 'Tidy the release notes', 90),
@@ -156,9 +158,10 @@ const settings: Record<string, unknown> = {
 }
 if (process.env.SANDBOX_AGENT) settings.default_provider = process.env.SANDBOX_AGENT
 const size = (id: string, cpus: number, gb: number, price: number, isDefault = false) => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price, currency: 'USD', ...(isDefault ? { default: true } : {}) })
+/** Each service's own, with what they cost there. */
 const SIZES: Record<string, object[]> = {
-  boat: [size('s', 2, 4, 17_000), size('m', 4, 8, 34_000, true), size('l', 8, 16, 68_000)],
-  instabox: [size('1x2', 1, 2, 9_000), size('2x4', 2, 4, 21_000, true), size('4x8', 4, 8, 42_000), size('4x16', 4, 16, 58_000), size('8x16', 8, 16, 84_000), size('8x32', 8, 32, 116_000), size('16x32', 16, 32, 168_000), size('16x64', 16, 64, 232_000), size('32x64', 32, 64, 336_000), size('32x128', 32, 128, 464_000)],
+  boat: [size('s', 2, 4, 18_000), size('m', 4, 8, 36_000, true)],
+  instabox: [size('2x4', 2, 4, 17_000), size('4x8', 4, 8, 34_000, true), size('8x16', 8, 16, 68_000), size('16x32', 16, 32, 136_000)],
 }
 
 const task = { id: 'task', key: 'WEB-7', scope: 'project', project_id: 'web', title: 'Paginate the order list', body: '', status: 'todo', priority: 'high', rank: 1, note_ids: [], runs: [], revision: 1, created_at: ago(300), updated_at: ago(30), status_changed_at: ago(30) }
@@ -204,7 +207,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
     const notify = (method: string, params: unknown) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
     const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in' && flow.agent === 'antigravity') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser', account: 'sam@acme.example' } }); else if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
     const handlers: Record<string, () => unknown> = {
-      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1', 'sandboxes.groups.v1', 'sandboxes.ahead.v1']), ...(process.env.SANDBOX_NO_LIST ? [] : ['sandboxes.list.v1'])], data_dir: '/fixture', scopes: [] }),
+      'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1', 'sandboxes.groups.v1', 'sandboxes.ahead.v1', 'sandbox.systems.v1']), ...(process.env.SANDBOX_NO_LIST ? [] : ['sandboxes.list.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
       'threads.list': () => (!self.keeps ? { threads: [] } : p.in_sandbox ? { threads: [...threads, ...agentThreads()].filter((one) => one.sandbox) } : p.parent_thread_id ? { threads: agentChildren(p.parent_thread_id) } : { threads, activity: threads.includes(leadThread) ? [{ thread_id: LEAD, active_agents: 0, active_children: 4 }] : [] }),
       'threads.get': () => ({ thread: known(p.thread_id), transcript: talk(p.thread_id), pending_approvals: p.thread_id === LEAD ? leadCards() : cards[p.thread_id] ?? [], next_before_seq: null }),

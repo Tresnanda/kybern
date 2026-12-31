@@ -28,7 +28,7 @@ export const agentScenes = (run: Run): Record<string, (theme: string) => Promise
   agents: (theme) => run(theme, { ...LEAD, SANDBOX_AGENTS: 'working' }, async ({ a, click, shot, text, gone }) => {
     await a.getByTestId('composer-tray').waitFor({ timeoutMs: 15_000 })
     assert.match(await text('composer-tray-toggle'), /2 sandboxes·5 agents/)
-    assert.match(await text('composer-tray-toggle'), /about \$0\.25 an hour/)
+    assert.match(await text('composer-tray-toggle'), /about \$0\.070 an hour/)
     assert.equal(await a.getByTestId('handoff-menu').count(), 1, 'a chat on this computer can be handed off')
     await shot('agents-line')
     await click('composer-tray-toggle')

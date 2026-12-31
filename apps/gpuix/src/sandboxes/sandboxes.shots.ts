@@ -13,6 +13,7 @@ import { modelScenes } from './models.scenes.ts'
 import { workScenes } from './work.scenes.ts'
 import { ownerScenes } from './owner.scenes.ts'
 import { pageScenes } from './page.scenes.ts'
+import { systemScenes } from './systems.scenes.ts'
 import { acquirePreviewUiLock } from '../../scripts/preview-ui-lock.ts'
 
 const out = path.resolve(process.env.KYBERN_VERIFY_OUTPUT ?? 'native/build/sandboxes')
@@ -228,7 +229,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     if (labels) assert.match((await text('machine-picker')).trim(), /^acme-\S+…\S+-1$/)
     await shot('picker-long-name-joined')
   }),
-  /** The Run on picker: the current choice first, then a service with ten sizes, by pointer and by keys. */
+  /** The Run on picker: the current choice first, then a service’s sizes, by pointer and by keys. */
   picker: (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_MACHINES: 'studio' }, async ({ a, click, shot, text, gone }) => {
     await openPicker(a, click, 'machine-studio')
     await shot('picker')
@@ -252,9 +253,9 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await click('machine-picker')
     await click('place-instabox')
     await a.getByTestId('sandbox-new-instabox-2x4').waitFor()
-    await shot('picker-ten-sizes')
-    for (let i = 0; i < 9; i++) await a.call('keystrokes', { keys: 'down' })
-    await shot('picker-ten-sizes-keys')
+    await shot('picker-sizes')
+    for (let i = 0; i < 3; i++) await a.call('keystrokes', { keys: 'down' })
+    await shot('picker-sizes-keys')
     await a.call('keystrokes', { keys: 'enter' })
     await gone('machine-picker-menu')
     if (labels) assert.equal((await text('machine-picker')).trim(), 'acme-web-5')
@@ -283,9 +284,9 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     if (labels) assert.equal((await text('machine-picker')).trim(), 'SStudio PC')
     await press('enter')
     await a.getByTestId('machine-picker-menu').waitFor()
-    await press('tab'); await press('down'); await press('enter'); await press('down'); await press('enter')
+    await press('tab'); await press('down'); await press('enter'); await press('up'); await press('enter')
     await gone('machine-picker-menu')
-    if (labels) assert.equal((await text('machine-picker')).trim(), 'Boat · 8 CPUs')
+    if (labels) assert.equal((await text('machine-picker')).trim(), 'Boat · 2 CPUs')
     await shot('picker-keys-chosen')
   }),
   /** Every state a computer can be in. */
@@ -333,7 +334,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   /** What is sent: a new one with its size, or the sandbox that is joined. */
   'picker-send': async (theme) => {
     const sent = path.join(tmpdir(), `sent-${theme}.json`)
-    for (const [row, sandbox] of [['sandbox-new-boat-l', { service: 'boat', size: 'l', new: true }], ['sandbox-join-b4', { service: 'boat', box_id: 'b4' }]] as const) {
+    for (const [row, sandbox] of [['sandbox-new-boat-s', { service: 'boat', size: 's', new: true }], ['sandbox-join-b4', { service: 'boat', box_id: 'b4' }]] as const) {
       rmSync(sent, { force: true })
       await run(theme, { SANDBOX_DEMO: 'used', SANDBOX_SENT: sent }, async ({ a, click }) => {
         await openPicker(a, click)
@@ -492,7 +493,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
   }),
 }
 
-Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run), ownerScenes(run), pageScenes(run))
+Object.assign(SCENES, agentScenes(run), costScenes(run), signInScenes(run), modelScenes(run), workScenes(run), ownerScenes(run), pageScenes(run), systemScenes(run, openPicker))
 const wanted = process.argv.slice(2)
 /** `SANDBOX_KEEP_GOING=1` runs every scene and lists those that failed, to compare a whole run. */
 const failed: string[] = []

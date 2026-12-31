@@ -3,9 +3,9 @@
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
 import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { listedName, listedWord, sandboxesInOrder } from '../../../../packages/kybern-client/src/sandboxList.ts'
+import { sameSystem, sizesFor, systemsToChoose, unusualSystem } from '../../../../packages/kybern-client/src/sandboxSystems.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
-import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread } from '../../../../packages/kybern-client/src/types.ts'
-import type { SandboxSystem } from './systems.ts'
+import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, SandboxSystem, SandboxSystemInfo, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 // ---- setup ----
 
@@ -54,13 +54,24 @@ export { agentBlocker }
 
 /** Where the next chat runs when it isn't a computer: a new sandbox, or one that is there (`boxId`). Without a `size` the
  *  service's sizes aren't known yet, and it gives its usual one. */
-export interface SandboxTarget { service: string; size?: string; /** Unset for the usual one. */ system?: SandboxSystem; boxId?: string; /** The person chose a new one: the daemon doesn't take one that was made ahead of time (`sandboxes.create`) instead. */ fresh?: true; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
+export interface SandboxTarget { service: string; size?: string; /** What it runs; unset for the standard system. */ system?: SandboxSystem; boxId?: string; /** The person chose a new one: the daemon doesn't take one that was made ahead of time (`sandboxes.create`) instead. */ fresh?: true; /** The machine that keeps the sandbox `boxId`, so the thread starts there; unset for this computer. */ home?: MachineId }
 
-/** A connected service and what it offers; no sizes while they aren't known yet. */
-export interface SandboxOffer { service: string; name: string; sizes: readonly SandboxSizeInfo[] }
+/** A connected service and what it offers; no sizes while they aren't known yet, and no systems where there is one. */
+export interface SandboxOffer { service: string; name: string; sizes: readonly SandboxSizeInfo[]; systems?: readonly SandboxSystemInfo[] }
 
 export const sandboxOffers = (services: readonly SandboxServiceInfo[], sizes: Readonly<Record<string, readonly SandboxSizeInfo[] | undefined>>): SandboxOffer[] =>
-  services.filter(isConnected).map((service) => ({ service: service.id, name: service.name, sizes: sizes[service.id] ?? [] }))
+  services.filter(isConnected).map((service) => {
+    const systems = systemsToChoose(service)
+    return { service: service.id, name: service.name, sizes: sizes[service.id] ?? [], ...(systems.length ? { systems } : {}) }
+  })
+
+/** What a new chat's sandbox can run at a service; none where there is nothing to choose. */
+export const chatSystems = (offer: SandboxOffer | undefined): readonly SandboxSystem[] => (offer?.systems ?? []).flatMap((info) => (info.in_chats ? [info.system] : []))
+/** The one a new chat gets: `wanted` while the service has it, else the standard one, which is unset. */
+const chatSystem = (offer: SandboxOffer, wanted: SandboxSystem | undefined): SandboxSystem | undefined =>
+  (wanted && unusualSystem(wanted) && chatSystems(offer).includes(wanted) ? wanted : undefined)
+
+export const systemInfo = (offer: SandboxOffer | undefined, system: SandboxSystem | undefined): SandboxSystemInfo | undefined => offer?.systems?.find((info) => sameSystem(info.system, system))
 
 /** The size used last at a service while it is still offered, else the service's usual one. */
 export function preferredSize(offer: SandboxOffer, last: string | undefined): string | undefined {
@@ -68,24 +79,26 @@ export function preferredSize(offer: SandboxOffer, last: string | undefined): st
   return (offer.sizes.find((size) => size.id === last) ?? offer.sizes.find((size) => size.default) ?? offer.sizes[0]!).id
 }
 
-/** What was used last: the service, and the size at each of them. */
-export interface LastSandbox { service?: string | undefined; sizes: Readonly<Record<string, string>> }
+/** What was used last: the service, the size at each of them, and the project's own system. */
+export interface LastSandbox { service?: string | undefined; sizes: Readonly<Record<string, string>>; system?: SandboxSystem | undefined }
 
 /** What a chat gets without another choice: the sandbox that was made for its project, else a new one at the service used last
  *  while it is connected, else at the first. */
 export function defaultSandbox(offers: readonly SandboxOffer[], last: LastSandbox, existing: readonly ExistingSandbox[] = []): SandboxTarget | null {
   const offer = offers.find((item) => item.service === last.service) ?? offers[0]
   if (!offer) return null
-  const made = madeAhead(existing, offer.service) ?? existing.find((box) => box.ahead)
-  return made ? joining(made) : newSandbox(offer, last.sizes[offer.service])
+  const system = chatSystem(offer, last.system)
+  const made = madeAhead(existing, offer.service, system) ?? existing.find((box) => box.ahead && sameSystem(box.system, system))
+  return made ? joining(made) : newSandbox(offer, last.sizes[offer.service], system)
 }
 
-const madeAhead = (existing: readonly ExistingSandbox[], service: string) => existing.find((box) => box.ahead && box.service === service)
-const joining = (box: ExistingSandbox): SandboxTarget => ({ service: box.service, boxId: box.boxId, ...(box.home ? { home: box.home } : {}) })
+/** One with another system isn't what the person would get. */
+const madeAhead = (existing: readonly ExistingSandbox[], service: string, system: SandboxSystem | undefined) => existing.find((box) => box.ahead && box.service === service && sameSystem(box.system, system))
+const joining = (box: ExistingSandbox): SandboxTarget => ({ service: box.service, boxId: box.boxId, ...(box.system ? { system: box.system } : {}), ...(box.home ? { home: box.home } : {}) })
 
-function newSandbox(offer: SandboxOffer, wanted: string | undefined): SandboxTarget {
-  const size = preferredSize(offer, wanted)
-  return { service: offer.service, ...(size ? { size } : {}) }
+function newSandbox(offer: SandboxOffer, wanted: string | undefined, system: SandboxSystem | undefined): SandboxTarget {
+  const size = preferredSize({ ...offer, sizes: sizesFor(systemInfo(offer, system), offer.sizes) }, wanted)
+  return { service: offer.service, ...(size ? { size } : {}), ...(system ? { system } : {}) }
 }
 
 export interface ExistingSandbox {
@@ -101,6 +114,8 @@ export interface ExistingSandbox {
   title?: string
   /** The id of its size; absent when none was asked for. */
   size?: string
+  /** Unset for the standard one. */
+  system?: SandboxSystem
   /** It was made with New sandbox: the project's threads go there without another choice. */
   ahead?: true
 }
@@ -123,8 +138,9 @@ export function joinableSandboxes<T extends Thread>(threads: readonly T[], proje
       const title = latest.title || 'Untitled'
       const name = there.find((thread) => thread.sandbox!.name)?.sandbox!.name
       const size = there.find((thread) => thread.sandbox!.size)?.sandbox!.size
+      const system = there.find((thread) => thread.sandbox!.system)?.sandbox!.system
       const home = homeOf(latest)
-      return { at: since, box: { boxId, service, ...(home ? { home } : {}), name: name || title, state: joinState(there), ...(name ? { title } : {}), ...(size ? { size } : {}) } }
+      return { at: since, box: { boxId, service, ...(home ? { home } : {}), name: name || title, state: joinState(there), ...(name ? { title } : {}), ...(size ? { size } : {}), ...(system ? { system } : {}) } }
     })
     .sort((a, b) => b.at.localeCompare(a.at))
     .map(({ box }) => box)
@@ -139,7 +155,7 @@ export function withAhead(existing: readonly ExistingSandbox[], made: readonly {
     const there = existing.find((one) => one.boxId === box.box_id)
     if (there) return [{ ...there, ahead: true }]
     if (named.has(box.box_id)) return []
-    return [{ boxId: box.box_id, service: box.service, ...(home ? { home } : {}), name: box.name, state: box.stage === 'making' ? 'Setting up' : box.state === 'asleep' ? 'Asleep' : 'Awake', ...(box.size ? { size: box.size } : {}), ahead: true }]
+    return [{ boxId: box.box_id, service: box.service, ...(home ? { home } : {}), name: box.name, state: box.stage === 'making' ? 'Setting up' : box.state === 'asleep' ? 'Asleep' : 'Awake', ...(box.size ? { size: box.size } : {}), ...(box.system ? { system: box.system } : {}), ahead: true }]
   })
   const ids = new Set(ahead.map((box) => box.boxId))
   return [...ahead, ...existing.filter((box) => !ids.has(box.boxId))]
@@ -155,10 +171,17 @@ export function withListed(existing: readonly ExistingSandbox[], kept: readonly 
     const title = item.used_by.at(-1)?.title
     return {
       boxId: item.box_id, service: item.service, ...(item.machineId ? { home: item.machineId } : {}), name: item.name || title || listedName(item),
-      state: item.state === 'on' ? 'Awake' : listedWord(item), ...(item.name && title ? { title } : {}), ...(size ? { size } : {}),
+      state: item.state === 'on' ? 'Awake' : listedWord(item), ...(item.name && title ? { title } : {}), ...(size ? { size } : {}), ...(item.system ? { system: item.system } : {}),
     }
   })]
 }
+
+/** Without those that a chat has no use for: at a service that is gone, or with a system that isn't a place to work in. */
+export const forChats = (existing: readonly ExistingSandbox[], offers: readonly SandboxOffer[]): ExistingSandbox[] => existing.filter((box) => {
+  const offer = offers.find((item) => item.service === box.service)
+  const info = systemInfo(offer, box.system)
+  return offer && (!info || info.in_chats)
+})
 
 function joinState(there: readonly Thread[]): string {
   if (there.some((thread) => thread.sandbox!.stage === 'asleep')) return 'Asleep'
@@ -173,8 +196,9 @@ export function settledTarget(target: SandboxTarget, offers: readonly SandboxOff
   if (joined) return joining(joined)
   const offer = offers.find((item) => item.service === target.service)
   if (!offer) return defaultSandbox(offers, last, existing)
-  const made = target.fresh ? undefined : madeAhead(existing, target.service)
-  return made ? joining(made) : { ...newSandbox(offer, target.size ?? last.sizes[offer.service]), ...(target.system ? { system: target.system } : {}), ...(target.fresh ? { fresh: true } : {}) }
+  const system = chatSystem(offer, last.system)
+  const made = target.fresh ? undefined : madeAhead(existing, target.service, system)
+  return made ? joining(made) : { ...newSandbox(offer, target.size ?? last.sizes[offer.service], system), ...(target.fresh ? { fresh: true } : {}) }
 }
 
 // ---- agents ----

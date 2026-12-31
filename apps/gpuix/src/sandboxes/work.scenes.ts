@@ -50,7 +50,7 @@ export const workScenes = (run: Run): Record<string, (theme: string) => Promise<
       await click('machine-picker')
       await click('place-boat')
       await Bun.sleep(400)
-      await click('sandbox-new-boat-l')
+      await click('sandbox-new-boat-m')
       await paste(tools)
       await a.getByTestId('secret-catch').waitFor({ timeoutMs: 15_000 })
       await shot('work-key-new')

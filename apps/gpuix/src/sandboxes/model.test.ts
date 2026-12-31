@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import type { SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult, withAhead, withListed } from './model.ts'
+import type { SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, SandboxSystem, Thread, ThreadStatus } from '../../../../packages/kybern-client/src/types.ts'
+import { agentBlocker, canStart, defaultSandbox, forChats, joinableSandboxes, preferredSize, sandboxOffers, settledTarget, setupState, signedInResult, withAhead, withListed } from './model.ts'
 import { withChanged } from './ahead.ts'
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00Z`
-const thread = (id: string, stage: SandboxStage, minute: number, more: { box?: string; name?: string; size?: string; status?: ThreadStatus; project?: string } = {}): Thread => ({
+const thread = (id: string, stage: SandboxStage, minute: number, more: { box?: string; name?: string; size?: string; system?: SandboxSystem; status?: ThreadStatus; project?: string } = {}): Thread => ({
   id, title: `Thread ${id}`, project_id: more.project ?? 'web', status: more.status ?? (stage === 'working' ? 'running' : 'idle'), provider: { kind: 'claude-code', instance: 'default' },
-  sandbox: { service: 'boat', box_id: more.box ?? `box-${id}`, state: stage === 'asleep' ? 'asleep' : 'awake', stage, since: at(minute), ...(more.size ? { size: more.size } : {}), ...(more.name ? { name: more.name } : {}) },
+  sandbox: { service: 'boat', box_id: more.box ?? `box-${id}`, state: stage === 'asleep' ? 'asleep' : 'awake', stage, since: at(minute), ...(more.size ? { size: more.size } : {}), ...(more.system ? { system: more.system } : {}), ...(more.name ? { name: more.name } : {}) },
 } as Thread)
 
 const service = (id: string, connected = true, refused = false): SandboxServiceInfo => ({ id, name: id === 'boat' ? 'Boat' : 'instabox', connected, ...(refused ? { problem: { kind: 'signed_out' as const } } : {}) })
@@ -139,5 +139,37 @@ describe('Run on', () => {
     expect(boxes.map((box) => [box.boxId, box.home])).toEqual([['box-there', 'studio'], ['box-here', undefined]])
     expect(settledTarget({ service: 'boat', boxId: 'box-there' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'box-there', home: 'studio' })
     expect(settledTarget({ service: 'boat', boxId: 'box-here' }, offers, boxes, none)).toEqual({ service: 'boat', boxId: 'box-here' })
+  })
+})
+
+describe('systems', () => {
+  const systems = [{ system: 'standard' as const, in_chats: true }, { system: 'omarchy' as const, in_chats: true }, { system: 'android' as const, min_cpus: 4 }]
+  const offers = sandboxOffers([service('boat'), { ...service('instabox'), systems }], { boat: [size('s', 2)], instabox: [size('2x4', 2), size('4x8', 4, true)] })
+  const last = { service: 'instabox', sizes: {} }
+  const made = (box_id: string, more: Partial<SandboxAhead> = {}) => ({ box: { box_id, project_id: 'web', service: 'instabox', name: box_id, state: 'asleep' as const, stage: 'ready' as const, since: at(1), threads: 0, ...more } })
+
+  test('a new chat gets the project’s last one, where the service has it', () => {
+    expect(defaultSandbox(offers, last)).toEqual({ service: 'instabox', size: '4x8' })
+    expect(defaultSandbox(offers, { ...last, system: 'omarchy' })).toEqual({ service: 'instabox', size: '4x8', system: 'omarchy' })
+    expect(settledTarget({ service: 'instabox', size: '2x4', fresh: true }, offers, [], { ...last, system: 'omarchy' })).toEqual({ service: 'instabox', size: '2x4', system: 'omarchy', fresh: true })
+    // Boat has one, and so has instabox on a machine with an older Kybern. A phone is no place to work.
+    expect(settledTarget({ service: 'boat' }, offers, [], { ...last, system: 'omarchy' })).toEqual({ service: 'boat', size: 's' })
+    expect(defaultSandbox(sandboxOffers([service('instabox')], {}), { ...last, system: 'omarchy' })).toEqual({ service: 'instabox' })
+    expect(defaultSandbox(offers, { ...last, system: 'android' })).toEqual({ service: 'instabox', size: '4x8' })
+  })
+
+  test('a sandbox made ahead is taken only by a chat that wants what it runs', () => {
+    const existing = withAhead([], [made('arch', { system: 'omarchy' }), made('usual')], [])
+    expect(defaultSandbox(offers, last, existing)).toEqual({ service: 'instabox', boxId: 'usual' })
+    expect(defaultSandbox(offers, { ...last, system: 'omarchy' }, existing)).toEqual({ service: 'instabox', boxId: 'arch', system: 'omarchy' })
+    expect(defaultSandbox(offers, last, existing.slice(0, 1))).toEqual({ service: 'instabox', size: '4x8' })
+    expect(settledTarget({ service: 'instabox' }, offers, existing.slice(1), { ...last, system: 'omarchy' })).toEqual({ service: 'instabox', size: '4x8', system: 'omarchy' })
+  })
+
+  test('the ones that are there say what they run, and a phone isn’t offered', () => {
+    const threads = [thread('a', 'idle', 5, { box: 'arch', system: 'omarchy' })].map((item) => ({ ...item, sandbox: { ...item.sandbox!, service: 'instabox' } }) as Thread)
+    const listed = { box_id: 'agents', name: 'agents', service: 'instabox', project_id: 'web', state: 'asleep' as const, used_by: [], created_at: at(1), system: 'omarchy' as const }
+    const existing = withListed(withAhead(joinableSandboxes(threads, 'web'), [made('phone', { system: 'android' })], threads), [listed], offers, threads)
+    expect(forChats(existing, offers).map((box) => [box.boxId, box.system])).toEqual([['arch', 'omarchy'], ['agents', 'omarchy']])
   })
 })
