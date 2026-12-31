@@ -1,5 +1,5 @@
 // Home's sidebar: New chat, Search and Resume session (`sidebar/Nav.tsx`), then projects with their threads and Recents. Rows are
-// 30px with an 8px radius, a thread's 46px with where it runs under its title (`sidebar/rowStyle.ts`).
+// 30px with an 8px radius, a thread's 46px with where it runs under its title, and 6px clear below it (`sidebar/rowStyle.ts`).
 //
 // Native virtualization bounds paint; height-correct slots also bound rich
 // React mounts while keeping logical row identities and scroll anchors.

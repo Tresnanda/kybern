@@ -63,7 +63,7 @@ import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TreeLines } from '../tree/Tree.tsx'
 import { rowTree, STEP } from './rowTree.ts'
-import { accent, accentActive, INSET, PLACED, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { accent, accentActive, INSET, PLACED, PLACED_GAP, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -199,7 +199,7 @@ function Lines({ mark, place, under = false, children }: { mark: ReactNode; plac
   if (under) return (
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
       <div style={{ ...line, flexGrow: 0, height: 20, gap: ROW.gap }}>{mark}<div style={line}>{children}</div></div>
-      <div style={{ ...line, flexGrow: 0, height: 16, paddingLeft: 2 }}>{place}</div>
+      <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
     </div>
   )
   return (
@@ -603,7 +603,7 @@ export const ThreadRow = memo(function ThreadRow({
     else setTitle(thread.title)
   }
   return (
-    <div style={{ position: 'relative', ...INSET }}>
+    <div style={{ position: 'relative', ...INSET, ...(tall ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`thread-${thread.id}`}
@@ -629,6 +629,8 @@ export const ThreadRow = memo(function ThreadRow({
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} under={project !== undefined} place={tall && (
             <>
+              {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
+              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <Icon source={thread.members?.length ? N.folders : N.folder} size={12} color={t.textTertiary} />}</div>}
               {project !== undefined && <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
@@ -843,7 +845,7 @@ export const ChildRow = memo(function ChildRow({
   const wasRevealed = useWasRevealed(reveal)
   const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const body = (
-    <div style={{ position: 'relative', ...INSET }}>
+    <div style={{ position: 'relative', ...INSET, ...(placed ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`child-${thread.id}`}
@@ -922,7 +924,7 @@ export const ChildRow = memo(function ChildRow({
   )
   return leaving ? (
     <div testId={`leaving-${thread.id}`}>
-      <Leave height={placed ? PLACED_ROW : ROW.height} onDone={() => dismissChild(thread.id)}>
+      <Leave height={placed ? PLACED_ROW + PLACED_GAP : ROW.height} onDone={() => dismissChild(thread.id)}>
         {body}
       </Leave>
     </div>

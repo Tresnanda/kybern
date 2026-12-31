@@ -38,7 +38,7 @@ export function PlaceText({ thread, testId, bare = false }: { thread: Placed; te
   const place = placeOf(thread)
   const service = place.kind === 'sandbox' ? place.service : null
   const words = service && thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline`
-    : bare ? service ? placeWords(place, machineName) : place.kind === 'machine' ? machineName(place.machineId) : osLabels().thisComputer
+    : bare ? service ? placeWords(place, machineName) : place.kind === 'machine' ? machineName(place.machineId) : process.platform === 'darwin' ? 'This Mac' : 'This PC'
     : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
   return (
     <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>

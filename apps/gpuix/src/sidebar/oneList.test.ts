@@ -64,6 +64,6 @@ describe('threads in one list', () => {
     expect(at(true, 'here')).toMatchObject({ project: 'a', placed: true })
     expect(at(false, 'sandbox:instabox')).toMatchObject({ project: 'a', placed: true })
     expect(at(false, 'here', { project_id: FREE_CHAT_PROJECT_ID })).toMatchObject({ project: 'No project' })
-    expect(rowHeight(at(false, 'here'))).toBe(46)
+    expect(rowHeight(at(false, 'here'))).toBe(52)
   })
 })
