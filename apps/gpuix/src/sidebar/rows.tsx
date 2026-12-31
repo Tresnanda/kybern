@@ -88,6 +88,8 @@ function useWasRevealed(reveal: boolean) {
 const ACTIONS_PAD = 76
 /** The project row's trailing room for the New thread button, which never leaves: 4px clear of what stands before it. */
 const PROJECT_PAD = 24
+/** Room for a state's glyph (15px, 8px from the edge), as far from the title as the harness logo is. */
+const GLYPH_PAD = 31
 /** Room for an age ("59m", "Dec 12" is cut by the title's ellipsis first). */
 const AGE_PAD = 40
 /**
@@ -586,7 +588,7 @@ export const ThreadRow = memo(function ThreadRow({
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
   /** What the title's end needs: the actions, a state's glyph, or the age, which has the second line's end where there is one. */
-  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : tall ? 16 : AGE_PAD
+  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? GLYPH_PAD : tall ? 16 : AGE_PAD
   const worktree = thread.worktree && !thread.sandbox && project === undefined && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
   const age = <FadeBack play={wasRevealed}><Label color={tall ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
   const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15, flat: project !== undefined })
@@ -853,7 +855,7 @@ export const ChildRow = memo(function ChildRow({
             ...ROW,
             ...(placed ? PLACED : {}),
             paddingLeft: markX(level, bare, childCount > 0),
-            paddingRight: 28,
+            paddingRight: GLYPH_PAD,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
