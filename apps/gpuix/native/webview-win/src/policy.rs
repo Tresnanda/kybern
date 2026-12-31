@@ -75,11 +75,24 @@ pub fn snapshot_path_allowed(path: &str, temp: &Path) -> bool {
 /// `snapshot` (a live visual going back to its picture) writes into the app's image cache, `snapshotRect` into the temp
 /// folder: a PNG under one of `roots`, never through `..`.
 pub fn snapshot_path_allowed_in(path: &str, roots: &[&Path]) -> bool {
+    picture_path_allowed(path, roots, "png")
+}
+
+/// The same for any picture type: a video's thumbnail is a JPEG in the image cache.
+pub fn picture_path_allowed(path: &str, roots: &[&Path], extension: &str) -> bool {
     let candidate = Path::new(path);
     candidate.is_absolute()
         && roots.iter().any(|root| root.is_absolute() && candidate.starts_with(root))
         && !candidate.components().any(|c| matches!(c, Component::ParentDir))
-        && candidate.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        && candidate.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
+/// A video's address: a ticket route on this computer (another machine's comes through a loopback relay).
+pub fn video_address(url: &str) -> bool {
+    origin_of(url).is_some_and(|origin| {
+        let host = origin.strip_prefix("http://").unwrap_or_default();
+        matches!(host.rsplit_once(':').map_or(host, |(host, _)| host), "localhost" | "127.0.0.1" | "[::1]")
+    })
 }
 
 /// The oldest WebView2 Runtime the host works with: `ICoreWebView2_11` (DevTools sessions for the child frame's isolated
@@ -231,6 +244,12 @@ mod tests {
         assert!(frame_allows("http://127.0.0.1:4199/a", &allowed));
         assert!(frame_allows("about:blank", &allowed));
         assert!(!frame_allows("http://127.0.0.1:4200/a", &allowed));
+        assert!(video_address("http://127.0.0.1:4199/video/0f/media"));
+        assert!(
+            !video_address("https://example.com/a.mp4")
+                && !video_address("http://127.0.0.1.example.com/a")
+                && !video_address("file:///C:/a.mp4")
+        );
         assert!(!frame_allows("data:text/html,x", &allowed));
     }
 

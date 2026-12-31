@@ -1,6 +1,6 @@
 // Playing a video in the app: one at a time, whichever reply it is in, so two never talk over each other. The system's own
-// player does the work (`webHost.createVideo`, AVFoundation in `native/webview.m`); this holds what it says, and the ticket
-// and address it reads from. Where the app has no such player (Linux, Windows, WebM on a Mac) a video opens in the system's.
+// player does the work (`webHost.createVideo`: `native/webview.m`, `native/webview-win/src/video.rs`); this holds what it says, and the ticket
+// and address it reads from. Where the app has no such player (Linux, WebM on a Mac) a video opens in the system's.
 import { useSyncExternalStore } from 'react'
 import type { DaemonPage } from '../../../../packages/kybern-client/src/client.ts'
 import { webHost, type WebEvent } from '../native/webview.ts'
@@ -20,12 +20,12 @@ export type PlayerView = {
   error: unknown
 }
 /** What plays: the native host, or a check's stand-in. */
-export type VideoEngine = Pick<typeof webHost, 'playsVideo' | 'createVideo' | 'playVideo' | 'pauseVideo' | 'muteVideo' | 'seekVideo' | 'destroy' | 'subscribe'>
+export type VideoEngine = Pick<typeof webHost, 'videoTypes' | 'createVideo' | 'playVideo' | 'pauseVideo' | 'muteVideo' | 'seekVideo' | 'destroy' | 'subscribe'>
 let engine: VideoEngine = webHost
 export function setVideoEngine(next: VideoEngine) { engine = next }
 
-/** AVFoundation reads MP4 and QuickTime, never WebM. */
-export const playsVideo = (mime: string) => engine.playsVideo && mime !== 'video/webm'
+/** Whether this computer plays such a video in the app. */
+export const playsVideo = (mime: string) => engine.videoTypes.includes(mime)
 
 let current: { view: PlayerView; target: VideoTarget; close(): void } | null = null
 let muted = false
@@ -89,7 +89,7 @@ function hear(event: WebEvent) {
   if (event.type !== 'video' || !event.state) return
   const time = event.time ?? view.time, duration = event.duration || view.duration
   const state = event.state === 'waiting' && !view.started ? 'opening' : event.state
-  const started = view.started || (event.state === 'playing' && !!event.width)
+  const started = view.started || (event.state === 'playing' && !!event.width && time > 0)
   if (state === view.state && started === view.started && duration === view.duration && !timeShows(view, time, duration)) return
   change({ state, started, time, duration, ...(state === 'failed' ? { error: event.message } : {}) })
 }
@@ -101,12 +101,15 @@ export function closeVideo(key?: string) {
   closing.close()
   for (const listener of listeners) listener()
 }
+/** Over, or so close that the player hasn't said so yet: the button starts it again. */
+export const atEnd = (view: PlayerView) => view.state === 'ended' || (view.duration > 0 && view.time >= view.duration - 0.05)
 export function toggleVideo() {
   const view = current?.view
   if (!view) return
   if (view.state === 'failed') { openVideo(current!.target); return }
   if (!view.id) return
-  if (view.state === 'playing' || view.state === 'waiting') engine.pauseVideo(view.id)
+  if (atEnd(view)) { seekVideo(0, true); engine.playVideo(view.id) }
+  else if (view.state === 'playing' || view.state === 'waiting') engine.pauseVideo(view.id)
   else engine.playVideo(view.id)
 }
 export function muteVideo() {

@@ -1,5 +1,5 @@
 // A video's thumbnail: one frame a little way in, made on this computer and kept with the other cached pictures, so it is
-// drawn once per video. macOS asks the system (`webHost.videoPoster`); elsewhere, and for WebM, ffmpeg makes it when the
+// drawn once per video. macOS and Windows ask the system (`webHost.videoPoster`); on Linux, and for WebM on a Mac, ffmpeg makes it when the
 // computer has one. Without either the player shows no picture until it plays.
 import { useEffect, useState } from 'react'
 import { existsSync, readFileSync } from 'node:fs'
@@ -55,7 +55,7 @@ async function make(threadId: string, path: string, key: string): Promise<Poster
   const page = await client.openPage(`/video/${encodeURIComponent(ticket)}/media`)
   const file = fileFor(key), part = `${file}.${process.pid}.part.jpg`
   try {
-    const about = webHost.playsVideo && mime !== 'video/webm' ? await webHost.videoPoster(page.url, mime, part, WIDTH) : await withFfmpeg(page.url, part)
+    const about = webHost.videoTypes.includes(mime) ? await webHost.videoPoster(page.url, mime, part, WIDTH) : await withFfmpeg(page.url, part)
     await rename(part, file)
     await writeFile(`${file}.json`, JSON.stringify(about))
     return { ...about, path: file }

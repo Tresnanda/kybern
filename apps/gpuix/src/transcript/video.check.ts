@@ -1,7 +1,8 @@
 // A reply's videos, driven in a real window: the thumbnail, play, pause, scrub, the large player, one at a time, a missing
-// file. Its own scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4` and `clip.webm`.
+// file. Its own scratch daemon and thread. `VIDEO_FILES` is a folder with `wide.mp4`, `tall.mp4`,
+// `clip.webm` and `turned.mp4` (filmed on a phone held upright: its picture is stored on its side).
 //   VIDEO_FILES=<dir> KYBERND=<kybernd> VISUAL_SCRATCH=<…/gpuix-scratch/video> bun src/transcript/video.check.ts <out> [dark|light]
-// On macOS `VIDEO_NATIVE=1` plays with the system's player; elsewhere the fixture's stand-in answers for it.
+// On macOS and Windows `VIDEO_NATIVE=1` plays with the system's player; elsewhere the fixture's stand-in answers for it.
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync } from 'node:fs'
@@ -29,7 +30,7 @@ async function thread(title: string, ask: string, text: string) {
   return id
 }
 const videos = await thread('Opening animation', 'Record the opening animation', 'The opening runs for twelve seconds and ends on the logo.\n\n![Opening animation](wide.mp4)\n\nThe phone version is cut from the same take:\n\n![Phone version](tall.mp4)')
-await thread('Other takes', 'And the others?', 'An older take, saved for the web:\n\n![Web take](clip.webm)\n\nThe last one is still rendering:\n\n![Final render](missing.mp4)')
+await thread('Other takes', 'And the others?', 'Filmed on the phone:\n\n![Phone take](turned.mp4)\n\nAn older take, saved for the web:\n\n![Web take](clip.webm)\n\nThe last one is still rendering:\n\n![Final render](missing.mp4)')
 db.close()
 
 const problems: string[] = [], began = Date.now()
@@ -40,17 +41,20 @@ async function open(threadId: string, more: Record<string, string> = {}) {
   for (const end = Date.now() + 12_000; !await f.app.getByTestId('thread-video').count(); await Bun.sleep(100)) if (Date.now() > end) { await f.app.screenshot({ path: path.join(out, 'stuck.png') }); throw Error('The reply never showed its videos.') }
   return f
 }
-/** What is on screen: the window's own picture, or on macOS the screen's, which has the native player in it too. */
+/** What is on screen: the window's own picture, or with the native player, which is not in that one, the whole screen's. */
 const shoot = async (app: Awaited<ReturnType<typeof open>>['app'], name: string) => {
   const file = path.join(out, `${name}-${theme}.png`)
-  if (native) Bun.spawnSync(['/usr/sbin/screencapture', '-x', file]); else await app.screenshot({ path: file })
+  if (native && process.platform === 'win32') Bun.spawnSync(['powershell', '-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${file}')`])
+  else if (native) Bun.spawnSync(['/usr/sbin/screencapture', '-x', file])
+  else await app.screenshot({ path: file })
 }
 const until = async (what: string, test: () => Promise<boolean>, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) if (await test().catch(() => false)) { check(true, what); return } check(false, what) }
 
 try {
   const f = await open(videos, native ? {} : { VIDEO_OPENS_IN: '900' }), app = f.app
   // The state is in what each player shows: its marks, by reply order.
-  const box = async (n: number) => (await app.getByTestId('thread-video').all())[n]!.bounds!
+  // Without a graphics card Windows draws the window and the video through one software renderer, which can hold a query up.
+  const box = async (n: number) => { for (let left = 3; ; left--) try { return (await app.getByTestId('thread-video').all())[n]!.bounds! } catch (error) { if (!left) throw error } }
   const middle = async (n: number) => { const b = await box(n); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
   const shows = async (testId: string) => await app.getByTestId(testId).count() > 0
   const expand = async () => { const b = (await app.getByTestId('thread-video-expand').all())[0]!.bounds!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
@@ -95,13 +99,31 @@ try {
   await scroll(-900)
   await shoot(app, '7-tall')
   await app.mouse.click(await middle(1))
-  await until('another video takes over', async () => await app.getByTestId('video-controls').count() === 1 && await seconds() < 4 && await runs())
+  await until('another video takes over', async () => await app.getByTestId('video-controls').count() === 1 && (!native || (await app.getByTestId('video-time').textContent()).endsWith('1:15')) && await runs(), 15_000)
   await shoot(app, '8-tall-playing')
   await app.getByText('Other takes').click()
   await until('a missing video says so', () => shows('thread-video-failed'))
   check(!await shows('video-controls'), 'leaving the thread ends its video')
   await Bun.sleep(2000)
   await shoot(app, '9-others')
+  await scroll(1500)
+  const turned = await box(0)
+  check(turned.height > turned.width, `a video filmed upright stands upright (${turned.width}×${turned.height})`)
+  await shoot(app, '10-upright')
+  if (native) {
+    await app.mouse.click(await middle(0))
+    await until('and while it plays', runs)
+    await shoot(app, '11-upright-playing')
+  }
+  if (native && process.platform === 'win32') {
+    await scroll(-420)
+    await app.mouse.click(await middle(1))
+    // Windows Server has no WebM decoder; Windows 10 and 11 come with one.
+    let plays = false
+    await until('WebM plays, or offers another app', async () => await shows('thread-video-stopped') || (plays = await runs()))
+    console.log(plays ? '     it plays' : '     it offers another app')
+    await shoot(app, '12-webm')
+  }
   await f.close()
 } catch (error) { check(false, String((error as Error).stack ?? error).slice(0, 600)) }
 client.close?.()

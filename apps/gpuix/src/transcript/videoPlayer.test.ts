@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { clock, timeShows, type PlayerView } from './videoPlayer.ts'
+import { atEnd, clock, timeShows, type PlayerView } from './videoPlayer.ts'
 import { videoBox } from './ThreadVideo.tsx'
 
 const view = (time: number): PlayerView => ({ key: 'a', id: 'v', state: 'playing', time, duration: 60, muted: false, started: true, error: null })
@@ -13,6 +13,11 @@ describe('a video in a reply', () => {
     expect(timeShows(view(4.0), 4.2, 60)).toBe(true)
     expect(timeShows(view(4.95), 5.01, 600)).toBe(true)
     expect(timeShows(view(4.0), 4.9, 600)).toBe(false)
+  })
+  test('play in its last instant starts it over', () => {
+    expect([59.96, 60].map(time => atEnd(view(time)))).toEqual([true, true])
+    expect(atEnd(view(59.8))).toBe(false)
+    expect(atEnd({ ...view(0), duration: 0 })).toBe(false)
   })
   test('it keeps its shape, fills the reply and never outgrows a narrow pane', () => {
     expect(videoBox({ width: 640, height: 360 }, 700)).toEqual({ width: 560, height: 315 })

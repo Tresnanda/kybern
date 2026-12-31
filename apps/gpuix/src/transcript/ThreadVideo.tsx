@@ -1,10 +1,10 @@
 // A video in an agent reply (`![Demo](out/demo.mp4)` on a line of its own, the image syntax): MP4, WebM or MOV. Its picture
 // with ▶ on it; a press plays it right there, and Expand moves the same player to the middle of the window.
 //
-// - macOS, MP4 and MOV: the system's own player (`videoPlayer.ts`) over the picture's box, the controls Kybern's own, under
+// - macOS (MP4, MOV) and Windows: the system's own player (`videoPlayer.ts`) over the picture's box, the controls Kybern's own, under
 //   it. The file comes from the thread's machine by byte range (`/video/{ticket}/media`, `thread_video.rs`), this computer,
 //   another one or a sandbox alike.
-// - Everywhere else, WebM and a web address: ▶ opens the system's player or browser (`actOnThreadFile` downloads a copy of
+// - Linux, WebM on a Mac and a web address: ▶ opens the system's player or browser (`actOnThreadFile` downloads a copy of
 //   another machine's file first).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
@@ -142,14 +142,14 @@ export function ThreadVideo({ threadId, source, alt }: { threadId: string | null
         style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, width: box.width, height: box.height, borderRadius: 12, overflow: 'hidden',
           backgroundColor: poster ? '#000000' : ink(t, 0.06), ...(failure ? {} : { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 2 } }) }}>
         {poster && <img src={poster.path} objectFit="cover" style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, borderRadius: 12, borderWidth: 1, borderColor: alpha(t.variant === 'dark' ? '#ffffff' : '#000000', 0.1), pointerEvents: 'none' }} />}
-        {player?.id && player.state !== 'failed' && <div style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={box.height} active={!large} radius={12} passive /></div>}
+        {player?.id && player.state !== 'failed' && <div style={{ position: 'absolute', left: 0, top: 0, width: box.width, height: box.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={box.height} active={!large && player.started} radius={12} passive /></div>}
         {failure ? <div testId="thread-video-failed" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 24 }}>
           <Label color={muted(t)} size={13} lineHeight={18}>{failure.reason}</Label>
           <div style={{ display: 'flex', gap: 8 }}>
             {failure.retryable && <Button size="sm" testId="thread-video-retry" onClick={info.retry}>Retry</Button>}
             {!failure.retryable && threadId && local && <Button size="sm" testId="thread-video-reveal" onClick={() => void actOnThreadFile(threadId, local, 'reveal')}>{showLabel()}</Button>}
           </div>
-        </div> : player?.state === 'failed' ? <Stopped reason={stopReason(player.error)} onRetry={toggleVideo} onOpen={outside} /> : !player?.started && <Start busy={!!player} />}
+        </div> : player?.state === 'failed' ? <Stopped reason={stopReason(player.error)} onRetry={typeof player.error === 'string' && !player.started ? undefined : toggleVideo} onOpen={outside} /> : !player?.started && <Start busy={!!player} />}
         {!player && !failure && !!poster?.duration && <div style={{ position: 'absolute', right: 8, bottom: 8, display: 'flex', alignItems: 'center', height: 20, paddingLeft: 6, paddingRight: 6, borderRadius: 6, backgroundColor: SHADE, pointerEvents: 'none' }}>
           <Label color="#ffffff" size={12} weight={500} lineHeight={16} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{clock(poster.duration)}</Label>
         </div>}
@@ -191,11 +191,12 @@ function Start({ busy }: { busy: boolean }) {
 /** What the daemon said (offline, moved), else that this player can't read it. */
 const stopReason = (error: unknown) => (typeof error === 'object' && error ? videoFailure(error)?.reason : null) ?? 'Unable to play the video here.'
 
-function Stopped({ reason, onRetry, onOpen }: { reason: string; onRetry: () => void; onOpen: () => void }) {
+function Stopped({ reason, onRetry, onOpen }: { reason: string; onRetry?: () => void; onOpen: () => void }) {
   return <div testId="thread-video-stopped" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 16, borderRadius: 12, backgroundColor: 'rgba(0, 0, 0, 0.75)' }}>
     <Label color="#ffffff" size={13} lineHeight={18}>{reason}</Label>
     <div style={{ display: 'flex', gap: 8 }}>
-      <Button size="sm" onClick={onRetry}>Retry</Button>
+      {/* A format this computer can't read stays that way. */}
+      {onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>}
       <Button size="sm" onClick={onOpen}>Open in another app</Button>
     </div>
   </div>
@@ -250,7 +251,7 @@ function LargeVideo({ player, poster, label, press, reveal, open, onClose }: { p
           <div testId="video-viewer-frame" onClick={press} style={{ position: 'absolute', left: at.x, top, width: at.width, height: at.height, borderRadius: PREVIEW_RADIUS, backgroundColor: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
             boxShadow: { offsetX: 0, offsetY: 16, blurRadius: 50, spreadRadius: -12, color: 'rgba(0, 0, 0, 0.6)' } }}>
             {poster && <img src={poster.path} objectFit="cover" style={{ position: 'absolute', left: 0, top: 0, width: at.width, height: at.height, borderRadius: PREVIEW_RADIUS, pointerEvents: 'none' }} />}
-            {player.id && <div style={{ position: 'absolute', left: 0, top: 0, width: at.width, height: at.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={at.height} active radius={PREVIEW_RADIUS} passive /></div>}
+            {player.id && <div style={{ position: 'absolute', left: 0, top: 0, width: at.width, height: at.height, pointerEvents: 'none' }}><VisualSlot id={player.id} height={at.height} active={player.started} radius={PREVIEW_RADIUS} passive /></div>}
             {!player.started && <Start busy />}
           </div>
           <div testId="video-viewer-bar" style={{ position: 'absolute', left: Math.round((window.width - bar) / 2), top: top + at.height + GAP, width: bar, height: BAR, display: 'flex', alignItems: 'center', paddingLeft: 10, paddingRight: 10, borderRadius: 14, borderWidth: 1, borderColor: t.borderLight, backgroundColor: t.popover }}>

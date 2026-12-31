@@ -87,7 +87,8 @@ static BOOL releaseFocus(NSWindow *window) {
 @property BOOL ended;
 /// Where a seek is on its way to, shown until it is there: the player still says the old time meanwhile.
 @property NSNumber *seekingTo;
-@property NSUInteger seeks;
+@property BOOL seekExact;
+@property BOOL seeking;
 @property NSString *identifier;
 @property NSString *category;
 @property WKWebView *web;
@@ -271,6 +272,28 @@ static NSString *leafFingerprint(SecTrustRef trust) {
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
   dispatch_async(dispatch_get_main_queue(), ^{ [self reportVideo]; });
+}
+/// One seek at a time, each followed by the newest wish: a press and its release ask twice within a millisecond, and
+/// AVPlayer can drop a seek that starts while another runs and carry on from the old place.
+- (void)seekTo:(double)seconds exact:(BOOL)exact {
+  self.ended = NO; self.seekingTo = @(seconds); self.seekExact = exact;
+  if (!self.seeking) [self chaseSeek:0];
+}
+- (void)chaseSeek:(int)tries {
+  if (!self.player || !self.seekingTo) { self.seeking = NO; return; }
+  self.seeking = YES;
+  double to = self.seekingTo.doubleValue; BOOL exact = self.seekExact;
+  // A drag asks for the nearest frame that is quick to show; letting go asks for the exact one.
+  CMTime slack = exact ? kCMTimeZero : CMTimeMakeWithSeconds(0.25, 600);
+  __weak KybernWebHost *weak = self;
+  [self.player seekToTime:CMTimeMakeWithSeconds(to, 600) toleranceBefore:slack toleranceAfter:slack completionHandler:^(BOOL finished) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KybernWebHost *host = weak; if (!host) return;
+      BOOL newer = host.seekingTo.doubleValue != to || host.seekExact != exact;
+      if (newer || (!finished && tries < 3)) { [host chaseSeek:newer ? 0 : tries + 1]; return; }
+      host.seeking = NO; host.seekingTo = nil; [host reportVideo];
+    });
+  }];
 }
 - (void)videoEnded:(NSNotification *)note { self.ended = YES; [self reportVideo]; }
 - (void)openVideo:(NSURL *)url mime:(NSString *)mime {
@@ -531,18 +554,12 @@ void kybern_web_command(const char *json) {
     if ([op isEqual:@"video"]) {
       NSString *action = cmd[@"action"]; AVPlayer *player = host.player;
       if ([action isEqual:@"play"]) {
-        if (host.ended) { host.ended = NO; [player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero]; }
+        if (host.ended) [host seekTo:0 exact:YES];
         [player play];
       } else if ([action isEqual:@"pause"]) [player pause];
       else if ([action isEqual:@"mute"]) player.muted = [cmd[@"muted"] boolValue];
       else if ([action isEqual:@"seek"]) {
-        host.ended = NO;
-        // A drag asks for the nearest frame that is quick to show; letting go asks for the exact one.
-        CMTime slack = [cmd[@"exact"] boolValue] ? kCMTimeZero : CMTimeMakeWithSeconds(0.25, 600);
-        NSUInteger seek = ++host.seeks; host.seekingTo = cmd[@"time"];
-        [player seekToTime:CMTimeMakeWithSeconds([cmd[@"time"] doubleValue], 600) toleranceBefore:slack toleranceAfter:slack completionHandler:^(BOOL finished) {
-          dispatch_async(dispatch_get_main_queue(), ^{ if (host.seeks == seek) { host.seekingTo = nil; [host reportVideo]; } });
-        }];
+        [host seekTo:[cmd[@"time"] doubleValue] exact:[cmd[@"exact"] boolValue]];
       }
       [host reportVideo]; return;
     }
