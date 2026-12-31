@@ -22,7 +22,14 @@ impl World {
         self.eventually("the thread is moved", async || {
             match client.call_raw("sandbox.run_here", params.clone()).await {
                 Ok(answer) => moved = Some(answer),
-                Err(error) => assert!(error.to_string().contains("works or is starting"), "{error}"),
+                Err(error) => {
+                    // The try can begin before the move or during it; either way nothing was moved.
+                    let error = error.to_string();
+                    assert!(
+                        ["works or is starting", "changed while the thread was moved"].iter().any(|why| error.contains(why)),
+                        "{error}"
+                    );
+                }
             }
             moved.is_some()
         })
