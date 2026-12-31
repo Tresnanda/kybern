@@ -58,11 +58,16 @@ impl World {
         .await;
     }
 
-    /// Let time pass, and as many looks as it takes until the box sleeps: what is saved before that comes in between.
+    /// Let time pass, and as many looks as it takes until the box sleeps: what is saved before that comes in between. So can
+    /// the thread's last event, on a slow machine, and then it has to be quiet for as long again.
     async fn sleeps_after(&self, id: ThreadId, minutes: i64) {
+        let box_id = self.box_of(id).await;
         self.pass(minutes);
         self.eventually("the box sleeps", async || {
-            self.pass(0);
+            let life = &self.row(box_id).data["life"];
+            let quiet_since: DateTime<Utc> = serde_json::from_value(life["threads"][id.to_string()]["quiet_since"].clone()).unwrap();
+            let was_late = self.now() - quiet_since < life::IDLE;
+            self.pass(if was_late { life::IDLE.num_minutes() } else { 0 });
             self.sandbox(id).await.stage == SandboxStage::Asleep
         })
         .await;
