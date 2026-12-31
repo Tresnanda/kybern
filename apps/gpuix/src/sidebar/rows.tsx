@@ -63,7 +63,7 @@ import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TreeLines } from '../tree/Tree.tsx'
 import { rowTree, STEP } from './rowTree.ts'
-import { accent, accentActive, INSET, PLACED, PLACED_GAP, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { accent, accentActive, ARROW_X, INSET, PLACED, PLACED_GAP, PLACED_ROW, NAME_X, MARK_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -230,10 +230,10 @@ function ChildToggle({ depth, open, onToggle, label, testId }: { depth: number; 
       role="button"
       {...bind}
       onClick={onToggle}
-      // It leads the mark: a root row's under its project's folder, a nested row's on its parent's stem.
-      style={{ position: 'absolute', left: 4 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
+      // It leads the mark, in the row's margin: only a thread with agents has one, and no row makes room for it.
+      style={{ position: 'absolute', left: ARROW_X - 12 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
     >
-      <Chevron open={open} color={hover ? t.text : muted(t, 1)} />
+      <Chevron open={open} size={12} color={hover ? t.text : muted(t, 1)} />
     </div>
   )
 }
@@ -282,7 +282,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
   const agents = threadAgents(threads, filter)
   return (
     <div style={{ paddingTop: 10, paddingBottom: 2, ...INSET }}>
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: 8, paddingRight: 76, gap: 6 }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: MARK_X, paddingRight: 76, gap: 6 }}>
         <Label color={muted(t, 0.75)} size={13} weight={500} truncate>{text}</Label>
         {filtering && (
           <>
@@ -487,7 +487,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           role="button"
           aria-label={open ? 'Collapse' : 'Expand'}
           onClick={() => toggleProject(project.id)}
-          style={{ position: 'absolute', left: 8, top: 7, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
+          style={{ position: 'absolute', left: MARK_X, top: 7, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer', ...(hover ? {} : { pointerEvents: 'none' }) }}
         >
           <Reveal show={hover} slide={false}>
             <Chevron open={open} color={tone(t, 0.8)} />
@@ -618,7 +618,7 @@ export const ThreadRow = memo(function ThreadRow({
           style={{
             ...ROW,
             ...(tall ? PLACED : {}),
-            paddingLeft: THREAD_X + depth * STEP,
+            paddingLeft: MARK_X + depth * STEP,
             paddingRight: 0,
             overflow: 'hidden',
             userSelect: 'none',
@@ -858,7 +858,7 @@ export const ChildRow = memo(function ChildRow({
           style={{
             ...ROW,
             ...(placed ? PLACED : {}),
-            paddingLeft: THREAD_X + level * STEP,
+            paddingLeft: MARK_X + level * STEP,
             paddingRight: 28,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
@@ -945,7 +945,7 @@ export const CreateCoordinatorRow = memo(function CreateCoordinatorRow({ project
       <div
         testId={`create-coordinator-${project.id}`}
         onClick={() => newThread(project.id, 'coordinator')}
-        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: NAME_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
         <Label color={quiet(t)} truncate>
           Create coordinator
@@ -997,9 +997,9 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
       <div
         testId={`older-${projectId}`}
         onClick={() => onToggle(projectId)}
-        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>
           <Chevron open={open} size={12} color={muted(t, 0.65)} />
         </div>
         <Label color={muted(t, 0.58)} truncate>
@@ -1032,9 +1032,9 @@ export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId:
       <div
         testId={`archived-${projectId}`}
         onClick={() => setNav({ archived: { projectId } })}
-        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <Icon source={N.archive} size={12} color={muted(t, 0.58)} />
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}><Icon source={N.archive} size={12} color={muted(t, 0.58)} /></div>
         <Label color={muted(t, 0.58)} truncate>
           Archived
         </Label>
@@ -1047,7 +1047,7 @@ export const MoreRow = memo(function MoreRow({ projectId, count, showAll, onTogg
   const t = useTheme()
   return (
     <div style={{ ...INSET }}>
-      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
+      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: NAME_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
         <Label color={quiet(t)} truncate>{showAll ? 'Show less' : `Show ${count} more`}</Label>
       </div>
     </div>
@@ -1059,7 +1059,7 @@ export const EmptySpaceRow = memo(function EmptySpaceRow({ onlySpace }: { onlySp
   const t = useTheme()
   const onAddProject = useAddProject()
   return (
-    <div testId="empty-space" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8, minWidth: 0 }}>
+    <div testId="empty-space" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingLeft: INSET.paddingLeft + MARK_X, paddingRight: 16, paddingTop: 8, paddingBottom: 8, minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <Label color={t.text} size={13} lineHeight={19.5} weight={500}>{SPACE_COPY.emptyTitle}</Label>
         {!onlySpace && <Label color={t.textSecondary} size={12} lineHeight={18} style={{ minWidth: 0, flexShrink: 1 }}>{SPACE_COPY.emptyDescription}</Label>}
@@ -1073,7 +1073,7 @@ export const NoThreadsRow = memo(function NoThreadsRow() {
   const t = useTheme()
   return (
     <div style={{ ...INSET }}>
-      <div style={{ display: 'flex', alignItems: 'center', paddingLeft: 32, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', paddingLeft: NAME_X, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}>
         <Label color={muted(t, 0.48)} lineHeight={20}>
           No threads yet
         </Label>

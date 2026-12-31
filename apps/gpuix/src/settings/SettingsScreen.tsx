@@ -3,7 +3,7 @@ import { ProblemLine } from '../problems/Line.tsx'
 import { useGpuix } from '@gpuix/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicInstance } from '@gpuix/react'
-import { accent, accentActive, resting, restingIcon, ROW } from '../sidebar/rowStyle.ts'
+import { accent, accentActive, MARK_X, resting, restingIcon, ROW } from '../sidebar/rowStyle.ts'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { S } from './glyphs.ts'
@@ -115,7 +115,7 @@ export function SettingsScreen() {
   return <div testId="page-settings" onKeyDown={(e) => { if (e.key === 'tab' && settingsOverlayOwnsEscape()) e.preventDefault() /* Tab navigation is the window default; an open overlay keeps it */; if (e.key === 'escape' && !settingsOverlayOwnsEscape()) { if (query) setQuery(''); else close(true) } }} style={{ display: 'flex', flexGrow: 1, minHeight: 0 }}>
     <div style={{ display: 'flex', flexDirection: 'column', width: 256, flexShrink: 0, paddingLeft: 8, paddingRight: 8, paddingTop: 10, paddingBottom: 12, backgroundColor: fills.sidebar, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderRightWidth: 1, borderColor: t.frameEdge }}>
       <div testId="settings-back" tabIndex={0} autoFocus onClick={() => close()} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') close(true) }} style={{ ...ROW, hover: { backgroundColor: accent(t) } }}><Icon source={N.arrowLeft} size={16} color={restingIcon(t)} /><Label color={resting(t)} size={14} lineHeight={21}>Back</Label></div>
-      <div style={{ display: 'flex', paddingTop: 6, paddingBottom: 12 }}><SearchField testId="settings-search" label="Search settings" placeholder="Search" value={query} onChange={setQuery} width="100%" onSubmit={() => { if (matches[0]) select(matches[0][0], true) }} onKeyDown={(e) => { if (e.key === 'escape' && !settingsOverlayOwnsEscape()) { if (query) setQuery(''); else close(true) } }} /></div>
+      <div style={{ display: 'flex', paddingTop: 6, paddingBottom: 12 }}><SearchField testId="settings-search" label="Search settings" placeholder="Search" value={query} onChange={setQuery} width="100%" shell={{ paddingLeft: MARK_X + 1, gap: 9 }} onSubmit={() => { if (matches[0]) select(matches[0][0], true) }} onKeyDown={(e) => { if (e.key === 'escape' && !settingsOverlayOwnsEscape()) { if (query) setQuery(''); else close(true) } }} /></div>
       <div style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
         {/* `t-tabs` (250 ms smooth-out): the pill sits in the first row's slot and is moved by paint (`paintTransform` translation); the keyboard moves it at once. */}
         {!query && pillTop >= 0 && <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { translateY: pillTop }, transition: { duration: keyboard || REDUCED_MOTION ? 0 : DURATION.fast, ease: [...EASE.smoothOut] }, retain: true } : undefined} style={{ position: 'absolute', left: 0, right: 0, top: PATCHED_NATIVE ? 0 : pillTop, height: 30, borderRadius: 8, backgroundColor: accentActive(t), pointerEvents: 'none' }} />}

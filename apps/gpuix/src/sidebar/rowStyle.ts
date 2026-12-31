@@ -1,16 +1,18 @@
-// What every sidebar row shares. An outline of two levels: a project's folder and name, and its threads one step in, with a
-// column before their marks for the arrow that opens a thread's agents.
+// What every sidebar row shares. Two columns: marks (a project's folder, a thread's harness) and names. Threads don't step in
+// under their project; the arrow that opens a thread's agents stands in the row's margin, so it moves nothing.
 import type { Theme } from '../theme.ts'
 import { ink } from '../ui.tsx'
 
 /** The sidebar's 8px inset, on each row: the virtual list ignores padding. */
 export const INSET = { paddingLeft: 8, paddingRight: 8 } as const
-/** Where a thread's mark starts, inside the inset. The arrow before it is centred under the project's folder. */
-export const THREAD_X = 28
-/** Where a thread's title starts: its 16px mark and an 8px gap further in. Rows about a project's threads share the edge. */
-export const THREAD_LABEL = THREAD_X + 24
+/** Where every row's mark starts, inside the inset: a thread's stands under its project's folder. */
+export const MARK_X = 12
+/** The centre of the arrow before a mark, inside the inset. */
+export const ARROW_X = 7
+/** Where a thread's title starts: its 16px mark and an 8px gap further in. The project's name and the rows about its threads share the edge. */
+export const NAME_X = MARK_X + 24
 /** A 30px row with an 8px radius. */
-export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, flexShrink: 0, paddingLeft: 8, paddingRight: 8, borderRadius: 8, cursor: 'pointer' } as const
+export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, flexShrink: 0, paddingLeft: MARK_X, paddingRight: 8, borderRadius: 8, cursor: 'pointer' } as const
 /** A thread's row with where it runs under the title. The title's line stays where a 30px row has it, so marks, arrows and
  *  connectors don't move. */
 export const PLACED_ROW = 46
