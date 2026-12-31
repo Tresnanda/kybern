@@ -69,7 +69,7 @@ export type Row =
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Older group's disclosure; its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
-  /** The one-list sidebar's Working and Older, closed until opened. */
+  /** The one-list sidebar's Older, closed until opened. */
   | { kind: 'shelf'; key: string; title: string; count: number; open: boolean }
   /** Opens the project's archived threads. */
   | { kind: 'archived'; key: string; projectId: string }

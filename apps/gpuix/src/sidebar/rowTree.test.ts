@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { rowTree, STEP } from './rowTree.ts'
+import { markX, STEP } from './rowStyle.ts'
+import { rowTree } from './rowTree.ts'
 
 const row = (depth: number, patch = {}) => rowTree({ depth, last: true, rails: 0, open: false, toggle: false, anchor: 15, ...patch })
 /** The 12px arrow of a row, in the same coordinates (`ChildToggle`, 24px wide at 4 + depth * STEP inside the inset). */
@@ -29,4 +30,13 @@ test('with agents of its own, the line stops short of its arrow instead, which s
 
 test('an outer stem runs on past a deeper row in its own column', () => {
   expect(row(2, { rails: 1 }).rails).toEqual([row(1).branch!.x])
+})
+
+test('in the one list only a thread with agents steps in, by the room of its arrow', () => {
+  expect(markX(0, true, false)).toBe(8)
+  expect(markX(0, true, true)).toBe(28)
+  // Its agents' logos stand under its own, and their lines still end short of them.
+  const { branch } = row(1, { flat: true })
+  expect(8 + markX(1, true, false) + 2 - branch!.tickEnd).toBeGreaterThan(0)
+  expect(branch!.tickEnd).toBeGreaterThan(branch!.x)
 })

@@ -1,6 +1,6 @@
 // "Show threads in one list" (Settings → Appearance, off by default), after T3 Code's sidebar: every project's threads together,
-// pinned first and then the newest, instead of a folder per project. Threads at work and finished ones wait in two shelves at the
-// foot, so what is left is what the reader can act on. `buildListRows` answers `buildRows` (`model.ts`) for it; the rows are the
+// instead of a folder per project: the pinned ones, the ones at work, then the newest. Older ones wait in a shelf at the foot. T3
+// shelves the ones at work too; the owner wants to see them. `buildListRows` answers `buildRows` (`model.ts`) for it; the rows are the
 // same ones, with the project's name before where a thread runs.
 import { useSyncExternalStore } from 'react'
 import { splitOlder } from '../../../../packages/kybern-client/src/older.ts'
@@ -28,8 +28,7 @@ export function setOneList(next: boolean) {
   for (const listener of listeners) listener()
 }
 
-/** The shelves' keys, in `olderOpen` too. */
-export const WORKING_SHELF = '__working'
+/** The shelf's key, in `olderOpen` too. */
 export const OLDER_SHELF = '__older'
 
 /** The listed thread an agent works for, through its agents' agents. */
@@ -47,12 +46,15 @@ export function buildListRows(input: SidebarInput): Row[] {
   const rows: Row[] = [{ kind: 'label', key: '__projects', text: input.space?.name ?? 'Threads' }]
   if (!shown) for (const project of projects) for (const copy of input.goneCopies?.(project.id) ?? []) rows.push({ kind: 'gone-copy', key: `${project.id}:gone:${copy.machineId}`, project, copy })
 
+  // One that waits for the reader isn't at work.
+  const works = (thread: Thread) => !pendingBadge(thread.status, nav.pending?.[thread.id]) && (thread.status === 'running' || nav.activity[thread.id] === 'working')
   const threads = input.threads.filter((thread) => (!shown || shown.has(thread.id)) && (isFreeChatProject(thread.project_id) || names.has(thread.project_id)))
-    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updated_at.localeCompare(a.updated_at))
+    .map((thread) => ({ thread, rank: thread.pinned ? 0 : works(thread) ? 1 : 2 }))
+    // Every step of an agent makes its thread the newest, so the ones at work keep to when they were made, or they would trade places.
+    .sort((a, b) => a.rank - b.rank || (a.rank === 1 ? b.thread.created_at.localeCompare(a.thread.created_at) : b.thread.updated_at.localeCompare(a.thread.updated_at)))
+    .map(({ thread }) => thread)
   // A filter or the bell lists every match together.
   const { recent, older } = shown ? { recent: threads, older: [] as Thread[] } : splitOlder(threads, nav)
-  const works = (thread: Thread) => !shown && !thread.pinned && !pendingBadge(thread.status, nav.pending?.[thread.id]) && (thread.status === 'running' || nav.activity[thread.id] === 'working')
-  const working = recent.filter(works)
   const left = shown ? 0 : projects.reduce((sum, project) => sum + (input.omitted?.[project.id] ?? 0), 0)
 
   const agents = visibleSubagentThreads(Object.values(nav.children), { selectedId: input.selectedId, dismissed: dismissedChildren(nav, input.selectedId), now: input.now })
@@ -64,22 +66,19 @@ export function buildListRows(input: SidebarInput): Row[] {
         ? { kind: 'child', bare: true, key: thread.id, thread, depth, childCount, childrenOpen: open }
         : { kind: 'thread', key: thread.id, thread, depth, childCount, childrenOpen: open, nested: true, project: names.get(thread.project_id) ?? 'No project' })
   }
-  // A closed shelf still lists the open thread, so it never leaves the reader's sight.
-  const shelf = (key: string, title: string, list: readonly Thread[], count: number) => {
-    if (!count) return
-    const open = !!nav.olderOpen?.[key]
-    rows.push({ kind: 'shelf', key, title, count, open })
-    add(open ? list : list.filter((thread) => thread.id === selected))
-  }
 
   if (projects.length === 0 && (input.space?.id ?? null) !== null) rows.push({ kind: 'empty-space', key: '__empty-space', onlySpace: (input.space?.count ?? 0) < 2 })
   else if (projects.length === 0 && !threads.length) rows.push({ kind: 'message', key: '__none', text: 'No projects yet. Add a folder to see its threads here.' })
   else if (shown && !threads.length)
     rows.push(isFiltering(nav.filter) ? { kind: 'message', key: '__filtered', text: `${filterEmptyText(nav.filter)}.`, clearFilter: true } : { kind: 'message', key: '__caught-up', text: "You're all caught up. No threads need attention." })
-  add(recent.filter((thread) => !works(thread)))
-  shelf(WORKING_SHELF, 'Working', working, working.length)
-  shelf(OLDER_SHELF, 'Older', older, older.length + left)
-  if (left > 0 && nav.olderOpen?.[OLDER_SHELF]) rows.push({ kind: 'more', key: `${OLDER_SHELF}:more`, projectId: OLDER_SHELF, count: left, showAll: false, older: true })
+  add(recent)
+  const open = !!nav.olderOpen?.[OLDER_SHELF]
+  if (older.length + left > 0) {
+    rows.push({ kind: 'shelf', key: OLDER_SHELF, title: 'Older', count: older.length + left, open })
+    // Closed, it still lists the open thread, so that never leaves the reader's sight.
+    add(open ? older : older.filter((thread) => thread.id === selected))
+  }
+  if (left > 0 && open) rows.push({ kind: 'more', key: `${OLDER_SHELF}:more`, projectId: OLDER_SHELF, count: left, showAll: false, older: true })
   if (input.places) placeRows(rows, input.places)
   return withTree(rows)
 }

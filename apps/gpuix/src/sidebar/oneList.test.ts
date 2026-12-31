@@ -3,11 +3,11 @@ import { FREE_CHAT_PROJECT_ID, type Project, type Thread } from '../../../../pac
 import { DEFAULT_FILTER } from '../nav/store.ts'
 import type { Row, SidebarInput } from './model.ts'
 import { rowHeight } from './motion.tsx'
-import { buildListRows, OLDER_SHELF, WORKING_SHELF } from './oneList.ts'
+import { buildListRows, OLDER_SHELF } from './oneList.ts'
 
 const project = (id: string, created_at = '2026-01-01T00:00:00Z') => ({ id, name: id, path: `/${id}`, is_git: false, brief_in_all_threads: false, created_at }) as unknown as Project
 /** `day` orders them: a later day is newer. */
-const thread = (id: string, day: number, patch = {}) => ({ id, title: id, project_id: 'a', status: 'idle', updated_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`, last_seq: 1, provider: { kind: 'codex', instance: 'default' }, ...patch }) as unknown as Thread
+const thread = (id: string, day: number, patch = {}) => ({ id, title: id, project_id: 'a', status: 'idle', updated_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`, created_at: '2026-12-01T00:00:00Z', last_seq: 1, provider: { kind: 'codex', instance: 'default' }, ...patch }) as unknown as Thread
 const older = { older_at: '2026-12-10T00:00:00Z' }
 const build = (threads: Thread[], patch: Partial<SidebarInput> = {}, nav: Partial<SidebarInput['nav']> = {}) => buildListRows({
   projects: [project('a'), project('b')], threads, selectedId: null, draft: null, collapsed: {}, showAll: {}, expanded: {}, now: 0, ...patch,
@@ -23,11 +23,12 @@ describe('threads in one list', () => {
     expect(read(rows)).toEqual(['pin', 'new', 'chat', 'old'])
   })
 
-  test('a thread at work waits in its shelf until it wants the reader', () => {
-    const busy = [thread('x', 12), thread('busy', 20, { status: 'running' }), thread('asks', 19, { status: 'awaiting-approval' }), thread('pinned', 11, { status: 'running', pinned: true })]
-    expect(read(build(busy))).toEqual(['pinned', 'asks', 'x', 'Working 1'])
-    expect(read(build(busy, {}, { pending: { busy: { child: 'question' } } } as never))).toEqual(['pinned', 'busy', 'asks', 'x'])
-    expect(read(build(busy, {}, { olderOpen: { [WORKING_SHELF]: true } }))).toEqual(['pinned', 'asks', 'x', 'Working 1', 'busy'])
+  test('threads at work stay in sight under the pinned ones, and keep their order whichever moved last', () => {
+    const at = (id: string, day: number, made: string) => thread(id, day, { status: 'running', created_at: made })
+    const rest = [thread('x', 28), thread('asks', 29, { status: 'awaiting-approval' }), thread('pinned', 11, { status: 'running', pinned: true })]
+    expect(read(build([...rest, at('one', 20, '2026-12-05T00:00:00Z'), at('two', 19, '2026-12-06T00:00:00Z')]))).toEqual(['pinned', 'two', 'one', 'asks', 'x'])
+    expect(read(build([...rest, at('one', 20, '2026-12-05T00:00:00Z'), at('two', 21, '2026-12-06T00:00:00Z')]))).toEqual(['pinned', 'two', 'one', 'asks', 'x'])
+    expect(read(build([...rest, at('one', 20, '2026-12-05T00:00:00Z')], {}, { pending: { one: { child: 'question' } } } as never))).toEqual(['pinned', 'asks', 'x', 'one'])
   })
 
   test('older threads share one shelf with the ones still on the daemon', () => {
@@ -38,17 +39,17 @@ describe('threads in one list', () => {
 
   const agent = (id: string, parent: string) => thread(id, 20, { parent_thread_id: parent, status: 'running', delegation: { task_id: id, operation_id: id, parent_thread_id: parent, depth: 1, role: 'general', workspace: 'shared', status: 'running', started_at: '2026-12-20T00:00:00Z' } })
 
-  test('the open thread stays listed under a closed shelf, also while one of its agents is open', () => {
+  test('the open thread stays listed under a closed Older', () => {
     const children = { c: agent('c', 'busy'), d: agent('d', 'c') }
     const threads = [thread('busy', 20, { status: 'running' }), thread('o', 9, older)]
-    expect(read(build(threads, { selectedId: 'o' }))).toEqual(['Working 1', 'Older 1', 'o'])
-    expect(read(build(threads, { selectedId: 'd' }, { children }))).toEqual(['Working 1', 'busy', 'c', 'd', 'Older 1'])
+    expect(read(build(threads, { selectedId: 'o' }))).toEqual(['busy', 'Older 1', 'o'])
+    expect(read(build(threads, { selectedId: 'd' }, { children }))).toEqual(['busy', 'c', 'd', 'Older 1'])
   })
 
   test('agents hang under their thread, wherever it is listed, and never on their own', () => {
     const children = { c: agent('c', 'x'), e: agent('e', 'busy') }
     const rows = build([thread('x', 20), thread('busy', 19, { status: 'running' })], {}, { children })
-    expect(read(rows)).toEqual(['x', 'c', 'Working 1'])
+    expect(read(rows)).toEqual(['busy', 'e', 'x', 'c'])
     expect(rows[2]).toMatchObject({ kind: 'child', depth: 1, last: true })
   })
 

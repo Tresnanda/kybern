@@ -62,8 +62,8 @@ import { Chevron } from '../motion/Chevron.tsx'
 import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TreeLines } from '../tree/Tree.tsx'
-import { rowTree, STEP } from './rowTree.ts'
-import { accent, accentActive, INSET, PLACED, PLACED_GAP, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { rowTree } from './rowTree.ts'
+import { accent, accentActive, INSET, markX, PLACED, PLACED_GAP, PLACED_ROW, STEP, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -188,8 +188,8 @@ function DraftMarker() {
 }
 
 function useRowTree(input: Parameters<typeof rowTree>[0]) {
-  const { depth, last, rails, open, toggle, anchor } = input
-  return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor }), [depth, last, rails, open, toggle, anchor])
+  const { depth, last, rails, open, toggle, anchor, flat } = input
+  return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor, flat }), [depth, last, rails, open, toggle, anchor, flat])
 }
 
 /** A row's mark and text: the title's line, and where it runs under it. Both start in the mark's column. */
@@ -589,7 +589,7 @@ export const ThreadRow = memo(function ThreadRow({
   const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : tall ? 16 : AGE_PAD
   const worktree = thread.worktree && !thread.sandbox && project === undefined && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
   const age = <FadeBack play={wasRevealed}><Label color={tall ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
-  const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
+  const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15, flat: project !== undefined })
   const commitRename = () => {
     setRenaming(false)
     const next = title.trim()
@@ -612,7 +612,7 @@ export const ThreadRow = memo(function ThreadRow({
           style={{
             ...ROW,
             ...(tall ? PLACED : {}),
-            paddingLeft: THREAD_X + depth * STEP,
+            paddingLeft: markX(depth, project !== undefined, childCount > 0),
             paddingRight: 0,
             overflow: 'hidden',
             userSelect: 'none',
@@ -663,7 +663,7 @@ export const ThreadRow = memo(function ThreadRow({
                 {badge}
               </Label>
             )}
-            {tall && <PadTween width={trailing - 14} />}
+            {tall && <PadTween width={trailing - 8} />}
           </Lines>
           {!tall && worktree}
           {/* The trailing padding, less the row's 8px gap: the actions, a state's glyph, or the age. */}
@@ -837,7 +837,7 @@ export const ChildRow = memo(function ChildRow({
   const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
-  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
+  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15, flat: bare })
   const body = (
     <div style={{ position: 'relative', ...INSET, ...(placed ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
@@ -852,7 +852,7 @@ export const ChildRow = memo(function ChildRow({
           style={{
             ...ROW,
             ...(placed ? PLACED : {}),
-            paddingLeft: THREAD_X + level * STEP,
+            paddingLeft: markX(level, bare, childCount > 0),
             paddingRight: 28,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
@@ -991,12 +991,12 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
       <div
         testId={`older-${projectId}`}
         onClick={() => onToggle(projectId)}
-        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <div style={{ display: 'flex', width: 12, height: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>
           <Chevron open={open} size={12} color={muted(t, 0.65)} />
         </div>
-        <Label color={muted(t, 0.58)} truncate>
+        <Label color={quiet(t)} size={13} truncate>
           Older
         </Label>
       </div>
@@ -1004,14 +1004,14 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
   )
 })
 
-/** The one list's Working or Older, at its foot: how many, and a chevron that opens them. */
+/** The one list's Older, at its foot: how many, and a chevron that opens them. */
 export const ShelfRow = memo(function ShelfRow({ id, title, count, open, onToggle }: { id: string; title: string; count: number; open: boolean; onToggle: (id: string) => void }) {
   const t = useTheme()
   return (
     <div style={INSET}>
       <div testId={`shelf-${id}`} role="button" aria-expanded={open} onClick={() => onToggle(id)} style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
         <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}><Chevron open={open} size={12} color={muted(t, 0.65)} /></div>
-        <Label color={quiet(t)} style={{ flexGrow: 1 }}>{title}</Label>
+        <Label color={quiet(t)} size={13} style={{ flexGrow: 1 }}>{title}</Label>
         <Label color={t.textTertiary} size={12} lineHeight={16}>{String(count)}</Label>
       </div>
     </div>
@@ -1026,10 +1026,10 @@ export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId:
       <div
         testId={`archived-${projectId}`}
         onClick={() => setNav({ archived: { projectId } })}
-        style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
+        style={{ ...ROW, paddingLeft: THREAD_X, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <Icon source={N.archive} size={12} color={muted(t, 0.58)} />
-        <Label color={muted(t, 0.58)} truncate>
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}><Icon source={N.archive} size={12} color={muted(t, 0.65)} /></div>
+        <Label color={quiet(t)} size={13} truncate>
           Archived
         </Label>
       </div>
