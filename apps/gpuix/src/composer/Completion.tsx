@@ -44,6 +44,7 @@ import {
   createComposerMentionReference,
   type ComposerMentionReference,
   convertTypedSlashSkills,
+  hasTypedSlashCandidate,
   type AttachmentReference,
 } from '../../../../packages/kybern-client/src/composerTokens.ts'
 import { createComposerThreadReference, type ComposerThreadReference } from '../../../../packages/kybern-client/src/threadReferences.ts'
@@ -56,7 +57,7 @@ import { getSkillsView, subscribeSkills, watchSkills } from '../skills/store.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { copyKey, copySkillHere, isCopying, useCopies } from './copyHere.ts'
 import { Icon } from '../icons.tsx'
-import { removalEdit, standingTokens, type Range } from './attached.ts'
+import { removalEdit, standingTokens, withoutTrigger, type Range } from './attached.ts'
 import { getState, localClient, ownProjectId, projectClientOrNull, threadClientOrNull, useApp } from '../state.ts'
 import { useMachineLive } from '../machines/away.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -100,6 +101,15 @@ const fileReference = (path: string): TokenReference => ({ token: `@${path}`, la
 export const skillReference = (skill: Pick<SkillInfo, 'name' | 'display_name' | 'path' | 'scope'>): TokenReference => skill.scope === 'plugin'
   ? { token: `@${skill.display_name ?? skill.name}`, label: skill.display_name ?? skill.name, icon: tokenIcon(skill.path === COMPUTER_MENTION_PATH ? 'computer' : 'plugin', '') }
   : { token: `$${skill.name}`, label: skill.name, icon: tokenIcon('skill', '') }
+/** The chips of skills written as `/name` rather than picked, which is how they are sent. The one still being typed stays text. */
+export function typedSkillReferences(text: string, skills: ReadonlyMap<string, SkillInfo>, typing: Range | null = null): TokenReference[] {
+  const found = new Map<string, TokenReference>()
+  for (const [token] of withoutTrigger(text, typing).matchAll(/(?<=^|\s)\/[A-Za-z0-9][\w:-]*(?=[\s,.;:!?]|$)/g)) {
+    const skill = skills.get(token.slice(1).toLowerCase())
+    if (skill) found.set(token, { ...skillReference(skill), token })
+  }
+  return [...found.values()]
+}
 
 /** `origin`: the agent's own skills, or the ones listed from other agents' folders (`home` set). Best first, with each score. */
 function scoreSkills(skills: readonly SkillInfo[], query: string, limit = 12, scope: 'skill' | 'plugin' = 'skill', origin: 'own' | 'other' = 'own'): { skill: SkillInfo; score: number }[] {
@@ -274,7 +284,9 @@ export function useCompletion({
   }, [term, projectId, listMachine, listProject, listLive, inSandbox])
 
   const catalogKey = provider ? `${listMachine ?? ''}:${skillsProject}:${provider.kind}:${provider.instance}` : ''
-  const needsSkills = !!skill || !!slash || !!mention
+  // A pasted or restored `/name` needs the catalog too: it shows as the skill it is sent as.
+  const typedSlash = hasTypedSlashCandidate(text)
+  const needsSkills = !!skill || !!slash || !!mention || typedSlash
   const mentionsOpen = !!mention
   useEffect(() => { if (mentionsOpen && localClient()) { void refreshNotes(); void refreshTasks() } }, [mentionsOpen])
   useEffect(() => {
@@ -294,6 +306,8 @@ export function useCompletion({
   const agentSkills = useMemo(() => agentCommandSkills(threadCommands ?? [], provider?.kind), [threadCommands, provider?.kind])
   const listedSkills = catalog.key === catalogKey ? catalog.skills : null
   const skills = useMemo(() => [...agentSkills, ...skillsFor(listedSkills ?? [], inSandbox)], [agentSkills, listedSkills, inSandbox])
+  // The agent's own skills by name. An open session reports them among its commands as well; the skill is the one to list and pick.
+  const ownSkills = useMemo(() => new Map(skills.filter((s) => s.enabled && s.scope !== 'plugin' && !s.home).map((s) => [s.name.toLowerCase(), s])), [skills])
 
   // Skills only the user's other online machines have (#368), read once per app session when a `/` or `$` list first opens.
   const elsewhereOpen = (!!skill || !!slash) && !!provider
@@ -379,6 +393,7 @@ export function useCompletion({
     // description) and cut to 16; each kind stays one group, the group with the best match first.
     const ranked = [
       ...(slash.skillOnly ? [] : commands.flatMap((command) => {
+        if (command.insert && ownSkills.has((command.invocation ?? command.name).toLowerCase())) return []
         const score = rowScore([command.name, command.label ?? ''], [command.hint], slash.query)
         return score == null ? [] : [{ item: { id: `command:${command.name}`, type: 'command' as const, command } as Item, score, kind: 0 }]
       })),
@@ -386,7 +401,7 @@ export function useCompletion({
     ].sort((a, b) => a.score - b.score || a.kind - b.kind).slice(0, 16)
     const first = ranked[0]?.kind ?? 0
     return [...ranked.filter((row) => row.kind === first), ...ranked.filter((row) => row.kind !== first)].map(({ item }) => item).concat(elsewhere)
-  }, [mention, term, filter, threadHits, files, skills, attachments, attachmentViews, skill, slash, commands, mentionNotes, mentionTasks, elsewhere])
+  }, [mention, term, filter, threadHits, files, skills, attachments, attachmentViews, skill, slash, commands, ownSkills, mentionNotes, mentionTasks, elsewhere])
 
   const menuKey = mention ? `@${mention.start}` : skill ? `$${skill.start}` : slash ? `/${slash.start}` : null
   const wants = (kind: MentionKind) => filter === 'all' || filter === kind
@@ -614,6 +629,7 @@ export function useCompletion({
     ...threadRefs.map(threadReference),
     ...[...mentioned].map(fileReference),
     ...[...picked.values()].map(skillReference),
+    ...(typedSlash ? typedSkillReferences(text, ownSkills, slash ? [slash.start, caret] : null) : []),
   ].filter(r => text.includes(r.token))
   return { menu, onKey, buildParts, reset, snapshot, restore, addChip, tokens, open: open && items.length > 0 }
 }

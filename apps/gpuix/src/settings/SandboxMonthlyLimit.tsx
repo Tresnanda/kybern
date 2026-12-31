@@ -5,8 +5,9 @@ import type { SandboxLimitStatus } from '../../../../packages/kybern-client/src/
 import { TextField } from '../kit/Field.tsx'
 import { getClient } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { Row, Section } from './controls.tsx'
+import { Row } from './controls.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
+import { RowDetail } from './type.tsx'
 
 export function SandboxMonthlyLimit() {
   const { settings } = useSettings()
@@ -21,11 +22,9 @@ export function SandboxMonthlyLimit() {
     return () => { current = false }
   }, [micros])
   if (!settings) return null
-  return <Section title="Cost">
-    <Row testId="sandbox-monthly-limit" title="Monthly limit" description={sandboxLimitNote(status)}>
-      <LimitField micros={micros} currency={limit?.currency ?? 'USD'} />
-    </Row>
-  </Section>
+  return <Row testId="sandbox-monthly-limit" title="Cost per month" description={sandboxLimitNote(status)}>
+    <LimitField micros={micros} currency={limit?.currency ?? 'USD'} />
+  </Row>
 }
 
 /** Empty is off. Only an amount can be typed. */
@@ -45,8 +44,8 @@ function LimitField({ micros, currency }: { micros: number; currency: string }) 
     void updateSettings({ sandboxes: { ...current, monthly_limit: sandboxMonthlyLimit(next, current?.monthly_limit) } })
   }
   return <TextField
-    testId="sandbox-monthly-limit-field" label="Monthly limit" placeholder="Off" width={96} value={draft} onChange={(text) => setDraft(text.replace(/[^\d.,]/g, ''))}
-    leading={draft ? <Label color={t.textSecondary} size={13} lineHeight={18} style={{ pointerEvents: 'none', marginRight: -4 }}>{sandboxCurrencySign(currency)}</Label> : undefined}
+    testId="sandbox-monthly-limit-field" label="Cost per month" placeholder="Off" width={96} value={draft} onChange={(text) => setDraft(text.replace(/[^\d.,]/g, ''))}
+    leading={draft ? <RowDetail style={{ pointerEvents: 'none', marginRight: -4 }}>{sandboxCurrencySign(currency)}</RowDetail> : undefined}
     onBlur={commit} onSubmit={commit}
     onKeyDown={(e) => { if (e.key === 'escape') setDraft(shown) }}
   />

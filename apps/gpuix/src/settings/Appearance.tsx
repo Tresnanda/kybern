@@ -26,7 +26,7 @@ import { useBlurUnavailable } from '../shell/windowMaterial.ts'
 import { BLUR_STRENGTH, DESKTOP_MATERIAL, WINDOW_MATERIAL_DESCRIPTION } from '../platform/desktopMaterial.ts'
 import { previewWindowMaterial, setAppearance, setWindowMaterial, useAppearance } from './appearance.ts'
 import { UI_ZOOM_STEPS, availableSteps, formatZoom, setUiZoom, useUiZoom } from '../shell/uiZoom.ts'
-import { osLabels } from '../platform/os.ts'
+import { GroupTitle, RowDetail, RowTitle } from './type.tsx'
 
 const WINDOW_OPTIONS = [{ value: 'solid', label: 'Solid' }, { value: 'translucent', label: 'Translucent' }] as const
 /** Windows 11: the system backdrop instead of a blur radius (Windows sets the strength); Acrylic keeps a numeric blur in the prefs. */
@@ -76,12 +76,12 @@ function AdvancedRow({ open, summary, label, testId, onToggle }: { open: boolean
     onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') { focus.keyed(); onToggle() } }}
     onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     onMouseDown={focus.handlers.onMouseDown} onFocus={focus.handlers.onFocus} onBlur={focus.handlers.onBlur}
-    style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, height: 44, paddingLeft: 18, paddingRight: 18, cursor: 'pointer', backgroundColor: hover ? hoverFill : 'transparent', borderRadius: 0 }}>
+    style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, height: 44, paddingLeft: 16, paddingRight: 16, cursor: 'pointer', backgroundColor: hover ? hoverFill : 'transparent', borderRadius: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <Chevron open={open} size={12} color={t.iconSecondary} />
-      <Label color={t.text} size={14} weight={500}>Advanced</Label>
+      <RowTitle>Advanced</RowTitle>
     </div>
-    {!open && <Label color={t.textSecondary} size={13}>{summary}</Label>}
+    {!open && <RowDetail>{summary}</RowDetail>}
     <FocusRing visible={focus.visible} radius={0} width={2} offset={-2} color={t.v('--ring')} />
   </div>
 }
@@ -116,7 +116,7 @@ function VariantSection({ variant, active, save }: { variant: ThemeVariant; acti
   const summary = `Sidebar ${m.sidebarOpacity}% · Content ${m.contentOpacity}% · Surface ${m.surfaceOpacity ?? SURFACE_DEFAULT[variant]}%${DESKTOP_MATERIAL === 'vibrancy' || DESKTOP_MATERIAL === 'dwm' ? ` · ${backdrop}` : ''}`
 
   return <Section title={`${Name} theme`}>
-    <Row title="Window" description={WINDOW_MATERIAL_DESCRIPTION} status={status}>
+    <Row title="Window" description={active ? WINDOW_MATERIAL_DESCRIPTION : undefined} status={status}>
       <Segmented testId={`settings-window-${variant}`} aria-label={`${Name} theme window material`} options={WINDOW_OPTIONS} value={m.material} onChange={(material) => { setDisclose(true); patch({ material: material as typeof m.material }) }} />
     </Row>
     {translucent && <div key="sidebar" paintTransform={rise}><Row title="Sidebar only" description="The conversation stays solid.">
@@ -139,7 +139,7 @@ function VariantSection({ variant, active, save }: { variant: ThemeVariant; acti
       {m.blur !== null && <Button variant="secondary" size="sm" testId={`settings-blur-auto-${variant}`} label={`${Name} theme automatic blur`} onClick={() => patch({ blur: null })}>{active && unavailable ? 'Unavailable, use Auto' : 'Auto'}</Button>}
       <Slider testId={`settings-blur-${variant}`} aria-label={`${Name} theme blur`} ariaValueText={blurValue === null ? 'Automatic' : `${blurValue} points`} value={blurValue ?? VIBRANCY_EQUIVALENT_BLUR} min={BLUR_MIN} max={BLUR_MAX} muted={blurValue === null} valueLabel={blurValue === null ? 'Auto' : String(blurValue)} onChange={blur.onChange} onCommit={blur.onCommit} />
     </Row></div>}
-    {translucent && open && <div key="reset" paintTransform={advanced} style={{ display: 'flex', justifyContent: 'flex-end', paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
+    {translucent && open && <div key="reset" paintTransform={advanced} style={{ display: 'flex', justifyContent: 'flex-end', paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}>
       <Button variant="ghost" size="sm" testId={`settings-reset-${variant}`} label={`Reset ${lower} theme window settings to defaults`} disabled={isAdvancedDefault({ ...m, contentOpacity: contentValue }, variant)} onClick={() => patch(advancedDefaults(m))}>Reset to defaults</Button>
     </div>}
   </Section>
@@ -157,8 +157,8 @@ function InterfaceSize() {
   const largest = availableSteps(display).length - 1
   const shown = live ?? index
   const tooSmall = largest < UI_ZOOM_STEPS.length - 1
-  return <Section title="Size">
-    <Row title="Interface size" description={`Scales text and controls in every Kybern window ${osLabels().onThisComputer}.`} status={tooSmall ? 'Larger sizes don’t fit this display.' : undefined}>
+  return <Section>
+    <Row title="Interface size" status={tooSmall ? 'Larger sizes don’t fit this display.' : undefined}>
       {zoom !== 1 && <Button variant="ghost" size="sm" testId="settings-ui-zoom-reset" onClick={() => setUiZoom(1)}>Actual size</Button>}
       <Slider testId="settings-ui-zoom" aria-label="Interface size" ariaValueText={`${Math.round(UI_ZOOM_STEPS[shown] * 100)} percent`} value={index} min={0} max={UI_ZOOM_STEPS.length - 1} limit={largest} detents
         valueLabel={formatZoom(UI_ZOOM_STEPS[shown])} onChange={setLive} onCommit={(next) => { setLive(null); setUiZoom(UI_ZOOM_STEPS[next]) }} />
@@ -175,7 +175,7 @@ export function Appearance() {
   const save = (patch: Parameters<typeof setAppearance>[0]) => run(() => setAppearance(patch))
   const order: ThemeVariant[] = t.variant === 'dark' ? ['dark', 'light'] : ['light', 'dark']
   return <>
-    <PageBlock><div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 30 }}><Label color={t.text} size={13} lineHeight={18} weight={600} style={{ paddingLeft: 16 }}>Theme</Label>
+    <PageBlock><div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 30 }}><GroupTitle style={{ paddingLeft: 16 }}>Theme</GroupTitle>
       <div style={{ display: 'flex', gap: 14 }}>{(['light', 'dark', 'system'] as const).map((value) => {
         const preview = { frame: value === 'dark' ? '#141415' : '#f7f7f8', text: value === 'system' ? '#929299' : value === 'dark' ? '#ededf0' : '#27272a' }
         return <div key={value} testId={`settings-theme-${value}`} tabIndex={0} aria-label={`${value} theme`} aria-pressed={prefs.theme === value} onClick={() => save({ theme: value })} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') save({ theme: value }) }} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexBasis: 0, minWidth: 0, cursor: 'pointer' }}>
@@ -187,7 +187,7 @@ export function Appearance() {
               <div style={{ height: 24, borderWidth: 1, borderColor: preview.text, borderRadius: 4, opacity: 0.15, marginTop: 5, marginBottom: 12 }} />
               <div style={{ width: '76%', height: 4, borderRadius: 2, backgroundColor: preview.text, opacity: 0.25 }} />
             </div>
-          </div><div style={{ display: 'flex', pointerEvents: 'none', gap: 7, paddingTop: 13, alignItems: 'center' }}><Icon source={value === 'system' ? N.laptop : value === 'dark' ? N.moon : N.sun} size={16} color={prefs.theme === value ? t.text : t.textSecondary} /><Label color={t.text} size={13} weight={prefs.theme === value ? 600 : undefined}>{value[0].toUpperCase() + value.slice(1)}</Label></div>
+          </div><div style={{ display: 'flex', pointerEvents: 'none', gap: 7, paddingTop: 13, alignItems: 'center' }}><Icon source={value === 'system' ? N.laptop : value === 'dark' ? N.moon : N.sun} size={16} color={prefs.theme === value ? t.text : t.textSecondary} /><Label color={prefs.theme === value ? t.text : t.textSecondary} size={14} lineHeight={20}>{value[0].toUpperCase() + value.slice(1)}</Label></div>
         </div>
       })}</div>
     </div></PageBlock>

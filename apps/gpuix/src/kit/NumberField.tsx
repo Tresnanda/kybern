@@ -1,5 +1,5 @@
 // A number field: the value on the left, the unit inside on the trailing edge in `text3` 12, tabular digits. Commits on blur,
-// Enter or the arrow keys (Shift ×10); Escape reverts. With a 0 minimum, 0 reads as "Off": the field is empty and the unit dims.
+// Enter or the arrow keys (Shift ×10); Escape reverts. With a 0 minimum, 0 reads as "Off": the field is empty and the unit goes.
 // Moved here from `settings/controls.tsx`.
 import { useState } from 'react'
 import { fadeTo } from '../shell/motion.ts'
@@ -12,8 +12,8 @@ export function NumberField({ value, onCommit, label, unit = '', min = 0, max = 
   const shown = (n: number) => (n === 0 && min === 0 ? '' : String(n))
   const [draft, setDraft] = useState(shown(value))
   const [adopted, setAdopted] = useState(value)
-  // The unit dims over 150 ms when the field turns off.
-  const dim = fadeTo(off ? 0.4 : 1)
+  // The unit fades over 150 ms when the field turns off.
+  const dim = fadeTo(off ? 0 : 1)
   if (value !== adopted) { setAdopted(value); setDraft(shown(value)) }
   const commit = (text: string) => {
     if (disabled) return

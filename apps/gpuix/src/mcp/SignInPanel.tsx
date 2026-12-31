@@ -9,6 +9,7 @@ import { problemSentence } from '../problems/sentence.ts'
 import { readClipboardText } from '../transcript/store.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { finishSignIn, forgetSignIn, reopenSignIn, type PendingSignIn } from './signIn.ts'
+import { RowDetail } from '../settings/type.tsx'
 
 export function SignInPanel({ sign, machineId, testId, status = false }: { sign: PendingSignIn; machineId?: MachineId | null; testId: string; /** Say what is happening on the first line (a surface whose own line doesn't). */ status?: boolean }) {
   const t = useTheme()
@@ -26,7 +27,7 @@ export function SignInPanel({ sign, machineId, testId, status = false }: { sign:
   const paste = sign.phase === 'waiting' && !sign.caught
   return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, minHeight: 24 }}>
-      {status && <Label color={t.textSecondary} size={13} lineHeight={18} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, paddingRight: 4 }}>{sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…'}</Label>}
+      {status && <RowDetail style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, paddingRight: 4 }}>{sign.phase === 'starting' ? 'Opening the sign-in page…' : 'Waiting for your browser…'}</RowDetail>}
       {sign.url && <Button testId={`${testId}-reopen`} variant="ghost" size="sm" onClick={() => reopenSignIn(sign)}>Open page again</Button>}
       <Button testId={`${testId}-cancel`} variant="ghost" size="sm" onClick={() => forgetSignIn(sign.server, machineId)}>Cancel</Button>
     </div>

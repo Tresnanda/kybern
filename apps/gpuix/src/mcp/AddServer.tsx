@@ -22,6 +22,7 @@ import { draftErrors, emptyDraft, hasErrors, serverFromDraft, type ServerDraft }
 import { fillBlanks, readPasted, type Blank, type PastedServer } from './paste.ts'
 import { detailErrors, neededRows, NeededValues, ServerDetails } from './ServerDialog.tsx'
 import { ServerTile } from './ServerTile.tsx'
+import { RowDetail, RowTitle } from '../settings/type.tsx'
 
 /** Someone typing is not told what is wrong with every letter. */
 const SAY_AFTER = 700
@@ -103,8 +104,8 @@ function FoundServer({ draft, onRemove }: { draft: ServerDraft; onRemove?: () =>
   return <div testId={`mcp-pasted-${draft.name}`} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 10, borderRadius: 14, backgroundColor: c.chip.bg }}>
     <ServerTile name={draft.name} transport={transport} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{shownName({ name: draft.name, server })}</Label>
-      <Label color={t.textSecondary} size={12} lineHeight={17} truncate>{line}</Label>
+      <RowTitle truncate>{shownName({ name: draft.name, server })}</RowTitle>
+      <RowDetail truncate>{line}</RowDetail>
     </div>
     {onRemove && <IconButton icon={N.x} quiet size="sm" label={`Leave out ${draft.name}`} testId={`mcp-pasted-remove-${draft.name}`} onClick={onRemove} />}
   </div>

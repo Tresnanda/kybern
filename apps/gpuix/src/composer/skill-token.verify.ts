@@ -50,6 +50,18 @@ for (const variant of ['dark', 'light'] as const) {
     await composer.press('x')
     await Bun.sleep(250)
     await app.screenshot({ path: `${out}/typed-${variant}.png` })
+    // A skill written as `/name` is the same chip once it is finished, and the caret stays where the typing is.
+    await composer.fill('')
+    for (const key of ['/', ...'review-ui']) await composer.press(key)
+    await until(menu, 'command menu')
+    assert.ok(!(await painted()).includes('  review-ui'), 'a name still being typed stays text')
+    await composer.press('escape')
+    await composer.press('space')
+    await until(async () => (await painted()).includes('  review-ui') && !(await painted()).includes('/review-ui'), 'the typed skill becomes its chip')
+    for (const key of 'now') await composer.press(key)
+    await until(async () => (await painted()).includes('  review-ui now'), 'typing goes on after the chip')
+    await Bun.sleep(150)
+    await app.screenshot({ path: `${out}/slash-${variant}.png` })
     console.log(`ok ${variant}`)
   } finally { await f.close() }
 }

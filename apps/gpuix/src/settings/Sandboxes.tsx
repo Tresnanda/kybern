@@ -20,10 +20,8 @@ import { GITHUB_NOTE, githubTitle, GithubTile } from '../sandboxes/Setup.tsx'
 import { preferSignIn, refreshSandboxes, removeAgentSignIn, removeGithubToken, setGithub, showSandboxSheet, useSandboxes } from '../sandboxes/store.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
-import { Label, useTheme } from '../ui.tsx'
 import { PageBlock, Row, Section } from './controls.tsx'
-import { SandboxMonthlyLimit } from './SandboxMonthlyLimit.tsx'
-import { SandboxAgentLimits } from './SandboxAgentLimits.tsx'
+import { SandboxLimits } from './SandboxAgentLimits.tsx'
 
 const TILE = 32
 
@@ -43,13 +41,11 @@ export function Sandboxes() {
     <Section title="Services">
       {services.map((service) => <ServiceRow key={service.id} service={service} />)}
     </Section>
-    <SandboxMonthlyLimit />
-    <Section title="Agents">
+    <Section title="Agents" note={others ?? undefined} noteTestId="sandbox-agents-note">
       {signIns.map((agent) => <AgentRow key={agent.agent} agent={agent} />)}
-      {others && <Note key="others" testId="sandbox-agents-note">{others}</Note>}
     </Section>
     <GithubSection />
-    <SandboxAgentLimits />
+    <SandboxLimits />
   </>
 }
 
@@ -113,12 +109,6 @@ function GithubSection() {
         : <Button testId="sandbox-github-add" onClick={() => showSandboxSheet({ kind: 'github_token' })}>Add token</Button>}
     </Row>
   </Section>
-}
-
-/** The last line of a section's card, about all of its rows. */
-function Note({ children, testId }: { children: string; testId: string }) {
-  const t = useTheme()
-  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}><Label color={t.textSecondary} size={13} lineHeight={18}>{children}</Label></div>
 }
 
 function More({ name, testId, children }: { name: string; testId: string; children: React.ReactNode }) {

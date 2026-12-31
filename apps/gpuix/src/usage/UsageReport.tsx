@@ -1,5 +1,5 @@
 // The Usage page's report, drawn from a `UsageReportView` (`report.ts`) and nothing else: the headline numbers, the
-// token mix, subscription value, the activity chart and the breakdown. `UsagePage` owns loading, the toolbar and the
+// token mix with the subscription value as its last line, the activity chart and the breakdown. `UsagePage` owns loading, the toolbar and the
 // account limits, and lays these sections out in its virtual list.
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProviderKind, UsageGroup } from '../../../../packages/kybern-client/src/types.ts'
@@ -30,8 +30,7 @@ export function usageReportSections(view: UsageReportView, motion: ReportMotion,
   const sections: { key: string; content: ReactNode }[] = [
     { key: 'stats', content: <Headline figures={view.total} salt={motion.salt} /> },
   ]
-  sections.push({ key: 'mix', content: <TokenMix figures={view.total} /> })
-  sections.push({ key: 'plan', content: <PlanValue view={view} known={known} /> })
+  sections.push({ key: 'mix', content: <TokenMix figures={view.total}><PlanValue view={view} known={known} /></TokenMix> })
   sections.push({ key: 'chart', content: <Activity view={view} /> })
   sections.push({ key: 'breakdown', content: <Rise kind="pane" play={motion.pane}><div style={{ ...column, gap: 20, paddingBottom: 12 }}><Heading title="Breakdown" trailing={grouping} /><BreakdownHeader group={view.group} /></div></Rise> })
   const max = view.rows.reduce((n, r) => Math.max(n, processed(r.own.tokens)), 1)
@@ -69,7 +68,7 @@ function Stat({ label, value, notes, salt, muted, mark, testId }: { label: strin
 }
 
 /** Processed tokens as one bar: cached input, uncached input, output. The cache savings close the line. */
-function TokenMix({ figures }: { figures: UsageFigures }) {
+function TokenMix({ figures, children }: { figures: UsageFigures; children?: ReactNode }) {
   const t = useTheme()
   const tokens = figures.tokens
   const total = Math.max(1, processed(tokens))
@@ -80,7 +79,7 @@ function TokenMix({ figures }: { figures: UsageFigures }) {
   ]
   const savings = figures.cost.cacheSavings
   return (
-    <div testId="usage-mix" style={{ ...column, gap: 12, paddingTop: 4, paddingBottom: 26, borderBottomWidth: 1, borderColor: t.border }}>
+    <div testId="usage-mix" style={{ ...column, gap: 12, paddingTop: 4, paddingBottom: 20, borderBottomWidth: 1, borderColor: t.border }}>
       <div role="img" aria-label={parts.map(p => `${p.label} ${tokenCount(p.value)}`).join(', ')} style={{ ...row, width: '100%', gap: 2, height: 8 }}>
         {parts.filter(p => p.value > 0).map(p => <div key={p.key} style={{ flexGrow: p.value / total, flexBasis: 0, minWidth: 3, height: 8, borderRadius: 2, backgroundColor: p.color }} />)}
       </div>
@@ -90,6 +89,7 @@ function TokenMix({ figures }: { figures: UsageFigures }) {
         </div>
         {savings !== null && savings > 0 && <div testId="usage-cache-savings" style={{ ...row, gap: 6 }}><Label color={t.textSecondary} size={12}>Cache saved</Label><Label color={t.text} size={12} weight={500}>{dollars(savings)}</Label></div>}
       </div>
+      {children}
     </div>
   )
 }
@@ -148,25 +148,28 @@ function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Reco
     else delete next[editing]
     try { savePreference('usage.plan-costs', next); setPlans = next; setSet(next); setEditing(null); setError(null) } catch { setError('Unable to save plan cost. Check your local preferences folder and try again.') }
   }
-  const body = value
-    ? `${dollars(value.spent)} of usage at API prices for ${dollars(value.planCost)} of subscription ${span}.${value.leftOut.length ? ' Agents without a plan aren’t counted.' : ''}${value.atLeast ? ' Some turns aren’t priced, so the real value is higher.' : ''}`
-    : total ? 'None of this period’s turns from agents with a plan are priced yet.' : 'Add what your plans cost per month to see how much API-priced usage they cover.'
+  const amount = value ? `${dollars(value.spent)} of usage for ${dollars(value.planCost)}` : total ? 'No priced turns yet' : null
+  const how = value
+    ? `At API prices ${span}.${value.leftOut.length ? ' Agents without a plan aren’t counted.' : ''}${value.atLeast ? ' Some turns aren’t priced, so the real value is higher.' : ''}`
+    : total ? 'None of this period’s turns from agents with a plan are priced yet.' : 'What your plans cost a month, against the same usage at API prices.'
   const editingPlan = editing ? plans.find(p => p.provider === editing) : undefined
   return (
-    <div testId="usage-plan" style={{ ...column, gap: 8, padding: 16, borderRadius: 12, backgroundColor: t.v('--app-settings-card-surface') }}>
-      <div style={{ ...row, justifyContent: 'space-between' }}>
-        <Label color={t.text} size={13} weight={600}>Subscription value</Label>
+    <div testId="usage-plan" style={{ ...column, gap: 4 }}>
+      <div style={{ ...row, justifyContent: 'space-between', gap: 16, minHeight: 28 }}>
+        <Tip label={how} side="top"><div style={{ ...row, gap: 8, minWidth: 0 }}>
+          <Label color={t.textSecondary} size={12} lineHeight={18}>Subscription value</Label>
+          {value && <Label color={t.text} size={12} lineHeight={18}>{multipleText(value.multiple)}</Label>}
+          {amount && <Label color={t.textTertiary} size={12} lineHeight={18} truncate>{amount}</Label>}
+        </div></Tip>
         {editing
           ? <div style={row}><TextField label={`${agentName(editing)} monthly plan cost`} testId="usage-plan-input" autoFocus value={draft} onChange={v => setDraft(v.replace(/[^0-9.]/g, ''))} onSubmit={save} onKeyDown={e => { if (e.key === 'escape') setEditing(null) }} placeholder={editingPlan?.source === 'account' && editingPlan.monthly ? String(editingPlan.monthly) : '20'} width={96} /><Button variant="primary" onClick={save}>Save</Button></div>
           : plans.length === 1
-            ? <Button testId="usage-plan-edit" onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
-            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
+            ? <Button testId="usage-plan-edit" size="sm" variant="ghost" style={{ marginRight: -8 }} onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
+            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" size="sm" variant="ghost" style={{ marginRight: -8 }} chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
                 {plans.map(p => <MenuItem key={p.provider} id={p.provider} testId={`usage-plan-${p.provider}`} iconNode={<ProviderMark kind={p.provider} size={14} />} label={agentName(p.provider)} {...(p.name ? { description: p.name } : {})} detail={p.monthly ? perMonth(p.monthly) : 'Not set'} onSelect={() => edit(p.provider)} />)}
               </Menu>}
       </div>
       {error && <Label color={t.red} size={12}>{error}</Label>}
-      {value && <Label color={t.text} size={42} weight={600}>{multipleText(value.multiple)}</Label>}
-      <Label color={t.textSecondary} size={12} lineHeight={19} style={{ maxWidth: 520 }}>{body}</Label>
     </div>
   )
 }

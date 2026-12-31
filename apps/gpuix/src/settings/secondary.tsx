@@ -17,6 +17,7 @@ import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 import { useResource } from './resource.ts'
+import { RowDetail } from './type.tsx'
 
 function Pages({ page, count, onChange }: { page: number; count: number; onChange: (page: number) => void }) {
   return count > 8 ? <Row title={`Page ${page + 1} of ${Math.ceil(count / 8)}`}><Button disabled={page === 0} onClick={() => onChange(page - 1)}>Previous</Button><Button disabled={(page + 1) * 8 >= count} onClick={() => onChange(page + 1)}>Next</Button></Row> : null
@@ -24,7 +25,7 @@ function Pages({ page, count, onChange }: { page: number; count: number; onChang
 
 const FIELDS: { key: keyof Omit<BackgroundSettings, 'save_power_on_battery'>; title: string; description: string; unit: string; step: number }[] = [
   { key: 'session_idle_minutes', title: 'Release idle agents after', description: "Closes a quiet thread's agent. The next message starts it again.", unit: 'min', step: 5 },
-  { key: 'max_idle_sessions', title: 'Keep idle agents warm', description: 'Past this many, the least recently used one is released first.', unit: 'agents', step: 1 },
+  { key: 'max_idle_sessions', title: 'Keep idle agents warm', description: 'Past this many, the least recently used one is released first.', unit: '', step: 1 },
   { key: 'terminal_idle_minutes', title: 'Close unattended shells after', description: 'Only shells with no tab open and nothing running.', unit: 'min', step: 5 },
   { key: 'daemon_idle_exit_minutes', title: 'Exit the daemon after', description: 'Once nothing needs it. Keep this off if you use the CLI or remote access.', unit: 'min', step: 5 },
 ]
@@ -37,7 +38,7 @@ export function Background() {
   const update = (patch: Partial<BackgroundSettings>) => void updateSettings({ background: { ...latestSettings()!.background, ...patch } })
   return <Section><div style={{ display: 'flex', flexDirection:'column', paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}><div style={{display:'flex'}}>{[
     ['Agents running', activity.data?.live_sessions], ['Idle, kept warm', activity.data?.idle_sessions], ['Shells open', activity.data?.terminals], ['Clients connected', activity.data?.connections],
-  ].map(([label, count], index) => <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexBasis:0, paddingLeft:index?16:0,borderLeftWidth:index?1:0,borderColor:t.border }}><CountPop value={count === undefined ? '…' : String(count)} color={t.text} size={20} lineHeight={24} weight={600} /><Label color={t.textSecondary} size={12} lineHeight={17}>{label}</Label></div>)}</div>{activity.error && <Label color={t.textSecondary} size={13} lineHeight={20}>{problemSentence(activity.error, { action: 'read what is running' })}</Label>}</div>{FIELDS.map((field) => <Row key={field.key} title={field.title} description={field.description}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Stops idle agents after a minute and waits with updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
+  ].map(([label, count], index) => <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexBasis:0, paddingLeft:index?16:0,borderLeftWidth:index?1:0,borderColor:t.border }}><CountPop value={count === undefined ? '…' : String(count)} color={t.text} size={20} lineHeight={24} weight={600} /><RowDetail>{label}</RowDetail></div>)}</div>{activity.error && <RowDetail>{problemSentence(activity.error, { action: 'read what is running' })}</RowDetail>}</div>{FIELDS.map((field) => <Row key={field.key} title={field.title} description={field.description}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Stops idle agents after a minute and waits with updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
 }
 
 export { Accounts } from './Accounts.tsx'

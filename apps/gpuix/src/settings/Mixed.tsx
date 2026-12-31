@@ -8,17 +8,24 @@ import { PERMISSION_LABEL, PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { refreshSettings } from './store.ts'
 import { refreshSharedView, shareSettings, useSharedView } from './shared.ts'
+import { RowDetail } from './type.tsx'
 
 /** Words for the choices a shared field can hold. */
 const LABELS: Record<string, string> = { ...PERMISSION_LABEL, ...PROVIDER_LABEL }
+
+/** A change some machine has not taken yet, as a line under the row's title: beside the control it squeezed both. */
+export function SharedWaiting({ path }: { path: string }) {
+  const view = useSharedView()
+  const waiting = view && fieldOf(view, path) ? pendingMachineNames(view, path) : []
+  return waiting.length ? <div testId={`waiting-${path}`} style={{ display: 'flex' }}><RowDetail>{`Waiting for ${waiting.join(', ')}`}</RowDetail></div> : null
+}
 
 export function SharedMark({ path }: { path: string }) {
   const t = useTheme()
   const view = useSharedView()
   const field = view ? fieldOf(view, path) : undefined
   if (!view || !field) return null
-  const waiting = pendingMachineNames(view, path)
-  if (!field.mixed && waiting.length === 0) return null
+  if (!field.mixed) return null
   const use = async (value: unknown) => {
     try {
       const result = await shareSettings(useOnAllMachines(path, value).fields)
@@ -28,16 +35,15 @@ export function SharedMark({ path }: { path: string }) {
     } catch (e) { toastProblem(e, { action: 'change the other machines' }) }
   }
   return <div testId={`shared-${path}`} style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-    {waiting.length > 0 && <Label color={t.textSecondary} size={13} lineHeight={20}>{`Waiting for ${waiting.join(', ')}`}</Label>}
-    {field.mixed && <Menu testId={`mixed-${path}`} align="end" width={304} trigger={() =>
-      <div role="button" tabIndex={0} aria-label={`${path.replaceAll('_', ' ')} differs between machines`} style={{ display: 'flex', alignItems: 'center', height: 22, paddingLeft: 9, paddingRight: 9, borderRadius: 11, cursor: 'pointer', backgroundColor: t.v('--color-background-elevated-secondary') }}>
-        <Label color={t.text} size={12} lineHeight={16} weight={500}>Mixed</Label>
+    <Menu testId={`mixed-${path}`} align="end" width={304} trigger={() =>
+      <div role="button" tabIndex={0} aria-label={`${path.replaceAll('_', ' ')} differs between machines`} style={{ display: 'flex', alignItems: 'center', height: 22, paddingLeft: 8, paddingRight: 8, borderRadius: 11, cursor: 'pointer', hover: { backgroundColor: t.hover } }}>
+        <Label color={t.textSecondary} size={12} lineHeight={16}>Mixed</Label>
       </div>}>
       <MenuLabel>On each machine</MenuLabel>
       {machineValues(view, path).map((entry) => <MenuItem key={entry.machine.id} id={`machine-${entry.machine.id}`} label={entry.machine.is_self ? `${entry.machine.name} (this computer)` : entry.machine.name}
         detail={entry.known ? describeSharedValue(path, entry.value, LABELS) : (silentDetail(entry.machine) ?? 'Not set')} disabled keepOpen onSelect={() => {}} />)}
       <MenuSeparator />
       {valueGroups(view, path).map((group, index) => <MenuItem key={index} id={`use-${index}`} testId={`use-on-all-${path}-${index}`} label={useOnAllLabel(path, group.value, LABELS)} onSelect={() => void use(group.value)} />)}
-    </Menu>}
+    </Menu>
   </div>
 }

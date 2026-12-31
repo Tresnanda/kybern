@@ -23,6 +23,7 @@ import { SearchField } from '../kit/SearchField.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
 import { openExternal } from './external.ts'
 import { S } from './glyphs.ts'
+import { RowDetail, RowTitle } from './type.tsx'
 
 const LABELS: Record<IntegrationAction, string> = { install: 'Install', uninstall: 'Uninstall', enable: 'Enable', disable: 'Disable', update: 'Update' }
 const CONNECTORS_URL = 'https://claude.ai/settings/connectors'
@@ -120,36 +121,36 @@ export function Integrations({ only, machineId }: { only?: 'codex-connectors'; m
       <Segmented testId="integrations-kind" aria-label="Integration type" value={category} options={[{ value: 'plugin', label: 'Plugins' }, { value: 'connector', label: 'Connectors' }]} onChange={(value) => { setCategory(value as typeof category); setCount(40) }} />
       <div style={{ display: 'flex', flexGrow: 1, minWidth: 0 }}><SearchField testId="integrations-search" label="Find integrations" placeholder={`Find a ${noun}`} value={query} onChange={(value) => { setQuery(value); setCount(40) }} width="100%" /></div>
     </div>}
-    {!codexOnly && <Label color={t.textSecondary} size={12} lineHeight={19.5}>{provider === 'codex' ? 'Type @ in a conversation to choose an installed plugin or connected app.' : 'Type / in a conversation to choose a plugin skill, such as /plugin:skill.'}</Label>}
-    {notice && <Label color={t.textSecondary} size={12} lineHeight={19.5}>{notice}</Label>}
+    {!codexOnly && <RowDetail>{provider === 'codex' ? 'Type @ in a conversation to choose an installed plugin or connected app.' : 'Type / in a conversation to choose a plugin skill, such as /plugin:skill.'}</RowDetail>}
+    {notice && <RowDetail>{notice}</RowDetail>}
     {error && <ProblemLine error={error.error} action={error.action} projectId={projectId} testId="integrations-problem" />}
     {catalog.warnings.map((message) => <Label key={message} color={t.textSecondary} size={12} lineHeight={19.5}>{message}</Label>)}
     {loading ? <Skeleton />
-      : !matches.length && codexOnly ? <Label color={t.textSecondary} size={13} lineHeight={19.5}>{!projectId ? 'Choose a project to see its Codex connectors.' : !connected ? 'Connect your computer to see Codex connectors.' : 'No connectors yet. Connect an app in Codex, then refresh.'}</Label>
+      : !matches.length && codexOnly ? <RowDetail>{!projectId ? 'Choose a project to see its Codex connectors.' : !connected ? 'Connect your computer to see Codex connectors.' : 'No connectors yet. Connect an app in Codex, then refresh.'}</RowDetail>
       : !matches.length ? <div testId="integrations-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingTop: 30, paddingBottom: 30 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 12, backgroundColor: t.buttonSecondary }}><Icon source={category === 'plugin' ? S.plugin : S.mcp} size={18} color={t.textSecondary} /></div>
-        <Label color={t.text} size={13} lineHeight={20.8} weight={500}>{emptyTitle}</Label>
-        <Label color={t.textSecondary} size={13} lineHeight={20.8} style={{ maxWidth: 380 }}>{emptyBody}</Label>
+        <RowTitle>{emptyTitle}</RowTitle>
+        <RowDetail style={{ maxWidth: 380 }}>{emptyBody}</RowDetail>
         {query ? <Button variant="secondary" onClick={() => setQuery('')}>Clear search</Button> : canSignIn ? <Button variant="secondary" onClick={openConnectors}>Add a Claude connector</Button> : null}
       </div>
       : <div testId="integrations-list" style={{ display: 'flex', flexDirection: 'column', ...settingsCardStyle(t, g), overflow: 'hidden' }}><GlassEdge radius={12} color={g.highlight} />
         {matches.slice(0, count).map((item, index) => {
           const canSignInHere = item.can_login && !onThisProject
-          return <div key={`${item.kind}:${item.id}:${item.scope}`} testId={`integration-${item.id}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16, borderTopWidth: index ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
+          return <div key={`${item.kind}:${item.id}:${item.scope}`} testId={`integration-${item.id}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 16, borderTopWidth: index ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, marginTop: 2, flexShrink: 0, borderRadius: 8, backgroundColor: t.buttonSecondary }}><Icon source={item.kind === 'plugin' ? S.plugin : S.mcp} size={16} color={t.textSecondary} /></div>
             <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 }}>
-                <Label color={t.text} size={14} lineHeight={21} weight={500}>{item.name}</Label>
-                {item.installed && <div style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={t.textSecondary} size={11} lineHeight={16.5}>{item.enabled === false ? 'Disabled' : 'Installed'}</Label></div>}
+                <RowTitle>{item.name}</RowTitle>
+                {item.installed && <div style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: t.v('--color-background-elevated-secondary') }}><RowDetail>{item.enabled === false ? 'Disabled' : 'Installed'}</RowDetail></div>}
               </div>
-              {item.description && <Label color={t.textSecondary} size={12} lineHeight={19.5} style={{ marginTop: 4 }}>{item.description}</Label>}
-              <Label color={t.textSecondary} size={11} lineHeight={16.5} style={{ marginTop: 6 }}>{`${item.status}${item.scope ? ` · ${item.scope}` : ''}`}</Label>
+              {item.description && <RowDetail style={{ marginTop: 4 }}>{item.description}</RowDetail>}
+              <RowDetail style={{ marginTop: 2 }}>{`${item.status}${item.scope ? ` · ${item.scope}` : ''}`}</RowDetail>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
                 {item.actions.map((action) => <Button key={action} testId={`integration-${item.id}-${action}`} size="sm" variant="secondary" disabled={!connected || !!busy} onClick={() => void change(item, action)}>{busy === item.id ? 'Working…' : LABELS[action]}</Button>)}
                 {item.connect_url && <Button size="sm" variant="secondary" onClick={() => void openExternal(item.connect_url!).catch((e) => setError(failure(`open ${item.name}`, e)))}>{item.installed ? 'Manage connection' : 'Connect'}</Button>}
                 {item.can_login && <Button testId={`integration-login-${item.id}`} size="sm" variant="secondary" disabled={!connected || !!busy || !onThisProject} onClick={() => void login(item)}>Sign in</Button>}
               </div>
-              {canSignInHere && <Label color={t.textSecondary} size={12} lineHeight={19.5} style={{ marginTop: 8 }}>{thread?.sandbox ? 'Open a Claude thread that runs on this computer to sign in.' : 'Open a Claude conversation in this project to sign in.'}</Label>}
+              {canSignInHere && <RowDetail style={{ marginTop: 8 }}>{thread?.sandbox ? 'Open a Claude thread that runs on this computer to sign in.' : 'Open a Claude conversation in this project to sign in.'}</RowDetail>}
             </div>
           </div>
         })}
@@ -164,7 +165,7 @@ function Skeleton() {
   const g = useGlass()
   const tint = t.buttonSecondary
   return <div aria-busy="true" style={{ display: 'flex', flexDirection: 'column', ...settingsCardStyle(t, g), overflow: 'hidden' }}><GlassEdge radius={12} color={g.highlight} />
-    {[0, 1, 2].map((row) => <div key={row} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16, borderTopWidth: row ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
+    {[0, 1, 2].map((row) => <div key={row} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 16, borderTopWidth: row ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
       <div style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: tint, flexShrink: 0 }} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 2, flexGrow: 1 }}><div style={{ width: 160, height: 14, borderRadius: 4, backgroundColor: tint }} /><div style={{ width: 352, maxWidth: '100%', height: 12, borderRadius: 4, backgroundColor: tint }} /></div>
     </div>)}

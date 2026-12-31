@@ -39,6 +39,7 @@ import { openIntro, tailscaleNote } from '../machines/intro.ts'
 import { TAILSCALE_DOWNLOAD } from '../machines/NetworkIntro.tsx'
 import { openUrl } from '../pulls/PrStates.tsx'
 import { MachineSetupSection } from '../machines/MachineSetup.tsx'
+import { RowDetail, RowTitle } from './type.tsx'
 
 export function Machines() {
   const t = useTheme()
@@ -77,9 +78,8 @@ export function Machines() {
   </>
   return <>
     <NameYourMachines cards={cards} />
-    <Section>
+    <Section note={machines.length < 2 ? 'This is your only machine. Machines on your Tailscale network show up below, and you can add one with a code.' : undefined}>
       {cards.map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
-      {machines.length < 2 && <Row title="" description={<Hint>This is your only machine. Machines on your Tailscale network show up below, and you can add one with a code.</Hint>} />}
     </Section>
     {!net.unavailable && machines.length > 1 && <ClipboardAuto machineId={machines.find((machine) => machine.isLocal)?.machineId} />}
     {net.unavailable && <Section title="Your network"><Row title="Update this machine's daemon" description="It is older than your network features, so other machines can't be found from here yet. Update Kybern, then come back." /></Section>}
@@ -109,14 +109,14 @@ function NetworkOff({ tailscale, busy }: { tailscale: { installed: boolean; runn
   const note = tailscaleNote(tailscale)
   const turnOn = () => void setNetworkEnabled(true).then(() => openIntro(true, 'on'), (e) => toastProblem(e, { action: 'turn on the network' }))
   return <Section title="Your network">
-    <div testId="machines-off" style={{ display: 'flex', alignItems: 'flex-start', gap: 16, paddingLeft: 18, paddingRight: 18, paddingTop: 18, paddingBottom: 18 }}>
+    <div testId="machines-off" style={{ display: 'flex', alignItems: 'flex-start', gap: 16, paddingLeft: 16, paddingRight: 16, paddingTop: 18, paddingBottom: 18 }}>
       <BadgeStack />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-        <Label color={t.text} size={14} lineHeight={21} weight={500}>Use all your computers from one window</Label>
-        <Label color={t.textSecondary} size={14} lineHeight={21.7} style={{ maxWidth: 451 }}>Join your computers into one private network over Tailscale: one sidebar, and agents, terminals and previews on any of them.</Label>
+        <RowTitle>Use all your computers from one window</RowTitle>
+        <RowDetail>Join your computers into one private network over Tailscale: one sidebar, and agents, terminals and previews on any of them.</RowDetail>
         {note !== 'running' && <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 4 }}>
           <StatusDot tone="warn" />
-          <Label color={t.textSecondary} size={13} lineHeight={20}>{note === 'missing' ? 'Needs Tailscale, which isn’t installed on this computer.' : 'Needs Tailscale, which isn’t running on this computer.'}</Label>
+          <RowDetail>{note === 'missing' ? 'Needs Tailscale, which isn’t installed on this computer.' : 'Needs Tailscale, which isn’t running on this computer.'}</RowDetail>
         </div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
           <Button testId="machines-turn-on" variant="primary" size="sm" busy={busy} onClick={turnOn}>Turn on</Button>
@@ -162,13 +162,13 @@ function runDoctor() {
 function DoctorResults({ report, names }: { report: DoctorReport; names: ReadonlyMap<string, string> }) {
   const t = useTheme()
   const rows = doctorRows(report, names)
-  return <div testId="machines-doctor-results" style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}>
-    <Label color={t.textSecondary} size={13} lineHeight={20} weight={500}>{doctorSummary(report)}</Label>
+  return <div testId="machines-doctor-results" style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 14 }}>
+    <RowTitle>{doctorSummary(report)}</RowTitle>
     {rows.map((row) => <div key={row.id} testId={`doctor-${row.id}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', height: 20 }}><StatusDot tone={row.tone === 'bad' ? 'bad' : row.tone === 'warn' ? 'warn' : 'good'} /></div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flexGrow: 1 }}>
-        <Label color={t.text} size={13} lineHeight={20}>{row.title}</Label>
-        {row.next && <Label color={t.textSecondary} size={13} lineHeight={20}>{row.next}</Label>}
+        <RowTitle>{row.title}</RowTitle>
+        {row.next && <RowDetail>{row.next}</RowDetail>}
       </div>
     </div>)}
   </div>
@@ -191,9 +191,9 @@ function NameYourMachines({ cards }: { cards: MachineCardModel[] }) {
   const dismiss = () => { dismissNamesHint(configDir()); setDismissed(true) }
   return <Section title="Name your machines" accessory={<Button testId="machines-names-dismiss" size="sm" variant="secondary" onClick={dismiss}>Not now</Button>}>
     <Row title="" description={<Hint>{`${unnamed.length === 1 ? 'This machine has a name its host made up.' : 'These machines have names their hosts made up.'} A name you recognise shows on its badge, in the thread header and in the machine picker.`}</Hint>} />
-    {unnamed.map((card) => <div key={card.machineId} testId={`name-hint-${card.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 10 }}>
+    {unnamed.map((card) => <div key={card.machineId} testId={`name-hint-${card.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 10 }}>
       <MachineBadge glyph={card.row.glyph} size={18} />
-      <Label color={t.textSecondary} size={13} lineHeight={20} truncate style={{ width: 150, flexShrink: 0 }}>{card.name}</Label>
+      <RowDetail truncate style={{ width: 150, flexShrink: 0 }}>{card.name}</RowDetail>
       <TextField testId={`name-hint-input-${card.machineId}`} label={`New name for ${card.name}`} width="100%" shell={{ flexGrow: 1 }} value={names[card.machineId] ?? ''} onChange={(value) => setNames({ ...names, [card.machineId]: value })} placeholder="For example, Studio PC" onSubmit={() => save(card)} />
       <Button testId={`name-hint-save-${card.machineId}`} variant="primary" size="sm" busy={busy === card.machineId} disabled={!(names[card.machineId] ?? '').trim()} onClick={() => save(card)}>Rename</Button>
     </div>)}
@@ -212,11 +212,11 @@ export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardMode
     if (next && next !== card.name) void renameMachine(card.machineId, next).catch((e) => toastProblem(e, { action: 'rename the machine' }))
     else setName(card.name)
   }
-  const nameLabel = <Label color={t.text} size={14} lineHeight={20} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{card.name}</Label>
+  const nameLabel = <RowTitle truncate style={{ flexShrink: 1, minWidth: 0 }}>{card.name}</RowTitle>
   const hardware = [specs.cpu && (specs.cores ? `${specs.cpu}, ${specs.cores}` : specs.cpu), specs.memory, ...specs.gpus].filter(Boolean).join(' · ')
   const signedOut = card.harnesses.filter((harness) => harness.signedOut).map((harness) => harness.label)
   const ready = card.harnesses.filter((harness) => !harness.signedOut)
-  const line = (text: string, color = t.textSecondary) => <Label color={color} size={13} lineHeight={18}>{text}</Label>
+  const line = (text: string, color = t.textTertiary) => <RowDetail color={color}>{text}</RowDetail>
   return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12, opacity: row.offline && !row.paused ? 0.78 : 1 }}>
     <div style={{ display: 'flex', flexShrink: 0 }}><MachineBadge glyph={row.glyph} size={20} /></div>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
@@ -224,7 +224,7 @@ export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardMode
         {renaming
           ? <TextField testId={`machine-name-${card.machineId}`} label="Machine name" size="md" width={240} autoFocus value={name} onChange={setName} onSubmit={save} onBlur={save} />
           : card.tsName ? <Tip label={card.tsName} side="bottom" size={Math.min(240, [...card.name].length * 8)}><div style={{ display: 'flex', flexShrink: 1, minWidth: 0 }}>{nameLabel}</div></Tip> : nameLabel}
-        {row.isLocal && <Label color={t.textSecondary} size={13} lineHeight={20} style={{ flexShrink: 0 }}>This computer</Label>}
+        {row.isLocal && <RowDetail style={{ flexShrink: 0, paddingTop: 2 }}>This computer</RowDetail>}
       </div>
       <div testId={`machine-specs-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}><StatusDot tone={card.tone} />{line([card.status.replace(' · last seen unknown', ''), card.osLabel, card.version, card.behind && 'Needs an update'].filter(Boolean).join(' · '))}</div>
       {hardware && line(hardware)}
@@ -251,7 +251,7 @@ function TailnetSection({ found, tailscale, busy }: { found: FoundMachine[]; tai
     {found.map((item) => <Row key={item.found_id} title={item.name} description={[item.os, item.ts_name, item.version ? `Version ${item.version}` : null].filter(Boolean).join(' · ') || 'Running Kybern'}>
       {item.action === 'code'
         ? <Label color={tone(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
-        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Use Add by code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
+        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Enter it under Add a machine, With a code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
     </Row>)}
     {away && <Row title="" description={<Hint>{!tailscale!.installed ? "Tailscale isn't installed on this computer, so other machines can't be found. Add one with a code instead." : tailscale!.detail || "Tailscale isn't running. Start it to find your other machines."}</Hint>} />}
   </Section>
@@ -277,14 +277,14 @@ function AddByCode({ busy }: { busy: boolean }) {
     setError('')
     try { const result = await showCode(); setShown({ code: result.code, endpoints: result.endpoints }) } catch (e) { setError(problemLine(e, { action: 'make a code' })) }
   }
-  return <Section title="Add by code">
-    <Row title="Add a machine" description="On the other machine, choose Show a code for this machine (or run kybern machines code), then enter the code and its address here." />
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}>
+  return <Section title="Add a machine">
+    <Row title="With a code" description="Show a code on the other machine, or run kybern machines code there. Then enter it with its address." />
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 14 }}>
       <TextField testId="machines-code" label="Code" width={110} mono value={code} onChange={(value) => fill(value, setCode)} placeholder="123456" onSubmit={() => void add()} />
       <TextField testId="machines-address" label="Address" width="100%" shell={{ flexGrow: 1 }} value={address} onChange={(value) => fill(value, setAddress)} placeholder="https://machine.ts.net" onSubmit={() => void add()} />
       <Button testId="machines-add" variant="primary" disabled={!ready} busy={busy} onClick={() => void add()}>Add</Button>
     </div>
-    <Row title="Add over SSH or an address" description="For a machine that isn’t on your Tailscale network. Kybern can set it up there."><Button testId="machines-add-ssh" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add a machine</Button></Row>
+    <Row title="Over SSH or an address" description="For a machine outside your Tailscale network. Kybern can set it up there."><Button testId="machines-add-ssh" label="Add a machine over SSH or an address" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add…</Button></Row>
     <Row title="Show a code for this machine"><Button testId="machines-show-code" onClick={() => void show()}>Show a code</Button></Row>
     {shown && <Row title="" description={<div testId="machines-shown-code" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><Label color={t.text} size={22} lineHeight={28} weight={600} font={FONT_MONO}>{shown.code}</Label><Hint>{shown.endpoints.length ? `Address: ${shown.endpoints.join(' · ')}` : 'No reachable address yet.'} The code works for ten minutes.</Hint></div>} />}
     {error && <Row title="" description={<ErrorText testId="machines-error">{error}</ErrorText>} />}
@@ -338,7 +338,7 @@ function Outbox({ items, machines }: { items: OutboxItem[]; machines: MachineCar
   const rows = outboxRows(items, new Map(machines.map((card) => [card.machineId, card.name])))
   if (rows.length === 0) return null
   const fail = (action: string) => (e: unknown) => { toastProblem(e, { action }) }
-  return <Section title="Outbox" accessory={<Label color={t.textSecondary} size={13} lineHeight={19.5}>{`${rows.length} waiting`}</Label>}>
+  return <Section title="Outbox" accessory={<RowDetail>{`${rows.length} waiting`}</RowDetail>}>
     {rows.map((row) => <Row key={row.id} title={row.title} description={row.detail}>
       {row.editText !== undefined && <Button testId={`outbox-copy-${row.id}`} size="sm" variant="secondary" onClick={() => void writeClipboardText(row.editText!).then(() => toast('Edit copied'), fail('copy your edit'))}>Copy edit</Button>}
       {row.canRetry && <Button testId={`outbox-retry-${row.id}`} size="sm" busy={net.busy === `outbox:${row.id}`} onClick={() => void retryOutbox(row.id).catch(fail('retry that work'))}>Retry</Button>}

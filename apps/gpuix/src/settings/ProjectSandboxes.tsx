@@ -12,6 +12,7 @@ import { machineOfProjectId, requireProjectClient } from '../state.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { Row, Section, Select } from './controls.tsx'
 import { useResource } from './resource.ts'
+import { RowTitle } from './type.tsx'
 
 /** Keyed by project. */
 export function ProjectSandboxes({ projectId }: { projectId: string }) {
@@ -58,8 +59,8 @@ export function ProjectSandboxes({ projectId }: { projectId: string }) {
     <Row key="agents" testId="project-sandbox-agents" title="Agents may start sandboxes">
       <Select compact label="Agents may start sandboxes" testId="project-sandbox-agents-select" value={permission} onChange={(value) => allow(value as SandboxAgentsPermission)} options={SANDBOX_AGENTS_PERMISSIONS} />
     </Row>
-    {!!info.data?.env_files.length && envFiles && <div key="env" testId="project-sandbox-env" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16 }}>
-      <Label color={t.text} size={14} lineHeight={21} weight={500}>Env files copied</Label>
+    {!!info.data?.env_files.length && envFiles && <div key="env" testId="project-sandbox-env" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 16 }}>
+      <RowTitle>Env files copied</RowTitle>
       <EnvFileList testId="project-sandbox-env-files" plan={info.data} selected={envFiles} onChange={copy} disabled={false} hint={null} />
     </div>}
     {github?.source && github.host && <Row key="github" testId="project-sandbox-github" title={title} description={GITHUB_NOTE}>

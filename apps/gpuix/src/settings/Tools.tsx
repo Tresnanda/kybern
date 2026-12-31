@@ -48,6 +48,7 @@ import { PageBlock, Row, SectionHeading, Select } from './controls.tsx'
 import { Integrations } from './Integrations.tsx'
 import { useResource } from './resource.ts'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
+import { RowDetail, RowTitle, RowValue } from './type.tsx'
 
 /** Whether the connected daemon has the gateway (re-read on reconnection). */
 export function useGatewaySupported(): boolean {
@@ -305,7 +306,7 @@ function Gateway() {
       <Grid id="services" columns={columns}>{services.map((entry) => <ServiceRow key={entry.id} entry={entry} busy={adding === entry.id} disabled={full || !servers.list || (!!adding && adding !== entry.id)} onAdd={() => void addService(entry)} />)}</Grid>
     </>}
     {nothing && <PageBlock><div testId="mcp-search-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingTop: 8, paddingBottom: 32 }}>
-      <Label color={t.textSecondary} size={14} lineHeight={21}>{`No tools match “${query.trim()}”.`}</Label>
+      <RowValue>{`No tools match “${query.trim()}”.`}</RowValue>
       <Button testId="mcp-search-clear" variant="secondary" size="sm" onClick={() => setQuery('')}>Clear search</Button>
     </div></PageBlock>}
     {!query.trim() && <CodexConnectors machineId={machine} />}
@@ -380,7 +381,7 @@ function Cell({ tile, title, line, trailing, mark, onPress, pressLabel, testId, 
   const body = <>
     {tile}
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{title}</Label>
+      <RowTitle truncate>{title}</RowTitle>
       {lineNode}
     </div>
     {mark}
@@ -396,7 +397,7 @@ function Cell({ tile, title, line, trailing, mark, onPress, pressLabel, testId, 
 
 function Line({ children, color }: { children: string; color?: string }) {
   const t = useTheme()
-  return <Label color={color ?? t.textSecondary} size={13} lineHeight={18} truncate>{children}</Label>
+  return <RowDetail color={color ?? t.textTertiary} truncate>{children}</RowDetail>
 }
 
 /** The "+" at the end of a row that adds. */

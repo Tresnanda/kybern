@@ -14,6 +14,7 @@ import { ProjectSandboxes } from './ProjectSandboxes.tsx'
 import { useResource } from './resource.ts'
 import { ProjectTools } from '../mcp/Scope.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
+import { RowDetail, RowValue } from './type.tsx'
 
 const TABULAR = { fontVariantNumeric: 'tabular-nums' } as never
 
@@ -47,8 +48,9 @@ export function Projects() {
     void updateSettings({ thread_cleanup: { ...current, [project.id]: { ...current[project.id], ...patch } } })
   }
   return <>
+    {/* Everything below is this project's. */}
+    {projects.length > 1 && <Section><Row title="Project"><Select label="Project" testId="projects-select" value={project.id} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: p.name }))} /></Row></Section>}
     <Section title="When a thread settles">
-      {projects.length > 1 && <Row title="Project"><Select label="Project" testId="projects-select" value={project.id} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: p.name }))} /></Row>}
       <Row title="Settle threads" description="Archived threads settle at once.">
         <Select label="Settle threads" testId="projects-settle-after" value={cleanup.settle_after ?? 'never'} onChange={(value) => change({ settle_after: value as SettleAfter })} options={SETTLE_CHOICES} />
       </Row>
@@ -77,7 +79,7 @@ function FolderRow({ cleanup, onSave }: { cleanup: ThreadCleanupSettings; onSave
   const t = useTheme()
   // The list is long, so the field takes the row's full width under its description.
   return <Row title="Build output folders" description={<div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', minWidth: 0 }}>
-    <Label color={t.textSecondary} size={14} lineHeight={21.7}>Only folders git ignores are removed.</Label>
+    <RowDetail>Only folders git ignores are removed.</RowDetail>
     <TextField label="Build output folders" testId="projects-folders" width="100%" value={draft} onChange={setDraft} onBlur={save} onSubmit={save} />
   </div>} />
 }
@@ -124,14 +126,14 @@ function WorktreeRow({ worktree }: { worktree: CleanupWorktree }) {
   if (skipped.length > 3) keptLines.push(`Kept ${skipped.length - 3} more folders.`)
   const freedLine = result ? (result.freed_bytes > 0 ? `Freed ${formatBytes(result.freed_bytes)}.` : result.removed.length ? 'Removed, but the disk gained no space: other links still hold the files.' : 'Nothing to remove.') : null
   return <Row title={title} description={<div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, width: '100%' }}>
-    <Label color={t.textSecondary} size={13} lineHeight={20} truncate>{branch}</Label>
-    {freedLine && <Label color={t.text} size={13} lineHeight={20} style={TABULAR}>{freedLine}</Label>}
-    {keptLines.map((line) => <Label key={line} color={t.textTertiary} size={12} lineHeight={18} truncate>{line}</Label>)}
-    {result?.snapshots_may_hold && result.freed_bytes > 0 && <Label color={t.textTertiary} size={12} lineHeight={18}>Time Machine snapshots can hold some of it until they expire.</Label>}
+    <RowDetail truncate>{branch}</RowDetail>
+    {freedLine && <RowDetail color={t.textSecondary} style={TABULAR}>{freedLine}</RowDetail>}
+    {keptLines.map((line) => <RowDetail key={line} truncate>{line}</RowDetail>)}
+    {result?.snapshots_may_hold && result.freed_bytes > 0 && <RowDetail>Time Machine snapshots can hold some of it until they expire.</RowDetail>}
   </div>}>
     <div testId={`worktree-usage-${folderName(worktree.path)}`} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-      <Label color={t.textSecondary} size={13} lineHeight={20} style={TABULAR}>{usage ? formatBytes(usage.total_bytes) : failed ? 'Size unknown' : 'Measuring…'}</Label>
-      {usage && usage.build_output_bytes > 0 && <Label color={t.textTertiary} size={12} lineHeight={18} style={TABULAR}>{`${formatBytes(usage.build_output_bytes)} build output`}</Label>}
+      <RowValue style={TABULAR}>{usage ? formatBytes(usage.total_bytes) : failed ? 'Size unknown' : 'Measuring…'}</RowValue>
+      {usage && usage.build_output_bytes > 0 && <RowDetail style={TABULAR}>{`${formatBytes(usage.build_output_bytes)} build output`}</RowDetail>}
     </div>
     <Button size="sm" testId={`worktree-clean-${folderName(worktree.path)}`} busy={busy} disabled={!usage || usage.build_output_bytes === 0} onClick={() => void clean()}>Clean build output</Button>
   </Row>

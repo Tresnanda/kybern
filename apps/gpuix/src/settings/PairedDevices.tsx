@@ -9,6 +9,6 @@ import { showEnvironmentDialog } from '../environments/Dialogs.tsx'
 export function PairedDevices() {
   const connected = useApp((s) => s.status === 'open')
   return <Section>
-    <Row title="Pair a device" description="The phone reaches your other machines through this one too."><Button testId="paired-devices-open" variant="primary" disabled={!connected} onClick={() => showEnvironmentDialog({ kind: 'pair' })}>Pair a device</Button></Row>
+    <Row title="Phones and tablets" description="They reach your other machines through this one too."><Button testId="paired-devices-open" variant="primary" disabled={!connected} onClick={() => showEnvironmentDialog({ kind: 'pair' })}>Pair a device</Button></Row>
   </Section>
 }

@@ -18,6 +18,7 @@ import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { AgentTile } from '../kit/AgentTile.tsx'
 import { Row, Section } from './controls.tsx'
+import { RowDetail, RowValue } from './type.tsx'
 
 /** While an update waits or runs, its status is re-read on this interval; otherwise the list is read once. */
 const BUSY_POLL_MS = 2000
@@ -71,8 +72,8 @@ function AgentRow({ provider, record, customBinary, failure, checkable, updatabl
   const t = useTheme()
   // The first line: where it runs from, or why it can't run.
   const state = provider.available
-    ? provider.binary_path ? <Label color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} truncate style={{ maxWidth: 451 }}>{startTruncate(provider.binary_path)}</Label> : null
-    : <Label color={t.textSecondary} size={14} lineHeight={21.7} style={{ maxWidth: 451 }}>{(provider.unavailable_reason && plainSentence(provider.unavailable_reason)) ?? 'Not found on this machine.'}</Label>
+    ? provider.binary_path ? <RowDetail font={FONT_MONO} truncate>{startTruncate(provider.binary_path)}</RowDetail> : null
+    : <RowDetail>{(provider.unavailable_reason && plainSentence(provider.unavailable_reason)) ?? 'Not found on this machine.'}</RowDetail>
   const note = discoveryNote(provider)
   const update = failure ? { text: failure, tone: 'warning' as const } : provider.available ? updateLine(record) : null
   const running = record?.status === 'waiting' || record?.status === 'updating'
@@ -87,14 +88,14 @@ function AgentRow({ provider, record, customBinary, failure, checkable, updatabl
     <Row title={provider.display_name} lead={<div style={{ display: 'flex', paddingRight: 4, opacity: provider.available ? 1 : 0.55 }}><AgentTile name={provider.display_name} kind={provider.kind} size={40} /></div>} description={
       <div testId={`agent-row-${provider.kind}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         {state}
-        {note && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{note}</Label>}
-        {update && <Label color={update.tone === 'warning' ? t.warning : t.textSecondary} size={13} lineHeight={19.5} style={{ maxWidth: 451 }}>{update.text}</Label>}
+        {note && <RowDetail>{note}</RowDetail>}
+        {update && <RowDetail color={update.tone === 'warning' ? t.warning : t.textTertiary}>{update.text}</RowDetail>}
         {detail && (details
-          ? <div testId={`agent-failure-detail-${provider.kind}`}><Label color={t.textSecondary} size={12} lineHeight={18} font={FONT_MONO} style={{ maxWidth: 451, userSelect: 'text' }}>{detail}</Label></div>
+          ? <div testId={`agent-failure-detail-${provider.kind}`}><RowDetail font={FONT_MONO} style={{ maxWidth: 451, userSelect: 'text' }}>{detail}</RowDetail></div>
           : <Button testId={`agent-failure-details-${provider.kind}`} size="sm" variant="ghost" onClick={() => setDetails(true)} style={{ alignSelf: 'flex-start', marginLeft: -8 }}>Show details</Button>)}
       </div>
     }>
-      {trailing && <Label color={t.textSecondary} size={12}>{trailing}</Label>}
+      {trailing && <RowValue>{trailing}</RowValue>}
       {setup && <Button testId={`agent-setup-${provider.kind}`} onClick={() => void setUpAgent(provider.kind, setup, { done: () => void loadProviders(true) }).catch(() => {})}>{setup === 'install' ? 'Install' : 'Update'}</Button>}
       {updatable && !running
         ? <Button testId={`agent-update-${provider.kind}`} disabled={anyStarting || starting} busy={starting} onClick={onUpdate}>Update now</Button>

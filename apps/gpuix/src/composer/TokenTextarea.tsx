@@ -36,6 +36,7 @@ export function TokenTextarea({ references, editorRef, nativeRef, onEditorError,
   const node = useRef<PublicInstance | null>(null)
   const projection = tokenText(props.value, references)
   const live = useRef(projection)
+  const reshaped = live.current.source === projection.source && live.current.text !== projection.text ? live.current : null
   live.current = projection
   const history = useRef(new RichHistory({ doc: historyDoc(props.value), start: props.value.length, end: props.value.length }))
   const nativeReplacement = useRef<string | null>(null)
@@ -47,6 +48,10 @@ export function TokenTextarea({ references, editorRef, nativeRef, onEditorError,
   const caret = useRef<Pick<InputSelection, 'start' | 'end' | 'reversed'> | null>(null)
   const composing = useRef(false)
   const lastRange = useRef<InputSelection | null>(null)
+  // The same text drawn with other chips (a typed `/skill` became one): the native text changes length, so the caret is put back.
+  if (reshaped && lastRange.current && !lastRange.current.composing) caret.current ??= {
+    start: tokenSourceOffset(reshaped, lastRange.current.start), end: tokenSourceOffset(reshaped, lastRange.current.end, true), reversed: lastRange.current.reversed,
+  }
   // One native read per event: this editor and the composer both read the range in the same key and change handlers.
   const eventRange = useRef<{ id: number; range: InputSelection } | null>(null)
   /** The native range. Off macOS it is a waited UI-thread call, which throws when that thread stays busy for 2 s; the
