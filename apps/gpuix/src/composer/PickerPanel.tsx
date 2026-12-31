@@ -84,7 +84,7 @@ export function useRailRow(selected: boolean): { color: string; style: StyleDesc
   const t = useTheme()
   const controls = useControls()
   return {
-    color: selected ? controls.accentFg : t.textSecondary,
+    color: selected ? t.text : t.textSecondary,
     style: {
       display: 'flex',
       alignItems: 'center',
@@ -97,7 +97,7 @@ export function useRailRow(selected: boolean): { color: string; style: StyleDesc
       borderRadius: ROW_RADIUS,
       cursor: 'pointer',
       ...(selected ? { backgroundColor: controls.chip.selBg } : {}),
-      hover: { backgroundColor: selected ? controls.primary.hover : controls.ghost.hover },
+      hover: { backgroundColor: selected ? controls.chip.selBg : controls.ghost.hover },
     },
   }
 }

@@ -1,3 +1,4 @@
+import { useContentWidth } from '../shell/panel.ts'
 import { toast } from '../shell/toasts.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { ProblemLine } from '../problems/Line.tsx'
@@ -61,7 +62,8 @@ export function NoteEditor({ id, compact = false, width, onClose }: { id: string
   const k = useNotesTokens()
   const { renderer } = useGpuix()
   const size = useWindowSize({ intervalMs: 300 })
-  const room = width ?? size.width - 60
+  const contentWidth = useContentWidth()
+  const room = width ?? contentWidth
   const docWidth = Math.min(640, room - 48)
   const session = useMemo(() => noteSession(id), [id])
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -146,7 +148,7 @@ export function NoteEditor({ id, compact = false, width, onClose }: { id: string
   }, [snap.body, snap.epoch, state?.height, docWidth, compact])
   const headings = (state?.headings ?? []).slice(0, 80)
   // Desktop `hasOutline`: two headings and room in the margin.
-  const hasOutline = !compact && headings.length >= 2 && (width ?? size.width) >= 1050
+  const hasOutline = !compact && headings.length >= 2 && room >= 990
   const editorTop = () => {
     const id = editor.current?.id
     const box = id != null ? renderer?.getElementBounds?.(id) : null
@@ -166,7 +168,7 @@ export function NoteEditor({ id, compact = false, width, onClose }: { id: string
   useEffect(() => { setOutlineActive(0) }, [id])
   useEffect(() => {
     const id = editor.current?.id
-    if (!renderer || compact || !outline || size.width < 1050 || id == null) return
+    if (!renderer || compact || !outline || room < 990 || id == null) return
     let timer: ReturnType<typeof setTimeout> | undefined
     // The editor moves when the page scrolls; read the headings once per painted move.
     const stop = observeElementBounds(renderer, id, () => {
@@ -175,7 +177,7 @@ export function NoteEditor({ id, compact = false, width, onClose }: { id: string
     })
     updateOutline()
     return () => { if (timer !== undefined) clearTimeout(timer); stop() }
-  }, [renderer, compact, id, outlineSignature, size.width, size.height, outline, snap.phase])
+  }, [renderer, compact, id, outlineSignature, room, size.height, outline, snap.phase])
   const scrollToHeading = (y: number) => {
     const at = editorTop()
     const offset = scroller.current ? renderer?.getScrollOffset?.(scroller.current.id) : null

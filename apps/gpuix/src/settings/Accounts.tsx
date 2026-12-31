@@ -18,7 +18,8 @@ import { toast } from '../shell/toasts.tsx'
 import { getClient, useApp } from '../state.ts'
 import { motion } from '@gpuix/react'
 import { EASE } from '../motion/kit.tsx'
-import { Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { accent, accentActive } from '../sidebar/rowStyle.ts'
+import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { AccountAvatar, AccountDot, AccountUsageRing } from '../usage/AccountMark.tsx'
@@ -172,9 +173,7 @@ function UpdateButton({ machine, testId }: { machine: Pick<MachineAccounts, 'mac
 const LIST_WIDTH = 248
 
 function SplitCard({ children }: { children: ReactNode }) {
-  const t = useTheme()
-  const g = useGlass()
-  return <div testId="accounts-card" style={{ display: 'flex', flexDirection: 'row', alignItems: 'stretch', minHeight: 420, ...settingsCardStyle(t, g), overflow: 'hidden' }}><GlassEdge radius={12} color={g.highlight} />{children}</div>
+  return <div testId="accounts-card" style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 24 }}>{children}</div>
 }
 
 function AccountList({ items, selected, view, onSelect }: { items: readonly Item[]; selected: string; view: UnifiedView; onSelect: (id: string) => void }) {
@@ -183,7 +182,7 @@ function AccountList({ items, selected, view, onSelect }: { items: readonly Item
   const ids = items.map((item) => item.id)
   // Arrow keys move the selection, as a macOS source list does.
   const move = (from: string, by: number) => { const next = ids[ids.indexOf(from) + by]; if (next) onSelect(next) }
-  return <div testId="accounts-list" role="listbox" aria-label="Accounts" style={{ display: 'flex', flexDirection: 'column', width: LIST_WIDTH, flexShrink: 0, gap: 1, paddingLeft: 6, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderRightWidth: 1, borderColor: t.v('--app-settings-card-border') }}>
+  return <div testId="accounts-list" role="listbox" aria-label="Accounts" style={{ display: 'flex', flexDirection: 'column', width: LIST_WIDTH, flexShrink: 0, gap: 2 }}>
     {items.map((item, index) => {
       const heading = index === 0 || items[index - 1]!.kind !== item.kind
       const name = providers.find((p) => p.kind === item.kind)?.display_name ?? agentName(item.kind)
@@ -214,7 +213,7 @@ function ListRow({ item, view, selected, onSelect, onMove }: { item: Item; view:
   return <div testId={`account-row-${item.id}`} role="option" aria-selected={selected} aria-label={name} tabIndex={0}
     onClick={onSelect}
     onKeyDown={(e) => { if (e.key === 'down') onMove(1); else if (e.key === 'up') onMove(-1); else if (e.key === 'enter' || e.key === 'space') onSelect() }}
-    style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 9, minHeight: 44, paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', backgroundColor: selected ? c.optionSelected : 'transparent', ...(selected ? {} : { hover: { backgroundColor: t.hover } }), focusVisible: { borderColor: c.accent } }}>
+    style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 9, minHeight: 44, paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', backgroundColor: selected ? accentActive(t) : 'transparent', ...(selected ? {} : { hover: { backgroundColor: accent(t) } }), focusVisible: { borderColor: c.accent } }}>
     {flash && <FlashOverlay />}
     <AccountAvatar kind={item.kind} color={account?.color} instance={account?.color ? 'named' : here && !here.terminal ? here.instance : 'default'} size={28} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
@@ -235,18 +234,23 @@ function FlashOverlay() {
 // ── The detail pane ──────────────────────────────────────────────────────────
 
 function Pane({ children, testId }: { children: ReactNode; testId: string }) {
-  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 22, paddingLeft: 22, paddingRight: 22, paddingTop: 20, paddingBottom: 22 }}>{children}</div>
+  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 20, paddingTop: 6 }}>{children}</div>
 }
 
-/** A rounded group of rows inside the pane, hairlines between them. */
+/** A filled group of rows, hairlines between them, as `Section` draws its own. */
 function Group({ children, label, testId }: { children: ReactNode; label?: string; testId?: string }) {
   const t = useTheme()
+  const g = useGlass()
+  const card = settingsCardStyle(t, g)
   const rows = (Array.isArray(children) ? children : [children]).flat().filter(Boolean) as ReactNode[]
   if (!rows.length) return null
   return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-    {label && <Label color={t.textSecondary} size={12} lineHeight={16} weight={600} style={{ paddingLeft: 2 }}>{label}</Label>}
-    <div style={{ display: 'flex', flexDirection: 'column', borderWidth: 1, borderColor: t.v('--app-settings-card-border'), borderRadius: 10 }}>
-      {rows.map((row, i) => <div key={i} style={{ display: 'flex', flexDirection: 'column', borderTopWidth: i ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>{row}</div>)}
+    {label && <Label color={t.textSecondary} size={12} lineHeight={16} weight={600} style={{ paddingLeft: 14 }}>{label}</Label>}
+    <div style={{ display: 'flex', flexDirection: 'column', ...card, ...(g.on || t.contrast ? {} : { borderWidth: 0 }) }}>
+      {rows.map((row, i) => <div key={i} style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
+        {i > 0 && <div style={{ position: 'absolute', left: 14, right: 14, top: 0, height: 1, backgroundColor: ink(t, 0.07), pointerEvents: 'none' }} />}
+        {row}
+      </div>)}
     </div>
   </div>
 }

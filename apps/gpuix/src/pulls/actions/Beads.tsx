@@ -28,7 +28,7 @@ export const innerClicked = () => performance.now() - innerClickAt < 50
 
 function Dot({ bucket }: { bucket: RunBucket }) {
   const t = useTheme()
-  const color = toneColor(t, BUCKET_TONE[bucket])
+  const color = bucket === 'running' ? t.textSecondary : toneColor(t, BUCKET_TONE[bucket])
   const hollow = bucket === 'running' || bucket === 'queued' || bucket === 'cancelled'
   return <div style={{ width: DOT, height: DOT, borderRadius: DOT / 2, flexShrink: 0, ...(hollow ? { borderWidth: 1.5, borderColor: color } : { backgroundColor: bucket === 'skipped' ? ink(t, .22) : color }) }} />
 }

@@ -40,7 +40,7 @@ try {
     await app.getByTestId('dock-file-dock-large.ts').click()
     await painted(app.getByTestId('dock-code-chunk-0'))
     await sample('Explorer open, same file, bounded 256 KiB read / 64-line virtual chunks')
-    await app.getByTestId('dock-collapse').click()
+    await app.getByTestId('dock-toggle').click()
     await absent(app.getByTestId('right-dock'))
     await sample('Dock closed after unmounting big file')
   }

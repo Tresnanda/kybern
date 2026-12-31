@@ -32,14 +32,14 @@ export function Skills({ inlineSheet = false }: { inlineSheet?: boolean }) {
   const [copying, setCopying] = useState<string | null>(null)
   const rows = useMemo(() => (view ? skillRows(view, query, filter) : []), [view, query, filter])
   const counts = useMemo(() => (view ? filterCounts(view) : { all: 0, different: 0, missing: 0 }), [view])
-  if (!view) return <Section title="Skills"><Row title="" description={error ? <ErrorText>{error}</ErrorText> : <Hint>{loading ? 'Reading the skills on your machines…' : 'Connect to a machine to see its skills.'}</Hint>} /></Section>
+  if (!view) return <Section><Row title="" description={error ? <ErrorText>{error}</ErrorText> : <Hint>{loading ? 'Reading the skills on your machines…' : 'Connect to a machine to see its skills.'}</Hint>} /></Section>
   const entry = copying ? view.skills.find((skill) => skill.name === copying) ?? null : null
   const several = view.machines.length > 1
   return <>
     {several && <Section title="Machines">
       {machineSummaries(view).map((summary) => <MachineRow key={summary.machine.id} view={view} summary={summary} />)}
     </Section>}
-    <Section title="Skills" accessory={several ? <Segmented testId="skills-filter" size="sm" aria-label="Show" value={filter} onChange={(next) => { setFilter(next as SkillFilter); setLimit(PAGE) }} options={[
+    <Section accessory={several ? <Segmented testId="skills-filter" size="sm" aria-label="Show" value={filter} onChange={(next) => { setFilter(next as SkillFilter); setLimit(PAGE) }} options={[
       { value: 'all', label: 'All', count: counts.all },
       { value: 'different', label: 'Different', count: counts.different },
       { value: 'missing', label: 'Missing', count: counts.missing },

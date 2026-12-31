@@ -1,5 +1,5 @@
 // A failure, in plain words, in the three places one shows up. `ProblemState` is the page or pane that couldn't load (built on `Empty`:
-// a tone-tinted icon card, a 15/600 headline, one sentence of help, the fix as the primary button and an optional second one);
+// a glyph in its tone, a 15/600 headline, one sentence of help, the fix as the primary button and an optional second one);
 // `ProblemRow` is a failure inside a section (the `Card` geometry in the tone); `toast.problem()` (`shell/toasts.tsx`) is a command or
 // background job that failed. Never a toast for a page that failed to load. Each carries the technical text behind a ghost "Show details"
 // disclosure with a copy button, never as the headline. The words come from `describeProblem` (`packages/kybern-client/src/problems.ts`)
@@ -9,7 +9,7 @@ import { writeClipboardText } from '../platform/os.ts'
 import { Chevron } from '../motion/Chevron.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Icon, type IconName } from '../icons.tsx'
-import { FONT_MONO, over } from '../theme.ts'
+import { FONT_MONO } from '../theme.ts'
 import { alpha } from '../transcript/kit.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { Button, glyphSource } from './Button.tsx'
@@ -81,19 +81,10 @@ export function useDetails(detail: string | undefined, testId: string, onReport?
   return { toggle, box }
 }
 
-/** A tone's glyph colour and its tint at a step, for fills and for edges: the neutral tone tints from opaque ink, weighted, so its edge can rise under Increase contrast. */
+/** A tone's glyph colour, and the fill step of the surface under it. The surface is always ink: only the glyph says what kind of problem it is. */
 function toneOf(t: ReturnType<typeof useTheme>, name: ProblemTone) {
   const p = t.problem
-  const neutral = name === 'neutral'
-  const base = neutral ? p.neutralInk : p[name]
-  return { glyph: p[name], fill: (step: number) => alpha(base, neutral ? step * p.neutralFill : step), edge: (step: number) => alpha(base, neutral ? step * p.neutralEdge : step) }
-}
-
-/** The tint of the icon card: the tone laid over the card base so the card stays opaque, and the two cards fanned behind it. */
-function tint(t: ReturnType<typeof useTheme>, name: ProblemTone) {
-  const p = t.problem
-  const c = toneOf(t, name)
-  return { fill: over(c.fill(p.iconFill), p.cardBase), edge: c.edge(p.iconEdge), backFill: over(c.fill(p.backFill), p.cardBase), backEdge: c.edge(p.backEdge), icon: c.glyph }
+  return { glyph: p[name], fill: (step: number) => alpha(p.neutralInk, step * p.neutralFill) }
 }
 
 /** A page or pane that couldn't load or run. Fills its parent and centres: give it a parent with a size. */
@@ -104,7 +95,7 @@ export function ProblemState({ tone: name = 'danger', icon = 'alert', title, bod
     <div role="alert" testId={testId} style={{ ...column, flexGrow: 1, width: '100%' }}>
       <Empty style={{ gap: 16, padding: 24 }}>
         <EmptyHeader>
-          <EmptyMedia variant="icon" icon={glyphSource(icon)} tint={tint(t, name)} />
+          <EmptyMedia variant="icon" icon={glyphSource(icon)} color={t.problem[name]} />
           <Label color={t.text} size={15} lineHeight={22} weight={600} style={{ textAlign: 'center', maxWidth: 320 }}>{title}</Label>
           {body && <Label color={t.problem.help} size={13} lineHeight={20} style={{ textAlign: 'center', maxWidth: 300, marginTop: 4 }}>{body}</Label>}
         </EmptyHeader>
@@ -141,8 +132,8 @@ export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body,
         {body && <Label color={t.problem.help} size={13} lineHeight={18}>{body}</Label>}
         {(primary || secondary || details.toggle) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 }}>
-            {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="primary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
-            {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'secondary' : 'primary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
+            {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="secondary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
+            {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'ghost' : 'secondary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
             {details.toggle}
           </div>
         )}
@@ -151,15 +142,15 @@ export function ProblemRow({ tone: name = 'danger', icon = 'alert', title, body,
     </div>
   )
   return (
-    <Card testId={testId} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: c.fill(t.problem.rowFill), borderColor: c.edge(t.problem.rowEdge) }}>
+    <Card testId={testId} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
       <Icon source={glyphSource(icon)} size={16} color={c.glyph} style={{ marginTop: 2 }} />
       <div role="alert" style={{ ...column, flexGrow: 1, flexShrink: 1, gap: 2 }}>
         <Label color={t.text} size={13} lineHeight={20} weight={500}>{title}</Label>
         {body && <Label color={t.problem.help} size={13} lineHeight={18}>{body}</Label>}
         {(primary || secondary || quiet || details.toggle) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
-            {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="primary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
-            {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'secondary' : 'primary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
+            {primary && <Button testId={primary.testId ?? `${testId}-primary`} size="sm" variant="secondary" busy={primary.busy} onClick={primary.onClick}>{primary.label}</Button>}
+            {secondary && <Button testId={secondary.testId ?? `${testId}-secondary`} size="sm" variant={primary ? 'ghost' : 'secondary'} busy={secondary.busy} onClick={secondary.onClick}>{secondary.label}</Button>}
             {quiet && <Button testId={quiet.testId ?? `${testId}-quiet`} size="sm" variant="secondary" busy={quiet.busy} onClick={quiet.onClick}>{quiet.label}</Button>}
             {details.toggle}
           </div>

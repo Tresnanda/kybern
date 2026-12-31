@@ -12,8 +12,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { primeAttachmentImage } from '../composer/AttachmentImage.tsx'
 import { DURATION, EASE } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
-import { raisedFill, useGlass } from '../platform/glass.ts'
+import { useGlass } from '../platform/glass.ts'
 import { FONT_UI } from '../theme.ts'
+import { BUBBLE, bubbleFill } from '../transcript/bubble.tsx'
 import { TEXT } from '../transcript/kit.tsx'
 import { COLUMN, GUTTER } from '../Transcript.tsx'
 import { REDUCED_MOTION, useTheme } from '../ui.tsx'
@@ -175,7 +176,7 @@ function Flight({ launch, go, gaveUp }: { launch: Launch; go: boolean; gaveUp: b
     return () => clearTimeout(id)
   }, [gaveUp, launch.threadId])
   if (landed) return null
-  const fill = raisedFill(g, t.variant === 'dark' ? t.composer : 'rgba(255, 255, 255, 0.743)')
+  const fill = bubbleFill(t, g)
   return (
     <div style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'none' }} paintTransform={gaveUp ? { initial: { opacity: 1 }, animate: { opacity: 0 }, transition: out(DURATION.quick) } : undefined}>
       {text && start && (
@@ -190,7 +191,7 @@ function Flight({ launch, go, gaveUp }: { launch: Launch; go: boolean; gaveUp: b
         >
           {/* The stand-in: `UserBubble`'s text box (fill = the composer's own, so it shows only as it clears the card). */}
           <div style={{ position: 'absolute', left: start.x, top: start.y, display: 'flex', maxWidth: column * 0.8 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6, borderRadius: 12.8, borderWidth: 1, borderColor: 'rgba(0, 0, 0, 0)', backgroundColor: fill, minWidth: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', ...BUBBLE, backgroundColor: fill, minWidth: 0 }}>
               <div paintTransform={short ? undefined : { initial: { opacity: 0, blur: 2 }, animate: go ? { opacity: 1, blur: 0 } : { opacity: 0, blur: 2 }, transition: out(0.09) }} style={{ display: 'flex', flexDirection: 'column' }}>
                 <text style={{ color: t.text, fontSize: TEXT.size, lineHeight: TEXT.lineHeight, fontFamily: FONT_UI }}>{text.value}</text>
               </div>

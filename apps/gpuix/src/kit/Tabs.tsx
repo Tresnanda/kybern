@@ -103,7 +103,8 @@ export interface TabsProps {
 export function tabTokens(t: Theme) {
   const dark = t.variant === 'dark'
   return {
-    accent: dark ? 'rgba(51, 134, 214, 1)' : 'rgba(1, 105, 204, 1)',
+    /** The active tab's underline and a drop's place. */
+    mark: t.text,
     hover: ink(t, 0.05),
     dimLine: ink(t, dark ? 0.26 : 0.22),
     closeHover: ink(t, 0.1),
@@ -233,7 +234,7 @@ export const Tabs = memo(function Tabs(props: TabsProps) {
             if (fresh.current.has(item.key)) return [<TabEnter key={item.key} onDone={() => fresh.current.delete(item.key)}>{body}</TabEnter>, divider]
             return [props.wrapTab ? <div key={item.key} style={{ display: 'flex', flexShrink: 0 }}>{props.wrapTab(item.key, body)}</div> : body, divider]
           })}
-          {dropIndex !== null && dropIndex >= items.length && <DropLine color={tok.accent} />}
+          {dropIndex !== null && dropIndex >= items.length && <DropLine color={tok.mark} />}
         </div>
       </div>
       {overflowing && props.overflowMenu !== false && <div style={{ display: 'flex', flexShrink: 0, marginRight: trailing ? 4 : 0 }}><OverflowMenu items={items} active={active} onSelect={onSelect} size={size} testId={testId} /></div>}
@@ -342,7 +343,7 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
       }}
     >
       {separator && <div style={{ position: 'absolute', left: -(props.gap ?? 2) / 2 - 0.5, top: (geometry.height - 16) / 2, width: 1, height: 16, backgroundColor: tok.divider, pointerEvents: 'none' }} />}
-      {drop && <div style={{ position: 'absolute', left: -2, top: (geometry.height - 18) / 2, width: 2, height: 18, borderRadius: 1, backgroundColor: tok.accent, pointerEvents: 'none' }} />}
+      {drop && <div style={{ position: 'absolute', left: -2, top: (geometry.height - 18) / 2, width: 2, height: 18, borderRadius: 1, backgroundColor: tok.mark, pointerEvents: 'none' }} />}
       {hit}
       {closable && (
         <div
@@ -356,7 +357,7 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
           {showClose ? <Icon source={X} size={11} color={hover ? t.text : t.textTertiary} /> : item.dirty ? <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.textSecondary }} /> : null}
         </div>
       )}
-      {active && (props.items.length > 1 || props.markSingle) && <div testId={`${item.testId ?? `tab-${item.key}`}-underline`} style={{ position: 'absolute', left: 8, right: 8, bottom: -underlineGap, height: 2, borderRadius: 2, backgroundColor: dim ? tok.dimLine : tok.accent, pointerEvents: 'none' }} />}
+      {active && (props.items.length > 1 || props.markSingle) && <div testId={`${item.testId ?? `tab-${item.key}`}-underline`} style={{ position: 'absolute', left: 8, right: 8, bottom: -underlineGap, height: 2, borderRadius: 2, backgroundColor: dim ? tok.dimLine : tok.mark, pointerEvents: 'none' }} />}
     </div>
   )
   // The full name in a tooltip when the label can be cut (documents; the pinned chat names itself in the header).

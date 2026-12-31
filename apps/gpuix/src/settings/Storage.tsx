@@ -176,7 +176,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
   const movingLine = rewrite && !rewrite.done
     ? rewrite.total > 0 ? `Moving images out of the database · ${counts.format(Math.min(rewrite.processed, rewrite.total))} of ${counts.format(rewrite.total)}` : 'Moving images out of the database'
     : null
-  return <Section title="Storage">
+  return <Section>
     <Row title="Database" description="Threads, their history and settings."><Value bytes={database} /></Row>
     <Row title="Images and files" description={movingLine
       ? <Described extra={<Progress testId="storage-move-meter" value={rewrite!.total ? rewrite!.processed / rewrite!.total : 0} line={movingLine} />}>{secondary('Screenshots, pasted images and documents agents read.')}</Described>

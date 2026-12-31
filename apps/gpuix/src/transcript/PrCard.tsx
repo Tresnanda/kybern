@@ -85,7 +85,7 @@ function usePull(link: PullRequestLink) {
 
 /** The state's colour, as the pull requests page draws it: open green, merged in the link colour, conflicts red, draft and closed quiet. */
 function stateColor(t: Theme, kind: PrStateKind): string {
-  return kind === 'open' ? t.green : kind === 'merged' ? t.link : kind === 'conflicts' ? t.red : t.textSecondary
+  return kind === 'open' ? t.green : kind === 'merged' ? t.merged : kind === 'conflicts' ? t.red : t.textSecondary
 }
 
 /** How often a known state changed while this card was shown; the first answer (null → open) is not a change. */

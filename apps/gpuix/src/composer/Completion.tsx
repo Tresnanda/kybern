@@ -804,8 +804,8 @@ function CompletionList({
                   borderRadius: 8,
                   cursor: 'pointer',
                   // Attached rows carry the selected tint (spec §5); the keyboard or pointer row steps it up.
-                  ...(isAttached ? { backgroundColor: active ? controls.primary.hover : controls.optionSelected } : active ? { backgroundColor: t.buttonSecondary } : {}),
-                  hover: { backgroundColor: isAttached ? controls.primary.hover : active ? t.buttonSecondary : t.buttonSecondaryHover },
+                  ...(isAttached ? { backgroundColor: active ? controls.ink(0.1) : controls.optionSelected } : active ? { backgroundColor: t.buttonSecondary } : {}),
+                  hover: { backgroundColor: isAttached ? controls.ink(0.1) : active ? t.buttonSecondary : t.buttonSecondaryHover },
                 }}
               >
                 <div style={{ display: 'flex', width: 16, height: 16, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
@@ -862,9 +862,8 @@ function Trailing({ item, projectName, scopeLabel }: { item: Item; projectName: 
 /** The trailing action of a skill on another machine: "Copy here", then "Copying…" until it lands. The row is the button. */
 function CopyHere({ copying }: { copying: boolean }) {
   const t = useTheme()
-  const controls = useControls()
   return <div testId={copying ? 'completion-copying' : 'completion-copy-here'} style={{ display: 'flex', flexShrink: 0 }}>
-    <Label color={copying ? muted(t, 0.45) : controls.accentFg} size={13}>{copying ? 'Copying…' : 'Copy here'}</Label>
+    <Label color={copying ? muted(t, 0.45) : t.text} size={13}>{copying ? 'Copying…' : 'Copy here'}</Label>
   </div>
 }
 
@@ -872,6 +871,6 @@ function CopyHere({ copying }: { copying: boolean }) {
 function AttachedMark({ testId }: { testId: string }) {
   const controls = useControls()
   return <div testId={testId} style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-    <Icon source={G.check} size={14} color={controls.accentFg} />
+    <Icon source={G.check} size={14} color={controls.neutral.selFg} />
   </div>
 }

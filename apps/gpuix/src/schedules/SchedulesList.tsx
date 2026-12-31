@@ -1,24 +1,20 @@
-// The Schedules list in the thread panel's place (as `tasks/TasksSidebar.tsx`): each schedule with how often it runs, its
+// The Schedules list, the page's leading column: each schedule with how often it runs, its
 // project (and where, when that isn't this computer), that it is paused, or that its last run didn't start. A schedule kept by
 // another machine carries that machine's badge; one whose machine is away shows its last copy, marked unavailable.
 import { useMemo } from 'react'
 import { useApp } from '../state.ts'
-import { N } from '../nav/glyphs.ts'
-import { IconButton } from '../kit/IconButton.tsx'
-import { Tip } from '../nav/overlay.tsx'
 import { ProjectDot } from '../notes/kit.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { listLine } from './format.ts'
-import { useSidebarWidth } from '../shell/layout.ts'
 import { useMachines } from '../machines/index.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { listKey, listedProject, viewMachine } from './homes.ts'
-import { machinesNow, newSchedule, openSchedule, projectCopies, sortedSchedules, useSchedules } from './store.ts'
+import { machinesNow, openSchedule, projectCopies, sortedSchedules, useSchedules } from './store.ts'
 
 /** The scratch project chats without one belong to: a schedule there names no project. */
 const NO_PROJECT = '00000000-0000-0000-0000-000000000000'
 
-export function SchedulesSidebar() {
+export function SchedulesList({ width }: { width: number }) {
   const t = useTheme()
   const map = useSchedules((s) => s.schedules)
   const openId = useSchedules((s) => s.openId)
@@ -30,17 +26,9 @@ export function SchedulesSidebar() {
   const copies = useMemo(() => projectCopies(), [projects, machines])
   // The second line is cut at a word: the row's text column (panel less 16 + 16 padding, the dot and its gap) over the width
   // of an average 12 px character. The label's own ellipsis stays as the fallback.
-  const lineChars = Math.floor((useSidebarWidth() - 57) / 6.4)
+  const lineChars = Math.floor((width - 57) / 6.4)
   return (
-    <div testId="schedules-sidebar" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', height: 48, paddingLeft: 16, paddingRight: 10, gap: 8 }}>
-        <Label color={t.text} size={15} weight={600} style={{ flexGrow: 1 }}>
-          Schedules
-        </Label>
-        <Tip label="New schedule" side="bottom">
-          <div style={{ display: 'flex', flexShrink: 0 }}><IconButton testId="schedule-new" icon={N.newThread} label="New schedule" glyph={16} onClick={() => newSchedule()} /></div>
-        </Tip>
-      </div>
+    <div testId="schedules-sidebar" style={{ display: 'flex', flexDirection: 'column', paddingTop: 4, width: '100%', height: '100%', minHeight: 0 }}>
       <virtual-list style={{ flexGrow: 1, minHeight: 0, width: '100%' }}>
         {creating && (
           <div key="new" style={{ paddingLeft: 8, paddingRight: 8 }}>

@@ -48,7 +48,7 @@ import { activeEnvironment } from '../shell/environment.ts'
 import { copyText } from '../transcript/store.ts'
 import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { getClient } from '../state.ts'
-import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { AccountAvatar } from '../usage/AccountMark.tsx'
 import { flashAccount, refreshAccounts, useAccounts, useAccountsLegacy } from '../usage/accounts.ts'
@@ -761,7 +761,7 @@ export function PickStep(props: { providers: AccountPickerOption[]; kind: Provid
       {kind && kind !== 'opencode' && kind !== 'pi' && kind !== 'antigravity' && <div style={{ display: 'flex', flexDirection: 'column' }}>
         <Button testId="account-advanced" variant="ghost" size="sm" label="Advanced" trailing={<Chevron open={props.advancedOpen} size={12} color={t.textSecondary} />} onClick={() => props.onAdvancedOpen(!props.advancedOpen)} style={{ alignSelf: 'flex-start', marginLeft: -8 }}>Advanced</Button>
         {props.advancedOpen && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 12, paddingBottom: 4 }}>
-          <Label color={ink(t, 0.8)} size={13} lineHeight={19.5} weight={500}>Use an existing folder on this machine</Label>
+          <Label color={tone(t, 0.8)} size={13} lineHeight={19.5} weight={500}>Use an existing folder on this machine</Label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ flexGrow: 1, display: 'flex', minWidth: 0 }}><TextField testId="account-folder" label="Folder" size="lg" placeholder={placeholder} value={props.folder} onChange={props.onFolder} width="100%" /></div>
             {!remote && <Button testId="account-choose-folder" size="lg" onClick={() => void pickFolder().then((picked) => { if (picked) props.onFolder(picked) })}>Choose…</Button>}

@@ -1,4 +1,4 @@
-// A continuous integer slider: a 160 × 4 track, an accent fill and a 16 px white thumb, with the value beside it. With
+// A continuous integer slider: a 160 × 4 track, an ink fill and a 16 px white thumb, with the value beside it. With
 // `fill` the track takes the row's free width instead (at least 96), measured once per layout change.
 //
 // Ported from Synara, apps/web/src/components/ThemePackEditor.tsx (`ThemeSlider`) (MIT License):

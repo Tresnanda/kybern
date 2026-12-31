@@ -27,6 +27,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react'
+import { scrim } from '../platform/glass.ts'
 import { muted, popoverStyle, PopupLayer, surfaceShadow } from '../composer/Menu.tsx'
 import { Icon } from '../icons.tsx'
 import { hoverTrigger, useHover } from '../kit/hover.tsx'
@@ -34,7 +35,7 @@ import { Kbd } from '../kit/Kbd.tsx'
 import { isEmacsCtrl, keyCaps, shortcutLabel } from '../platform/keys.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { TOOLTIP_DELAY_MS, TOOLTIP_SKIP_MS } from '../kit/hoverController.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { N } from './glyphs.ts'
 import { containsPoint, submenuCorridor, submenuOverlapsParent, type Point } from './menuGeometry.ts'
 import { pointerNav } from './store.ts'
@@ -713,7 +714,7 @@ export function MenuSub({
           ...(lit && !disabled ? { backgroundColor: t.buttonSecondaryHover } : {}),
         }}
       >
-        {icon && <Icon source={icon} size={16} color={ink(t, 0.8)} />}
+        {icon && <Icon source={icon} size={16} color={tone(t, 0.8)} />}
         <Label color={t.text} truncate style={{ flexGrow: hint ? 0 : 1, flexShrink: 1, pointerEvents: 'none' }}>
           {label}
         </Label>
@@ -934,7 +935,6 @@ export function Dialog({
   instant = false,
   pinTop,
   radius,
-  dim = 0.6,
   sheet = false,
   finalFocus,
 }: {
@@ -948,7 +948,6 @@ export function Dialog({
   pinTop?: number
   radius?: number
   /** Backdrop opacity (black). */
-  dim?: number
   /** Arrive like a sheet (from 98% in 350 ms) instead of a dialog (from 96% in 250 ms). */
   sheet?: boolean
   /** Override restoration, e.g. focus the opener while preserving its list anchor. */
@@ -981,7 +980,7 @@ export function Dialog({
     if (still) (then ?? closeNow.current)()
     else setLeaving(true)
   }, [still])
-  // The scrim is the content's own fill (black at `dim`), not the anchored surface's `backing`: it fades with the transform at its
+  // The scrim is the content's own fill (`scrim`), not the anchored surface's `backing`: it fades with the transform at its
   // true alpha, with no layout tween over the window. The card sits on another layer, its left-centre point placed so the card is
   // centred (palette: raised).
   const cardWidth = Math.min(width, size.width - 32)
@@ -998,7 +997,7 @@ export function Dialog({
         position={{ x: 0, y: 0 }}
         priority={3}
         onMouseDown={pointerNav}
-        style={{ width: size.width, height: size.height, backgroundColor: `rgba(0, 0, 0, ${dim})` }}
+        style={{ width: size.width, height: size.height, backgroundColor: scrim(t) }}
       />
       <PopupLayer
         still={still}

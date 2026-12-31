@@ -155,59 +155,95 @@ const SIDEBAR_TINT_OPACITY: Record<ThemeVariant, number> = {
   light: 0.95,
 };
 /**
- * The thread panel steps away from the content surface so the two read as
- * separate sections of the card: lighter in dark mode, darker in light mode
- * (the Codex panel sits ~6 levels above its #181818 thread). Mixed toward
- * white/black from the content surface itself, so it tracks the theme.
+ * The thread panel and the window frame sit on the page's own colour in dark mode, and a breath under it in light: hairlines
+ * separate them, not shades. Brighter surfaces are kept for what lifts off the page (the composer, menus, cards).
  */
 const SIDEBAR_STEP: Record<ThemeVariant, { color: string; amount: number }> = {
-  dark: { color: "#ffffff", amount: 0.04 },
-  light: { color: "#000000", amount: 0.04 },
+  dark: { color: "#000000", amount: 0 },
+  light: { color: "#000000", amount: 0.018 },
 };
-/**
- * The window frame (title bar + app rail) is a mostly solid tint, one step past
- * the thread panel: lighter in dark mode, darker in light mode, so the workspace
- * card reads as resting on it (Codex: frame ~40, panel ~30, thread 24). A little
- * of the native material still shows through on translucent shells.
- */
 /**
  * Settings cards: a fill one clear step off the page and an edge (also the row
  * dividers) three steps off, lighter in dark mode and darker in light mode.
  * Dark lands on Codex's measured page 24 / card 35 / edge 53.
  */
 const SETTINGS_CARD_STEP: Record<ThemeVariant, { color: string; fill: number; edge: number }> = {
-  dark: { color: "#ffffff", fill: 0.048, edge: 0.125 },
+  dark: { color: "#ffffff", fill: 0.045, edge: 0.12 },
   light: { color: "#000000", fill: 0.025, edge: 0.09 },
 };
 const FRAME_STEP: Record<ThemeVariant, { color: string; amount: number; opacity: number }> = {
-  dark: { color: "#ffffff", amount: 0.09, opacity: 0.88 },
-  light: { color: "#000000", amount: 0.08, opacity: 0.88 },
+  dark: { color: "#000000", amount: 0, opacity: 0.88 },
+  light: { color: "#000000", amount: 0.032, opacity: 0.88 },
 };
 const CONTENT_SURFACE_LIFT: Record<ThemeVariant, number> = {
   dark: 0.08,
   light: 0,
 };
 /** Dark thread / content-card fill. Composer chrome and its popups share the raised color. */
-const DARK_THREAD_SURFACE = "#181818";
-const DARK_COMPOSER_BACKING = "#222222";
-const DARK_COMPOSER_CHROME = "#2a2a2a";
+const DARK_THREAD_SURFACE = "#101011";
+const DARK_COMPOSER_BACKING = "#161617";
+const DARK_COMPOSER_CHROME = "#1a1a1c";
 /** Menus and cards float one step above the composer plate. */
-const DARK_POPOVER = "#2e2e2e";
-/** The seed math lands the dark "elevated" tokens at rgb(23,23,23), one step
- *  darker than the #181818 page, so every surface built from them sank instead
- *  of lifting. Pin them to the raised plate colors measured from Codex. */
+const DARK_POPOVER = "#1e1e20";
+/** The seed math lands the dark "elevated" tokens at rgb(23,23,23), level
+ *  with the page, so every surface built from them sank instead of lifting. Pin
+ *  them to the raised plates. */
 const DARK_RAISED_TOKEN_OVERRIDES: Record<string, string> = {
   "--color-background-control-opaque": DARK_COMPOSER_CHROME,
   "--color-background-elevated-primary-opaque": DARK_POPOVER,
   "--color-background-elevated-secondary-opaque": DARK_POPOVER,
 };
+/**
+ * The text ladder, as alphas of the theme's ink. Four levels and no others (`tone()` in `ui.tsx` snaps to them): what a person
+ * reads, what supports it, what they only glance at, and marks that carry no words. Secondary passes 7:1 and tertiary 4.5:1 on
+ * every surface, menus included; quaternary is for disabled labels and ornament only.
+ */
+export const TEXT_LEVELS: Record<ThemeVariant, { secondary: number; tertiary: number; quaternary: number }> = {
+  dark: { secondary: 0.68, tertiary: 0.5, quaternary: 0.32 },
+  light: { secondary: 0.72, tertiary: 0.585, quaternary: 0.36 },
+};
+/** The same ladder under Increase contrast. */
+export const TEXT_LEVELS_HIGH: typeof TEXT_LEVELS = {
+  dark: { secondary: 0.84, tertiary: 0.7, quaternary: 0.5 },
+  light: { secondary: 0.86, tertiary: 0.74, quaternary: 0.55 },
+};
+/** The main text: a step in from pure ink, which glares on the near-black page. */
+const TEXT: Record<ThemeVariant, string> = { dark: "#ededef", light: "#1b1b1d" };
+/** The accent as a fill (white on it is 5:1) and as words on the page. One calm blue, kept for the main action, links and focus. */
+export const ACCENT: Record<ThemeVariant, { fill: string; text: string }> = {
+  dark: { fill: "#3568d4", text: "#8fb0f0" },
+  light: { fill: "#2f62cc", text: "#2857b8" },
+};
+/** Done and failed, calm enough to sit in a list and still 4.5:1 as words. */
+const STATUS: Record<ThemeVariant, { green: string; red: string }> = {
+  dark: { green: "#58b981", red: "#ee7670" },
+  light: { green: "#1d7f46", red: "#c93a34" },
+};
+export function inkAndAccent(variant: ThemeVariant, highContrast = false): Record<string, string> {
+  const level = (highContrast ? TEXT_LEVELS_HIGH : TEXT_LEVELS)[variant];
+  const ink = variant === "dark" ? "252, 252, 252" : "13, 13, 13";
+  const secondary = `rgba(${ink}, ${level.secondary})`;
+  const tertiary = `rgba(${ink}, ${level.tertiary})`;
+  return {
+    "--color-text-foreground": TEXT[variant],
+    "--color-text-foreground-secondary": secondary,
+    "--color-text-foreground-tertiary": tertiary,
+    "--color-icon-secondary": secondary,
+    "--color-icon-tertiary": tertiary,
+    "--color-text-accent": ACCENT[variant].text,
+    "--color-icon-accent": ACCENT[variant].text,
+    "--color-accent-green": STATUS[variant].green,
+    "--color-accent-red": STATUS[variant].red,
+    "--color-accent-blue": variant === "dark" ? "#6f97e8" : ACCENT.light.fill,
+  };
+}
 const SURFACE_UNDER_CONTRAST_STEP: Record<ThemeVariant, number> = {
   dark: 0.0015,
   light: 0.0012,
 };
 const WARNING_COLOR_BY_VARIANT: Record<ThemeVariant, string> = {
   dark: "#f5b44a",
-  light: "#d97706",
+  light: "#b45f06",
 };
 const PANEL_BASE_ALPHA: Record<ThemeVariant, number> = {
   dark: 0.03,
@@ -839,7 +875,7 @@ export function buildThemeCssVariables(
     "--composer-glass-opacity": material === "opaque" || variant === "dark" ? "100%" : "86%",
     "--composer-glass-stacked-opacity": material === "opaque" || variant === "dark" ? "100%" : "43%",
     "--composer-glass-filter": material === "opaque" ? "none" : "blur(40px) saturate(150%)",
-    "--destructive": pack.theme.semanticColors.diffRemoved,
+    "--destructive": STATUS[variant].red,
     "--destructive-foreground": pack.theme.surface,
     "--foreground": readCodexVariable("--color-text-foreground"),
     "--info": pack.theme.accent,
@@ -863,7 +899,7 @@ export function buildThemeCssVariables(
     "--sidebar-accent-foreground": readCodexVariable("--color-text-foreground"),
     "--sidebar-border": readCodexVariable("--color-border"),
     "--sidebar-foreground": readCodexVariable("--color-text-foreground"),
-    "--success": pack.theme.semanticColors.diffAdded,
+    "--success": STATUS[variant].green,
     "--success-foreground": pack.theme.surface,
     "--theme-font-code-family": normalizeMonospaceFontFamilyCssValue(pack.theme.fonts.code) ?? "",
     // Empty string → the applier removes the property, so the base -apple-system stack
@@ -905,6 +941,7 @@ export function buildResolvedThemeTokens(
   const panel = buildPanelBackground(computedTheme);
   const codexVariables = buildCodexCssVariables(computedTheme, derived, panel);
   if (variant === "dark") Object.assign(codexVariables, DARK_RAISED_TOKEN_OVERRIDES);
+  Object.assign(codexVariables, inkAndAccent(variant));
 
   return {
     aliases: buildThemeTokenAliases(codexVariables),

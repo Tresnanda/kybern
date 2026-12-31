@@ -82,9 +82,6 @@ async function run(size: string) {
     for (const id of h) await drag(id, `split ${id}`)
     await app.getByTestId('app-ready').press('cmd-shift-\\'); await sleep(600)
     for (const id of (await dividers()).filter((id) => !h.includes(id))) await drag(id, `split ${id}`)
-    // Tasks page sidebar.
-    await click('rail-tasks'); await waitUntil(exists('tasks-sidebar'), 8000, 'Tasks sidebar'); await sleep(400)
-    await drag('sidebar-resize', 'tasks sidebar')
     await healthy('end')
   } catch (error) {
     failures.push(tag(`aborted: ${error instanceof Error ? error.message : error}`))

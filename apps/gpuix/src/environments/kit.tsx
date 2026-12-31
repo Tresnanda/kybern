@@ -10,7 +10,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 
 
 import { N } from '../nav/glyphs.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { Label, useTheme, tone } from '../ui.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 
 const TRIANGLE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><path d="M1.6 0.4 9.2 5 1.6 9.6Z" fill="#000"/></svg>'
@@ -18,9 +18,9 @@ const TRIANGLE = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"
 /** `DialogHeader` + `DialogTitle` + `DialogDescription` with the environment overrides. */
 export function DialogHeader({ title, description, onClose }: { title: string; description: string; onClose: () => void }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 40, paddingTop: 16, paddingBottom: 4, position: 'relative' }}>
-    <Label color={t.text} size={15} lineHeight={18.75} weight={600}>{title}</Label>
-    <Label color={t.textSecondary} size={14} lineHeight={22.75}>{description}</Label>
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 48, paddingTop: 16, paddingBottom: 12, position: 'relative' }}>
+    <Label color={t.text} size={18} lineHeight={22} weight={600}>{title}</Label>
+    <Label color={t.textSecondary} size={14} lineHeight={19}>{description}</Label>
     <IconButton testId="dialog-close" label="Close" icon={N.x} onClick={onClose} style={{ position: 'absolute', top: 8, right: 8 }} />
   </div>
 }
@@ -39,7 +39,7 @@ export function DialogFooter({ children }: { children: ReactNode }) {
 /** `dialogFieldLabelClassName` over an input: 13px medium at 80% foreground, 6px gap. */
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   const t = useTheme()
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><Label color={ink(t, .8)} size={13} lineHeight={19.5} weight={500}>{label}</Label>{children}</div>
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><Label color={tone(t, .8)} size={13} lineHeight={19.5} weight={500}>{label}</Label>{children}</div>
 }
 
 /** `ENVIRONMENT_HINT`. */

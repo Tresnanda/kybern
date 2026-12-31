@@ -28,7 +28,7 @@ import { Collapse, Rise, SwapOnChange } from '../motion/kit.tsx'
 import { Elapsed } from '../subagents/Elapsed.tsx'
 import { machineOfThreadId, ownProjectId, requireThreadClient, threadClientOrNull, useThreadLive } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
-import { ink, Label, modelLabel, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, modelLabel, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { DockEmpty, ErrorLine, Section } from './parts.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -197,7 +197,7 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
       <div role="button" testId={`dock-agent-${thread.id}`} onClick={() => onToggleDetail(thread.id)} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flexGrow: 1, minWidth: 0, cursor: 'pointer' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, flexShrink: 0, borderRadius: 6, backgroundColor: t.buttonSecondary }}><ProviderMark kind={thread.provider.kind} size={12} /></div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flexGrow: 1, minWidth: 0 }}>
-          <Label color={ink(t, 0.9)} size={13} lineHeight={20} truncate>{thread.title || 'Untitled'}</Label>
+          <Label color={tone(t, 0.9)} size={13} lineHeight={20} truncate>{thread.title || 'Untitled'}</Label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
             {/* The phase glyph and word cross-swap (`t-icon-swap`, `t-text-swap`) when a child finishes, fails or waits. */}
             <SwapOnChange kind="icon" active={state.phase} style={{ width: 12, height: 12, flexShrink: 0 }}>

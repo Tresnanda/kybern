@@ -39,7 +39,7 @@ if (target === 'lab') {
     await sleep(800)
     await click('dock-add'); await click('dock-add-agents'); await click('dock-add'); await click('dock-add-explorer')
     await click('dock-tab-agents'); await click('dock-tab-explorer'); await click('dock-file-src'); await click('dock-file-src/dock-example.ts')
-    await click('dock-tab-close-explorer'); await click('dock-collapse'); await click('dock-toggle')
+    await click('dock-tab-close-explorer'); await click('dock-toggle'); await click('dock-toggle')
     await a.mouse.move({ x: 1275, y: 815 })
     await sleep(10_000)
     console.log(`app idle:\n${sample(f.pid)}`)

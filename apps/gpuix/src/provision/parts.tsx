@@ -131,6 +131,6 @@ export function ProgressBar({ fraction, failed = false }: { fraction: number | n
   const t = useTheme()
   const c = useControls()
   return <div testId="provision-progress" style={{ height: 4, borderRadius: 2, backgroundColor: c.ink(0.08), overflow: 'hidden' }}>
-    <div style={{ height: 4, borderRadius: 2, width: `${Math.round((fraction ?? 0.35) * 100)}%`, backgroundColor: failed ? t.red : c.accent, opacity: fraction === null && !failed ? 0.55 : 1 }} />
+    <div style={{ height: 4, borderRadius: 2, width: `${Math.round((fraction ?? 0.35) * 100)}%`, backgroundColor: failed ? t.red : c.slider.fill, opacity: fraction === null && !failed ? 0.55 : 1 }} />
   </div>
 }

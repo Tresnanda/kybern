@@ -30,8 +30,6 @@ import { TabDragLayer } from './dock/reorder.tsx'
 import { finishTabsDrag, moveTabsDrag, TabsDragLayer, useTabsDragging } from './tabs/drag.tsx'
 import { ProjectDragLayer } from './sidebar/reorder.tsx'
 import { TasksPage } from './tasks/TasksPage.tsx'
-import { TasksSidebar } from './tasks/TasksSidebar.tsx'
-import { SchedulesSidebar } from './schedules/SchedulesSidebar.tsx'
 import { SchedulesPage } from './schedules/SchedulesPage.tsx'
 import { SandboxesPage } from './sandboxes/SandboxesPage.tsx'
 import { SandboxDialogs } from './sandboxes/Sheets.tsx'
@@ -66,14 +64,15 @@ import { EASE, HOVER_FADE_ROOT, Rise } from './motion/kit.tsx'
 import { drawerSlide } from './shell/motion.ts'
 import { EXIT, Presence } from './motion/Presence.tsx'
 import { PATCHED_NATIVE } from './native/local-build.ts'
-import { TitleBar, usePanelOpen } from './nav/TitleBar.tsx'
+import { TitleBar } from './nav/TitleBar.tsx'
+import { usePanelOpen } from './shell/panel.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { startAgentToasts } from './shell/agentToasts.ts'
 import { startRequestProgress } from './requests/progress.ts'
 import { startSurfacedRequests } from './requests/surfaced.ts'
 import { ConnectionBanner, useWelcome, Welcome, type WelcomeKind } from './shell/Connection.tsx'
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx'
-import { useSidebarDragging, useSidebarWidth } from './shell/layout.ts'
+import { useSidebarDragging, useSidebarWidth, FRAME_INSET as INSET, RAIL } from './shell/layout.ts'
 import { SidebarDragLayer, SidebarResizeHandle } from './shell/ResizeHandle.tsx'
 import { ResizeCaptureLayer } from './kit/Resize.tsx'
 import { ThemeFade } from './motion/themeFade.tsx'
@@ -91,12 +90,11 @@ import { useLaunch, useLaunchMotion } from './draft/Morph.tsx'
 import { COLUMN, GUTTER, Transcript } from './Transcript.tsx'
 import { ThreadRequests, useBlockingRequest } from './transcript/Requests.tsx'
 import { Label, REDUCED_MOTION, useMaterial, useTheme } from './ui.tsx'
-import { RAIL, TITLEBAR } from './nav/TitleBar.tsx'
+import { TITLEBAR } from './nav/TitleBar.tsx'
 import { ResizeEdges } from './nav/WindowControls.tsx'
 import { GhSetupSheet } from './pulls/PrStates.tsx'
 import { SINGLE_FILL } from './platform/translucency.ts'
 
-const INSET = 8
 const CARD_RADIUS = 12
 
 /**
@@ -166,7 +164,8 @@ function Workspace() {
   if (panelOpen && !panelMounted) setPanelMounted(true)
   const still = REDUCED_MOTION || instant
   if (still && !panelOpen && panelMounted) setPanelMounted(false)
-  const edge = t.cardEdge
+  // The hairlines that part the sidebar and the page from the frame and from each other: the surfaces are nearly one colour.
+  const edge = t.frameEdge
 
   useEffect(() => {
     startSplitView()
@@ -228,15 +227,15 @@ function Workspace() {
                 backgroundColor: fills.panel,
                 borderTopLeftRadius: CARD_RADIUS,
                 borderBottomLeftRadius: CARD_RADIUS,
-                borderTopWidth: 0.6,
-                borderLeftWidth: 0.6,
-                borderBottomWidth: 0.6,
+                borderTopWidth: 1,
+                borderLeftWidth: 1,
+                borderBottomWidth: 1,
                 borderColor: edge,
               }}
             >
               {panelMounted && (
                 <ErrorBoundary label="the sidebar" compact>
-                  {page === 'tasks' ? <TasksSidebar /> : page === 'schedules' ? <SchedulesSidebar /> : <Sidebar />}
+                  <Sidebar />
                 </ErrorBoundary>
               )}
             </div>
@@ -250,7 +249,7 @@ function Workspace() {
               minWidth: 0,
               overflow: 'hidden',
               backgroundColor: fills.content,
-              borderWidth: 0.6,
+              borderWidth: 1,
               borderColor: edge,
               borderTopRightRadius: CARD_RADIUS,
               borderBottomRightRadius: CARD_RADIUS,

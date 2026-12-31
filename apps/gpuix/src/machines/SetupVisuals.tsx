@@ -27,7 +27,7 @@ export function SetupStatus({ kind, text }: { kind: 'ready' | 'error' | 'off' | 
 export function SetupRoute({ source, destination }: { source: string; destination: string }) {
   const t = useTheme()
   return <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 8, paddingBottom: 8 }}>
-    <Icon name="folder" size={28} color={t.link} />
+    <Icon name="folder" size={28} color={t.textSecondary} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
       <Label color={t.textTertiary} size={12} lineHeight={18}>From</Label>
       <Label color={t.text} size={13} lineHeight={20} weight={500}>{source}</Label>

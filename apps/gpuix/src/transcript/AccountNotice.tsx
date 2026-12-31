@@ -10,7 +10,7 @@ import { toastProblem } from '../problems/toast.ts'
 import { keyboardAnswer } from '../requests/Panel.tsx'
 import { requireThreadClient, threadClientOrNull, useApp } from '../state.ts'
 import { useTreeSlot } from '../tree/Tree.tsx'
-import { Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme } from '../ui.tsx'
 import { fg, muted, Para, ROW_LINE, RowIcon } from './kit.tsx'
 
 export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadId; text: string; notice: AccountNotice }) {
@@ -54,7 +54,7 @@ export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadI
 function RowAction({ testId, label, aria, busy, onClick }: { testId: string; label: string; aria: string; busy: boolean; onClick: () => void }) {
   const t = useTheme()
   return <div testId={testId} role="button" aria-label={aria} aria-disabled={busy || undefined} tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') { keyboardAnswer(); onClick() } }}
-    style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: fg(t, 0.06), cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, hover: { backgroundColor: fg(t, 0.1) } }}>
+    style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: ink(t, 0.06), cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, hover: { backgroundColor: ink(t, 0.1) } }}>
     <Label color={fg(t, 0.85)} size={12} lineHeight={16}>{label}</Label>
   </div>
 }

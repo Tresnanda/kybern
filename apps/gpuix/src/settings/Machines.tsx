@@ -4,17 +4,16 @@ import { isUpdating, updateRunSummary } from '../../../../packages/kybern-client
 import { writeClipboardText } from '../platform/os.ts'
 import { useSettings, updateSettings } from './store.ts'
 // Settings › Machines (design §5.2): your network. It replaces the environment switcher. One card per machine: its
-// status and version, then icon chips for the OS, processor, memory, graphics and installed harnesses (the Tailscale name is a tooltip); Pause and Remove; machines found on the tailnet; Add by
+// status, system and version, its hardware, and the agents it has (the Tailscale name is a tooltip), with Rename, Pause and Remove in its menu; machines found on the tailnet; Add by
 // code; Update all machines. Everything goes through the `network.*` RPCs of the machine the user is at, which any member
 // answers for the rest. Words come from `machinesModel.ts`.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DoctorReport, FoundMachine, NetworkStatus, OutboxItem } from '../../../../packages/kybern-client/src/types.ts'
-import { Dialog, Tip } from '../nav/overlay.tsx'
+import { Dialog, Menu, MenuItem, Tip } from '../nav/overlay.tsx'
 import { N } from '../nav/glyphs.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { problemLine } from '../problems/describe.ts'
 import { toast } from '../shell/toasts.tsx'
-import { footerText } from '../machines/format.ts'
 import { machineHub, useMachines } from '../machines/index.ts'
 import { addFound, doctor, joinByCode, cancelOutbox, loadMachineInfo, mergeFound, pauseMachine, removeFromNetwork, renameMachine, retryOutbox, setFollowUpdates, setKeepReachable, setNetworkEnabled, showCode, updateAllMachines, useNetwork } from '../machines/network.ts'
 import { showEnvironmentDialog } from '../environments/Dialogs.tsx'
@@ -22,13 +21,12 @@ import { stopSshTunnel } from '../environments/ssh.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { StatusDot } from '../sidebar/MachineFilter.tsx'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
-import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { TextField } from '../kit/Field.tsx'
-import { StatusChip } from '../kit/StatusChip.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { readClipboardAuto, setClipboardAuto } from '../machines/clipboard.ts'
 import { S } from './glyphs.ts'
@@ -68,7 +66,6 @@ export function Machines() {
     }
   }, [reaching])
   const found = (status?.found ?? []).filter((item) => !item.machine_id || !machines.some((machine) => machine.machineId === item.machine_id))
-  const waiting = status?.outbox.queued ?? 0
   // Off (the default): say what it is and offer to turn it on, instead of an empty list. Saved machines still show.
   if (status && !status.enabled && !net.unavailable) return <>
     <NetworkOff tailscale={status.tailscale} busy={net.busy === 'enabled'} />
@@ -80,7 +77,7 @@ export function Machines() {
   </>
   return <>
     <NameYourMachines cards={cards} />
-    <Section title="Machines" accessory={machines.length > 1 ? <Label color={t.textSecondary} size={13} lineHeight={19.5}>{footerText(cards.map((card) => card.row), waiting)}</Label> : undefined}>
+    <Section>
       {cards.map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
       {machines.length < 2 && <Row title="" description={<Hint>This is your only machine. Machines on your Tailscale network show up below, and you can add one with a code.</Hint>} />}
     </Section>
@@ -203,49 +200,46 @@ function NameYourMachines({ cards }: { cards: MachineCardModel[] }) {
   </Section>
 }
 
+/** One machine: its name, then one line of what matters now, then what it is. What you can do with it is in its menu. */
 export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardModel; busy: boolean; onRemove: () => void }) {
   const t = useTheme()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState(card.name)
-  const { row } = card
+  const { row, specs } = card
   const save = () => {
     setRenaming(false)
     const next = name.trim()
     if (next && next !== card.name) void renameMachine(card.machineId, next).catch((e) => toastProblem(e, { action: 'rename the machine' }))
     else setName(card.name)
   }
-  const { specs } = card
-  const osGlyph = card.os === 'macos' ? S.osMacos : card.os === 'windows' ? S.osWindows : S.osLinux
-  const nameLabel = <Label color={t.text} size={14} lineHeight={21} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{card.name}</Label>
-  const actions = <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-    {card.canPause && <Button testId={`machine-pause-${card.machineId}`} size="sm" busy={busy} onClick={() => void pauseMachine(card.machineId, !row.paused).catch((e) => toastProblem(e, { action: 'change the machine' }))}>{row.paused ? 'Resume' : 'Pause'}</Button>}
-    {!row.isLocal && <Button testId={`machine-remove-${card.machineId}`} size="sm" variant="secondary" danger onClick={onRemove}>Remove</Button>}
-  </div>
-  return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16, opacity: row.offline && !row.paused ? 0.78 : 1 }}>
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 28 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0 }}>
-        <MachineBadge glyph={row.glyph} size={18} />
+  const nameLabel = <Label color={t.text} size={14} lineHeight={20} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{card.name}</Label>
+  const hardware = [specs.cpu && (specs.cores ? `${specs.cpu}, ${specs.cores}` : specs.cpu), specs.memory, ...specs.gpus].filter(Boolean).join(' · ')
+  const signedOut = card.harnesses.filter((harness) => harness.signedOut).map((harness) => harness.label)
+  const ready = card.harnesses.filter((harness) => !harness.signedOut)
+  const line = (text: string, color = t.textSecondary) => <Label color={color} size={13} lineHeight={18}>{text}</Label>
+  return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12, opacity: row.offline && !row.paused ? 0.78 : 1 }}>
+    <div style={{ display: 'flex', flexShrink: 0 }}><MachineBadge glyph={row.glyph} size={20} /></div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         {renaming
           ? <TextField testId={`machine-name-${card.machineId}`} label="Machine name" size="md" width={240} autoFocus value={name} onChange={setName} onSubmit={save} onBlur={save} />
           : card.tsName ? <Tip label={card.tsName} side="bottom" size={Math.min(240, [...card.name].length * 8)}><div style={{ display: 'flex', flexShrink: 1, minWidth: 0 }}>{nameLabel}</div></Tip> : nameLabel}
-        {row.isLocal && <Label color={t.textSecondary} size={12} lineHeight={18} style={{ flexShrink: 0 }}>This computer</Label>}
-        {card.canRename && !renaming && <div style={{ display: 'flex', flexShrink: 0 }}><IconButton testId={`machine-rename-${card.machineId}`} label={`Rename ${card.name}`} icon={N.pencil} size="sm" onClick={() => { setName(card.name); setRenaming(true) }} /></div>}
+        {row.isLocal && <Label color={t.textSecondary} size={13} lineHeight={20} style={{ flexShrink: 0 }}>This computer</Label>}
       </div>
-      {actions}
+      <div testId={`machine-specs-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}><StatusDot tone={card.tone} />{line([card.status.replace(' · last seen unknown', ''), card.osLabel, card.version, card.behind && 'Needs an update'].filter(Boolean).join(' · '))}</div>
+      {hardware && line(hardware)}
+      {signedOut.length > 0 && line(`Signed out of ${signedOut.join(', ')}`, t.warning)}
+      {card.harnessesKnown && card.harnesses.length === 0 && line('No agents installed')}
+      {!card.member && line('Saved on this device, not in your network.')}
     </div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}><StatusDot tone={card.tone} /><Label color={t.textSecondary} size={13} lineHeight={20}>{[card.status, card.version].filter(Boolean).join(' · ')}</Label>{card.behind && <Label color={t.textSecondary} size={13} lineHeight={20}>· Needs an update</Label>}</div>
-    <div testId={`machine-specs-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-      {card.osLabel && <StatusChip icon={osGlyph}>{card.osLabel}</StatusChip>}
-      {specs.cpu && <StatusChip icon={S.cpu}>{specs.cores ? `${specs.cpu} · ${specs.cores}` : specs.cpu}</StatusChip>}
-      {specs.memory && <StatusChip icon={S.memory}>{specs.memory}</StatusChip>}
-      {specs.gpus.length > 0 && <StatusChip icon={S.gpu}>{specs.gpus.join(', ')}</StatusChip>}
-    </div>
-    {card.harnessesKnown && (card.harnesses.length > 0
-      ? <div testId={`machine-harnesses-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-        {card.harnesses.map((harness) => <StatusChip key={harness.kind} tone={harness.signedOut ? 'warning' : 'neutral'} lead={<ProviderMark kind={harness.kind} size={14} />}>{harness.signedOut ? `${harness.label} · signed out` : harness.label}</StatusChip>)}
-      </div>
-      : <Label color={t.textSecondary} size={13} lineHeight={20}>No agents installed</Label>)}
-    {!card.member && <Label color={t.textSecondary} size={13} lineHeight={20}>Saved on this device, not in your network.</Label>}
+    {ready.length > 0 && <div testId={`machine-harnesses-${card.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, flexShrink: 0 }}>
+      {ready.map((harness) => <Tip key={harness.kind} label={harness.label} size={14}><div aria-label={harness.label} style={{ display: 'flex' }}><ProviderMark kind={harness.kind} size={14} quiet /></div></Tip>)}
+    </div>}
+    {(card.canRename || card.canPause || !row.isLocal) && <Menu testId={`machine-more-${card.machineId}`} align="end" minWidth={176} trigger={() => <IconButton label={`More for ${card.name}`} icon={N.ellipsis} size="md" disabled={busy} />}>
+      {card.canRename && <MenuItem id="rename" testId={`machine-rename-${card.machineId}`} label="Rename" onSelect={() => { setName(card.name); setRenaming(true) }} />}
+      {card.canPause && <MenuItem id="pause" testId={`machine-pause-${card.machineId}`} label={row.paused ? 'Resume' : 'Pause'} onSelect={() => void pauseMachine(card.machineId, !row.paused).catch((e) => toastProblem(e, { action: 'change the machine' }))} />}
+      {!row.isLocal && <MenuItem id="remove" testId={`machine-remove-${card.machineId}`} label="Remove…" destructive onSelect={onRemove} />}
+    </Menu>}
   </div>
 }
 
@@ -256,8 +250,8 @@ function TailnetSection({ found, tailscale, busy }: { found: FoundMachine[]; tai
   return <Section title="Found on your tailnet">
     {found.map((item) => <Row key={item.found_id} title={item.name} description={[item.os, item.ts_name, item.version ? `Version ${item.version}` : null].filter(Boolean).join(' · ') || 'Running Kybern'}>
       {item.action === 'code'
-        ? <Label color={ink(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
-        : <Button testId={`found-${item.found_id}`} variant="primary" size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Use Add by code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
+        ? <Label color={tone(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
+        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Use Add by code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
     </Row>)}
     {away && <Row title="" description={<Hint>{!tailscale!.installed ? "Tailscale isn't installed on this computer, so other machines can't be found. Add one with a code instead." : tailscale!.detail || "Tailscale isn't running. Start it to find your other machines."}</Hint>} />}
   </Section>

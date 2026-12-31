@@ -4,7 +4,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { UiHostAction, UiJson } from '../../../../../packages/kybern-client/src/ui/contract.ts'
 import type { UiBlockReplies } from '../../../../../packages/kybern-client/src/ui/replies.ts'
-import { uiSeriesStep } from '../../../../../packages/kybern-client/src/ui/hues.ts'
+import { SERIES, seriesStep } from './palette.ts'
 import type { UiAction } from '../host.ts'
 import { FONT_UI, type Theme } from '../../theme.ts'
 
@@ -90,13 +90,6 @@ export const NEAR = 10, GROUP = 20
 
 export const UI_FONT = FONT_UI
 
-/** Series colours for charts: blue first, then hues that stay apart for colour-blind readers, stepped per theme and
- *  checked with the dataviz validator (light: lightness, chroma and CVD pass, orange and yellow below 3:1 contrast, so
- *  every chart names its values in text). The last two slots are spares. */
-const SERIES = {
-  light: ['#257de0', '#f47230', '#00a383', '#d99500', '#d9609a', '#6a4ce2', '#7a7a7a', '#008a17'],
-  dark: ['#4a9bf0', '#e76624', '#14b896', '#d28e05', '#e66aa3', '#9887ef', '#9c9c9c', '#2fb544'],
-} as const
-/** A series among `count`: up to three are steps of one hue (`hues.ts`), unless Increase contrast asks for more than lightness. */
-export const chartColor = (t: Theme, index: number, count: number) => (t.contrast ? undefined : uiSeriesStep(t.variant, index, count)) ?? seriesColor(t, index)
+/** A series among `count`: up to three are steps of one hue (`palette.ts`), unless Increase contrast asks for more than lightness. */
+export const chartColor = (t: Theme, index: number, count: number) => (t.contrast ? undefined : seriesStep(t.variant, index, count)) ?? seriesColor(t, index)
 export const seriesColor = (t: Theme, index: number) => SERIES[t.variant === 'dark' ? 'dark' : 'light'][index % 8]!

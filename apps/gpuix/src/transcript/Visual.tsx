@@ -354,7 +354,7 @@ export const VisualCard = memo(function VisualCard({ visual, threadId, answer }:
         {loading && <><Spinner size={12} color={t.textTertiary} /><Label color={t.textTertiary} size={12} lineHeight={16}>Rendering…</Label></>}
         {failed && <Label color={t.red} size={12} lineHeight={16}>Didn’t load</Label>}
         {inTab && <>
-          <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.accentFg }} />
+          <div style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.textSecondary }} />
           <Label color={t.textSecondary} size={12} lineHeight={16}>Live in a tab</Label>
           <Button size="sm" variant="secondary" testId="visual-show-tab" onClick={openTab}>Show tab</Button>
         </>}

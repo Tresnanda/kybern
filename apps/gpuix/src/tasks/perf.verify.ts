@@ -20,6 +20,7 @@ try {
     await app.getByTestId('app-ready').waitFor({ timeoutMs: 30000 })
     const { pid } = await app.call('initialize', { protocolVersion: 1, client: 'tasks-performance' })
     await app.getByTestId('rail-tasks').click()
+    await app.getByTestId('task-filter-menu').click()
     await app.getByTestId(`task-filter-project:${project.id}`).waitFor()
     await app.getByTestId(`task-filter-project:${project.id}`).click()
     if (await app.getByTestId('task-back').count()) await app.getByTestId('task-back').click()

@@ -1,7 +1,8 @@
 // The Issues tab of the Pull requests page (#217): one repository's issues in the pull request list's column, filtered by state
 // (Open / Closed), search, labels and assignee on GitHub's side and paged ("Show more"); the selected issue, with its comments and
 // the action that starts a thread from it, beside it. An issue link in a chat opens here (`openIssue.ts`).
-import { Tag01Icon, Target01Icon, User02Icon } from '@hugeicons/core-free-icons'
+import { useContentWidth } from '../../shell/panel.ts'
+import { Tag01Icon, User02Icon } from '@hugeicons/core-free-icons'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { repoKey } from '../../../../../packages/kybern-client/src/actions.ts'
@@ -18,7 +19,6 @@ import { SpinIcon } from '../../kit/Spin.tsx'
 import { SwapOnChange } from '../../motion/kit.tsx'
 import { N } from '../../nav/glyphs.ts'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../../nav/overlay.tsx'
-import { useNav } from '../../nav/store.ts'
 import { addWindowKeyHandler } from '../../nav/keys.ts'
 import { isPrimaryNotAltGr } from '../../platform/keys.ts'
 import { useSpaceProjects } from '../../spaces/current.ts'
@@ -31,7 +31,7 @@ import { prCall } from '../client.ts'
 import { labelColor } from '../detail/model.ts'
 import { load, save } from '../persist.ts'
 import { PrLoading, Problem } from '../PrStates.tsx'
-import { HEADER_COMPACT_ISSUES, PULLS_LIST_MIN, PullsHeader } from '../PullsTabs.tsx'
+import { PULLS_LIST_MIN, PullsHeader } from '../PullsTabs.tsx'
 import { PR_SCROLL_LAYOUT } from '../scroll-layout.ts'
 import { IssueDetail } from './IssueDetail.tsx'
 import { IssueRow } from './IssueRow.tsx'
@@ -40,7 +40,6 @@ import { appendIssues, assigneeChoices, PAGE, STATES, toggleLabel, type IssueFil
 const REPO_KEY = 'pulls.issues.repo'
 const TAG = glyph(Tag01Icon)
 const PERSON = glyph(User02Icon)
-const ISSUE = glyph(Target01Icon)
 /** How long typing waits before the search is asked of GitHub. */
 const SEARCH_DELAY = 350
 /** Issues one list holds at most (ten pages): a longer list is a filter away. */
@@ -62,7 +61,7 @@ export function IssuesPage() {
   const projects = useSpaceProjects()
   const connected = useApp(s => s.status === 'open')
   const selectedThread = useApp(s => s.threads.find(th => th.id === s.selectedId))
-  const peek = useNav(s => s.pullsPeek)
+  const contentWidth = useContentWidth()
   const focus = usePullsTab(s => s.issue)
   const focusSeq = usePullsTab(s => s.issueSeq)
   const choices = useMemo(() => repoChoices(projects), [projects])
@@ -84,11 +83,8 @@ export function IssuesPage() {
   const [focused, setFocused] = useState<number | null>(null)
   const searchField = useRef<PublicInstance | null>(null)
   const list = useResize({ initial: PULLS_LIST_MIN, min: PULLS_LIST_MIN, max: 512, side: 'left', storageKey: 'kybern.pulls.listWidth' })
-  const [windowWidth, setWindowWidth] = useState(() => renderer?.getWindowSize?.().width ?? 1280)
-  const measure = () => setWindowWidth(renderer?.getWindowSize?.().width ?? 1280)
-  const available = windowWidth - 60 - (peek ? 256 : 0)
+  const available = contentWidth
   const wide = available >= 832
-  const listWidth = wide ? list.width : available
   const loadKey = `${key}|${state}|${search}|${labels.join(',')}|${assignee}`
 
   const select = useCallback((number: number | null) => { setSelected(number); lastSelected = number === null ? null : { key, number } }, [key])
@@ -147,7 +143,6 @@ export function IssuesPage() {
   }
 
   if (!choice) return <div testId="page-issues" style={{ ...column, flexGrow: 1 }}>
-    <PullsHeader />
     <div style={{ ...column, gap: 10, padding: 24, paddingTop: 64 }}>
       <Label color={t.text} size={16} weight={500}>No GitHub projects</Label>
       <Label color={t.textSecondary} size={13}>Add a project with a GitHub remote to see its issues here.</Label>
@@ -157,10 +152,10 @@ export function IssuesPage() {
   const labelWord = labels.length === 0 ? 'Labels' : labels.length === 1 ? labels[0]! : `${labels.length} labels`
   const assigneeWord = !assignee ? 'Assignee' : assignee === '@me' ? 'Assigned to me' : assignee
   const showList = wide || selected === null
-  return <div {...PR_SCROLL_LAYOUT} testId="page-issues" onMouseMove={measure} style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
+  return <div {...PR_SCROLL_LAYOUT} testId="page-issues" style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
     {showList && <div style={{ ...column, width: wide ? list.width : '100%', flexShrink: 0, position: 'relative', borderRightWidth: wide ? 1 : 0, borderColor: t.border }}>
       <PullsHeader>
-        <RepoPicker testId="issues-repo" choices={choices} current={choice} onPick={pick} compact={listWidth < HEADER_COMPACT_ISSUES} />
+        <RepoPicker testId="issues-repo" choices={choices} current={choice} onPick={pick} />
         <IconButton testId="issues-refresh" icon={N.refresh} label="Refresh" disabled={pending} onClick={() => refresh(n => n + 1)}><SwapOnChange kind="icon" active={pending ? 'busy' : 'idle'} style={{ width: 16, height: 16 }}>{pending ? <SpinIcon testId="issues-refresh-spinner" source={N.refresh} size={16} color={t.iconSecondary} /> : <Icon source={N.refresh} size={16} color={t.iconSecondary} />}</SwapOnChange></IconButton>
       </PullsHeader>
       <div style={{ ...column, gap: 8, paddingLeft: 12, paddingRight: 12, paddingTop: 10, paddingBottom: 10 }}>
@@ -202,11 +197,8 @@ export function IssuesPage() {
     </div>}
     {selected !== null
       ? <IssueDetail key={`${key}:${selected}`} project={choice.project} number={selected} {...(choice.repo ? { repo: choice.repo } : {})} onBack={() => select(null)} showBack={!wide} width={available - (wide ? list.width : 0)} />
-      : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 }}>
-        <Icon source={ISSUE} size={24} color={t.textSecondary} />
-        <Label color={t.text} size={16} weight={500}>Select an issue</Label>
-        <Label color={t.textSecondary} size={14} lineHeight={22} style={{ maxWidth: 320, textAlign: 'center' }}>Read it with its comments, or start a thread from it.</Label>
-        <Label color={t.textSecondary} size={13}>↑ ↓ to move · Enter to open</Label>
+      : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <Label color={t.textTertiary} size={15}>Select an issue</Label>
       </div>}
   </div>
 }

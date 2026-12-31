@@ -2,13 +2,11 @@
 // Long lines opt into native soft wrap, preserving highlighting and selection.
 import { useRef } from 'react'
 import { dockGeometry, useDock, useDockDrag } from '../dock/store.ts'
-import { usePanelOpen } from '../nav/TitleBar.tsx'
-import { useSidebarDragging, useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
+import { usePanelOpen } from '../shell/panel.ts'
+import { FRAME_INSET, RAIL, useSidebarDragging, useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
 import { MONO_ADVANCE } from '../theme.ts'
 import { CODE } from './kit.tsx'
 
-/** The 52px rail and the 8px frame inset (`App.tsx`). */
-const CHROME = 52 + 8
 /** The code face's advance width at the code size (Menlo on macOS, JetBrains Mono elsewhere). */
 const CHAR = CODE.size * MONO_ADVANCE
 /** `CodeChunk`'s 9.6px side padding (`pre { padding: .5rem .6rem }`). */
@@ -27,7 +25,7 @@ export function useCodeColumns(threadId: string | null, gutter: number, column: 
   const panel = panelOpen ? sidebarWidth : 0
   const geometry = dockGeometry(windowWidth, panel, dock.width)
   const dockWidth = dock.open && !geometry.overlay ? geometry.width : 0
-  const content = paneWidth ?? windowWidth - CHROME - panel - dockWidth
+  const content = paneWidth ?? windowWidth - RAIL - FRAME_INSET - panel - dockWidth
   const width = Math.min(column, content - 2 * gutter) - PADDING
   last.current = Math.max(20, Math.floor(width / CHAR))
   return last.current

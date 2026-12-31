@@ -1,6 +1,6 @@
 // The desktop's `TimePicker` (`components/kit/time-picker.tsx`): two scrolling columns (hours 00-23, minutes 00-59)
 // 176 px tall with a hairline between, each a column of small buttons (`Button size="sm"`: 28 px, radius 10,
-// `--app-font-size-ui` medium; the chosen value `variant="default"` on `--primary`, the rest `ghost` in the
+// `--app-font-size-ui` medium; the chosen value `variant="secondary"`, the rest `ghost` in the
 // secondary text colour, hover `--color-background-button-secondary-hover`). Opening centres the chosen value in its
 // column once it has been laid out, scrolling only that column. Emits "HH:MM". The scrollbars are hidden, as on the desktop.
 import { useGpuixRequired, type PublicInstance, type StyleDesc } from '@gpuix/react'
@@ -90,5 +90,5 @@ function TimeColumn({ label, values, selected, onSelect, testId }: { label: stri
 }
 
 function TimeOption({ entry, selected, onSelect, testId }: { entry: number; selected: boolean; onSelect: (value: number) => void; testId?: string }) {
-  return <Button block variant={selected ? 'primary' : 'ghost'} testId={testId} label={pad(entry)} onClick={() => onSelect(entry)}>{pad(entry)}</Button>
+  return <Button block variant={selected ? 'secondary' : 'ghost'} testId={testId} label={pad(entry)} onClick={() => onSelect(entry)}>{pad(entry)}</Button>
 }

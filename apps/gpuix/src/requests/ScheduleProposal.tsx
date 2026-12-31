@@ -91,8 +91,8 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
   return (
     <CardShell testId="schedule-proposal" stealFocus={false}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        <div style={{ display: 'flex', width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 8, flexShrink: 0, backgroundColor: c.acc(t.variant === 'light' ? 0.1 : 0.2) }}>
-          <Icon source={N.clock} size={17} color={c.accentFg} />
+        <div style={{ display: 'flex', width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 8, flexShrink: 0, backgroundColor: c.chip.bg }}>
+          <Icon source={N.clock} size={17} color={c.kbd.fg} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <TextField

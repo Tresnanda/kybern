@@ -1,4 +1,4 @@
-// The desktop's `Spinner` (`components/kit/spinner.tsx`): the Loader2 glyph (Hugeicons Loading03 at the kit stroke)
+// The spinner: a third of a ring over its faint track (`N.loader`),
 // with `animate-spin` (one turn a second, linear), `role="status"`, "Loading". Default 24 px like the bare SVG;
 // call sites pass `size` (12-15). Built on `SpinIcon` (native `rotate` paint animation, no JS clock).
 // Reduce Motion: SpinIcon holds the glyph still, whereas the desktop's `animate-spin` keeps turning.

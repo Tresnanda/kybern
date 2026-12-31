@@ -30,7 +30,7 @@ try {
       await app.mouse.wheel({ x: b.x + b.width - 30, y: b.y + 10 }, -20000, 0)
       await until(async () => (await app.getByTestId('dock-code-chunk-0').bounds()).x < before.x - 500, 'horizontal source movement')
       await app.screenshot({ path: `${out}/explorer-horizontal-${appearance}.png` })
-      await app.getByTestId('dock-collapse').click(); await absent(app.getByTestId('right-dock'))
+      await app.getByTestId('dock-toggle').click(); await absent(app.getByTestId('right-dock'))
       console.log('PASS Explorer keyboard and native horizontal scroll gesture', appearance)
     } finally { await app.close() }
   }

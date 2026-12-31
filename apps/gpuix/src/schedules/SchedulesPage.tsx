@@ -1,8 +1,7 @@
-// The Schedules page (#297): the open schedule's editor and runs, a new schedule, or an empty state. The list is in the
-// thread panel's place (`SchedulesSidebar.tsx`) and the actions are in the title bar (`SchedulesBar`).
-import { useWindowSize } from '@gpuix/react'
+// The Schedules page (#297): the open schedule's editor and runs, a new schedule, or an empty state. The list is
+// the page's own leading column (`SchedulesList.tsx`) and the actions are in the title bar (`SchedulesBar`).
+import { useContentWidth } from '../shell/panel.ts'
 import { useState } from 'react'
-import { useSidebarWidth } from '../shell/layout.ts'
 import { Button } from '../kit/Button.tsx'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
@@ -16,6 +15,7 @@ import { timingShort } from './format.ts'
 import type { ScheduleTiming } from '../../../../packages/kybern-client/src/types.ts'
 import { N } from '../nav/glyphs.ts'
 import { Label, useTheme } from '../ui.tsx'
+import { SchedulesList } from './SchedulesList.tsx'
 import { ScheduleEditor } from './ScheduleEditor.tsx'
 import { listKey, listedProject } from './homes.ts'
 import {
@@ -32,9 +32,21 @@ import {
   useSchedulesFeed,
 } from './store.ts'
 
-export function SchedulesPage({ width }: { width?: number }) {
+/** The list beside the open schedule, once there is one to list. */
+const SCHEDULES_COLUMN = 288
+
+export function SchedulesPage() {
   const t = useTheme()
-  const c = useControls()
+  const any = useSchedules((s) => Object.keys(s.schedules).length > 0)
+  return (
+    <div style={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+      {any && <div style={{ display: 'flex', width: SCHEDULES_COLUMN, flexShrink: 0, borderRightWidth: 1, borderColor: t.frameEdge }}><SchedulesList width={SCHEDULES_COLUMN} /></div>}
+      <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}><OpenSchedule beside={any ? SCHEDULES_COLUMN : 0} /></div>
+    </div>
+  )
+}
+
+function OpenSchedule({ beside }: { beside: number }) {
   useSchedulesFeed()
   const openId = useSchedules((s) => s.openId)
   const creating = useSchedules((s) => s.creating)
@@ -42,9 +54,8 @@ export function SchedulesPage({ width }: { width?: number }) {
   const loaded = useSchedules((s) => s.loaded)
   const error = useSchedules((s) => s.error)
   const hasAny = useSchedules((s) => Object.keys(s.schedules).length > 0)
-  const size = useWindowSize({ intervalMs: 300 })
-  const sidebar = useSidebarWidth()
-  const available = width ?? size.width - 52 - sidebar - 8
+  const contentWidth = useContentWidth()
+  const available = contentWidth - beside
   const gutter = Math.max(24, (available - 620) / 2)
   if (error && !loaded) return <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}><LoadFailure error={error.error} retry={refreshSchedules} /></div>
   if (!creating && !schedule) {
@@ -52,7 +63,7 @@ export function SchedulesPage({ width }: { width?: number }) {
     return (
       <Empty testId="schedules-empty" style={{ flexGrow: 1 }}>
         <EmptyHeader play={false}>
-          <EmptyMedia variant="icon" icon={N.schedules} tint={empty ? { fill: c.chip.selBg, edge: c.acc(0.3), backFill: c.acc(t.variant === 'dark' ? 0.12 : 0.07), backEdge: c.acc(0.18), icon: c.chip.selFg } : undefined} />
+          <EmptyMedia variant="icon" icon={N.schedules} />
           <EmptyTitle>{openId ? 'This schedule was deleted' : hasAny ? 'Choose a schedule' : 'No schedules yet'}</EmptyTitle>
           <EmptyDescription>An agent runs your prompt at the times you pick.</EmptyDescription>
         </EmptyHeader>
@@ -98,7 +109,7 @@ function Examples() {
             tabIndex={0}
             onClick={() => newSchedule(example.prompt, null, { name: example.name, timing: { ...example.timing, ...(example.timing.kind === 'every_hours' ? { from: new Date().toISOString() } : {}) } as ScheduleTiming })}
             onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') newSchedule(example.prompt, null, { name: example.name, timing: example.timing }) }}
-            style={{ ...card, display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 11, cursor: 'pointer', hover: { borderColor: c.acc(0.35) }, focusVisible: { borderColor: c.focus } }}
+            style={{ ...card, display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 11, cursor: 'pointer', hover: { backgroundColor: c.secondary.hover }, focusVisible: { borderColor: c.focus } }}
           >
             <div style={{ display: 'flex', width: 26, height: 26, marginBottom: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: c.chip.bg, pointerEvents: 'none' }}>
               <Icon source={example.icon} size={14} color={t.textSecondary} />
@@ -120,8 +131,9 @@ export function SchedulesBar() {
   const [running, setRunning] = useState(false)
   return (
     <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', gap: 8, paddingRight: 8 }}>
-      <Label color={t.text} size={13} lineHeight={19.5} weight={500} truncate>{creating ? 'New schedule' : schedule?.name ?? 'Schedules'}</Label>
+      <Label color={t.text} size={14} lineHeight={20} weight={600} truncate>{creating ? 'New schedule' : schedule?.name ?? 'Schedules'}</Label>
       <div style={{ flexGrow: 1 }} />
+      {!creating && <Tip label="New schedule" side="bottom"><div style={{ display: 'flex' }}><IconButton testId="schedule-new" icon={N.plus} label="New schedule" glyph={16} onClick={() => newSchedule()} /></div></Tip>}
       {creating && <Button testId="schedule-cancel" variant="ghost" onClick={() => setSchedules({ creating: null })}>Cancel</Button>}
       {schedule && !schedule.unavailable && (
         <>

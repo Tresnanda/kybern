@@ -1,8 +1,7 @@
 // The Tasks title-bar row (desktop `SurfaceHeader` + `ListControls`): the current
-// view's name, then the List/Board switch and Display.
+// view's name as a menu of the others, then search, the List/Board switch, Display and New task.
 import { ArrowDown01Icon, ArrowUp01Icon, KanbanIcon, LeftToRightListBulletIcon } from '@hugeicons/core-free-icons'
 import { useSyncExternalStore } from 'react'
-import { filterLabel } from '@/state/tasksModel'
 import { glyph } from '../icons.tsx'
 import { Tip } from '../nav/overlay.tsx'
 import { CUSTOMIZE } from '../notes/kit.tsx'
@@ -10,12 +9,13 @@ import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
 import { Icon } from '../icons.tsx'
-import { useApp } from '../state.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { Label, useTheme, tone } from '../ui.tsx'
 import { DisplayMenu } from './TasksPage.tsx'
 import { latestRun } from '@/state/tasksModel'
 import { MoreMenu } from './TaskMenus.tsx'
-import { openTask, prefs, useTasks } from './store.ts'
+import { TaskFilterMenu } from './TaskFilterMenu.tsx'
+import { SearchField } from '../kit/SearchField.tsx'
+import { openTask, prefs, quickAdd, setTasks, taskTyping, useTasks } from './store.ts'
 import { openThread } from '../nav/history.ts'
 import { ICONS } from '../icons.tsx'
 
@@ -40,7 +40,7 @@ function Crumb({ id }: { id: string }) {
     <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', gap: 8, paddingRight: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <Button testId="task-back" variant="ghost" size="sm" label="Tasks" onClick={() => openTask(null)} style={{ marginLeft: -8 }}>Tasks</Button>
-        <Label color={ink(t, 0.22)} size={13} lineHeight={19.5}>/</Label>
+        <Label color={tone(t, 0.22)} size={13} lineHeight={19.5}>/</Label>
         <Label color={t.text} size={13} lineHeight={19.5} weight={500}>{task.key}</Label>
       </div>
       <div style={{ flexGrow: 1 }} />
@@ -56,19 +56,21 @@ const LIST = glyph(LeftToRightListBulletIcon)
 const BOARD = glyph(KanbanIcon)
 
 export function TasksBar() {
-  const t = useTheme()
   const openId = useTasks((s) => s.openId)
   const view = useTasks((s) => s.prefs.view)
-  const filter = useTasks((s) => s.prefs.filter)
   const query = useTasks((s) => s.query)
-  const projects = useApp((s) => s.projects)
   if (openId) return <Crumb id={openId} />
   return (
     <div style={{ display: 'flex', flexGrow: 1, alignItems: 'center', gap: 8, paddingRight: 8 }}>
-      <Label color={t.text} size={13} lineHeight={19.5} weight={500} truncate>{query.trim() ? 'Search' : filterLabel(filter, (id) => projects.find((p) => p.id === id)?.name)}</Label>
+      <TaskFilterMenu />
       <div style={{ flexGrow: 1 }} />
+      <SearchField testId="task-search" label="Search tasks" placeholder="Search" width={180} value={query}
+        onFocus={() => taskTyping(true)} onBlur={() => taskTyping(false)}
+        onChange={(value) => setTasks({ query: value, openId: null, quick: null })}
+        onKeyDown={(e) => { if (e.key === 'escape') setTasks({ query: '' }) }} />
       <Segmented testId="task-view" tone="neutral" aria-label="View" value={view} onChange={(value) => prefs({ view: value as 'list' | 'board' })} options={[{ value: 'list', label: 'List', icon: LIST }, { value: 'board', label: 'Board', icon: BOARD }]} />
-      <DisplayMenu trigger={() => <Button icon={CUSTOMIZE} chevron label="Display">Display</Button>} />
+      <DisplayMenu trigger={() => <Tip label="Display" side="bottom"><div style={{ display: 'flex' }}><IconButton icon={CUSTOMIZE} label="Display" glyph={16} tabIndex={-1} /></div></Tip>} />
+      <Button testId="task-new" icon="plus" onClick={() => quickAdd()}>New task</Button>
     </div>
   )
 }

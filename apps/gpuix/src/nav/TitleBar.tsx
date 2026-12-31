@@ -24,7 +24,6 @@ import { formatTokens, ROTATION_COPY } from '../../../../packages/kybern-client/
 // thread menu, and the panel toggles. On Windows and Linux the window's own
 // buttons take the traffic lights' place (`WindowControls.tsx`): the leading
 // chrome starts and the trailing toggles end where they leave room.
-import { SettingsBreadcrumb } from '../settings/Breadcrumb.tsx'
 import { EnvironmentTrigger } from '../environment/Panel.tsx'
 import { ISLAND } from '../MatrixLoader.tsx'
 import { toggleDock, useDock } from '../dock/store.ts'
@@ -38,7 +37,8 @@ import { Icon } from '../icons.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { callThread, getState, set, useApp, usePaneAccess, focusPane, getFocusedPaneId } from '../state.ts'
-import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { NotificationBell } from '../sidebar/NotificationBell.tsx'
+import { Label, ProviderMark, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { archiveThread, updateThread } from './actions.ts'
 import { N } from './glyphs.ts'
 import { goBack, goForward, newThread, openThread, useNavigationAvailability } from './history.ts'
@@ -46,27 +46,16 @@ import { Menu, MenuItem, MenuSeparator, muted, Tip } from './overlay.tsx'
 import { getNav, setNav, useNav } from './store.ts'
 import { parentMachineOf } from './remoteChildren.ts'
 import { providerLabel } from '../sidebar/model.ts'
-import { useSidebarDragging, useSidebarWidth } from '../shell/layout.ts'
+import { FRAME_INSET, RAIL, useSidebarDragging, useSidebarWidth } from '../shell/layout.ts'
 import { drawerSlide, fadeTo } from '../shell/motion.ts'
 import { SHORTCUT } from '../platform/keys.ts'
+import { PullsBar } from '../pulls/PullsTabs.tsx'
 import { useWindowControlsLayout, WindowControls } from './WindowControls.tsx'
 import { ThreadToolsMenu } from '../mcp/Scope.tsx'
 
 export const TITLEBAR = 46
-export const RAIL = 52
 export const SIDEBAR = 256
 
-
-/** Notes, Usage and Sandboxes have no thread panel. Pull requests allow a temporary peek;
- *  Tasks use their own sidebar. The saved Home preference is unchanged. */
-export function usePanelOpen(): boolean {
-  const sidebarOpen = useApp((s) => s.sidebarOpen)
-  const page = useNav((s) => s.page)
-  const peek = useNav((s) => s.pullsPeek)
-  if (page === 'notes' || page === 'usage' || page === 'sandboxes') return false
-  if (page === 'pulls') return peek
-  return sidebarOpen
-}
 
 /** 28px square chrome control with a 16px glyph: the kit `IconButton`, with the tooltip and the dim that eases for a disabled one. */
 function ChromeIcon({
@@ -109,6 +98,11 @@ function ChromeIcon({
   )
 }
 
+/** A page whose title bar holds nothing but its name. */
+function PageName({ children }: { children: string }) {
+  return <Label color={useTheme().text} size={14} lineHeight={20} weight={600}>{children}</Label>
+}
+
 export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
   const splitRoot = useSplitRoot()
   const t = useTheme()
@@ -119,12 +113,11 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
   const sidebarWidth = useSidebarWidth()
   const resizing = useSidebarDragging()
   const { leading, trailing } = useWindowControlsLayout()
-  const titleStart = panelOpen ? RAIL + sidebarWidth : leading + 84
-  const panelless = page === 'notes' || page === 'usage' || page === 'sandboxes'
+  const panelless = page !== 'home'
+  const titleStart = panelOpen ? RAIL + sidebarWidth : panelless ? Math.max(RAIL, leading) : Math.max(RAIL, leading + 84)
   const toggle = () => {
     setNav({ panelInstant: false })
-    if (getNav().page === 'pulls') setNav({ pullsPeek: !getNav().pullsPeek })
-    else set({ sidebarOpen: !getState().sidebarOpen })
+    set({ sidebarOpen: !getState().sidebarOpen })
   }
   return (
     // A cached island (native/README.md): replays while the rest of the window animates.
@@ -146,17 +139,19 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
           </NavSwap>
         </div>
       )}
+      {panelOpen && !panelless && !settingsOpen && (
+        <div style={{ position: 'absolute', left: RAIL + sidebarWidth - 36, top: 0, height: TITLEBAR, display: 'flex', alignItems: 'center' }}><NotificationBell /></div>
+      )}
       {panelOpen && !settingsOpen && (
         // The 1×20 tick at the content column's leading edge.
-        <div style={{ position: 'absolute', left: RAIL + sidebarWidth, top: 13, width: 1, height: 20, backgroundColor: t.variant === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(0, 0, 0, 0.10)' }} />
+        <div style={{ position: 'absolute', left: RAIL + sidebarWidth, top: 13, width: 1, height: 20, backgroundColor: t.frameEdge }} />
       )}
-      {settingsOpen && <SettingsBreadcrumb />}
       {!settingsOpen && page === 'home' && splitRoot.kind === 'split' ? (
         // Split (ADE-67): only the toggles, in the room `SplitStrips` leaves them. A drag region painted over the strips
         // takes every press there first (bubble order is topmost first) and moves the window instead.
         <>
           <SplitStrips panelOpen={panelOpen} />
-          <div testId="split-toggles" style={{ position: 'absolute', top: 0, right: 8 + trailing, height: TITLEBAR, display: 'flex', alignItems: 'center', gap: 8, paddingRight: 12 }}>
+          <div testId="split-toggles" style={{ position: 'absolute', top: 0, right: FRAME_INSET + trailing, height: TITLEBAR, display: 'flex', alignItems: 'center', gap: 8, paddingRight: 12 }}>
             <PanelToggles />
           </div>
         </>
@@ -164,14 +159,16 @@ export function TitleBar({ panelOpen }: { panelOpen: boolean }) {
         <motion.div
           windowDrag
           initial={false}
-          animate={{ left: panelless ? leading : titleStart }}
+          animate={{ left: titleStart }}
           transition={REDUCED_MOTION || instant || resizing ? { duration: 0 } : drawerSlide(panelOpen)}
-          style={{ position: 'absolute', top: 0, right: 8 + trailing, height: TITLEBAR, display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 12 }}
+          style={{ position: 'absolute', top: 0, right: FRAME_INSET + trailing, height: TITLEBAR, display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 12 }}
         >
           {!settingsOpen && page === 'home' && <ThreadHeader />}
           {!settingsOpen && page === 'notes' && <NotesBar />}
           {!settingsOpen && page === 'tasks' && <TasksBar />}
           {!settingsOpen && page === 'schedules' && <SchedulesBar />}
+          {!settingsOpen && page === 'pulls' && <PullsBar />}
+          {!settingsOpen && page === 'usage' && <PageName>Usage</PageName>}
         </motion.div>
       )}
       <WindowControls side="left" />
@@ -334,7 +331,7 @@ export const ThreadHeader = memo(function ThreadHeader({ leafId: given, size = '
                     </HeaderChip>
                   </div>
                 </Tip>
-                <Icon source={N.chevronRight} size={12} color={ink(t, 0.32)} style={{ flexShrink: 0 }} />
+                <Icon source={N.chevronRight} size={12} color={tone(t, 0.32)} style={{ flexShrink: 0 }} />
               </>
             )}
             {renaming ? (
@@ -478,7 +475,7 @@ function SplitStrips({ panelOpen }: { panelOpen: boolean }) {
   const leaves = collectThreadPanes(root).filter((leaf) => rects.has(leaf.id) && !isLowerLeaf(rects, leaf.id))
   const { leading, trailing } = useWindowControlsLayout()
   const minLeft = panelOpen ? 0 : leading + 84
-  const maxRight = windowWidth - 8 - trailing - TOGGLES_ROOM
+  const maxRight = windowWidth - FRAME_INSET - trailing - TOGGLES_ROOM
   return <>{leaves.map((leaf, index) => {
     const r = rects.get(leaf.id)!
     const left = Math.max(r.x, minLeft)
@@ -533,7 +530,7 @@ function Breadcrumb({ thread, ancestors }: { thread: Thread; ancestors: Thread[]
               {ancestors.slice(1, -1).map(parent => <MenuItem id={parent.id} key={parent.id} label={parent.title || 'Subagent'} onSelect={() => openThread(parent.id)} />)}
             </Menu>
           )}
-          <Icon source={N.chevronRight} size={12} color={ink(t, 0.32)} />
+          <Icon source={N.chevronRight} size={12} color={tone(t, 0.32)} />
         </div>
       ))}
       <div style={{ display: 'flex', paddingLeft: 4, paddingRight: 4, minWidth: 0 }}>

@@ -164,7 +164,7 @@ function Leaf({ id, split, children }: { id: string; split: boolean; children: R
   return <PaneProvider id={id} compact={split}><div ref={ref} testId={`pane-${id}`} onMouseDown={() => focusPane(id)} onFocus={() => focusPane(id)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', position: 'relative' }}>
     {split && lower && <PaneHeaderOrNone id={id} />}
     <LeafBody id={id} focused={focused}><LeafContent id={id} split={split}><GroupContent leafId={id}>{children}</GroupContent></LeafContent></LeafBody>
-    {split && <FocusRing focused={focused} color={alpha(t.v('--color-border-focus'), .55)} />}
+    {split && <FocusRing focused={focused} color={alpha(t.text, t.contrast ? .6 : .18)} />}
   </div></PaneProvider>
 }
 /** `.split-thread-pane::after`: the focused pane's ring fades in and out over 120 ms. Focus moved from the keyboard (⌘⌥←/→, Alt+Shift+←/→ off macOS) swaps it at once. Paint-only. */

@@ -7,7 +7,7 @@ import { transcriptMarkdownStyle } from '../native/markdown.ts'
 import type { StyleDesc } from '@gpuix/react'
 import { Icon } from '../icons.tsx'
 import { FONT_MONO, FONT_UI, type Theme } from '../theme.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { T } from './glyphs.ts'
 
 
@@ -23,7 +23,7 @@ export const CODE = { size: 13, lineHeight: 21.125, font: FONT_MONO, radius: 10.
 
 /** `text-muted-foreground` at an extra opacity (`/65` → 0.65). */
 export function muted(t: Theme, alpha = 1): string {
-  return ink(t, (t.variant === 'dark' ? 0.58 : 0.598) * alpha)
+  return alpha >= 0.75 ? t.textSecondary : alpha >= 0.36 ? t.textTertiary : ink(t, t.levels.quaternary)
 }
 
 /** A hex or rgb()/rgba() colour at an extra opacity. */
@@ -45,7 +45,7 @@ export function alpha(color: string, a: number): string {
 export const destructive = (t: Theme, a = 1) => alpha(t.red, a)
 
 /** `text-foreground` at an opacity (`text-foreground/92`). */
-export const fg = (t: Theme, alpha = 1) => ink(t, alpha)
+export const fg = (t: Theme, alpha = 1) => tone(t, alpha)
 
 /** DisclosureChevron: one chevron that turns 90° with the content it controls (`motion/Chevron.tsx`, 220 ms `--ease-out`, paint-only). */
 export { Chevron } from '../motion/Chevron.tsx'

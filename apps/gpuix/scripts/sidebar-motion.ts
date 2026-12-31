@@ -89,14 +89,6 @@ await step('context-menu', async () => {
   await capture('context-menu', () => app.getByTestId(`thread-${THREAD}`).click({ button: 2 }), [0, 50, 100, 160, 280])
 })
 
-await step('app-menu', async () => {
-  await capture('app-menu', () => app.getByTestId('app-menu').click(), [0, 50, 100, 160, 280])
-})
-
-await step('app-menu-early', async () => {
-  await capture('app-menu-early', () => app.getByTestId('app-menu').click(), [0, 8, 16, 24, 32, 48])
-})
-
 await step('filter-menu', async () => {
   await app.getByText('Projects').hover()
   await sleep(300)

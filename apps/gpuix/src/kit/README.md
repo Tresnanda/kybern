@@ -14,11 +14,16 @@ copy, states and motion came from that source and were checked against it in ima
   `kit/hoverController.ts` so only one is visible app-wide.
 - Never a JS timer or React commit driving visible movement per frame: use `motion.div` tweens or paint animations.
 
-## The control system (ADE-55, Direction C "Tinted state")
+## The control system
 
-One set of controls for the whole app. Colour means state: the commit action and every selection share one translucent accent tint, never
-a solid slab; neutrals are ink alphas, so every control composites on any surface including whole-window glass (the dark column serves
-Solid dark and glass alike). Spec: `.kybern-artifacts/ade-55-design/spec.md`. A live board of every component is
+One set of controls for the whole app. The accent is one calm blue and it means one thing: the main action of a view (and Send), a
+link, or keyboard focus. Everything a person switches on, selects or fills (switches, checkboxes, radios, sliders, tabs, segments,
+selected rows) is a step of ink. A status colours its glyph or word, never the card under it.
+
+Text has four levels and no others: `t.text`, `t.textSecondary` (7:1 or more), `t.textTertiary` (4.5:1 or more) and the quaternary one
+for disabled labels and ornament. `tone(t, strength)` in `ui.tsx` snaps to them; use `ink(t, alpha)` for fills, borders and tracks only.
+
+Neutrals are ink alphas, so every control composites on any surface including whole-window glass. A live board of every component is
 `gallery/controlsBoard.tsx` (`KIT_SECTION=controls-board`, captured by `bun scripts/kit-controls-board.ts <out> [dark|light|both]`).
 
 **Tokens (`controls.ts`).** `RADIUS` (xs 5, sm 8, md 9, lg 11, xl 13, field 9, check 5, kbd 5, pill 999, segTrack 11, segThumb 9),
@@ -51,7 +56,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 | `SelectTrigger` | the display name as children, `mark` or `icon`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
 | `Kbd` | `keys` | `nav/overlay` Kbd (18 high, one chip per key, a 1 px ink edge) |
 
-`Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the accent fill and the 16 px thumb (`width` gives a `fill` track its length before it is measured, `bare` leaves out the value beside it); `Switch`
+`Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the ink fill and the 16 px thumb (`width` gives a `fill` track its length before it is measured, `bare` leaves out the value beside it); `Switch`
 keeps its 32 × 20 geometry with no off-track border, the new thumb shadow and a native focus ring. The nav rail is unchanged by design.
 Tasks and Notes keep their quiet look: `PickerChip quiet` (transparent at rest, a neutral ink fill and the chevron on hover) for the
 property pickers and `neutral` for selected filters, and `Checkbox`/`Segmented` take `tone="neutral"` (ink fill, spec §3.3), so their
@@ -71,9 +76,9 @@ Known gaps: a disabled `TextField` shows the ink edge only (the spec's 45° hatc
   a built-in harness's `ProviderMark`; `svg` a registry agent's monochrome logo (`settings/acpIcons.ts`, fetched and checked by the daemon's
   `acp.registry.icons`) in the theme's ink; with neither, the first letter on the name's hue. A logo that arrives later swaps in without moving anything.
 - `StatusChip` (`tone`, `icon?`, `lead?`, `dot?`, children): the tone at ~11% behind a 14 px glyph (or a 7 px label dot, or a ready-made `lead` mark such as a `ProviderMark`) and the label in normal ink; 22 high, radius 6. Machine cards use it neutral for specs and harnesses. `LabelDot` is that dot on its own (the Issues list rows use it): it sits on the label's x-height centre, not the line box's middle (`xCentreNudge` in `platform/fonts.ts`), `LABEL_DOT_GAP` from the name.
-- `Card` (`tone?`): radius 13, padding 14, 10 between parts. A tone tints it (7% fill, 17% edge); without one it is the neutral card (`cardEdge`).
+- `Card`: radius 13, padding 14, 10 between parts, on a step of ink and with no edge (Increase contrast adds one).
 - `InspectorGroup` / `InspectorRow` / `SectionHeader`: hairline-separated groups of a 76 px label column and its values, as `tasks/TaskDetail.tsx` does inline.
-- `AgentAction` (children, `onClick`): the quiet "Fix with agent" / "Address feedback" action: accent tint 16% (24% hover), 22 high, radius 7, a sparkle.
+- `AgentAction` (children, `onClick`): the quiet "Fix with agent" / "Address feedback" action: a step of ink, 22 high, radius 7, a sparkle.
   It sits where the problem is, so a card with three still has one primary.
 - `SplitButton` gained `icon` (a leading 16 px glyph source) and `block` (full width: the label part grows and centres).
 
@@ -131,7 +136,7 @@ are exported for other dialogs; the footer buttons are the one `Button` (`AlertD
 - `Switch` (`checked`/`defaultChecked`/`onCheckedChange`, `disabled`, `aria-label`): 32×20 track, 12 px thumb travel, press stretch.
 - `Checkbox` (same plus `indeterminate`, `invalid`): the check strokes itself in (`.t-check-path`), painted natively by
   `paintAnimation: { kind: 'stroke' }` (`motion/success.ts` `strokeDraw`; no render or JS per frame).
-- `Segmented` (`options: {value,label,icon?,count?,unavailable?}[]`, `value`, `onChange`, `busy`, `size` md/sm, `segmentPadX`, `fill`): radiogroup with the sliding tinted thumb;
+- `Segmented` (`options: {value,label,icon?,count?,unavailable?}[]`, `value`, `onChange`, `busy`, `size` md/sm, `segmentPadX`, `fill`): radiogroup with the sliding thumb;
   arrow keys skip unavailable options.
 - `TimePicker` (`value` "HH:MM", `onChange`, `width` 168): two scrolling columns.
 - `Select` (`options: SelectEntry[]` = `{value,label,icon?,disabled?} | {group} | {separator:true}`, `value`/`defaultValue`/`onValueChange`,
@@ -161,15 +166,14 @@ dark, glass and increased contrast (`bun scripts/kit-problem-shots.ts <out> all`
 | Form | Where | Props |
 | --- | --- | --- |
 | `ProblemState` | a page or pane that couldn't load or run; built on `Empty`, fills its parent (give it a size) and centres | `tone`, `icon`, `title`, `body?`, `primary?`, `secondary?`, `detail?`, `testId` |
-| `ProblemRow` | a failure inside a section; the `Card` geometry in the tone, buttons `sm`. `flush` draws it as one of a panel's own icon rows instead (no edge; 8 px inset, 16 px icon, text on the row-label column, 8 px radius tint, 4 px above and below): the Environment panel | the same, plus `flush` and `quiet` (the only button, for an offer that must not lead; not in a flush row) |
+| `ProblemRow` | a failure inside a section; the `Card` geometry with a glyph in the tone, buttons `sm`. `flush` draws it as one of a panel's own icon rows instead (no edge; 8 px inset, 16 px icon, text on the row-label column, 8 px radius tint, 4 px above and below): the Environment panel | the same, plus `flush` and `quiet` (the only button, for an offer that must not lead; not in a flush row) |
 | `toast.problem(title, options)` | a failed command or background job | `ToastOptions` plus `tone`, `icon`; `action` is the fix, `secondary` the one ghost button ("Details" or "Copy"), which closes the toast |
 
 `tone` is `info` (a setup step), `warning` (sign in, allow), `danger` (a failure) or `neutral` (a machine that is away); `icon` is a kit
 icon name or SVG source (`alert`, `lock`, `offline`, `failed`, `download`, `console`). `primary` and `secondary` are
 `{ label, onClick, testId?, busy? }`; test ids default to `<testId>-primary`, `-secondary`, `-details`, `-detail` (the text) and `-copy`.
-The colours, the tint steps of the icon card and row, and the Increase contrast treatment (tone edges 22 % / 17 % → 40 %, help text in
-full ink, the technical text at 72 %) are `theme.problem`; nothing in the component branches on contrast. `EmptyMedia` gained `tint` for
-the coloured icon card.
+The glyph colours and the Increase contrast treatment are `theme.problem`; nothing in the component branches on contrast. `EmptyMedia`
+takes a `color` for its glyph.
 
 **Using it.** The words come from `describeProblem(error, { action, goal?, machine? })` (`packages/kybern-client/src/problems.ts`) and
 `problemProps(view, context, testId?)` (`problems/props.ts`) turns the view into these props: the look of its kind (`problemLook`) and a
@@ -240,7 +244,7 @@ Items: `key`, `label`, `icon` | `mark` | `iconNode`, `preview` (italic, drawn as
 no `fontStyle`), `pinned` (no ✕), `dirty` (6 px dot until hover), `detail`/`extra` (counts, diff stats), `disabled`,
 `iconOnly`, `tooltip`, `testId`, `closeTestId`. Geometry: 28 (sm 24) high, padding 8 (sm 7), glyph 14, gap 6, label 13/500
 (sm 12/500), width 96–200 (pinned up to 320), ✕ 16 with radius 5 on the active and hovered tab. The active tab of a
-focused strip has no fill and a 2 × (width − 16) accent underline `underlineGap` below it (the strip's bottom edge); in
+focused strip has no fill and a 2 × (width − 16) ink underline `underlineGap` below it (the strip's bottom edge); in
 an unfocused split group the underline turns to ink and the label to secondary text (`markSingle` underlines a lone tab,
 so every group of a split marks its active tab). Overflow scrolls sideways with a 16 px `edgeFade`
 and a » menu; the active tab is kept in view (instantly: no per-frame JS). A tab that appears after mount fades in from

@@ -274,7 +274,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
 
 /** `text-muted-foreground/N`: the muted ink at N% of its own alpha. */
 export function muted(t: Theme, fraction: number): string {
-  return ink(t, (t.variant === 'dark' ? 0.58 : 0.598) * fraction)
+  return fraction >= 0.75 ? t.textSecondary : fraction >= 0.36 ? t.textTertiary : ink(t, t.levels.quaternary)
 }
 
 interface Entry {

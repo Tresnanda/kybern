@@ -18,7 +18,6 @@ import { providerLabel } from '../sidebar/model.ts'
 import { resumeSession } from './actions.ts'
 import { N } from './glyphs.ts'
 import { Dialog, DialogHeader, Menu, MenuItem, muted } from './overlay.tsx'
-import { Kbd } from '../kit/Kbd.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
@@ -152,7 +151,7 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
 
   return (
     <Dialog onClose={close} width={672} testId="sessions-dialog">
-      <DialogHeader title="Resume session" description="Pick a conversation and continue where you left off." onClose={close} />
+      <DialogHeader title="Resume session" onClose={close} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 20, paddingRight: 20, paddingTop: 8, paddingBottom: 12 }}>
         <Menu
           align="start"
@@ -207,11 +206,6 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
             for (const kind of kinds) void fetchProvider(kind, null, current)
           }}
         />
-      </div>
-      <div style={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 4 }}>
-        <Label color={small} size={13}>
-          Search sessions
-        </Label>
       </div>
       <div style={{ display: 'flex', paddingLeft: 20, paddingRight: 20 }}>
         <SearchField
@@ -363,17 +357,7 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
               Opening the saved conversation…
             </Label>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Kbd keys={['↑']} />
-              <Kbd keys={['↓']} />
-              <Label color={small} size={13}>
-                to browse ·
-              </Label>
-              <Kbd keys={['↵']} />
-              <Label color={small} size={13}>
-                to resume
-              </Label>
-            </div>
+            <div />
           )}
           <Button
             testId="sessions-resume"

@@ -10,7 +10,7 @@ const opaque = (variant: ThemeVariant) => buildThemeCssVariables(
 const none = { reduceTransparency: false, increaseContrast: false }
 const glass = (over: Partial<VariantMaterial> = {}): VariantMaterial => ({ ...DEFAULT_VARIANT_MATERIAL, material: 'translucent', contentOpacity: 90, ...over })
 const fills = (variant: ThemeVariant, scope: WindowScope, opacity: number, content = opacity, surface: number | null = null) => materialFor(variant, scope, opacity, content, surface)
-const FLOOR = { dark: 70, light: 55 } as const
+const FLOOR = { dark: 65, light: 55 } as const
 
 describe('formulas (default 90%)', () => {
   test('every opacity resolves to a real color, dark and light, never below the readability floor', () => {
@@ -30,12 +30,12 @@ describe('readability floor (Zeron contrast_checked_tint_alpha)', () => {
     const ratio = (a: number[], b: number[]) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
     const ok = (variant: ThemeVariant, percent: number, raised: boolean) => {
       const O = opaque(variant)
-      const coat = variant === 'dark' ? [0x18 * 0.8, 0x18 * 0.8, 0x18 * 0.8] : [255, 255, 255]
+      const coat = variant === 'dark' ? [0x10 * 0.8, 0x10 * 0.8, 0x11 * 0.8] : [255, 255, 255]
       const adverse = variant === 'dark' ? 255 : 0
       const p = percent / 100
       let bg = coat.map((c) => c * p + adverse * (1 - p))
       if (raised) { const tint = variant === 'dark' ? [255, 255, 255, 0.045] : [255, 255, 255, 0.55]; bg = bg.map((c, i) => tint[i]! * tint[3]! + c * (1 - tint[3]!)) }
-      const ink = variant === 'dark' ? 252 : 13
+      const ink = variant === 'dark' ? 0xed : 0x1b
       const text = ratio([ink, ink, ink], bg)
       const alpha = Number(O['--color-text-foreground-secondary']!.match(/([\d.]+)\)$/)![1])
       const muted = ratio([0, 1, 2].map((i) => ink * alpha + bg[i]! * (1 - alpha)), bg)
@@ -46,9 +46,8 @@ describe('readability floor (Zeron contrast_checked_tint_alpha)', () => {
       expect(ok(variant, FLOOR[variant], variant === 'dark')).toBe(true)
       expect(ok(variant, FLOOR[variant] - 5, variant === 'dark')).toBe(false)
     }
-    // The coat alone would have stopped at 65 in dark: the raised tint is what moves the floor.
-    expect(ok('dark', 65, false)).toBe(true)
-    expect(ok('dark', 65, true)).toBe(false)
+    // Dark: the coat alone stops there too.
+    expect(ok('dark', 60, false)).toBe(false)
   })
   test('unreadable colours set no floor, and ink that no coat can carry saturates it', () => {
     expect(coatFloor('dark', { '--color-background-surface': 'oklch(0.2 0 0)', '--color-text-foreground': '#fff', '--color-text-foreground-secondary': '#fff' })).toBe(0)
@@ -100,8 +99,8 @@ describe('coverage and the opaque backing rule', () => {
     for (const variant of ['dark', 'light'] as const) expect(materialCoverage(variant, O[variant], 'none', 15)).toBe(1)
   })
   test('the frame follows the more transparent of the two, and the opaque backing needs both at 100', () => {
-    expect(materialCoverage('dark', O.dark, 'window', 90, 60)).toBe(0.7)
-    expect(materialCoverage('dark', O.dark, 'window', 60, 95)).toBe(0.7)
+    expect(materialCoverage('dark', O.dark, 'window', 90, 60)).toBe(0.65)
+    expect(materialCoverage('dark', O.dark, 'window', 60, 95)).toBe(0.65)
     expect(materialCoverage('light', O.light, 'window', 60, 95)).toBe(0.6)
     expect(materialCoverage('light', O.light, 'window', 100, 100)).toBe(1)
     expect(materialCoverage('light', O.light, 'window', 100, 90)).toBe(0.9)
@@ -199,10 +198,10 @@ describe('theme cache', () => {
   test('stays bounded across a drag, and window glass is clear while controls stay opaque', () => {
     for (let o = 15; o <= 100; o++) { themeFor('dark', 'window', false, false); materialFor('dark', 'window', o) }
     expect(derivedThemeCount()).toBeLessThanOrEqual(24)
-    expect(THEMES.dark.surface).toBe('#181818')
+    expect(THEMES.dark.surface).toBe('#101011')
     const t = themeFor('dark', 'window', false, false)
     expect(t.content).toBe('rgba(0, 0, 0, 0)')
-    expect(t.surface).toBe('#181818')
+    expect(t.surface).toBe('#101011')
     expect(t.scope).toBe('window')
   })
 })
@@ -278,12 +277,12 @@ describe('Advanced defaults', () => {
 describe('quiet text on a frosted panel', () => {
   test('tertiary, placeholder and disabled text reach 4.5:1 at the floor; secondary keeps its lead', () => {
     const alpha = (c: string) => Number(c.match(/([\d.]+)\)$/)![1])
-    for (const [variant, tertiary, secondary] of [['dark', 0.66, 0.73], ['light', 0.62, 0.69]] as const) {
+    for (const [variant, tertiary, secondary] of [['dark', 0.67, 0.74], ['light', 0.67, 0.74]] as const) {
       const ink = frostQuietInk(variant, opaque(variant), fills(variant, 'window', 90).glass.frostStacked)!
       expect([alpha(ink.tertiary), alpha(ink.secondary)]).toEqual([tertiary, secondary])
     }
     // An opaque fill needs no lift: the theme's own alphas stand when they already pass.
-    expect(alpha(frostQuietInk('dark', opaque('dark'), 'rgba(0, 0, 0, 1)')!.secondary)).toBe(0.58)
+    expect(alpha(frostQuietInk('dark', opaque('dark'), 'rgba(0, 0, 0, 1)')!.secondary)).toBe(0.68)
     expect(frostQuietInk('dark', { '--color-background-surface': 'oklch(0.2 0 0)' }, 'rgba(46, 46, 46, 0.48)')).toBeNull()
   })
 })

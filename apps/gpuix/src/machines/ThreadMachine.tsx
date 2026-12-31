@@ -4,7 +4,7 @@
 import { placeMachine, threadPlace, type ThreadPlace } from '../../../../packages/kybern-client/src/threadPlace.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
-import { muted, Tip } from '../nav/overlay.tsx'
+import { Tip } from '../nav/overlay.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { SandboxBadge, SandboxPill, ThreadSandbox } from '../sandboxes/ThreadSandbox.tsx'
 import { glyphOfMachine, machineHub, useMachines } from './index.ts'
@@ -41,23 +41,9 @@ export function PlacePill({ thread, sandboxTestId = 'header-sandbox', machineTes
   return machineId ? <MachinePill machineId={machineId} testId={machineTestId} /> : null
 }
 
-/** The thread composer's footer, read-only (a new thread has the picker instead). */
+/** The thread composer's footer: a sandbox and its state. A machine is named once, in the title bar. */
 export function PlaceLine({ thread }: { thread: Placed }) {
-  const place = placeOf(thread)
-  const machineId = useOtherMachine(placeMachine(place))
-  if (place.kind === 'sandbox') return <ThreadSandbox thread={thread as Thread} testId="composer-sandbox" />
-  return machineId ? <ThreadMachine machineId={machineId} testId="composer-machine" /> : null
-}
-
-function ThreadMachine({ machineId, testId }: { machineId: string; testId?: string }) {
-  const t = useTheme()
-  const name = machineName(machineId)
-  return (
-    <div testId={testId} aria-label={`Runs on ${name}`} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0, paddingLeft: 4, paddingRight: 4 }}>
-      <MachineBadge glyph={glyphOfMachine(machineId)} size={14} />
-      <Label color={muted(t, 0.72)} size={12} lineHeight={16} truncate style={{ pointerEvents: 'none' }}>{`on ${name}`}</Label>
-    </div>
-  )
+  return placeOf(thread).kind === 'sandbox' ? <ThreadSandbox thread={thread as Thread} testId="composer-sandbox" /> : null
 }
 
 /** One compact pill (badge and name, the composer machine chip's pair) that sits with the title it qualifies. */

@@ -18,7 +18,7 @@ import { getClient, useApp } from '../state.ts'
 import { useNav } from '../nav/store.ts'
 import { loadProviders } from '../nav/live.ts'
 import { providerLabel } from '../sidebar/model.ts'
-import { Label, ink, useTheme } from '../ui.tsx'
+import { Label, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { N } from '../nav/glyphs.ts'
 import { Chevron } from '../motion/Chevron.tsx'
@@ -32,8 +32,6 @@ import { setAppearance, useAppearance } from './appearance.ts'
 import { useResource } from './resource.ts'
 import { defaultEditor, installedEditors, setDefaultEditor } from '../dock/editors.ts'
 import { setWrapLines, useWrapLines } from '../dock/filePrefs.ts'
-import { osLabels } from '../platform/os.ts'
-import { shortcutLabel } from '../platform/keys.ts'
 
 export function General() {
   const { settings: s } = useSettings()
@@ -43,19 +41,19 @@ export function General() {
   if (!s) return null
   return <>
     <Section title="New threads">
-      <Row title="Default agent" description="Used when you start a thread from a project." shared="default_provider"><Select label="Default agent" testId="settings-default-agent" value={s.default_provider} onChange={(value) => void updateSettings({ default_provider: value as ProviderKind })} options={[...oneGrokBuild(providers, { current: s.default_provider }).map((p) => ({ value: p.kind, label: p.display_name, disabled: !p.available, mark: p.kind })), ...(providers.some((p) => p.kind === s.default_provider) ? [] : [{ value: s.default_provider, label: providerLabel(s.default_provider), mark: s.default_provider }])]} /></Row>
+      <Row title="Default agent" shared="default_provider"><Select label="Default agent" testId="settings-default-agent" value={s.default_provider} onChange={(value) => void updateSettings({ default_provider: value as ProviderKind })} options={[...oneGrokBuild(providers, { current: s.default_provider }).map((p) => ({ value: p.kind, label: p.display_name, disabled: !p.available, mark: p.kind })), ...(providers.some((p) => p.kind === s.default_provider) ? [] : [{ value: s.default_provider, label: providerLabel(s.default_provider), mark: s.default_provider }])]} /></Row>
       <Row title="Default permissions" description={PERMISSION_HINT[s.default_permission_mode]} shared="default_permission_mode"><Select label="Default permissions" testId="settings-permissions" value={s.default_permission_mode} onChange={(value) => void updateSettings({ default_permission_mode: value as PermissionMode })} options={Object.entries(PERMISSION_LABEL).map(([value, label]) => ({ value, label }))} /></Row>
-      <Row title="Use a worktree for new threads" description="Each thread gets its own branch and folder. Projects can override this." shared="worktrees_default"><Switch aria-label="Use a worktree for new threads" testId="settings-worktrees" checked={s.worktrees_default} onCheckedChange={(worktrees_default) => void updateSettings({ worktrees_default })} /></Row>
+      <Row title="Use a worktree for new threads" description="Each thread gets its own branch and folder." shared="worktrees_default"><Switch aria-label="Use a worktree for new threads" testId="settings-worktrees" checked={s.worktrees_default} onCheckedChange={(worktrees_default) => void updateSettings({ worktrees_default })} /></Row>
+      <Row title="Remove worktrees of archived threads" description="Only clean, merged ones. Branches and conversations stay." shared="automatic_worktree_cleanup"><Switch aria-label="Remove worktrees of archived threads" testId="settings-cleanup" checked={s.automatic_worktree_cleanup ?? false} onCheckedChange={(automatic_worktree_cleanup) => void updateSettings({ automatic_worktree_cleanup })} /></Row>
     </Section>
-    <Section title="Worktrees"><Row title="Remove eligible archived worktrees" description="Automatically remove clean, merged worktrees after archiving. Keeps branches and conversation history; continuing restores the folder." shared="automatic_worktree_cleanup"><Switch aria-label="Remove eligible archived worktrees" testId="settings-cleanup" checked={s.automatic_worktree_cleanup ?? false} onCheckedChange={(automatic_worktree_cleanup) => void updateSettings({ automatic_worktree_cleanup })} /></Row></Section>
     <Section title="Threads">
-      <Row title="Generate thread titles" description="Names the thread from its first message using the agent." shared="generate_titles"><Switch aria-label="Generate thread titles" testId="settings-titles" checked={s.generate_titles} onCheckedChange={(generate_titles) => void updateSettings({ generate_titles })} /></Row>
-      {s.older_after !== undefined && <Row title="Move inactive threads to Older" description="Threads without a new turn move to the Older group at the bottom of their project. Nothing is archived." shared="older_after"><Select label="Move inactive threads to Older" testId="settings-older-after" value={olderAfter(s)} onChange={(value) => void updateSettings({ older_after: value as OlderAfter })} options={[...OLDER_AFTER_CHOICES]} /></Row>}
-      <Row title="Tell agents about Kybern" description="Adds a short guide to new agent sessions: how to show images, link notes and tasks, and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
-      <Row title="Ask before closing while threads work" description="Agents keep going after the window closes. The prompt lists them and offers to stop them."><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
+      <Row title="Generate thread titles" shared="generate_titles"><Switch aria-label="Generate thread titles" testId="settings-titles" checked={s.generate_titles} onCheckedChange={(generate_titles) => void updateSettings({ generate_titles })} /></Row>
+      {s.older_after !== undefined && <Row title="Move inactive threads to Older" description="Nothing is archived." shared="older_after"><Select label="Move inactive threads to Older" testId="settings-older-after" value={olderAfter(s)} onChange={(value) => void updateSettings({ older_after: value as OlderAfter })} options={[...OLDER_AFTER_CHOICES]} /></Row>}
+      <Row title="Tell agents about Kybern" description="Adds a short guide to new sessions, so agents can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
+      <Row title="Ask before closing while threads work" description="Agents keep going after the window closes."><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
     </Section>
     <FilesSection />
-    <Section title="Notes"><Row title="Global notes" description={`Notes that belong to no project. Shared keeps one set ${osLabels().onThisComputer} for every environment window. Switching never moves or deletes a note.`}><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row></Section>
+    <Section title="Notes"><Row title="Global notes" description={'Switching never moves or deletes a note.'}><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row></Section>
     <PreviewFolders />
   </>
 }
@@ -66,10 +64,10 @@ function FilesSection() {
   const [editor, setEditor] = useState(() => defaultEditor()?.id ?? '')
   const wrap = useWrapLines()
   return <Section title="Files">
-    <Row title="Open files in" description={editors.length ? `The editor File actions › Open in and ${shortcutLabel('⌘⇧O')} use. Picking another editor there makes it the default.` : 'No code editor was found in Applications. Install one to open files from their tabs.'}>
+    <Row title="Open files in" description={editors.length ? undefined : 'No code editor was found in Applications. Install one to open files from their tabs.'}>
       {editors.length > 0 && <Select label="Open files in" testId="settings-file-editor" value={editor} onChange={(value) => { setDefaultEditor(value); setEditor(value) }} options={editors.map((candidate) => ({ value: candidate.id, label: candidate.name }))} />}
     </Row>
-    <Row title="Wrap lines" description="Long lines in file tabs wrap at the tab's width. Off, they scroll sideways."><Switch aria-label="Wrap lines" testId="settings-file-wrap" checked={wrap} onCheckedChange={setWrapLines} /></Row>
+    <Row title="Wrap lines"><Switch aria-label="Wrap lines" testId="settings-file-wrap" checked={wrap} onCheckedChange={setWrapLines} /></Row>
   </Section>
 }
 
@@ -78,7 +76,7 @@ function PreviewFolders() {
   const t = useTheme()
   const { settings } = useSettings()
   const folders = settings?.preview_allowed_folders ?? []
-  return <Section title="Preview"><Row title="Allowed folders" description={folders.length > 0 ? 'Pages in these folders can open in Preview. Files inside your projects never need this.' : 'None yet. Kybern asks the first time a page outside your projects opens in Preview.'}>{folders.length > 0 && <div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={ink(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div>}</Row></Section>
+  return <Section title="Preview"><Row title="Allowed folders" description={folders.length > 0 ? 'Pages in these folders can open in Preview.' : 'Kybern asks the first time a page outside your projects opens.'}>{folders.length > 0 && <div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={tone(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div>}</Row></Section>
 }
 
 /** The desktop truncates the start of a path (`dir="rtl"`), so the folder's own name stays visible. */
@@ -96,7 +94,6 @@ export function Agents() {
     <Section title="Updates">
       <Row title="Update harnesses automatically" description="Check daily on this machine. Install when the agent's turns and background work are finished." shared="auto_update_harnesses"><Switch aria-label="Update harnesses automatically" testId="settings-harness-updates" checked={s.auto_update_harnesses} onCheckedChange={(auto_update_harnesses) => void updateSettings({ auto_update_harnesses })} /></Row>
       <Row title="Show when a harness has a new version" description="Ask each harness's release feed once a day. Nothing about you is sent." shared="check_harness_versions"><Switch aria-label="Show when a harness has a new version" testId="settings-harness-versions" checked={s.check_harness_versions ?? true} onCheckedChange={(check_harness_versions) => void updateSettings({ check_harness_versions })} /></Row>
-      <Row title="" description="Uses each CLI's updater or its existing Homebrew package. Custom binaries and version-managed installations stay under your control." />
       {!activeEnvironment().local && <Row title="Update the daemon automatically" description="Check the release feed daily on this machine. Install and restart when nothing is running." shared="auto_update_daemon"><Switch aria-label="Update the daemon automatically" checked={s.auto_update_daemon} onCheckedChange={(auto_update_daemon) => void updateSettings({ auto_update_daemon })} /></Row>}
       <DaemonUpdateRow />
     </Section>
@@ -175,7 +172,7 @@ function OmpProfiles() {
     else { if (value) next.env.OMP_PROFILE = value; else delete next.env.OMP_PROFILE }
     void updateSettings({ providers: { ...settings.providers, omp: next } })
   }
-  return <Section title="OMP profiles"><Row title="Default profile" description="For new chats."><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row>{projects.length > 0 && <><div testId="omp-project-overrides" tabIndex={0} onClick={()=>setExpanded(!expanded)} onKeyDown={e=>{if(e.key==='enter'||e.key==='space')setExpanded(!expanded)}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:18}}><Label color={t.text} size={14}>Project overrides</Label><Chevron open={expanded} source={N.chevronDown} turn={180} duration={0.25} size={14} color={t.textSecondary} /></div>{expanded&&<Row title="Project" description="Also applies to this project’s worktrees."><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Use default above" onSave={(value) => save(value, project)} /></div></Row>}</>}<Row title="" description="Existing chats keep their profile."/></Section>
+  return <Section title="OMP profiles"><Row title="Default profile for new chats"><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row>{projects.length > 0 && <><div testId="omp-project-overrides" tabIndex={0} onClick={()=>setExpanded(!expanded)} onKeyDown={e=>{if(e.key==='enter'||e.key==='space')setExpanded(!expanded)}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:18}}><Label color={t.text} size={14}>Project overrides</Label><Chevron open={expanded} source={N.chevronDown} turn={180} duration={0.25} size={14} color={t.textSecondary} /></div>{expanded&&<Row title="Project" description="Also applies to this project’s worktrees."><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Use default above" onSave={(value) => save(value, project)} /></div></Row>}</>}</Section>
 }
 
 export { About } from './About.tsx'

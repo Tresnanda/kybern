@@ -91,15 +91,15 @@ function cardShadow(t: Theme) {
     : [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0.5, color: 'rgba(0, 0, 0, 0.08)' }, { offsetX: 0, offsetY: 2, blurRadius: 6, spreadRadius: 0, color: 'rgba(0, 0, 0, 0.05)' }, { offsetX: 0, offsetY: 12, blurRadius: 32, spreadRadius: -4, color: 'rgba(0, 0, 0, 0.14)' }]
 }
 
-/** "Update All" in the card's header: accent text, no fill until hover. */
+/** "Update All" in the card's header: text, no fill until hover. */
 function UpdateAllButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   const t = useTheme()
   const c = useControls()
   return <div testId="harness-update-all" role="button" aria-label="Update All" aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
     onClick={() => { if (!disabled) onClick() }} onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onClick() }}
     paintTransform={pressTransform(!disabled, 0.96, 0.15, 0.15)}
-    style={{ display: 'flex', alignItems: 'center', height: 24, paddingLeft: 6, paddingRight: 6, borderRadius: 6, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { hover: { backgroundColor: c.acc(0.1) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }) }}>
-    <Label color={disabled ? t.textTertiary : c.accentFg} size={13} lineHeight={18} weight={500} style={{ pointerEvents: 'none' }}>Update All</Label>
+    style={{ display: 'flex', alignItems: 'center', height: 24, paddingLeft: 6, paddingRight: 6, borderRadius: 6, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { hover: { backgroundColor: c.ghost.hover }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }) }}>
+    <Label color={disabled ? t.textTertiary : t.text} size={13} lineHeight={18} weight={500} style={{ pointerEvents: 'none' }}>Update All</Label>
   </div>
 }
 
@@ -133,8 +133,8 @@ export function RailUpdateButton() {
         onClick={() => { if (pressedWhileOpen.current) { pressedWhileOpen.current = false; return setOpen(false) } setOpen(true) }}
         paintTransform={pressTransform()}
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 10, cursor: 'pointer', hover: { backgroundColor: ink(t, 0.06) } }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 14, backgroundColor: t.link, pointerEvents: 'none' }}>
-          {app && busy ? <Spinner size={14} color="#ffffff" /> : <Icon source={ICON.download} size={16} color="#ffffff" />}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 14, backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.09), pointerEvents: 'none' }}>
+          {app && busy ? <Spinner size={14} color={t.text} /> : <Icon source={ICON.download} size={16} color={t.text} />}
         </div>
       </div>
     </Tip>

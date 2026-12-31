@@ -22,7 +22,7 @@ const ONE_LIGHT: Palette = {
 }
 
 type Rgb = [number, number, number]
-const BASE: Record<'dark' | 'light', Rgb> = { dark: [24, 24, 24], light: [255, 255, 255] }
+const BASE: Record<'dark' | 'light', Rgb> = { dark: [16, 16, 17], light: [255, 255, 255] }
 
 /** `#rgb`, `#rrggbb`, `rgb()` or `rgba()` composited over `base`; null for anything else. */
 function parse(color: string, base: Rgb): Rgb | null {

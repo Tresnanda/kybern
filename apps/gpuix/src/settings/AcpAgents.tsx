@@ -334,7 +334,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   const action = (agent: AcpRegistryAgent) => added.has(agent.id)
     ? <Label color={t.textSecondary} size={13}>Added</Label>
     : agent.install
-      ? <Button testId={`acp-install-${agent.id}`} variant="primary" size="sm" busy={busy === agent.id} disabled={!!busy} onClick={() => setPending({ agent })}>Install</Button>
+      ? <Button testId={`acp-install-${agent.id}`} size="sm" busy={busy === agent.id} disabled={!!busy} onClick={() => setPending({ agent })}>Install</Button>
       : agent.allows_override && own?.id !== agent.id ? <Button testId={`acp-own-${agent.id}`} size="sm" onClick={() => { setOwn(agent); setOwnProgram('') }}>Use my copy</Button> : null
   const ownForm = (agent: AcpRegistryAgent) => own?.id === agent.id && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
     <TextField testId={`acp-own-program-${agent.id}`} label={`${agent.name} program`} mono autoFocus placeholder="/usr/local/bin/agent" value={ownProgram} onChange={setOwnProgram} width="100%" />

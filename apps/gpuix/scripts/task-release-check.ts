@@ -16,6 +16,7 @@ const app = await launch({ command: 'bun', args: [path.resolve('src/main.tsx')],
 try {
   await app.getByTestId('app-ready').waitFor({ timeoutMs: 30000 })
   await app.getByTestId('rail-tasks').click()
+  await app.getByTestId('task-filter-menu').click()
   await app.getByTestId('task-filter-all').waitFor()
   await app.getByTestId('task-filter-all').click()
   await app.getByTestId('task-search').fill('Short drag must not open')

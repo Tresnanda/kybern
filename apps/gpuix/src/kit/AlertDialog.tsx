@@ -19,12 +19,11 @@ import { pointerNav } from '../nav/store.ts'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
 
-
 import { Button, type ButtonVariant as ControlVariant } from './Button.tsx'
 import { SCALE } from '../motion/tokens.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import type { BackdropFilter } from '../native/backdrop.ts'
-import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
+import { frostBackdrop, frostFill, scrim, useGlass } from '../platform/glass.ts'
 import { GlassEdge } from './GlassEdge.tsx'
 
 // ─── Escape stack ─────────────────────────────────────────────────────────
@@ -250,7 +249,7 @@ export function AlertDialog({
           position={{ x: 0, y: 0 }}
           priority={5}
           testId={testId ? `${testId}-backdrop` : undefined}
-          style={{ width: size.width, height: size.height, backgroundColor: 'rgba(0, 0, 0, 0.6)' }}
+          style={{ width: size.width, height: size.height, backgroundColor: scrim(t) }}
         />
         <ModalLayer
           phase={presence.phase}

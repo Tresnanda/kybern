@@ -74,7 +74,7 @@ export function AttachedGroup({
               }}
             >
               <div testId={`completion-attached-${row.index}`} style={{ display: 'flex', width: CHECK, height: CHECK, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon source={G.check} size={CHECK} color={controls.accentFg} />
+                <Icon source={G.check} size={CHECK} color={controls.neutral.selFg} />
               </div>
               <div style={{ position: 'relative', display: 'flex', width: MEDIA, height: MEDIA, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
                 {row.preview ? (

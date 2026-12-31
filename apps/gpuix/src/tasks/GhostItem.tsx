@@ -6,7 +6,7 @@ import { isOpenStatus } from '@/state/tasksModel'
 import type { TaskItem } from '../../../../packages/kybern-client/src/types.ts'
 import { ProjectDot } from '../notes/kit.tsx'
 import { over } from '../theme.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { useGlass } from '../platform/glass.ts'
 import { PriorityGlyph, StatusGlyph } from './Glyphs.tsx'
 
@@ -41,7 +41,7 @@ export function GhostRow({ task, project }: { task: TaskItem; project: string })
       <Label color={isOpenStatus(task.status) ? t.text : t.textSecondary} size={13} truncate style={{ flexGrow: 1, minWidth: 0, pointerEvents: 'none' }}>{task.title || 'Untitled'}</Label>
       <div style={{ pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 8, width: 132, flexShrink: 0, paddingLeft: 12 }}>
         <ProjectDot projectId={task.scope === 'project' ? task.project_id ?? null : null} />
-        <Label color={ink(t, 0.6)} size={12} lineHeight={18} truncate style={{ pointerEvents: 'none' }}>{project}</Label>
+        <Label color={tone(t, 0.6)} size={12} lineHeight={18} truncate style={{ pointerEvents: 'none' }}>{project}</Label>
       </div>
       <div style={{ pointerEvents: 'none', display: 'flex', justifyContent: 'flex-end', width: 34, flexShrink: 0 }}>
         <Label color={t.textTertiary} size={12} lineHeight={18} style={{ pointerEvents: 'none' }}>{relativeTime(task.created_at, Date.now())}</Label>

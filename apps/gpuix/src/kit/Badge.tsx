@@ -7,6 +7,7 @@ import type { StyleDesc } from '@gpuix/react'
 import { useState } from 'react'
 import { getAppTypographyScale } from '@/lib/kit/appTypography'
 import { Label, useTheme } from '../ui.tsx'
+import { controlsFor } from './controls.ts'
 import { popAnimation, useCountPop } from './Pop.tsx'
 import { withAlpha } from './Switch.tsx'
 
@@ -30,9 +31,9 @@ export function Badge({ children, variant = 'default', size = 'default', icon, c
   const tint = (token: string) => withAlpha(t.v(token), t.variant === 'dark' ? 0.16 : 0.08)
   const look: Record<BadgeVariant, { bg: string; fg: string; hover?: string; border?: string }> = {
     default: { bg: t.v('--primary'), fg: t.v('--primary-foreground'), hover: withAlpha(t.v('--primary'), 0.9) },
-    destructive: { bg: t.v('--destructive'), fg: '#ffffff', hover: withAlpha(t.v('--destructive'), 0.9) },
+    destructive: { bg: controlsFor(t).destructive.bg, fg: '#ffffff', hover: controlsFor(t).destructive.hover },
     error: { bg: tint('--destructive'), fg: t.v('--destructive') },
-    info: { bg: tint('--info'), fg: t.v('--info-foreground') },
+    info: { bg: t.v('--secondary'), fg: t.v('--secondary-foreground') },
     outline: { bg: t.v('--color-background-elevated-primary-opaque'), fg: t.v('--color-text-foreground'), hover: t.v('--color-background-button-secondary-hover'), border: t.v('--color-border') },
     secondary: { bg: t.v('--secondary'), fg: t.v('--secondary-foreground'), hover: withAlpha(t.v('--secondary'), 0.9) },
     success: { bg: tint('--success'), fg: t.v('--success') },

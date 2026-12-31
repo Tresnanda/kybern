@@ -38,7 +38,7 @@ import type { Row } from './model.ts'
 const THRESHOLD = 6
 /** The gap before every project but the first (the header's 12px top padding). */
 const GAP = 12
-const HEADER = 28
+const HEADER = 30
 const END = 6
 const BLOCK_KINDS = new Set<Row['kind']>(['project', 'thread', 'child', 'more', 'no-threads', 'create-coordinator', 'older', 'archived'])
 export const inProjectBlock = (row: Row) => BLOCK_KINDS.has(row.kind)
@@ -423,7 +423,7 @@ function GhostRow({ row }: { row: Row }) {
   return (
     <div style={{ pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 8, height: header ? HEADER : (rowHeight(row) ?? 30), flexShrink: 0, paddingLeft: indent, paddingRight: 8 }}>
       {header && <Icon source={N.folder} size={16} color={t.textSecondary} />}
-      {(row.kind === 'thread' || row.kind === 'child') && <ProviderMark kind={row.thread.provider.kind} size={14} />}
+      {(row.kind === 'thread' || row.kind === 'child') && <ProviderMark kind={row.thread.provider.kind} size={12} quiet />}
       <Label color={header ? t.text : t.textSecondary} truncate style={{ pointerEvents: 'none' }}>{label}</Label>
     </div>
   )

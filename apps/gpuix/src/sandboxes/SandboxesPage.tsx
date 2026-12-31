@@ -1,7 +1,7 @@
 // The Sandboxes page: the two setup steps until a sandbox can be made, then what the sandboxes cost this month and the sandboxes
 // themselves, whichever machine keeps them. Threads are in the sidebar; here a sandbox only says who uses it. Services, sign-ins
 // and the monthly limit are kept in Settings → Sandboxes.
-import { useWindowSize } from '@gpuix/react'
+import { useContentWidth } from '../shell/panel.ts'
 import { useState } from 'react'
 import { Button } from '../kit/Button.tsx'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
@@ -58,7 +58,7 @@ function InUse({ sandboxes, cost, problem, costProblem, again }: ReturnType<type
   const t = useTheme()
   // Only another machine's threads are in a sandbox: this computer can't start one.
   const here = useSandboxesOn()
-  const width = useWindowSize({ intervalMs: 300 }).width - 60
+  const width = useContentWidth()
   const gutter = Math.max(width < 640 ? 12 : 32, (width - COLUMN) / 2)
   const inset = { display: 'flex', flexDirection: 'column', paddingLeft: gutter + 12, paddingRight: gutter + 12 } as const
   return <virtual-list testId="sandboxes-page" style={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>

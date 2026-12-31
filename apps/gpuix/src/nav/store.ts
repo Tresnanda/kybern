@@ -13,7 +13,7 @@ import type {
   ThreadId,
 } from '../../../../packages/kybern-client/src/types.ts'
 
-/** Rail destinations (`views/NavRail.tsx`). Settings is an overlay, not a page. */
+/** The places in the sidebar (`sidebar/Nav.tsx`). Settings is an overlay, not a page. */
 export type Page = 'home' | 'notes' | 'tasks' | 'schedules' | 'sandboxes' | 'pulls' | 'usage'
 
 /** A view the reader can go back to (`state/navHistory.ts` `NavEntry`). */
@@ -44,7 +44,6 @@ export interface NavState {
   page: Page
   settingsOpen: boolean
   /** Pull requests hide the thread panel; ⌘B peeks it there. */
-  pullsPeek: boolean
   /** The last panel toggle came from the keyboard: it changes without motion. */
   panelInstant: boolean
   /** The last change came from a window shortcut (⌘K, ⌘N, ⌘[, ⌘], ⌘↑, ⌘,), not the
@@ -97,7 +96,6 @@ export const DEFAULT_FILTER: SidebarFilter = { threads: 'all', agent: null }
 const initialNav: NavState = {
   page: 'home',
   settingsOpen: false,
-  pullsPeek: false,
   panelInstant: false,
   keyboardNav: false,
   history: { entries: [], index: -1 },

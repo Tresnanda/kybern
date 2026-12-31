@@ -44,7 +44,7 @@ export interface SegmentedProps {
   segmentPadX?: number
   /** Stretch to the parent's width with equal segments (`FULL_WIDTH_SEGMENTS`). */
   fill?: boolean
-  /** `neutral`: an ink thumb instead of the accent tint (Tasks and Notes). */
+  /** Both draw the raised neutral thumb; kept while callers still name one. */
   tone?: 'accent' | 'neutral'
   testId?: string
   style?: StyleDesc
@@ -55,7 +55,7 @@ type Box = { x: number; w: number }
 /** The small track's thumb sits concentric inside the track (the track's radius less its 2 px inset), so a toolbar's segmented control shares a `sm` button's corner. */
 const THUMB_SM = CONTROL.sm.radius - 2
 
-export function Segmented({ options, value, onChange, busy = false, 'aria-label': label, size = 'md', segmentPadX, fill = false, tone = 'accent', testId, style }: SegmentedProps) {
+export function Segmented({ options, value, onChange, busy = false, 'aria-label': label, size = 'md', segmentPadX, fill = false, tone = 'neutral', testId, style }: SegmentedProps) {
   const t = useTheme()
   const c = useControls()
   const neutral = tone === 'neutral'

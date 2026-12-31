@@ -23,7 +23,7 @@ import { RADIUS } from '../kit/controls.ts'
 import { Spinner } from '../kit/Spinner.tsx'
 import { N } from '../nav/glyphs.ts'
 import { getState } from '../state.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { SWATCHES } from './colors.ts'
 import { switchSpace } from './current.ts'
 import { SPACE_GLYPHS } from './glyphs.ts'
@@ -307,7 +307,7 @@ function Cell({ index, label, glyph, selected, fill, fg, focused, onPick }: { in
         ...(focused ? { borderWidth: 2, borderColor: t.composerFocusBorder } : {}),
       }}
     >
-      {glyph ? <Icon source={glyph} size={18} color={selected ? fg : ink(t, 0.62)} /> : <Label color={selected ? fg : ink(t, 0.62)} size={13} weight={600}>{label ?? ''}</Label>}
+      {glyph ? <Icon source={glyph} size={18} color={selected ? fg : tone(t, 0.62)} /> : <Label color={selected ? fg : tone(t, 0.62)} size={13} weight={600}>{label ?? ''}</Label>}
     </div>
   )
 }

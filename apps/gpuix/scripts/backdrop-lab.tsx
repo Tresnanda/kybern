@@ -9,7 +9,7 @@ const mode = process.env.BACKDROP_MODE ?? 'dialog'
 const dim = Number(process.env.BACKDROP_DIM ?? 0.6)
 function Backdrop() {
   const size = useWindowSize({ intervalMs: 250 })
-  if (mode === 'dialog') return <Dialog onClose={() => {}} width={300} dim={dim}><Label color="#000000">Dialog</Label></Dialog>
+  if (mode === 'dialog') return <Dialog onClose={() => {}} width={300}><Label color="#000000">Dialog</Label></Dialog>
   if (mode === 'old') return <PopupLayer fade={{ opacity: dim }} position={{ x: 0, y: 0 }} priority={3} style={{ width: size.width, height: size.height, backgroundColor: '#000000' }} />
   if (mode === 'new') return <PopupLayer fade={{}} backing={`rgba(0, 0, 0, ${dim})`} position={{ x: 0, y: 0 }} priority={3} style={{ width: size.width, height: size.height }} />
   if (mode.startsWith('raw')) {

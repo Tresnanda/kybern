@@ -14,7 +14,7 @@ try {
  for(const scene of process.argv.slice(2).length?process.argv.slice(2):['home','thread','tasks','settings']) {
   if(scene==='thread') {const row=app.getByTestId(`thread-${process.env.KYBERN_IDLE_THREAD}`); await row.waitFor({timeoutMs:30000});await row.click()}
   else await app.getByTestId(`rail-${scene}`).click()
-  if(scene==='tasks') {await app.getByTestId('task-filter-all').waitFor();await app.getByTestId('task-filter-all').click();if(await app.getByTestId('task-view-board').count()) await app.getByTestId('task-view-board').click(); else await app.getByText('Board').click()}
+  if(scene==='tasks') {await app.getByTestId('task-filter-menu').click();await app.getByTestId('task-filter-all').waitFor();await app.getByTestId('task-filter-all').click();if(await app.getByTestId('task-view-board').count()) await app.getByTestId('task-view-board').click(); else await app.getByText('Board').click()}
   await Bun.sleep(10000)
   const cpu0=cpuSeconds(fixture.pid), gpu0=gpuNs().get(fixture.pid)??0, before=fixture.counts(), started=performance.now()
   await Bun.sleep(15000)

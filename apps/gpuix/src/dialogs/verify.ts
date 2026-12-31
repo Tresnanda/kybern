@@ -26,7 +26,7 @@ try {
   await click('rail-settings'); await click('settings-tab-accounts'); await click('account-add')
   await app.getByTestId('account-provider').waitFor(); await shot('account')
   await click('dialog-close'); await click('settings-back')
-  await click('app-menu'); await app.getByText('Add project').click()
+  await click('add-project')
   if (process.env.KYBERN_VERIFY_REMOTE === '1') {
     await app.getByTestId('project-picker-path').waitFor()
     await app.getByTestId('project-picker-path').fill(project)

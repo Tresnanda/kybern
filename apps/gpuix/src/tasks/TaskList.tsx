@@ -15,7 +15,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { Icon } from '../icons.tsx'
 import { ProjectDot } from '../notes/kit.tsx'
 import { N } from '../nav/glyphs.ts'
-import { ink, Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { raisedFill, useGlass } from '../platform/glass.ts'
 import type { GlassTokens } from '../theme.ts'
 import { over } from '../theme.ts'
@@ -308,7 +308,7 @@ export const TaskRow = memo(function TaskRow({
             {/* `.proj` (132px, dot and name) then `.age` (34px, right-aligned). */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: 132, flexShrink: 0, paddingLeft: 12 }}>
               <ProjectDot projectId={task.scope === 'project' ? task.project_id ?? null : null} />
-              <Label color={ink(t, 0.6)} size={12} lineHeight={18} truncate style={{ pointerEvents: 'none', userSelect: 'none' }}>{project}</Label>
+              <Label color={tone(t, 0.6)} size={12} lineHeight={18} truncate style={{ pointerEvents: 'none', userSelect: 'none' }}>{project}</Label>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', width: 34, flexShrink: 0 }}>
               <Label color={t.textTertiary} size={12} lineHeight={18} style={{ pointerEvents: 'none', userSelect: 'none' }}>{relativeTime(task.created_at, Date.now())}</Label>
@@ -353,7 +353,7 @@ function CardLines({ task, detail, check, checkShown = false }: { task: TaskItem
     <div testId={`task-drag-${task.id}`} style={{ display: 'flex', flexDirection: 'column', marginTop: 6, flexShrink: 0, width: '100%', pointerEvents: 'none' }}>
       <Label color={isOpenStatus(task.status) ? t.text : t.textSecondary} size={13} lineHeight={18} style={{ width: '100%', pointerEvents: 'none', userSelect: 'none' }}>{task.title || 'Untitled'}</Label>
     </div>
-    {!!detail && <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 10 }}><Label color={ink(t, 0.6)} size={12} lineHeight={16} truncate style={{ pointerEvents: 'none' }}>{detail}</Label></div>}
+    {!!detail && <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 10 }}><Label color={tone(t, 0.6)} size={12} lineHeight={16} truncate style={{ pointerEvents: 'none' }}>{detail}</Label></div>}
   </>
 }
 
@@ -430,7 +430,7 @@ export function TaskBoard({
             <Label color={t.text} size={13} lineHeight={19.5} weight={500}>
               {STATUS_LABEL[column.status]}
             </Label>
-            <CountPop value={column.tasks.length} context={countContext} color={t.textTertiary} size={13} lineHeight={19.5} />
+            {column.tasks.length > 0 && <CountPop value={column.tasks.length} context={countContext} color={t.textTertiary} size={13} lineHeight={19.5} />}
             <div style={{ flexGrow: 1 }} />
             {(column.status === 'inbox' || column.status === 'todo') && (
               <AddButton testId={`task-board-add-${column.status}`} onClick={() => quickAdd(column.status as 'inbox' | 'todo')} inset={4} />

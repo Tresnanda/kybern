@@ -54,11 +54,11 @@ export function UpdateCapsule({ children, label, busy = false, disabled = false,
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexShrink: 0,
         height: CAPSULE.height, minWidth: CAPSULE.minWidth, paddingLeft: CAPSULE.padX, paddingRight: CAPSULE.padX, borderRadius: CAPSULE.height / 2,
-        backgroundColor: c.acc(0.18), cursor: off ? 'default' : 'pointer',
-        ...(off ? {} : { hover: { backgroundColor: c.acc(0.24) }, active: { backgroundColor: c.acc(0.28) }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
+        backgroundColor: c.secondary.bg, cursor: off ? 'default' : 'pointer',
+        ...(off ? {} : { hover: { backgroundColor: c.secondary.hover }, active: { backgroundColor: c.secondary.press }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
       }}>
-      {busy && <Spinner size={12} color={c.accentFg} />}
-      {(!busy || /\d/.test(children)) && <Label color={c.accentFg} size={12} lineHeight={16} weight={600} style={{ whiteSpace: 'nowrap', pointerEvents: 'none' }}>{children}</Label>}
+      {busy && <Spinner size={12} color={c.secondary.fg} />}
+      {(!busy || /\d/.test(children)) && <Label color={c.secondary.fg} size={12} lineHeight={16} weight={600} style={{ whiteSpace: 'nowrap', pointerEvents: 'none' }}>{children}</Label>}
     </div>
   )
 }

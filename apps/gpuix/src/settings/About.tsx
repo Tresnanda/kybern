@@ -23,10 +23,10 @@ type Line = { text: string; tone?: 'muted' | 'warning' | 'error' }
 /** `Row` with a description of several lines (desktop rows use spans with roles). */
 function DetailRow({ title, lines, children, testId }: { title: string; lines: Line[]; children?: React.ReactNode; testId?: string }) {
   const t = useTheme()
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16 }}>
+  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={21} weight={500}>{title}</Label>
-      {lines.map((line, i) => <Label key={i} color={line.tone === 'error' ? t.red : line.tone === 'warning' ? t.text : t.textSecondary} size={14} lineHeight={21.7} style={{ maxWidth: 451 }}>{line.text}</Label>)}
+      <Label color={t.text} size={14} lineHeight={20} weight={500}>{title}</Label>
+      {lines.map((line, i) => <Label key={i} color={line.tone === 'error' ? t.red : line.tone === 'warning' ? t.text : t.textSecondary} size={13} lineHeight={18} style={{ maxWidth: 451 }}>{line.text}</Label>)}
     </div>
     {children && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{children}</div>}
   </div>
@@ -78,18 +78,24 @@ function UpdateTrackRow() {
   </Row>
 }
 
+/** A detail nobody changes here: its name leads and its value trails, selectable. */
+function Fact({ title, children }: { title: string; children: string }) {
+  const t = useTheme()
+  return <Row title={title}><Label color={t.textSecondary} size={13} lineHeight={20} truncate style={{ userSelect: 'text' }}>{children}</Label></Row>
+}
+
 export function About() {
   const info = useResource('daemon.info', {})
   return <>
-    <Section title="About">
+    <Section>
       <AppUpdateRow />
       <UpdateTrackRow />
-      {info.error ? <div style={{ padding: 16 }}><ProblemLine error={info.error} action="read this machine's details" retry={info.refresh} testId="about-problem" /></div> : <>
-        <Row title="Daemon" description={info.data?.version ?? '…'} />
-        <Row title="Protocol" description={info.data ? String(info.data.protocol_version) : '…'} />
-        <Row title="Host" description={info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'} />
-        <Row title="Data" description={info.data?.data_dir ?? '…'} />
-      </>}
+      {info.error ? <div style={{ padding: 16 }}><ProblemLine error={info.error} action="read this machine's details" retry={info.refresh} testId="about-problem" /></div> : [
+        <Fact key="Daemon" title="Daemon">{info.data?.version ?? '…'}</Fact>,
+        <Fact key="Protocol" title="Protocol">{info.data ? String(info.data.protocol_version) : '…'}</Fact>,
+        <Fact key="Host" title="Host">{info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}</Fact>,
+        <Fact key="Data" title="Data">{info.data?.data_dir ?? '…'}</Fact>,
+      ]}
     </Section>
     <Section title="Command line"><CommandLineRow /></Section>
     <PageBlock><Notice /></PageBlock>
@@ -148,7 +154,7 @@ function CommandLineRow() {
   const canInstall = !status.installed && !status.problem
   return <DetailRow title="Terminal command" testId="about-cli" lines={[{ text: description }, ...notes]}>
       {status.installed && status.shadowed && other && <Button testId="cli-remove-other" disabled={busy !== null} onClick={() => void run('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove older copy'}</Button>}
-      {canInstall && <Button testId="cli-install" variant="primary" disabled={busy !== null} onClick={() => void run('install')}>{busy === 'install' ? 'Installing…' : status.needs_admin ? 'Install…' : 'Install'}</Button>}
+      {canInstall && <Button testId="cli-install" disabled={busy !== null} onClick={() => void run('install')}>{busy === 'install' ? 'Installing…' : status.needs_admin ? 'Install…' : 'Install'}</Button>}
       {status.installed && <Button testId="cli-uninstall" disabled={busy !== null} onClick={() => void run('uninstall')}>{busy === 'uninstall' ? 'Uninstalling…' : 'Uninstall'}</Button>}
   </DetailRow>
 }

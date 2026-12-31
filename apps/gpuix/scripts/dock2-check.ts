@@ -61,7 +61,7 @@ try {
         await app.screenshot({ path: `${out}/${tab}-${appearance}.png` })
       }
     }
-    await app.getByTestId('dock-collapse').click(); await absent(app.getByTestId('dock-tasks')); await absent(app.getByTestId('right-dock'))
+    await app.getByTestId('dock-toggle').click(); await absent(app.getByTestId('dock-tasks')); await absent(app.getByTestId('right-dock'))
     await app.close(); app = undefined; pid = undefined
   }
   console.log('PASS dock Notes/Tasks, lazy thread note creation, autosave, Return task creation, unmount')

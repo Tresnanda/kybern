@@ -18,7 +18,7 @@ import { FigureSet, IconTile } from './layout.tsx'
 import { iconSource, Line } from './text.tsx'
 import { UiChildren, UiNodeView } from './Node.tsx'
 import { bool, display, json, num, oneOf, str, textOf } from './props.ts'
-import { INKS, inkColor, textColor, TONES, type UiInk, type UiTone } from './tones.ts'
+import { INKS, inkColor, textColor, type UiInk } from './tones.ts'
 import { Available, textWidth, useAvailable, useMeasuredWidth } from './width.tsx'
 
 export function Stat({ node }: { node: UiElement }) {
@@ -143,7 +143,7 @@ export function Item({ node }: { node: UiElement }) {
 function Bar({ ratio, color, height = 6 }: { ratio: number; color: string; height?: number }) {
   const t = useTheme()
   const [ref, width] = useMeasuredWidth()
-  return <div ref={ref} style={{ display: 'flex', height, borderRadius: height / 2, overflow: 'hidden', backgroundColor: alpha(color, t.variant === 'dark' ? 0.24 : 0.16) }}>
+  return <div ref={ref} style={{ display: 'flex', height, borderRadius: height / 2, overflow: 'hidden', backgroundColor: color === t.text ? ink(t, 0.1) : alpha(color, t.variant === 'dark' ? 0.2 : 0.14) }}>
     <MeterFill value={ratio} length={width} thickness={height} radius={height / 2} color={color} />
   </div>
 }
@@ -165,7 +165,7 @@ export function Progress({ node }: { node: UiElement }) {
   const max = num(node.props, 'max', 100) || 100
   const value = num(node.props, 'value', 0)
   const label = str(node.props, 'label')
-  const tone = oneOf<UiTone>(node.props, 'tone', TONES, 'accent')
+  const tone = oneOf<UiInk>(node.props, 'tone', INKS, 'ink')
   const ratio = Math.max(0, Math.min(1, value / max))
   const shown = label && uiLevelText(value, max, { label })
   return <Measured testId={`ui-${node.id}`} role="progressbar" now={value} max={max} label={label} {...(shown ? { value: shown } : {})}>
@@ -179,7 +179,7 @@ export function Meter({ node }: { node: UiElement }) {
   const min = num(node.props, 'min', 0), max = num(node.props, 'max', 100)
   const value = num(node.props, 'value', min)
   const high = num(node.props, 'high'), low = num(node.props, 'low')
-  const asked = oneOf<UiInk>(node.props, 'tone', INKS, 'accent')
+  const asked = oneOf<UiInk>(node.props, 'tone', INKS, 'ink')
   const tone: UiInk = high !== undefined && value >= high ? 'danger' : low !== undefined && value >= low ? 'warning' : asked
   const label = str(node.props, 'label')
   const shown = label && uiLevelText(value, max, { min, label })
@@ -242,7 +242,7 @@ export function Steps({ node }: { node: UiElement }) {
       {steps.map((s, i) => <div key={s.id} testId={`ui-${node.id}-step-${i}`} role="button" aria-label={`Step ${i + 1}: ${named(i)}`} onClick={() => go(i)}
         style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', flexGrow: 1, flexBasis: 0, minWidth: 0, height: 16, marginTop: -6, cursor: 'pointer' }}>
         <div style={{ height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.08) }}>
-          <div paintTransform={fillTransform(i <= at)} style={{ height: 4, borderRadius: 2, backgroundColor: t.link, ...(PATCHED_NATIVE || i <= at ? {} : { opacity: 0 }) }} />
+          <div paintTransform={fillTransform(i <= at)} style={{ height: 4, borderRadius: 2, backgroundColor: t.text, ...(PATCHED_NATIVE || i <= at ? {} : { opacity: 0 }) }} />
         </div>
       </div>)}
     </div>

@@ -125,7 +125,7 @@ function pulseOpacity(phase: number): number {
 export function MatrixLoader({
   variant = 'orbit',
   cycle = 1200,
-  alpha = 0.58 * 0.7,
+  alpha = 0.6,
   dot = 2,
   gap = 2,
   rounded,
@@ -134,7 +134,7 @@ export function MatrixLoader({
 }: {
   variant?: MatrixVariant
   cycle?: number
-  /** Ink opacity, like the desktop's `text-muted-foreground/70` (0.58 × 0.7). */
+  /** Ink opacity at a dot's peak, and at rest under Reduce Motion: a running thread is something people look for. */
   alpha?: number
   dot?: number
   gap?: number
@@ -161,7 +161,7 @@ export function MatrixLoader({
             const i = r * 4 + c
             const hidden = isRounded && ROUNDED_GAPS.has(i)
             const phase = REDUCED_MOTION ? 1 : ((((time - d[i]!) % cycle) + cycle) % cycle) / cycle
-            const opacity = hidden ? 0 : NATIVE_PAINT_ANIMATIONS && !REDUCED_MOTION ? 1 : pulseOpacity(phase)
+            const opacity = hidden ? 0 : NATIVE_PAINT_ANIMATIONS || REDUCED_MOTION ? 1 : pulseOpacity(phase)
             return <div key={c} {...(NATIVE_PAINT_ANIMATIONS && loop.running && !REDUCED_MOTION && !hidden ? { paintAnimation: { kind: 'matrix', cycleMs: cycle, delayMs: d[i] } } : {})} style={{ width: dot, height: dot, borderRadius: 0.5, backgroundColor: rgb ? `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha * opacity})` : ink(t, alpha * opacity) }} />
           })}
         </div>

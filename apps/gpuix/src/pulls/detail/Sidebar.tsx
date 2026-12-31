@@ -26,7 +26,7 @@ import { useFlash } from './useFlash.ts'
 /** Auto-merge's method in words, not GitHub's enum. */
 const AUTO_METHOD: Record<string, string> = { squash: 'Squash', merge: 'Merge commit', rebase: 'Rebase' }
 
-const BUCKET_TONE = { failed: 'danger', pending: 'warning', passed: 'success', skipped: 'neutral' } as const satisfies Record<string, Tone>
+const BUCKET_TONE = { failed: 'danger', pending: 'neutral', passed: 'success', skipped: 'neutral' } as const satisfies Record<string, Tone>
 
 /** One check's mark. Running is a still amber arc on a faint ring: only the verdict card's glyph spins (a native spinner is ~12% CPU each). */
 export function CheckGlyph({ group, size = 14 }: { group: CheckGroup; size?: number }) {

@@ -14,7 +14,6 @@ import { agentName } from './model.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { useControls } from '../kit/controls.ts'
 import { Button } from '../kit/Button.tsx'
-import { Kbd } from '../kit/Kbd.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { glyph, Icon } from '../icons.tsx'
 import { T } from '../transcript/glyphs.ts'
@@ -129,13 +128,13 @@ export function useWaitingBar(): StyleDesc {
   const t = useTheme(), c = useControls(), g = useGlass()
   const light = t.variant === 'light'
   return { display: 'flex', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 8, borderRadius: 12,
-    backgroundColor: g.on ? 'rgba(51, 134, 214, 0.13)' : c.acc(light ? 0.055 : 0.09),
-    boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1, color: c.acc(light ? 0.18 : 0.24), inset: true } }
+    backgroundColor: g.on ? g.raised : c.ink(light ? 0.03 : 0.05),
+    boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1, color: c.ink(light ? 0.08 : 0.09), inset: true } }
 }
 export function WaitingTile({ icon }: { icon: string }) {
-  const t = useTheme(), c = useControls()
-  return <div style={{ display: 'flex', width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, flexShrink: 0, backgroundColor: c.acc(t.variant === 'light' ? 0.12 : 0.2) }}>
-    <Icon source={icon} size={14} color={c.accentFg} />
+  const c = useControls()
+  return <div style={{ display: 'flex', width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, flexShrink: 0, backgroundColor: c.chip.bg }}>
+    <Icon source={icon} size={14} color={c.kbd.fg} />
   </div>
 }
 
@@ -145,7 +144,6 @@ export function AnswerBar({ ask, live, tools, onReply }: { ask: VisualAsk; live:
   // No embedded page to choose in: the bar says so, offers the composer to answer in words, and Skip. There is no send button.
   const words = !webHost.available
   const copy = answerBarCopy(webHost.available, ask.kind, ask.agent, ask.draftLabel)
-  const light = t.variant === 'light'
   const sendingNow = ask.state === 'sending'
   const ready = !!ask.draftLabel && !sendingNow
   const hint = ask.state === 'error' ? ANSWER_COPY.sendError : ask.late ? `${ask.agent} stopped waiting. Send ${ask.draftLabel} as a message.` : copy.hint
@@ -163,12 +161,11 @@ export function AnswerBar({ ask, live, tools, onReply }: { ask: VisualAsk; live:
     {!words && <div paintTransform={{ initial: false, animate: { opacity: ready || sendingNow ? 1 : 0.45 }, transition: { duration: HOVER_FADE.duration, ease: [...EASE.out] as [number, number, number, number] }, retain: true }} style={{ display: 'flex', flexShrink: 0 }}>
       <div testId="visual-answer-send" role="button" tabIndex={ready ? 0 : -1} aria-disabled={!ready || undefined} aria-label={answerAction(ask.kind, ask.draftLabel)}
         onClick={ready ? ask.submit : undefined} onKeyDown={e => { if (ready && (e.key === 'enter' || e.key === 'space')) ask.submit() }}
-        style={{ display: 'flex', alignItems: 'center', gap: 6, height: 28, paddingLeft: 10, paddingRight: 6, borderRadius: 8, cursor: ready ? 'pointer' : 'default',
-          backgroundColor: c.acc(light ? 0.14 : 0.3), ...(ready ? { hover: { backgroundColor: c.acc(light ? 0.2 : 0.38) }, active: { backgroundColor: c.acc(light ? 0.24 : 0.24) } } : {}),
+        style={{ display: 'flex', alignItems: 'center', gap: 6, height: 28, paddingLeft: 10, paddingRight: 10, borderRadius: 8, cursor: ready ? 'pointer' : 'default',
+          backgroundColor: c.primary.bg, ...(ready ? { hover: { backgroundColor: c.primary.hover }, active: { backgroundColor: c.primary.press } } : {}),
           focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 1 } }}>
-        {sendingNow && <Spinner size={12} color={c.accentFg} />}
-        <Label color={c.accentFg} size={12} lineHeight={16} weight={600}>{sendingNow ? ANSWER_COPY.sending : answerAction(ask.kind, ask.draftLabel)}</Label>
-        {!sendingNow && <div style={{ display: 'flex', borderRadius: 4, boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1, color: c.acc(0.5), inset: true } }}><Kbd keys={['↵']} /></div>}
+        {sendingNow && <Spinner size={12} color={c.primary.fg} />}
+        <Label color={c.primary.fg} size={12} lineHeight={16} weight={600}>{sendingNow ? ANSWER_COPY.sending : answerAction(ask.kind, ask.draftLabel)}</Label>
       </div>
     </div>}
   </div>
@@ -213,12 +210,12 @@ export function VisualAnswerStub({ approval, count }: { approval: ApprovalReques
 
 /** What waits out of view, and Show. `id` is what registered `registerAnswerReveal`. */
 export function WaitingStub({ id, icon, title, hint, count }: { id: string; icon: string; title: string; hint: ReactNode; count: number }) {
-  const t = useTheme(), c = useControls()
+  const t = useTheme()
   return <div testId="visual-answer-stub" style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 12, paddingBottom: 10, paddingLeft: 14, paddingRight: 10 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
       <WaitingTile icon={icon} />
       <Label color={t.text} size={14} lineHeight={20} weight={600} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</Label>
-      {count > 1 && <Label color={c.accentFg} size={11.5} lineHeight={14} weight={600}>{`1 of ${count}`}</Label>}
+      {count > 1 && <Label color={t.textSecondary} size={11.5} lineHeight={14} weight={600}>{`1 of ${count}`}</Label>}
       <Button size="sm" variant="secondary" testId="visual-answer-show" icon={UP} style={{ height: 26 }} onClick={() => reveals.get(id)?.()}>{ANSWER_COPY.show}</Button>
     </div>
     <div style={{ display: 'flex', marginLeft: 34, minWidth: 0 }}>{typeof hint === 'string' ? <Label color={t.textTertiary} size={12} lineHeight={17}>{hint}</Label> : hint}</div>

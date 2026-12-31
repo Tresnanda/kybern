@@ -113,7 +113,7 @@ export function TrayFrame({ children, testId = 'landing-tray' }: { children: Rea
   const g = useGlass()
   // `--composer-backing-surface` (`kybern.css:12`, the light mix in `theme.logic`). With any glass on it takes the composer
   // card's own 90% (`--composer-surface`, `kit.css:2659`), so the strip is never an opaque slab above a translucent card.
-  const solid = t.variant === 'dark' ? '#222222' : t.v('--composer-backing-surface')
+  const solid = t.v('--composer-backing-surface')
   const backing = t.scope === 'none' ? solid : alpha(solid, 0.9)
   return (
     <div

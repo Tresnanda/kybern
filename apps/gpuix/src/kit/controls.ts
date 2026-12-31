@@ -1,9 +1,10 @@
 // The control system's tokens (ADE-55, Direction C "Tinted state"): the radius, height and spacing scales every control
 // reads, and the colour tokens of the control fills. Spec: `.kybern-artifacts/ade-55-design/spec.md` §1, §5.
 //
-// Colour means state: the commit action and every selection share one translucent accent tint, never a solid slab.
-// Neutrals are ink alphas, so a control composites on any surface, including whole-window glass (`platform/glass.ts` rule),
+// The commit action is the accent, one per surface, with links and focus the only other places it appears. Every selection, switch
+// and progress bar is a step of ink. Neutrals are ink alphas, so a control composites on any surface, including whole-window glass (`platform/glass.ts` rule),
 // and the dark column serves Solid dark and glass alike. Nothing outside this file hard-codes 8/10/14 or 28/32.
+import { ACCENT } from '../shared/lib/kit/theme/theme.logic.ts'
 import type { Theme } from '../theme.ts'
 import { useTheme } from '../ui.tsx'
 
@@ -26,7 +27,7 @@ export const CONTROL = {
 } as const satisfies Record<ControlSize, unknown>
 
 const INK = { dark: [252, 252, 252], light: [13, 13, 13] } as const
-const ACC = { dark: [51, 134, 214], light: [1, 105, 204] } as const
+const ACC = { dark: [111, 151, 232], light: [47, 98, 204] } as const
 const rgba = (c: readonly number[], a: number) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`
 
 /** The colour tokens of Direction C for one variant. */
@@ -62,7 +63,8 @@ export interface Controls {
   /** The quiet property picker's hover fill (Tasks, Notes; neutral ink, never tinted). */
   prop: { hover: string }
   slider: { fill: string; track: string }
-  switch: { on: string; off: string }
+  /** `thumb`: the knob while on; off it is white. */
+  switch: { on: string; off: string; thumb: string }
 }
 
 const cache = new WeakMap<Theme, Controls>()
@@ -73,36 +75,40 @@ export function controlsFor(t: Theme): Controls {
   const light = t.variant === 'light'
   const ink = (a: number) => rgba(INK[t.variant], a)
   const acc = (a: number) => rgba(ACC[t.variant], a)
-  const accentFg = light ? '#0160bd' : '#8cc1f4'
+  const { fill, text: accentFg } = ACCENT[t.variant]
+  // The one coloured fill: a darker step under the pointer in light, a brighter one in dark.
+  const main = light ? { bg: fill, hover: '#2857b8', press: '#214a9e', fg: '#ffffff' } : { bg: fill, hover: '#3c6ed9', press: '#2c5abb', fg: '#ffffff' }
+  /** On, chosen, filled: ink itself, so state never competes with the main action's colour. */
+  const solid = light ? '#1c1c1e' : '#ececee', onSolid = light ? '#ffffff' : '#141415'
   c = {
     ink, acc,
-    accent: light ? '#0169cc' : '#3386d6',
+    accent: fill,
     accentFg,
-    primary: { bg: acc(light ? 0.11 : 0.24), hover: acc(light ? 0.16 : 0.31), press: acc(light ? 0.2 : 0.19), fg: accentFg },
+    primary: main,
     secondary: { bg: ink(light ? 0.05 : 0.075), hover: ink(light ? 0.08 : 0.105), press: ink(light ? 0.1 : 0.06), fg: t.text },
-    ghost: { fg: light ? 'rgba(13, 13, 13, 0.68)' : 'rgba(252, 252, 252, 0.70)', hover: ink(0.06), press: ink(0.09) },
-    destructive: { bg: light ? 'rgba(224, 46, 42, 0.10)' : 'rgba(255, 92, 84, 0.18)', hover: light ? 'rgba(224, 46, 42, 0.15)' : 'rgba(255, 92, 84, 0.25)', press: light ? 'rgba(224, 46, 42, 0.15)' : 'rgba(255, 92, 84, 0.25)', fg: light ? '#c42520' : '#ff8a83' },
+    ghost: { fg: t.textSecondary, hover: ink(0.06), press: ink(0.09) },
+    destructive: { bg: '#d13438', hover: '#dc4549', press: '#b92b2f', fg: '#ffffff' },
     danger: light ? '#c42520' : '#ff8a83',
     disabled: { bg: ink(0.035), fg: t.textTertiary },
     focus: acc(0.85),
-    field: { bg: ink(light ? 0.04 : 0.06), hover: ink(0.1), focusWash: acc(0.07), invalid: '#e02e2a', invalidRing: 'rgba(224, 46, 42, 0.18)' },
-    chip: { bg: ink(light ? 0.045 : 0.06), hover: ink(light ? 0.075 : 0.09), open: ink(0.11), selBg: acc(light ? 0.11 : 0.24), selFg: accentFg },
+    field: { bg: ink(light ? 0.04 : 0.06), hover: ink(0.1), focusWash: ink(light ? 0.02 : 0.03), invalid: '#e02e2a', invalidRing: 'rgba(224, 46, 42, 0.18)' },
+    chip: { bg: ink(light ? 0.045 : 0.06), hover: ink(light ? 0.075 : 0.09), open: ink(0.11), selBg: ink(light ? 0.1 : 0.14), selFg: t.text },
     token: { bg: ink(light ? 0.06 : 0.08) },
-    segmented: { track: ink(light ? 0.05 : 0.06), thumb: acc(light ? 0.12 : 0.26), selFg: accentFg },
-    check: { edge: ink(0.26), hoverEdge: t.textSecondary, on: light ? '#0169cc' : '#3386d6', tick: '#ffffff' },
+    segmented: { track: ink(light ? 0.05 : 0.06), thumb: light ? (t.scope === 'window' ? 'rgba(255, 255, 255, 0.72)' : '#ffffff') : ink(0.12), selFg: t.text },
+    check: { edge: ink(0.26), hoverEdge: t.textSecondary, on: solid, tick: onSolid },
     neutral: {
-      checkOn: light ? '#0d0d0d' : '#fcfcfc', checkTick: light ? '#ffffff' : '#181818',
+      checkOn: solid, checkTick: onSolid,
       // Light: a raised white thumb (translucent on glass, spec §4.4); dark: one ink step over the track.
       thumb: light ? (t.scope === 'window' ? 'rgba(255, 255, 255, 0.72)' : '#ffffff') : ink(0.12), selFg: t.text,
     },
-    radio: { dot: light ? '#ffffff' : '#2a2a2a' },
-    iconButton: { activeBg: acc(light ? 0.11 : 0.24), activeFg: accentFg },
-    send: { bg: acc(light ? 0.14 : 0.3), fg: light ? '#0160bd' : '#a6d0f7' },
-    optionSelected: acc(0.12),
+    radio: { dot: onSolid },
+    iconButton: { activeBg: ink(light ? 0.07 : 0.1), activeFg: t.text },
+    send: { bg: main.bg, fg: main.fg },
+    optionSelected: ink(light ? 0.06 : 0.09),
     kbd: { edge: ink(0.14), fg: t.textSecondary },
     prop: { hover: ink(0.06) },
-    slider: { fill: light ? '#0169cc' : '#3386d6', track: ink(0.12) },
-    switch: { on: light ? '#0169cc' : '#3386d6', off: light ? '#d4d4d4' : '#4a4a4a' },
+    slider: { fill: light ? solid : ink(0.55), track: ink(0.12) },
+    switch: { on: solid, thumb: onSolid, off: light ? '#d4d4d6' : '#3a3a3d' },
   }
   cache.set(t, c)
   return c

@@ -16,7 +16,7 @@ const said = (thread: Thread) => ({ name: sandboxLabel(thread.sandbox!), word: s
 export function SandboxBadge({ thread, testId, away }: { thread: Thread; testId?: string; away?: string }) {
   if (!thread.sandbox) return null
   const label = away ?? said(thread).sentence
-  return <Tip label={label} side="right"><div testId={testId} aria-label={label} style={{ display: 'flex', flexShrink: 0 }}><ServiceTile service={thread.sandbox.service} size={14} /></div></Tip>
+  return <Tip label={label} side="right"><div testId={testId} aria-label={label} style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={thread.sandbox.service} size={14} /></div></Tip>
 }
 
 export function SandboxPill({ thread, testId }: { thread: Thread; testId?: string }) {

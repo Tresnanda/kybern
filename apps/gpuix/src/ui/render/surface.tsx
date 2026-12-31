@@ -23,7 +23,7 @@ export const outline = (t: Theme) => ink(t, t.contrast ? 0.55 : t.variant === 'd
 export const rowHover = (t: Theme) => ink(t, t.variant === 'dark' ? 0.045 : 0.035)
 export const rowPress = (t: Theme) => ink(t, t.variant === 'dark' ? 0.09 : 0.075)
 /** A status surface: the colour at a wash. */
-export const tintFill = (t: Theme, color: string) => alpha(color, t.variant === 'dark' ? 0.14 : 0.08)
+export const tintFill = (t: Theme, color: string) => alpha(color, t.variant === 'dark' ? 0.1 : 0.06)
 
 const Inset = createContext(false)
 /** True inside a surface: draw flat. */

@@ -59,7 +59,7 @@ export const ProjectRow = memo(function ProjectRow({ row, rank, rowWidth, arriva
   const badges = badgesFor(row, rowWidth)
   // Padding 14 + 16, the 1 px ring, the gaps between children (14 each), the check, the badges and the right column are fixed; the text takes the rest.
   const textWidth = Math.max(120, rowWidth - (badges.width > 0 ? 104 + badges.width : 90) - RIGHT_W)
-  const ring = checked ? t.accentBlue : t.cardEdge
+  const ring = checked ? t.text : t.cardEdge
   const toggle = () => { if (!locked) toggleRow(root) }
 
   return (
@@ -86,7 +86,7 @@ export const ProjectRow = memo(function ProjectRow({ row, rank, rowWidth, arriva
             position: 'relative', display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 14, width: '100%', height: ROW_H, paddingLeft: 14, paddingRight: 16, borderRadius: 16,
             backgroundColor: t.surface, borderWidth: 1, borderColor: ring, cursor: locked ? 'default' : 'pointer',
             ...(checked ? { boxShadow: tileShadow(t.variant) } : {}),
-            ...(locked ? {} : { hover: { borderColor: checked ? t.accentBlue : ink(t, 0.22) }, focusVisible: { outlineWidth: 2, outlineColor: t.accentBlue, outlineOffset: 1 } }),
+            ...(locked ? {} : { hover: { borderColor: checked ? t.text : ink(t, 0.22) }, focusVisible: { outlineWidth: 2, outlineColor: t.accentBlue, outlineOffset: 1 } }),
             ...(PATCHED_NATIVE ? {} : { opacity: dimmed ? 0.45 : 1 }),
           }}
         >
@@ -163,7 +163,7 @@ function ImportBar({ fraction, state, green }: { fraction: number; state: string
     >
       <div
         paintTransform={{ initial: false, animate: { scaleX: Math.min(1, Math.max(0, fraction)) }, transition: { duration: 0.25, ease: bez(LINEAR) }, origin: [0, 0.5], retain: true }}
-        style={{ width: '100%', height: 2, backgroundColor: green ? t.green : t.accentBlue, pointerEvents: 'none' }}
+        style={{ width: '100%', height: 2, backgroundColor: green ? t.green : t.text, pointerEvents: 'none' }}
       />
     </div>
   )

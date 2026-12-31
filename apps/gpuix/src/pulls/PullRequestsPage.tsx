@@ -1,3 +1,4 @@
+import { useContentWidth } from '../shell/panel.ts'
 import { openPullTab } from './openTab.ts'
 import { targetOf } from './tabTargets.ts'
 import { PR_SCROLL_LAYOUT } from './scroll-layout.ts'
@@ -15,10 +16,9 @@ import { useApp } from '../state.ts'
 import { prCall } from './client.ts'
 import { useSpaceProjects } from '../spaces/current.ts'
 import { addWindowKeyHandler } from '../nav/keys.ts'
-import { useNav } from '../nav/store.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { column, row } from '../usage/controls.tsx'
-import { HEADER_COMPACT_PULLS, PULLS_LIST_MIN, PullsHeader } from './PullsTabs.tsx'
+import { PULLS_LIST_MIN, PullsHeader } from './PullsTabs.tsx'
 import { usePullsTab } from './actions/store.ts'
 import { ActionsPage } from './actions/ActionsPage.tsx'
 import { IssuesPage } from './issues/IssuesPage.tsx'
@@ -59,7 +59,7 @@ function PullRequestsList() {
   const { renderer } = useGpuix()
   const projects = useSpaceProjects()
   const connected = useApp(s => s.status === 'open')
-  const peek = useNav(s => s.pullsPeek)
+  const contentWidth = useContentWidth()
   const [filter, setFilter] = useState<Filter>('open')
   const [scope, setScope] = useState<Scope>(ALL_PROJECTS)
   const [remembered, setRemembered] = useState(() => readRepoMemory(load(REPO_MEMORY_KEY, {})))
@@ -73,10 +73,8 @@ function PullRequestsList() {
   const [focus, setFocus] = useState<string | null>(null)
   // `PullRequests.tsx`: the list column resizes 304-512 (352 by default; below 304 the Actions header's controls no longer fit), saved, arrows 16px (shift 64px), double-click resets.
   const list = useResize({ initial: PULLS_LIST_MIN, min: PULLS_LIST_MIN, max: 512, side: 'left', storageKey: 'kybern.pulls.listWidth' })
-  const [windowWidth, setWindowWidth] = useState(() => renderer?.getWindowSize?.().width ?? 1280)
   // Read geometry on user input, with no idle resize polling.
-  const measure = () => setWindowWidth(renderer?.getWindowSize?.().width ?? 1280)
-  const wide = windowWidth - 60 - (peek ? 256 : 0) >= 832
+  const wide = contentWidth >= 832
   const targets = useMemo(() => scopeTargets(projects, scope), [projects, scope])
   const loadScope = `${filter}:${targets.map(p => p.id).join(',')}`
   const scopeProject = scope.project ? projects.find(p => p.id === scope.project) : undefined
@@ -148,9 +146,9 @@ function PullRequestsList() {
   // A gh problem replaces the list only when nothing listed: one member repository
   // signed out of an organization must not hide the others' pull requests.
   const failure = data?.rows.length ? undefined : data?.errors.find(e => isGhSetup(ghProblem(e.error))) ?? (data?.errors.length === 1 ? data.errors[0] : undefined)
-  return <div {...PR_SCROLL_LAYOUT} testId="page-pulls" onMouseMove={measure} style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
+  return <div {...PR_SCROLL_LAYOUT} testId="page-pulls" style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
     {(wide || !selection) && <div style={{ ...column, width: wide ? list.width : '100%', flexShrink: 0, position: 'relative', borderRightWidth: wide ? 1 : 0, borderColor: t.border }}>
-      <PullsHeader><ProjectFilter projects={projects.filter(hasPullRequests)} scope={scope} remembered={remembered} counts={counts} onChange={changeScope} compact={wide && list.width < HEADER_COMPACT_PULLS} /><IconButton testId="pr-refresh" icon={N.refresh} label="Refresh" disabled={pending} onClick={() => refresh(n => n + 1)}><SwapOnChange kind="icon" active={pending ? 'busy' : 'idle'} style={{ width: 16, height: 16 }}>{pending ? <SpinIcon testId="pr-refresh-spinner" source={N.refresh} size={16} color={t.iconSecondary}/> : <Icon source={N.refresh} size={16} color={t.iconSecondary}/>}</SwapOnChange></IconButton></PullsHeader>
+      <PullsHeader><ProjectFilter projects={projects.filter(hasPullRequests)} scope={scope} remembered={remembered} counts={counts} onChange={changeScope} /><IconButton testId="pr-refresh" icon={N.refresh} label="Refresh" disabled={pending} onClick={() => refresh(n => n + 1)}><SwapOnChange kind="icon" active={pending ? 'busy' : 'idle'} style={{ width: 16, height: 16 }}>{pending ? <SpinIcon testId="pr-refresh-spinner" source={N.refresh} size={16} color={t.iconSecondary}/> : <Icon source={N.refresh} size={16} color={t.iconSecondary}/>}</SwapOnChange></IconButton></PullsHeader>
       <div style={{ ...column, gap: 8, paddingLeft: 12, paddingRight: 12, paddingTop: 10, paddingBottom: 10 }}>
         {scopeProject && isGroup(scopeProject) && <RepoChips project={scopeProject} scope={scope} onChange={changeScope} />}
         <div style={{ ...row, gap: 6 }}>
@@ -175,7 +173,7 @@ function PullRequestsList() {
       {wide && <ResizeHandle testId="pr-list-resize" edge="right" label="Resize pull request list" dragging={list.dragging} onPointerDown={list.onPointerDown} onReset={list.reset}
         onKeyDown={(e) => { const step = e.modifiers?.shift ? 64 : 16; if (e.key === 'left') list.setWidth(list.width - step); else if (e.key === 'right') list.setWidth(list.width + step) }} />}
     </div>}
-    {selection ? <Detail key={refOf(selection.project.id, selection.number, selection.repo)} project={selection.project} number={selection.number} repo={selection.repo} onBack={back} showBack={!wide} width={windowWidth - 60 - (peek ? 256 : 0) - (wide ? list.width : 0)} onChanged={() => refresh(n => n + 1)} /> : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 }}><Icon source={N.pullRequest} size={24} color={t.textSecondary}/><Label color={t.text} size={16} weight={500}>Select a pull request</Label><Label color={t.textSecondary} size={14} lineHeight={22} style={{maxWidth:300,textAlign:'center'}}>Read its summary, review changes and send findings to an agent.</Label><Label color={t.textSecondary} size={13}>↑ ↓ to move · Enter to open</Label></div>}
+    {selection ? <Detail key={refOf(selection.project.id, selection.number, selection.repo)} project={selection.project} number={selection.number} repo={selection.repo} onBack={back} showBack={!wide} width={contentWidth - (wide ? list.width : 0)} onChanged={() => refresh(n => n + 1)} /> : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}><Label color={t.textTertiary} size={15}>Select a pull request</Label></div>}
   </div>
 }
 

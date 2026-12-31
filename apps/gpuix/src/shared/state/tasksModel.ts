@@ -488,7 +488,7 @@ export const DEFAULT_TASK_PREFS: TaskViewPrefs = {
   ordering: "manual",
   showDone: true,
   showCanceled: false,
-  showHints: true,
+  showHints: false,
   filter: "all",
   collapsed: {},
   pinnedProjects: [],

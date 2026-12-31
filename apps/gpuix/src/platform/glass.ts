@@ -57,5 +57,9 @@ export const frostHoverFill = (g: GlassTokens, c: FrostClass, solid: string) => 
 
 /** A settings list's card: the raised glass recipe on whole-window glass, the desktop's opaque card surface otherwise. */
 export function settingsCardStyle(t: Theme, g: GlassTokens) {
-  return { position: 'relative' as const, borderWidth: 1, borderColor: raisedRim(g, t.glass.settingsCardBorder), borderRadius: 12, backgroundColor: raisedFill(g, t.v('--app-settings-card-surface')) }
+  const fill = t.v('--app-settings-card-surface')
+  return { position: 'relative' as const, borderWidth: 1, borderColor: raisedRim(g, t.contrast ? t.glass.settingsCardBorder : fill), borderRadius: 12, backgroundColor: raisedFill(g, fill) }
 }
+
+/** What dims the window behind a dialog or sheet: enough to set it back, light enough to still read where you are. */
+export const scrim = (t: Theme) => t.variant === 'dark' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(0, 0, 0, 0.24)'

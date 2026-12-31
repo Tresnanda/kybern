@@ -2,6 +2,7 @@ import { load, save } from '../shell/persist.ts'
 // Dock choices belong to the selected thread; closing a tab discards its content.
 // Bounded per-environment layout preferences survive ordinary app exits.
 import { useSyncExternalStore } from 'react'
+import { FRAME_INSET, RAIL } from '../shell/layout.ts'
 import { getState, localClient, subscribe as subscribeApp, requireThreadClient } from '../state.ts'
 import { openTab } from '../tabs/open.ts'
 
@@ -85,7 +86,7 @@ export function moveTab(id: string | null, tab: DockTab, to: number) {
 export const DOCK_MIN = 416 // desktop App.tsx: RIGHT_DOCK_MIN_WIDTH
 /** `sidebarWidth` is the thread panel's current width, 0 while it is closed. */
 export function dockGeometry(windowWidth: number, sidebarWidth: number, preferred: number) {
-  const available = Math.max(0, windowWidth - 52 - 8 - sidebarWidth)
+  const available = Math.max(0, windowWidth - RAIL - FRAME_INSET - sidebarWidth)
   const overlay = available < DOCK_MIN + 320
   const max = Math.max(0, overlay ? available : available - 320)
   return { overlay, max, width: Math.min(max, Math.max(DOCK_MIN, preferred)) }

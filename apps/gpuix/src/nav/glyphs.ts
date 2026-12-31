@@ -39,7 +39,6 @@ import {
   Home01Icon,
   InformationCircleIcon,
   LaptopIcon,
-  Loading03Icon,
   Moon02Icon,
   MoreHorizontalIcon,
   Note01Icon,
@@ -144,7 +143,8 @@ export const N = {
   command: glyph(CommandIcon),
   info: glyph(InformationCircleIcon),
   refresh: glyph(RefreshIcon),
-  loader: glyph(Loading03Icon),
+  /** Work in progress: a third of a ring over its faint track. Every spinner turns this one. */
+  loader: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-opacity="0.2"/><path d="M12 3a9 9 0 0 1 7.794 13.5"/></svg>',
   circleCheck: glyph(CheckmarkCircle02Icon),
   sun: glyph(Sun03Icon),
   moon: glyph(Moon02Icon),

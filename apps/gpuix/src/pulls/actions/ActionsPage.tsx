@@ -3,6 +3,7 @@
 // every branch, latest push first, with its pull request), filtered by status and workflow (read from GitHub) and by branch
 // (as you type); the selected run, or the form that starts a workflow, beside it. Lists refresh every 10 s while a run in them is in progress, every 60 s otherwise, and not at
 // all while the window is hidden (`refreshDelay`). Every list read also feeds the finished-run notices (`watch.ts`).
+import { useContentWidth } from '../../shell/panel.ts'
 import { asError } from '../../../../../packages/kybern-client/src/problem.ts'
 import { PlayIcon } from '@hugeicons/core-free-icons'
 import { useGpuix } from '@gpuix/react'
@@ -22,7 +23,6 @@ import { SwapOnChange } from '../../motion/kit.tsx'
 import { isWindowVisible, onWindowVisibility } from '../../native/visibility.ts'
 import { N } from '../../nav/glyphs.ts'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../../nav/overlay.tsx'
-import { useNav } from '../../nav/store.ts'
 import { useSpaceProjects } from '../../spaces/current.ts'
 import { useApp } from '../../state.ts'
 import { Label, useTheme } from '../../ui.tsx'
@@ -31,7 +31,7 @@ import { prCall } from '../client.ts'
 import { hasPullRequests, isGroup, listableMembers } from '../list/model.ts'
 import { load, save } from '../persist.ts'
 import { PrLoading, Problem } from '../PrStates.tsx'
-import { FOLDER, HEADER_COMPACT_ACTIONS, PULLS_LIST_MIN, PullsHeader } from '../PullsTabs.tsx'
+import { PULLS_LIST_MIN, PullsHeader } from '../PullsTabs.tsx'
 import { PR_SCROLL_LAYOUT } from '../scroll-layout.ts'
 import { Dispatch } from './Dispatch.tsx'
 import { BEAD_PITCH } from './Beads.tsx'
@@ -85,7 +85,7 @@ function ActionsTab() {
   const projects = useSpaceProjects()
   const connected = useApp(s => s.status === 'open')
   const selectedThread = useApp(s => s.threads.find(th => th.id === s.selectedId))
-  const peek = useNav(s => s.pullsPeek)
+  const contentWidth = useContentWidth()
   const focus = usePullsTab(s => s.focus)
   const focusSeq = usePullsTab(s => s.seq)
   const choices = useMemo(() => repoChoices(projects), [projects])
@@ -106,9 +106,8 @@ function ActionsTab() {
   const [selectedActive, setSelectedActive] = useState(false)
   const visible = useWindowVisible()
   const list = useResize({ initial: PULLS_LIST_MIN, min: PULLS_LIST_MIN, max: 512, side: 'left', storageKey: 'kybern.pulls.listWidth' })
-  const [windowWidth, setWindowWidth] = useState(() => renderer?.getWindowSize?.().width ?? 1280)
-  const measure = () => { const size = renderer?.getWindowSize?.(); setWindowWidth(size?.width ?? 1280); if (size?.height) setWindowHeight(size.height) }
-  const available = windowWidth - 60 - (peek ? 256 : 0)
+  const measure = () => { const size = renderer?.getWindowSize?.(); if (size?.height) setWindowHeight(size.height) }
+  const available = contentWidth
   const wide = available >= 832
   const key = choice ? repoKey(choice) : ''
   const member = choice?.repo ? { repo: choice.repo } : {}
@@ -189,7 +188,6 @@ function ActionsTab() {
   const showList = wide || (selected === null && !dispatching)
 
   if (!choice) return <div testId="page-actions" style={{ ...column, flexGrow: 1 }}>
-    <PullsHeader />
     <div style={{ ...column, gap: 10, padding: 24, paddingTop: 64 }}>
       <Label color={t.text} size={16} weight={500}>No GitHub projects</Label>
       <Label color={t.textSecondary} size={13}>Add a project with a GitHub remote to see its workflow runs here.</Label>
@@ -199,7 +197,7 @@ function ActionsTab() {
   return <div {...PR_SCROLL_LAYOUT} testId="page-actions" onMouseMove={measure} style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
     {showList && <div style={{ ...column, width: wide ? list.width : '100%', flexShrink: 0, position: 'relative', borderRightWidth: wide ? 1 : 0, borderColor: t.border }}>
       <PullsHeader>
-        <RepoPicker choices={choices} current={choice} onPick={pick} compact={listWidth < HEADER_COMPACT_ACTIONS} />
+        <RepoPicker choices={choices} current={choice} onPick={pick} />
         <IconButton testId="actions-dispatch-open" icon={PLAY} glyph={PLAY_SIZE} style={PLAY_NUDGE} label="Run workflow" active={dispatching} onClick={() => { setDispatching(true); setSelected(null) }} />
         <IconButton testId="actions-refresh" icon={N.refresh} label="Refresh" disabled={pending} onClick={() => refresh(n => n + 1)}><SwapOnChange kind="icon" active={pending ? 'busy' : 'idle'} style={{ width: 16, height: 16 }}>{pending ? <SpinIcon source={N.refresh} size={16} color={t.iconSecondary} /> : <Icon source={N.refresh} size={16} color={t.iconSecondary} />}</SwapOnChange></IconButton>
       </PullsHeader>
@@ -239,20 +237,16 @@ function ActionsTab() {
         onClose={() => setDispatching(false)} onStarted={() => { setDispatching(false); refresh(n => n + 1) }} />
       : selected !== null ? <RunDetail key={`${key}:${selected}${opened ? `:${focusSeq}` : ''}`} target={choice} runId={selected} {...(opened ? { initial: opened } : {})} listed={selectedRun} {...(reference ? { reference } : {})} usual={usual} width={detailWidth} height={windowHeight} showBack={!wide} visible={visible} onBack={() => setSelected(null)} onActive={setSelectedActive} onChanged={() => refresh(n => n + 1)} />
       : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 }}>
-        <Icon source={PLAY} size={24} color={t.textSecondary} />
-        <Label color={t.text} size={16} weight={500}>Select a run</Label>
-        <Label color={t.textSecondary} size={14} lineHeight={22} style={{ maxWidth: 320, textAlign: 'center' }}>Read its jobs and logs, run failed jobs again or send a failure to an agent.</Label>
+        <Label color={t.textTertiary} size={15}>Select a run</Label>
       </div>}
   </div>
 }
 
 /** The header's repository menu; `testId` names it for the page that uses it (Actions, Issues). */
-export function RepoPicker({ choices, current, onPick, compact = false, testId = 'actions-repo' }: { choices: Choice[]; current: Choice; onPick: (c: ActionsRepo) => void; compact?: boolean; testId?: string }) {
+export function RepoPicker({ choices, current, onPick, testId = 'actions-repo' }: { choices: Choice[]; current: Choice; onPick: (c: ActionsRepo) => void; testId?: string }) {
   const t = useTheme()
   const groups = [...new Set(choices.filter(c => c.repo).map(c => c.projectId))]
-  return <Menu testId={testId} align="end" width={264} {...(compact ? { rootStyle: { flexShrink: 0 } } : {})} trigger={open => compact
-    ? <IconButton icon={FOLDER} label={`Repository: ${current.name}`} active={open} />
-    : <PickerChip size="sm" open={open} truncate maxWidth={150} label={`Repository: ${current.name}`}>{current.repo ? current.name.split(' / ').pop()! : current.name}</PickerChip>}>
+  return <Menu testId={testId} align="start" width={264} trigger={open => <PickerChip size="sm" open={open} truncate maxWidth={260} label={`Repository: ${current.name}`}>{current.repo ? current.name.split(' / ').pop()! : current.name}</PickerChip>}>
     {choices.filter(c => !c.repo).map(c => <MenuItem key={repoKey(c)} id={repoKey(c)} testId={`${testId}-${c.projectId}`} label={c.name} iconNode={<Lead on={repoKey(c) === repoKey(current)} color={t.link} />} onSelect={() => onPick(c)} />)}
     {groups.map(id => <div key={id} style={column}>
       <MenuSeparator />

@@ -9,7 +9,6 @@ import type { BackgroundSettings, ProviderKind } from '../../../../packages/kybe
 import { getClient, useApp } from '../state.ts'
 import { useNav } from '../nav/store.ts'
 import { Label, useTheme } from '../ui.tsx'
-import { SwapOnChange } from '../motion/kit.tsx'
 import { CountPop } from '../tasks/CountPop.tsx'
 import { PageBlock, Row, Section, Select } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
@@ -36,9 +35,9 @@ export function Background() {
   const activity = useResource('daemon.activity', {})
   if (!settings) return null
   const update = (patch: Partial<BackgroundSettings>) => void updateSettings({ background: { ...latestSettings()!.background, ...patch } })
-  return <Section title="Background"><div style={{ display: 'flex', flexDirection:'column', paddingLeft:12, paddingRight:12, paddingTop:16, paddingBottom:16, gap: 12 }}><Label color={t.text} size={14} lineHeight={21} weight={500}>Right now</Label><div style={{display:'flex'}}>{[
+  return <Section><div style={{ display: 'flex', flexDirection:'column', paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}><div style={{display:'flex'}}>{[
     ['Agents running', activity.data?.live_sessions], ['Idle, kept warm', activity.data?.idle_sessions], ['Shells open', activity.data?.terminals], ['Clients connected', activity.data?.connections],
-  ].map(([label, count], index) => <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexBasis:0, paddingLeft:index?16:0,borderLeftWidth:index?1:0,borderColor:t.border }}><CountPop value={count === undefined ? '…' : String(count)} color={t.text} size={20} lineHeight={24} weight={600} /><Label color={t.textSecondary} size={13} lineHeight={19.5}>{label}</Label></div>)}</div><SwapOnChange active={activity.error ? 'error' : 'note'} style={{ justifyContent: 'flex-start' }}><Label color={t.textSecondary} size={14} lineHeight={21.7}>{activity.error ? problemSentence(activity.error, { action: 'read what is running' }) : 'Running and approval-bound threads are never released.'}</Label></SwapOnChange></div>{FIELDS.map((field) => <Row key={field.key} title={field.title} description={field.description}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Releases idle agents after a minute and holds harness updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
+  ].map(([label, count], index) => <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexBasis:0, paddingLeft:index?16:0,borderLeftWidth:index?1:0,borderColor:t.border }}><CountPop value={count === undefined ? '…' : String(count)} color={t.text} size={20} lineHeight={24} weight={600} /><Label color={t.textSecondary} size={12} lineHeight={17}>{label}</Label></div>)}</div>{activity.error && <Label color={t.textSecondary} size={13} lineHeight={20}>{problemSentence(activity.error, { action: 'read what is running' })}</Label>}</div>{FIELDS.map((field) => <Row key={field.key} title={field.title} description={field.description}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Releases idle agents after a minute and holds harness updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
 }
 
 export { Accounts } from './Accounts.tsx'

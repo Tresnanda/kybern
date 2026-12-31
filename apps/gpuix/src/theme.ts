@@ -5,7 +5,7 @@
 // map over the desktop's opaque variables, chosen by scope.
 import {
   DEFAULT_THEME_STATE,
-  buildThemeCssVariables,
+  TEXT_LEVELS, TEXT_LEVELS_HIGH, buildThemeCssVariables, inkAndAccent,
   type ThemeVariant,
 } from './shared/lib/kit/theme/theme.logic.ts'
 import type { DesktopMaterial } from './platform/desktopMaterial.ts'
@@ -96,7 +96,7 @@ function opaqueVars(variant: ThemeVariant): Vars {
  */
 function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = false, reduceTransparency = false) {
   const opaque = opaqueVars(variant)
-  const raw: Vars = { ...opaque, ...materialVars(variant, opaque, scope, 100, 100) }
+  const raw: Vars = { ...opaque, ...materialVars(variant, opaque, scope, 100, 100), ...(contrast ? inkAndAccent(variant, true) : {}) }
   for (const name of opacityVarsFor(scope)) delete raw[name]
   const v = (name: string) => resolve(raw[name] ?? 'transparent', raw)
   const popover = v('--app-opaque-popover')
@@ -106,7 +106,7 @@ function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = fa
     /** Which surfaces are glass: none (Solid, Reduce transparency, Increase contrast), the sidebar only, or the whole window. */
     scope,
     // Task status colours, desktop styles/tasks.css:17–20 and 53–56.
-    taskRun: variant === 'dark' ? 'oklch(0.72 0.13 255)' : 'oklch(0.55 0.17 258)',
+    taskRun: variant === 'dark' ? 'oklch(0.7 0.1 262)' : 'oklch(0.55 0.14 262)',
     taskReview: variant === 'dark' ? 'oklch(0.8 0.13 78)' : 'oklch(0.68 0.15 68)',
     taskDone: variant === 'dark' ? 'oklch(0.7 0.1 152)' : 'oklch(0.58 0.12 152)',
     taskUrgent: variant === 'dark' ? 'oklch(0.7 0.15 42)' : 'oklch(0.62 0.17 40)',
@@ -128,8 +128,9 @@ function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = fa
     text: v('--color-text-foreground'),
     textSecondary: v('--color-text-foreground-secondary'),
     textTertiary: v('--color-text-foreground-tertiary'),
-    /** Field placeholders: `placeholder:text-muted-foreground/72`, the desktop kit's inputs. */
-    textPlaceholder: resolve('color-mix(in srgb, var(--color-text-foreground-secondary) 72%, transparent)', raw),
+    /** The ladder's alphas, for `tone()`. */
+    levels: (contrast ? TEXT_LEVELS_HIGH : TEXT_LEVELS)[variant],
+    textPlaceholder: v('--color-text-foreground-tertiary'),
     iconPrimary: v('--color-icon-primary'),
     iconSecondary: v('--color-icon-secondary'),
     iconTertiary: v('--color-icon-tertiary'),
@@ -156,16 +157,20 @@ function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = fa
     green: v('--color-accent-green'),
     red: v('--color-accent-red'),
     warning: v('--warning'),
-    /** Switch track (`components/kit/switch.tsx`): accent when on; ink 20% over the opaque control fill when off. */
-    switchOn: v('--color-text-accent'),
+    /** A merged pull request, a closed issue: done, and not a link. */
+    merged: variant === 'dark' ? '#b5a1e0' : '#6d4bb5',
+    /** Switch track (`components/kit/switch.tsx`): ink when on; ink 20% over the opaque control fill when off. */
+    switchOn: v('--color-text-foreground'),
     switchOff: resolve('color-mix(in srgb, var(--color-text-foreground) 20%, var(--color-background-control-opaque))', raw),
     switchOffBorder: resolve('color-mix(in srgb, var(--color-text-foreground) 14%, transparent)', raw),
     /** `--runtime-full-access-accent` (`kit.css:2647-2652`). */
-    fullAccess: variant === 'dark' ? '#fe8549' : '#e25505',
+    fullAccess: variant === 'dark' ? '#e8976b' : '#b8500f',
     /** `--app-card-edge` (`kit.css:139-150`): the border under Increase contrast. */
     cardEdge: contrast ? resolve('var(--color-border)', raw) : variant === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.10)',
+    /** The window's structure: the outline of the workspace card and the line between the sidebar and the page. */
+    frameEdge: contrast ? resolve('var(--color-border)', raw) : variant === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
     /** Problem surfaces (`kit/Problem.tsx`). */
-    problem: problemTokens(variant, contrast, { card: v('--card'), info: v('--color-accent-blue'), warning: v('--warning'), red: v('--color-accent-red'), text: v('--color-text-foreground'), help: v('--color-text-foreground-secondary'), faint: v('--color-text-foreground-tertiary') }),
+    problem: problemTokens(variant, contrast, { info: v('--color-text-foreground-secondary'), warning: v('--warning'), red: v('--color-accent-red'), text: v('--color-text-foreground'), help: v('--color-text-foreground-secondary'), faint: v('--color-text-foreground-tertiary') }),
     /** Accessibility › Display, so a change re-renders every themed view (src/platform/material.ts). */
     contrast,
     reduceTransparency,
@@ -173,33 +178,23 @@ function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = fa
 }
 
 /**
- * What a problem looks like (the tone colours, the tint steps of its icon card and row, the help and detail text) in one place, so
- * Increase contrast is a token and not a branch in the component: the tone edges rise from 22 % / 17 % to 40 %, the help text takes
- * full ink and the technical text steps up to 72 % (the neutral tone is weighted: `neutralFill`, `neutralEdge`). In dark the info and danger
- * tones are lifted to keep their glyphs legible on the tinted card. `cardBase` is the opaque colour the icon card's tint is laid over.
+ * What a problem looks like: the glyph colours, the ink step under a row, and the help and detail text, in one place, so Increase
+ * contrast is a token and not a branch in the component (help takes full ink, the technical text the secondary level). Only the
+ * glyph carries the tone; surfaces stay ink.
  */
-function problemTokens(variant: ThemeVariant, contrast: boolean, c: { card: string; info: string; warning: string; red: string; text: string; help: string; faint: string }) {
+function problemTokens(variant: ThemeVariant, contrast: boolean, c: { info: string; warning: string; red: string; text: string; help: string; faint: string }) {
   const dark = variant === 'dark'
   const ink = dark ? '252, 252, 252' : '13, 13, 13'
   return {
-    // Dark lifts the blue and the red so their glyphs stay legible on the tinted card.
-    info: dark ? '#3386d6' : c.info,
+    info: c.info,
     warning: c.warning,
-    danger: dark ? '#ff6b63' : c.red,
-    /** The neutral glyph colour; its card, row and edges tint from the opaque `neutralInk`, weighted so the tint stays faint at rest and its edge rises under Increase contrast. */
-    neutral: `rgba(${ink}, 0.42)`,
+    danger: c.red,
+    neutral: c.faint,
     neutralInk: `rgba(${ink}, 1)`,
     neutralFill: 0.42,
-    neutralEdge: contrast ? 1 : 0.42,
-    cardBase: c.card,
-    iconFill: 0.11,
-    iconEdge: contrast ? 0.4 : 0.22,
-    backFill: 0.06,
-    backEdge: 0.14,
     rowFill: 0.07,
-    rowEdge: contrast ? 0.4 : 0.17,
     help: contrast ? c.text : c.help,
-    detail: contrast ? `rgba(${ink}, 0.72)` : c.faint,
+    detail: contrast ? c.help : c.faint,
   }
 }
 

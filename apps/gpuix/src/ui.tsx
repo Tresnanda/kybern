@@ -68,6 +68,16 @@ export function ink(t: Theme, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+/**
+ * A text or glyph colour from the theme's ladder: any strength asked for snaps to the nearest of its four levels, so a screen
+ * never mixes a dozen greys. Fills, borders and tracks keep the exact alpha of `ink`.
+ */
+export function tone(t: Theme, strength: number): string {
+  if (strength >= 0.84) return t.text
+  if (strength >= 0.62) return t.textSecondary
+  return strength >= 0.36 ? t.textTertiary : ink(t, t.levels.quaternary)
+}
+
 export function Label({
   children,
   color,
@@ -114,13 +124,15 @@ export function Label({
   )
 }
 
-export function ProviderMark({ kind, size = 14, tone = 'default' }: { kind: string; size?: number; tone?: 'default' | 'header' }) {
+/** `quiet`: in a list of threads, where the titles are what people read. */
+export function ProviderMark({ kind, size = 14, tone = 'default', quiet = false }: { kind: string; size?: number; tone?: 'default' | 'header'; quiet?: boolean }) {
   const t = useTheme()
-  const style = { width: size, height: size, flexShrink: 0, pointerEvents: 'none' as const }
+  const rest = quiet && !t.contrast ? 0.7 : 1
+  const style = { width: size, height: size, flexShrink: 0, pointerEvents: 'none' as const, opacity: rest }
   if (kind === 'opencode') return <img src={PROVIDER_IMAGES.opencode[t.variant]} objectFit="contain" style={style} />
   if (kind === 'omp' || kind === 'antigravity') return <img src={PROVIDER_IMAGES[kind]} objectFit="contain" style={style} />
   const source = PROVIDER_VECTORS[kind]
-  if (source) return <svg source={source} style={{ ...style, color: kind === 'claude-code' || kind === 'claudeAgent' ? '#D97757' : kind === 'codex' && tone === 'header' ? t.textSecondary : t.text, opacity: kind === 'codex' && tone === 'header' ? 0.85 : 1 }} />
+  if (source) return <svg source={source} style={{ ...style, color: kind === 'claude-code' || kind === 'claudeAgent' ? '#D97757' : kind === 'codex' && tone === 'header' ? t.textSecondary : t.text, opacity: kind === 'codex' && tone === 'header' ? 0.85 : rest }} />
   return <Icon name="bot" size={size} color={t.iconSecondary} />
 }
 

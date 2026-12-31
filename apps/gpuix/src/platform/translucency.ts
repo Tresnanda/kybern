@@ -193,8 +193,8 @@ const coatColor = (variant: ThemeVariant, surface: Rgba): Rgba =>
  * 5% steps, at which text reaches 4.5:1 and secondary text 3:1 over the worst desktop for the variant, white behind a dark
  * coat and black behind a light one, both on the coat alone and under the raised tint that cards stack on it. The Opacity
  * sliders keep their range but are held at this floor, so their low end is flat rather than unreadable (`effectiveOpacity`).
- * 0 when the colours cannot be read, 100 when no lower step passes. With the default themes it is 70% dark (raised cards
- * read 6.0 / 3.2 there, 5.1 / 2.85 at 65%) and 55% light.
+ * 0 when the colours cannot be read, 100 when no lower step passes. With the default themes it is 65% dark
+ * and 55% light.
  */
 export function coatFloor(variant: ThemeVariant, O: Record<string, string>): number {
   const c = readableColors(O)
@@ -211,8 +211,8 @@ export function coatFloor(variant: ThemeVariant, O: Record<string, string>): num
  * Quiet text on a frosted panel (request cards): the text colour at the least alpha, in 1% steps, at which tertiary text,
  * placeholders and disabled labels reach 4.5:1, both on `fill` and inside a field on it (the field's ink wash), over the coat
  * at its floor on the worst desktop; secondary text keeps 7% more alpha and 4.5:1 on the fill. Each never drops below the
- * theme's own alpha. Null when the colours cannot be read. With the default themes and the stacked frost: tertiary 0.65 in
- * both variants, secondary 0.72.
+ * theme's own alpha. Null when the colours cannot be read. With the default themes and the stacked frost: tertiary 0.67 in
+ * both variants, secondary 0.74.
  */
 export function frostQuietInk(variant: ThemeVariant, O: Record<string, string>, fill: string): { secondary: string; tertiary: string } | null {
   const c = readableColors(O)
@@ -267,7 +267,7 @@ interface RecipeFill { rgb: readonly [number, number, number]; alpha: number }
 const RECIPE: Record<ThemeVariant, Record<'raised' | 'raisedHover' | 'band' | 'frost' | 'frostStacked' | 'frostMenu' | 'denseFloat', readonly [readonly [number, number, number], number, number]>> = {
   dark: {
     raised: [[255, 255, 255], 0.045, 0.06], raisedHover: [[255, 255, 255], 0.075, 0.09], band: [[255, 255, 255], 0.03, 0.04],
-    frost: [[46, 46, 46], 0.55, 1], frostStacked: [[46, 46, 46], 0.48, 1], frostMenu: [[46, 46, 46], 0.66, 1], denseFloat: [[46, 46, 46], 0.92, 1],
+    frost: [[28, 28, 30], 0.6, 1], frostStacked: [[28, 28, 30], 0.52, 1], frostMenu: [[30, 30, 32], 0.72, 1], denseFloat: [[30, 30, 32], 0.94, 1],
   },
   light: {
     raised: [[255, 255, 255], 0.55, 0.92], raisedHover: [[255, 255, 255], 0.72, 0.96], band: [[13, 13, 13], 0.025, 0.04],
