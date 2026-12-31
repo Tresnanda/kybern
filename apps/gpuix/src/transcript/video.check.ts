@@ -131,9 +131,9 @@ try {
     await bring(chat.y - 20)
     for (let i = 0; i < 8; i++) {
       const wheel = app.mouse.wheel({ x: 700, y: 400 }, 0, i < 4 ? -45 : 45)
-      const seen = await look(app, `scroll-${i}`), lower = runs(seen, right)[0], next = runs(seen, left)[1]
+      const seen = await look(app, `scroll-${i}`), lower = runs(seen, right)[0], next = lower && runs(seen, left).find(([from]) => from > lower[1])
       await wheel
-      if (lower && next && next[0] > lower[1]) { gaps.push(next[0] - lower[1]); edges.push(lower[1]) }
+      if (lower && next) { gaps.push(next[0] - lower[1]); edges.push(lower[1]) }
     }
     check(gaps.length >= 5 && Math.max(...edges) - Math.min(...edges) > 40 && Math.max(...gaps) - Math.min(...gaps) <= 1, `it scrolls with the chat (at ${edges.join(', ')}; the next one ${[...new Set(gaps)].join(', ')} below)`)
     await bring(chat.y - 60)
