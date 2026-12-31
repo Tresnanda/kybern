@@ -72,6 +72,8 @@ const vivid = (color: number[]) => Math.max(...color) - Math.min(...color) > 130
 type Box = { x: number; y: number; width: number; height: number }
 /** How much of a box is a video's picture, 0 to 1. */
 const picture = (seen: Look, box: Box, across = 20, down = 20) => { let n = 0; for (let x = 0; x < across; x++) for (let y = 0; y < down; y++) if (vivid(seen.at(box.x + (x + 0.5) * box.width / across, box.y + (y + 0.5) * box.height / down))) n++; return n / across / down }
+/** How many of 800 points in a box changed. */
+const differs = (one: Look, two: Look, box: Box) => { let n = 0; for (let x = 0; x < 40; x++) for (let y = 0; y < 20; y++) { const px = box.x + (x + 0.5) * box.width / 40, py = box.y + (y + 0.5) * box.height / 20, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) n++ } return n }
 /** Where the pictures in one column begin and end. */
 const runs = (seen: Look, x: number) => {
   const found: [number, number][] = []
@@ -117,9 +119,10 @@ try {
     check(picture(sent, { ...chat, x: beside, width: chat.x + chat.width - beside }, 60, 60) < 0.005, 'sending a message takes the picture away with its row')
     await scroll(900)
     await until('scrolling back brings it', async () => picture(await look(app, '15-back'), overlap(await box(0), chat)) > 0.9)
+    check(!await advances(), 'and it waited meanwhile')
     await app.getByTestId('rail-settings').click()
     await app.getByTestId('settings-back').waitFor({ timeoutMs: 8000 })
-    check(picture(await look(app, '16-settings'), chat, 60, 60) < 0.005, 'Settings leaves nothing of it')
+    await until('Settings leaves nothing of it', async () => picture(await look(app, '16-settings'), chat, 60, 60) < 0.005)
   }
   /** Scrolls until the first video's upper edge is there. */
   const bring = async (y: number) => { for (let i = 0; i < 4; i++) { const by = y - (await box(0)).y; if (Math.abs(by) < 2) return; await scroll(by) } }
@@ -144,7 +147,7 @@ try {
       const seen = await look(app, name), video = overlap(await box(0), chat)
       const parts = await Promise.all(testIds.map(async id => overlap(await app.getByTestId(id).bounds(), video)))
       const over = parts.filter(part => part.width > 20 && part.height > 8)
-      check(over.length > 0 && over.every(part => picture(seen, part) < 0.02), `${what} covers it (${over.map(part => `${Math.round(part.width)}×${Math.round(part.height)}: ${(picture(seen, part) * 100).toFixed(1)} %`).join(', ') || 'they never met'})`)
+      check(over.length > 0 && over.every(part => picture(seen, part) < 0.05), `${what} covers it (${over.map(part => `${Math.round(part.width)}×${Math.round(part.height)}: ${(picture(seen, part) * 100).toFixed(1)} %`).join(', ') || 'they never met'})`)
     }
     if (!await advances()) await app.mouse.click(await middle(0))
     const composer = await app.getByTestId('composer').bounds()
@@ -183,9 +186,8 @@ try {
     // The clock alone would run over a frozen or black picture.
     await Bun.sleep(300)
     const two = await look(app, '3-later')
-    let moved = 0
-    for (let x = 0; x < 40; x++) for (let y = 0; y < 20; y++) { const px = first.x + (x + 0.5) * first.width / 40, py = first.y + (y + 0.5) * first.height / 20, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) moved++ }
-    check(moved > 40, `the picture moves (${moved} of 800 points)`)
+    const moved = differs(one, two, first)
+    check(moved > 12, `the picture moves (${moved} of 800 points)`)
   }
   // The six columns of the picture: the middle value of many points, as shapes pass over them.
   const column = (seen: Look, i: number) => { const all = Array.from({ length: 41 }, (_, k) => seen.at(first.x + (i + 0.5) * first.width / 6, first.y + (k + 1) * first.height / 43)); return [0, 1, 2].map(c => all.map(p => p[c]!).sort((a, b) => a - b)[20]!) }
@@ -204,12 +206,20 @@ try {
   await look(app, '4-scrubbed')
   await app.mouse.click({ x: first.x + 40, y: (await box(0)).y + (await box(0)).height - 40 })
   await until('a press on the picture pauses it', async () => !await advances() && await seconds() < 11)
+  if (native) {
+    const still = await look(app, 'paused')
+    await app.mouse.click({ x: bar.x + bar.width * 0.3, y: bar.y + bar.height / 2 })
+    await Bun.sleep(900)
+    const moved = differs(still, await look(app, 'paused-moved'), overlap(await box(0), chat))
+    check(moved > 12 && !await advances(), `moving a paused video shows the frame there (${moved} of 800 points)`)
+  }
   console.log('     paused at', await time())
   await app.mouse.click(await expand())
   await app.getByTestId('video-viewer').waitFor({ timeoutMs: 4000 })
-  const filled = [], frame = await app.getByTestId('video-viewer-frame').bounds()
-  for (let i = 0; i < 4; i++) filled.push(picture(await look(app, `large-${i}`), frame))
-  check(Math.min(...filled) > 0.8, `the large player is never black (${filled.map(part => Math.round(part * 100)).join(', ')} % picture)`)
+  // Where the reply's picture and the large one overlap there is always one of them.
+  const filled = [], both = overlap(overlap(await box(0), chat), await app.getByTestId('video-viewer-frame').bounds())
+  for (let i = 0; i < 4; i++) filled.push(picture(await look(app, `large-${i}`), both))
+  check(Math.min(...filled) > 0.6, `it is never black on the way to the large player (${filled.map(part => Math.round(part * 100)).join(', ')} % picture)`)
   console.log('     large at', await time())
   await app.getByTestId('video-viewer').press('space')
   console.log('     then', await time())

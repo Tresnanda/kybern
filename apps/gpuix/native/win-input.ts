@@ -12,6 +12,7 @@ const user32 = dlopen('user32.dll', {
   GetClientRect: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
   ClientToScreen: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
   GetDpiForWindow: { args: [FFIType.u64], returns: FFIType.u32 },
+  SetProcessDpiAwarenessContext: { args: [FFIType.i64], returns: FFIType.i32 },
   GetDC: { args: [FFIType.u64], returns: FFIType.u64 },
   ReleaseDC: { args: [FFIType.u64, FFIType.u64], returns: FFIType.i32 },
   PrintWindow: { args: [FFIType.u64, FFIType.u64, FFIType.u32], returns: FFIType.i32 },
@@ -32,6 +33,8 @@ const user32 = dlopen('user32.dll', {
   WindowFromPoint: { args: [FFIType.u64], returns: FFIType.u64 },
   GetAncestor: { args: [FFIType.u64, FFIType.u32], returns: FFIType.u64 },
 }).symbols
+// Real pixels on a scaled display, as the window has them, instead of Windows' scaled-down copy.
+user32.SetProcessDpiAwarenessContext(-4n)
 const gdi32 = dlopen('gdi32.dll', {
   CreateCompatibleDC: { args: [FFIType.u64], returns: FFIType.u64 },
   CreateCompatibleBitmap: { args: [FFIType.u64, FFIType.i32, FFIType.i32], returns: FFIType.u64 },
