@@ -899,7 +899,11 @@ export const ChildRow = memo(function ChildRow({
             label={`${childrenOpen ? 'Collapse' : 'Expand'} ${childCount} nested ${delegated ? 'agent' : 'subagent'}${childCount === 1 ? '' : 's'}`}
           />
         )}
-        {/* No glyph while it works: its presence says so, and the parent shows the loader. */}
+        {working && (
+          <div testId={`child-working-${thread.id}`} style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+            <StatusGlyph status={badge ? 'awaiting-approval' : 'running'} />
+          </div>
+        )}
         {!reveal && !working && (
           <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }} testId={`child-result-${thread.id}`}>
