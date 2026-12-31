@@ -61,8 +61,9 @@ import { popAnimation, popTransform, usePopOnChange } from '../kit/Pop.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
-import { TICK_GAP, TreeLines, type TreeShape } from '../tree/Tree.tsx'
-import { accent, accentActive, INSET, PLACED, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
+import { TreeLines } from '../tree/Tree.tsx'
+import { rowTree, STEP } from './rowTree.ts'
+import { accent, accentActive, INSET, PLACED, PLACED_GAP, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -186,40 +187,26 @@ function DraftMarker() {
   )
 }
 
-/** How far each level of agents steps in. */
-const STEP = 20
-/**
- * Tree connectors for a nested row (`../tree`), in the row box's coordinates (the `INSET` padding included). A parent hangs its
- * children from a stem under the middle of its mark; each child's tick stops 3px short of its own mark, the last child ends the
- * stem in the elbow, and a child with children of its own wears its chevron on the junction. `anchor` is the mark's centre line.
- */
-function rowTree({ depth, last, rails, open, toggle, anchor }: { depth: number; last: boolean; rails: number; open: boolean; toggle: boolean; anchor: number }): TreeShape {
-  const stem = (level: number) => INSET.paddingLeft + THREAD_X + 8 + level * STEP
-  const outer: number[] = []
-  for (let level = 0; level < depth - 1; level++) if (rails & (1 << level)) outer.push(stem(level))
-  return {
-    anchor,
-    rails: outer,
-    ...(depth > 0 ? { branch: { x: stem(depth - 1), joint: toggle ? 'toggle' : 'node', last, tickEnd: INSET.paddingLeft + THREAD_X + 1 + depth * STEP - TICK_GAP } } : {}),
-    // Under the 12px mark, a hairline gap below its glyph.
-    ...(open ? { below: { x: stem(depth), from: anchor + 6 + TICK_GAP } } : {}),
-  }
-}
-
 function useRowTree(input: Parameters<typeof rowTree>[0]) {
   const { depth, last, rails, open, toggle, anchor } = input
   return useMemo(() => rowTree({ depth, last, rails, open, toggle, anchor }), [depth, last, rails, open, toggle, anchor])
 }
 
-/** A row's text: the title's line, and where it runs under it. */
-function Lines({ place, children }: { place: ReactNode; children: ReactNode }) {
+/** A row's mark and text: the title's line, and where it runs under it. `under` starts that line below the mark, for the one list's project. */
+function Lines({ mark, place, under = false, children }: { mark: ReactNode; place: ReactNode; under?: boolean; children: ReactNode }) {
   const line = { display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 } as const
-  if (!place) return <div style={line}>{children}</div>
-  return (
+  if (!place) return <>{mark}<div style={line}>{children}</div></>
+  if (under) return (
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-      <div style={{ ...line, flexGrow: 0, height: 20 }}>{children}</div>
+      <div style={{ ...line, flexGrow: 0, height: 20, gap: ROW.gap }}>{mark}<div style={line}>{children}</div></div>
       <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
     </div>
+  )
+  return (
+    <>{mark}<div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
+      <div style={{ ...line, flexGrow: 0, height: 20 }}>{children}</div>
+      <div style={{ ...line, flexGrow: 0, height: 16 }}>{place}</div>
+    </div></>
   )
 }
 
@@ -284,7 +271,7 @@ function AddProjectButton() {
 
 // ---- section label ("Projects", with filter and add) ----
 
-export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { text?: string }) {
+export const SectionLabel = memo(function SectionLabel({ text = 'Projects', projects }: { text?: string; /** The one list filters by project; folders don't need to. */ projects?: readonly Project[] }) {
   const t = useTheme()
   const filter = useNav((s) => s.filter)
   const threads = useNav(() => getState().threads)
@@ -301,7 +288,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
           <>
             <Label color={muted(t, 0.58)}>·</Label>
             <Label color={tone(t, 0.7)} truncate paintAnimation={summaryPop ? popAnimation() : undefined}>
-              {filterSummary(filter)}
+              {[filterSummary(filter), projects?.find((project) => project.id === filter.project)?.name].filter(Boolean).join(' · ')}
             </Label>
           </>
         )}
@@ -326,6 +313,16 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
                   onSelect={() => setNav({ filter: { ...getNav().filter, threads: value } })}
                 />
               ))}
+              {projects && projects.length > 1 && (
+                <>
+                  <MenuSeparator />
+                  <MenuLabel>Project</MenuLabel>
+                  <MenuItem id="project-all" label="All projects" checked={!filter.project} onSelect={() => setNav({ filter: { ...getNav().filter, project: null } })} />
+                  {projects.map((project) => (
+                    <MenuItem key={project.id} id={`project-${project.id}`} testId={`filter-project-${project.id}`} label={project.name} checked={filter.project === project.id} onSelect={() => setNav({ filter: { ...getNav().filter, project: project.id } })} />
+                  ))}
+                </>
+              )}
               {agents.length > 1 && (
                 <>
                   <MenuSeparator />
@@ -542,6 +539,7 @@ export const ThreadRow = memo(function ThreadRow({
   childrenOpen,
   nested,
   placed = false,
+  project,
   last = false,
   rails = 0,
   selected,
@@ -556,6 +554,8 @@ export const ThreadRow = memo(function ThreadRow({
   childrenOpen: boolean
   nested: boolean
   placed?: boolean
+  /** The one list names the project, before the place. */
+  project?: string
   last?: boolean
   rails?: number
   selected: boolean
@@ -566,6 +566,7 @@ export const ThreadRow = memo(function ThreadRow({
 }) {
   const t = useTheme()
   const g = useGlass()
+  const tall = placed || project !== undefined
   const { hover, bind } = useHover()
   const menu = useContextMenu()
   const [renaming, setRenaming] = useState(false)
@@ -591,9 +592,9 @@ export const ThreadRow = memo(function ThreadRow({
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
   /** What the title's end needs: the actions, a state's glyph, or the age, which has the second line's end where there is one. */
-  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : placed ? 16 : AGE_PAD
-  const worktree = thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
-  const age = <FadeBack play={wasRevealed}><Label color={placed ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
+  const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : tall ? 16 : AGE_PAD
+  const worktree = thread.worktree && !thread.sandbox && project === undefined && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
+  const age = <FadeBack play={wasRevealed}><Label color={tall ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
   const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const commitRename = () => {
     setRenaming(false)
@@ -602,7 +603,7 @@ export const ThreadRow = memo(function ThreadRow({
     else setTitle(thread.title)
   }
   return (
-    <div style={{ position: 'relative', ...INSET }}>
+    <div style={{ position: 'relative', ...INSET, ...(tall ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`thread-${thread.id}`}
@@ -616,7 +617,7 @@ export const ThreadRow = memo(function ThreadRow({
           }}
           style={{
             ...ROW,
-            ...(placed ? PLACED : {}),
+            ...(tall ? PLACED : {}),
             paddingLeft: THREAD_X + depth * STEP,
             paddingRight: 0,
             overflow: 'hidden',
@@ -626,10 +627,15 @@ export const ThreadRow = memo(function ThreadRow({
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Mark kind={thread.provider.kind} tall={placed} />
-          <Lines place={placed && (
+          <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} under={project !== undefined} place={tall && (
             <>
-              <PlaceText thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />
+              {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
+              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <Icon source={thread.members?.length ? N.folders : N.folder} size={12} color={t.textTertiary} />}</div>}
+              {project !== undefined && <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
+              {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
+              <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
+                {placed && <PlaceText bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
+              </div>
               {worktree}
               {!reveal && thread.status !== 'running' && age}
               <PadTween width={reveal ? ACTIONS_PAD - 6 : 2} />
@@ -663,11 +669,11 @@ export const ThreadRow = memo(function ThreadRow({
                 {badge}
               </Label>
             )}
-            {placed && <PadTween width={trailing - 14} />}
+            {tall && <PadTween width={trailing - 14} />}
           </Lines>
-          {!placed && worktree}
+          {!tall && worktree}
           {/* The trailing padding, less the row's 8px gap: the actions, a state's glyph, or the age. */}
-          {!placed && <PadTween width={trailing - 8} />}
+          {!tall && <PadTween width={trailing - 8} />}
         </div>
         {childCount > 0 && (
           <ChildToggle
@@ -681,7 +687,7 @@ export const ThreadRow = memo(function ThreadRow({
         )}
         {/* The resting glyph and the hover actions share the row's right edge: the glyph fades back in as the actions fade out. The glyph box stays
             mounted so a status change cross-swaps (`StatusGlyph`); it is passive, so the actions above it keep the pointer. */}
-        {!placed && !reveal && !hasGlyph && !thread.pinned && (
+        {!tall && !reveal && !hasGlyph && !thread.pinned && (
           <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             {age}
           </div>
@@ -721,6 +727,14 @@ export const ThreadRow = memo(function ThreadRow({
       {nested && <TreeLines shape={tree} />}
       {menu.at && (
         <ContextMenu at={menu.at} onClose={menu.close} testId="thread-menu">
+          {/* What the project's folder offers in the other sidebar. */}
+          {project !== undefined && thread.project_id !== FREE_CHAT_PROJECT_ID && (
+            <>
+              <MenuItem id="new-in-project" icon={N.newThread} label={`New thread in ${project}`} onSelect={() => newThread(thread.project_id)} />
+              <MenuItem id="project-archived" icon={N.archive} label={`Archived in ${project}`} onSelect={() => setNav({ archived: { projectId: thread.project_id } })} />
+              <MenuSeparator />
+            </>
+          )}
           <MenuItem
             id="rename"
             icon={N.pencil}
@@ -780,12 +794,14 @@ export const ChildRow = memo(function ChildRow({
   childCount,
   childrenOpen,
   placed = false,
+  bare = false,
   last = false,
   rails = 0,
   selected,
   onToggleChildren,
 }: {
   thread: Thread
+  bare?: boolean
   depth: number
   childCount: number
   childrenOpen: boolean
@@ -829,7 +845,7 @@ export const ChildRow = memo(function ChildRow({
   const wasRevealed = useWasRevealed(reveal)
   const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const body = (
-    <div style={{ position: 'relative', ...INSET }}>
+    <div style={{ position: 'relative', ...INSET, ...(placed ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`child-${thread.id}`}
@@ -849,8 +865,7 @@ export const ChildRow = memo(function ChildRow({
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Mark kind={thread.provider.kind} tall={placed} />
-          <Lines place={placed && <PlaceText thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
+          <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
             {/* A little quieter than its parent, so the parent stays dominant. */}
             <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
@@ -909,7 +924,7 @@ export const ChildRow = memo(function ChildRow({
   )
   return leaving ? (
     <div testId={`leaving-${thread.id}`}>
-      <Leave height={placed ? PLACED_ROW : ROW.height} onDone={() => dismissChild(thread.id)}>
+      <Leave height={placed ? PLACED_ROW + PLACED_GAP : ROW.height} onDone={() => dismissChild(thread.id)}>
         {body}
       </Leave>
     </div>
@@ -990,6 +1005,20 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
         <Label color={muted(t, 0.58)} truncate>
           Older
         </Label>
+      </div>
+    </div>
+  )
+})
+
+/** The one list's Working or Older, at its foot: how many, and a chevron that opens them. */
+export const ShelfRow = memo(function ShelfRow({ id, title, count, open, onToggle }: { id: string; title: string; count: number; open: boolean; onToggle: (id: string) => void }) {
+  const t = useTheme()
+  return (
+    <div style={INSET}>
+      <div testId={`shelf-${id}`} role="button" aria-expanded={open} onClick={() => onToggle(id)} style={{ ...ROW, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
+        <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}><Chevron open={open} size={12} color={muted(t, 0.65)} /></div>
+        <Label color={quiet(t)} style={{ flexGrow: 1 }}>{title}</Label>
+        <Label color={t.textTertiary} size={12} lineHeight={16}>{String(count)}</Label>
       </div>
     </div>
   )

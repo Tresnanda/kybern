@@ -9,6 +9,8 @@ export interface SidebarFilter {
   threads: ThreadFilter
   /** Show only threads run by this agent. */
   agent: ProviderKind | null
+  /** Show only this project's threads. */
+  project?: ProjectId | null
 }
 
 export const DEFAULT_SIDEBAR_FILTER: SidebarFilter = { threads: "all", agent: null }
@@ -16,7 +18,7 @@ export const DEFAULT_SIDEBAR_FILTER: SidebarFilter = { threads: "all", agent: nu
 const THREAD_FILTERS: readonly ThreadFilter[] = ["all", "pinned", "working"]
 
 export function isFiltering(filter: SidebarFilter): boolean {
-  return filter.threads !== "all" || filter.agent !== null
+  return filter.threads !== "all" || filter.agent !== null || !!filter.project
 }
 
 /** Accept a stored filter only when every field is valid. */
@@ -30,6 +32,7 @@ export function readSidebarFilter(value: unknown): SidebarFilter | undefined {
 
 /** Working means the agent is doing something or waiting on you. */
 export function threadMatchesFilter(thread: Thread, filter: SidebarFilter, activity?: ThreadActivityState): boolean {
+  if (filter.project && thread.project_id !== filter.project) return false
   if (filter.agent && agentKind(thread.provider.kind) !== agentKind(filter.agent)) return false
   switch (filter.threads) {
     case "pinned":

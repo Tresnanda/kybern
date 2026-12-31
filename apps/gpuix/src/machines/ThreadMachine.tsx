@@ -30,14 +30,15 @@ function useOtherMachine(machineId: string | undefined): string | undefined {
 }
 
 /** A sidebar row's second line: "on fedora", "on this Mac", "on instabox" for a sandbox. A sandbox kept by an offline machine says
- *  which, the one place that machine matters. */
-export function PlaceText({ thread, testId }: { thread: Placed; testId?: string }) {
+ *  which, the one place that machine matters. `bare` leaves the "on" out, for a line the project's name leads. */
+export function PlaceText({ thread, testId, bare = false }: { thread: Placed; testId?: string; bare?: boolean }) {
   const t = useTheme()
   // A renamed machine is named anew.
   useMachines()
   const place = placeOf(thread)
   const service = place.kind === 'sandbox' ? place.service : null
   const words = service && thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline`
+    : bare ? service ? placeWords(place, machineName) : place.kind === 'machine' ? machineName(place.machineId) : process.platform === 'darwin' ? 'This Mac' : 'This PC'
     : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
   return (
     <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>

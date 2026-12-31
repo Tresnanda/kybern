@@ -32,12 +32,12 @@ describe('where a thread runs, under its title', () => {
   }
 
   test('every thread says it in a list of several machines, only a sandbox’s with one', () => {
-    expect(placed(true, [thread('a', 'here'), thread('b', 'fedora')])).toEqual({ a: 46, b: 46 })
-    expect(placed(false, [thread('a', 'here'), thread('b', 'sandbox:instabox')])).toEqual({ a: 30, b: 46 })
+    expect(placed(true, [thread('a', 'here'), thread('b', 'fedora')])).toEqual({ a: 52, b: 52 })
+    expect(placed(false, [thread('a', 'here'), thread('b', 'sandbox:instabox')])).toEqual({ a: 30, b: 52 })
   })
 
   test('an agent says it only where it left its parent’s machine', () => {
-    expect(placed(true, [thread('parent', 'fedora')], [child('same', 'fedora'), child('away', 'here')])).toEqual({ parent: 46, same: 30, away: 46 })
+    expect(placed(true, [thread('parent', 'fedora')], [child('same', 'fedora'), child('away', 'here')])).toEqual({ parent: 52, same: 30, away: 52 })
   })
 })
 

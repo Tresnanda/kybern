@@ -36,7 +36,7 @@ import { RowDetail, RowValue } from './type.tsx'
 
 export const TABS = [
   ['general', 'General', '', N.settings, 'default agent permissions worktree titles close notes preview files editor open in wrap lines'],
-  ['appearance', 'Appearance', '', N.sun, 'theme light dark system translucent glass window solid opacity blur sidebar advanced content surface reset'],
+  ['appearance', 'Appearance', '', N.sun, 'theme light dark system translucent glass window solid opacity blur sidebar one list flat boring group threads by project advanced content surface reset'],
   ['notifications', 'Notifications', '', N.bell, 'alerts sound permission finishes fails input'],
   ['agents', 'Agent providers', '', S.terminal, 'harness install updates claude codex grok cursor opencode pi omp profiles delegation coordinator autonomy models compaction compact idle cache auto-compact threshold acp registry agent client protocol goose gemini local command api key'],
   ['accounts', 'Accounts', '', N.users, 'login sign in out email plan default project color work personal machines limit switch automatically share'],

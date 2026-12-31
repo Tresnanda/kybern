@@ -16,7 +16,7 @@ import { DISCLOSURE, DISTANCE, DURATION, EASE, SwapOnChange } from '../motion/ki
 import { EXIT, Presence } from '../motion/Presence.tsx'
 import { Label, REDUCED_MOTION } from '../ui.tsx'
 import type { Row } from './model.ts'
-import { PLACED_ROW, ROW } from './rowStyle.ts'
+import { PLACED_GAP, PLACED_ROW, ROW } from './rowStyle.ts'
 
 const tween = (duration: number, ease: readonly [number, number, number, number]) => ({ duration, ease: [...ease] as [number, number, number, number] })
 
@@ -24,13 +24,15 @@ const tween = (duration: number, ease: readonly [number, number, number, number]
 export function rowHeight(row: Row): number | null {
   switch (row.kind) {
     case 'thread':
+      return row.placed || row.project !== undefined ? PLACED_ROW + PLACED_GAP : ROW.height
     case 'child':
-      return row.placed ? PLACED_ROW : ROW.height
+      return row.placed ? PLACED_ROW + PLACED_GAP : ROW.height
     case 'create-coordinator':
     case 'more':
     case 'no-threads':
     case 'older':
     case 'archived':
+    case 'shelf':
       return 30
     case 'project':
       return row.first ? 30 : 38

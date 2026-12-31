@@ -58,14 +58,19 @@ export type Row =
       nested: boolean
       /** Says where it runs, on a second line. */
       placed?: boolean
+      /** The one-list sidebar (`oneList.ts`): the project's name, first on the second line. */
+      project?: string
       /** Tree connectors (`flatTree`): the last of its siblings, and a bit per outer level whose stem runs on past it. */
       last?: boolean
       rails?: number
     }
-  | { kind: 'child'; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
+  /** `bare`: in the one list, where places leave out their "on". */
+  | { kind: 'child'; bare?: boolean; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Older group's disclosure; its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
+  /** The one-list sidebar's Working and Older, closed until opened. */
+  | { kind: 'shelf'; key: string; title: string; count: number; open: boolean }
   /** Opens the project's archived threads. */
   | { kind: 'archived'; key: string; projectId: string }
   | { kind: 'no-threads'; key: string }
@@ -87,7 +92,7 @@ export function dismissedChildren(nav: Pick<NavState, 'dismissed' | 'children'>,
 }
 
 export function isFiltering(filter: SidebarFilter) {
-  return filter.threads !== 'all' || filter.agent !== null
+  return filter.threads !== 'all' || filter.agent !== null || !!filter.project
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -150,22 +155,30 @@ export function threadAgents(threads: readonly Thread[], filter: SidebarFilter):
   return [...kinds].sort((a, b) => providerLabel(a).localeCompare(providerLabel(b)))
 }
 
+/** Threads the bell and the filter both allow; null when neither is on. */
+export function shownThreads({ nav, threads }: SidebarInput): Set<string> | null {
+  const filtering = isFiltering(nav.filter)
+  if (!nav.attentionFilter && !filtering) return null
+  const attention = nav.attentionFilter ? new Set(attentionItems(threads, nav).map((i) => i.thread.id)) : null
+  const shown = new Set<string>()
+  for (const thread of threads) {
+    if (attention && !attention.has(thread.id)) continue
+    if (filtering && !threadMatchesFilter(thread, nav.filter, nav.activity[thread.id])) continue
+    shown.add(thread.id)
+  }
+  return shown
+}
+
+/** The active space's projects, in the reader's order. */
+export function spaceProjects({ projects, space, nav }: SidebarInput): Project[] {
+  return orderProjects(projects.filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, projects, space?.id ?? null)), nav.projectOrder)
+}
+
 export function buildRows(input: SidebarInput): Row[] {
   const { nav } = input
   const filtering = isFiltering(nav.filter)
   const rows: Row[] = []
-
-  // Threads the bell and the filter both allow; null when neither is on.
-  let shown: Set<string> | null = null
-  if (nav.attentionFilter || filtering) {
-    const attention = nav.attentionFilter ? new Set(attentionItems(input.threads, nav).map((i) => i.thread.id)) : null
-    shown = new Set()
-    for (const thread of input.threads) {
-      if (attention && !attention.has(thread.id)) continue
-      if (filtering && !threadMatchesFilter(thread, nav.filter, nav.activity[thread.id])) continue
-      shown.add(thread.id)
-    }
-  }
+  const shown = shownThreads(input)
 
   const byProject = new Map<string, Thread[]>()
   const free: Thread[] = []
@@ -186,7 +199,7 @@ export function buildRows(input: SidebarInput): Row[] {
   }
 
   const spaceId = input.space?.id ?? null
-  const ordered = orderProjects(input.projects.filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, input.projects, spaceId)), nav.projectOrder)
+  const ordered = spaceProjects(input)
   const visibleProjects = shown
     ? ordered.filter((p) => (byProject.get(p.id) ?? []).some((t) => shown!.has(t.id)) || input.threads.some((t) => shown!.has(t.id) && t.coordinator_project_id === p.id))
     : ordered
@@ -327,7 +340,7 @@ export function buildRows(input: SidebarInput): Row[] {
 
 /** In a list that mixes machines every thread says where it runs, so its rows keep one height; otherwise only one that runs
  *  elsewhere does. An agent says it only where it left its parent's machine. */
-function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
+export function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
   const at = new Map<string, string>()
   for (const row of rows) if (row.kind === 'thread' || row.kind === 'child') at.set(row.thread.id, places.of(row.thread))
   for (const row of rows) {
@@ -337,7 +350,7 @@ function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
 }
 
 /** Connector facts for nested rows; every other row (headers, "Show more", Recents) closes the open levels. */
-function withTree(rows: Row[]): Row[] {
+export function withTree(rows: Row[]): Row[] {
   const tree = flatTree(rows.map((row) => (row.kind === 'child' || (row.kind === 'thread' && row.nested) ? row.depth : 0)))
   rows.forEach((row, i) => {
     if (row.kind !== 'child' && !(row.kind === 'thread' && row.nested)) return

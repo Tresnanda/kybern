@@ -14,6 +14,8 @@ export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, 
 /** A thread's row with where it runs under the title. The title's line stays where a 30px row has it, so marks, arrows and
  *  connectors don't move. */
 export const PLACED_ROW = 46
+/** Clear space under a two-line row, so its lines read as one thread. The agents' lines run on through it. */
+export const PLACED_GAP = 6
 export const PLACED = { height: PLACED_ROW, alignItems: 'flex-start', paddingTop: 5 } as const
 
 /** Hover, and the row that is open. */

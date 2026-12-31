@@ -1,16 +1,18 @@
 // Home's sidebar: New chat, Search and Resume session (`sidebar/Nav.tsx`), then projects with their threads and Recents. Rows are
-// 30px with an 8px radius, a thread's 46px with where it runs under its title (`sidebar/rowStyle.ts`).
+// 30px with an 8px radius, a thread's 46px with where it runs under its title, and 6px clear below it (`sidebar/rowStyle.ts`).
 //
 // Native virtualization bounds paint; height-correct slots also bound rich
 // React mounts while keeping logical row identities and scroll anchors.
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EDGE_FADE } from './native/local-build.ts'
-import type { PublicInstance } from '@gpuix/react'
+import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
+import { observeElementBounds } from './native/layout.ts'
 import { SidebarWindow, type SidebarWindowEntry } from './sidebar/Window.tsx'
 import { getNav, setNav, useNav } from './nav/store.ts'
 import { filterByMachine } from './sidebar/MachineFilter.tsx'
 import { SidebarNav } from './sidebar/Nav.tsx'
-import { buildRows, type Row } from './sidebar/model.ts'
+import { buildRows, spaceProjects, type Row, type SidebarInput } from './sidebar/model.ts'
+import { buildListRows, OLDER_SHELF, useOneList } from './sidebar/oneList.ts'
 import { BlockRow, inProjectBlock, setReorderContext } from './sidebar/reorder.tsx'
 import { DisclosureGroup, diffRows, liveGroups, markDisclosure, withGroups, rowHeight, type Group } from './sidebar/motion.tsx'
 import { Rise } from './motion/kit.tsx'
@@ -29,6 +31,7 @@ import {
   RecentsHeader,
   rowPhase,
   SectionLabel,
+  ShelfRow,
   ThreadRow,
 } from './sidebar/rows.tsx'
 import { getState, goneCopiesOf, loadMoreThreads, machinesOfProject, prefetchVisible, useApp, type StateThread } from './state.ts'
@@ -36,9 +39,9 @@ import { placeOf } from './machines/ThreadMachine.tsx'
 import type { ThreadPlace } from '../../../packages/kybern-client/src/threadPlace.ts'
 import { hasMachine, machineHub, useMachines } from './machines/index.ts'
 import { withoutMovedCopies } from './machines/merged.ts'
-import { useCurrentSpace } from './spaces/current.ts'
+import { inCurrentSpace, useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
-import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
+import { isFreeChatProject, type Project } from '../../../packages/kybern-client/src/types.ts'
 
 /** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by its button, enters. */
 const LAUNCH_MS = 3000
@@ -75,10 +78,13 @@ export function Sidebar() {
   const omitted = useApp((s) => s.omitted)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
+  const oneList = useOneList()
+  // One list sorts by what threads wait for; with folders each row reads this itself.
+  const pending = useNav((s) => (oneList ? s.pending : undefined))
   const onHome = page === 'home'
   const rows = useMemo(
-    () =>
-      buildRows({
+    () => {
+      const input: SidebarInput = {
         projects,
         threads,
         selectedId: onHome ? selectedId : null,
@@ -87,14 +93,16 @@ export function Sidebar() {
         showAll,
         omitted,
         expanded,
-        nav: { children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen },
+        nav: { children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, ...(pending ? { pending } : {}) },
         archivedCounts,
         goneCopies: goneCopiesOf,
         places: { several: machines.length > 1 && !machineFilter, of: (thread) => placeKey(placeOf(thread as StateThread)) },
         now: Date.now(),
         space: { id: space?.id ?? null, name: space && spaceCount >= 2 ? space.name : null, count: spaceCount },
-      }),
-    [space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
+      }
+      return oneList ? buildListRows(input) : buildRows(input)
+    },
+    [oneList, pending, space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
   )
   const toggleChildren = useCallback((id: string, open: boolean) => {
     markDisclosure()
@@ -108,7 +116,9 @@ export function Sidebar() {
     setNav({ olderOpen: open })
   }, [])
   const loadOlder = useCallback((id: string) => {
-    void loadMoreThreads(id).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
+    // The one list's shelf is every project's: each loads its next ones.
+    const ids = id === OLDER_SHELF ? Object.keys(getState().omitted).filter((project) => inCurrentSpace(project)) : [id]
+    for (const project of ids) void loadMoreThreads(project).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
   }, [])
   const toggleMore = useCallback((id: string) => {
     markDisclosure()
@@ -147,7 +157,14 @@ export function Sidebar() {
   const [listNode, setListNode] = useState<PublicInstance | null>(null)
   const [boxNode, setBoxNode] = useState<PublicInstance | null>(null)
   setReorderContext(rows, listNode, boxNode)
-  const ctx = { selectedId: onHome ? selectedId : null, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
+  const listProjects = useMemo(() => oneList ? spaceProjects({ projects, space: { id: space?.id ?? null }, nav: { projectOrder } } as SidebarInput) : undefined, [oneList, projects, space, projectOrder])
+  // The shelves stand at the foot of the panel while the list leaves room.
+  const renderer = useGpuixRequired()
+  const [boxHeight, setBoxHeight] = useState(0)
+  useEffect(() => boxNode && oneList ? observeElementBounds(renderer, boxNode.id, ({ rect }) => { if (rect) setBoxHeight(rect.height) }) : undefined, [renderer, boxNode, oneList])
+  const shelfAt = rows.findIndex((row) => row.kind === 'shelf')
+  const room = shelfAt < 0 ? 0 : Math.max(12, Math.floor(boxHeight - 12 - rows.reduce((sum, row) => sum + (rowHeight(row) ?? 60), 0)))
+  const ctx = { listProjects, selectedId: onHome ? selectedId : null, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
   // `sidebar-surface-enter`: the actions and the list rise 4px into place when the panel appears (not at launch, not from the keyboard).
   const [enter] = useState(surfaceEnters)
 
@@ -158,7 +175,7 @@ export function Sidebar() {
       {/* Rows dissolve at both ends instead of being cut by a line: the first and last 10px are padding at rest. */}
       <div testId="sidebar-viewport" ref={setBoxNode} edgeFade={EDGE_FADE ? { top: 10, bottom: 16 } : undefined} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
       <SidebarWindow list={listNode} box={boxNode} setList={setListNode} onVisible={onVisibleRows} entries={[
-        ...withGroups(rows, groups).map((item): SidebarWindowEntry => item.kind === 'group' ? {
+        ...withGroups(rows, groups).flatMap((item): SidebarWindowEntry[] => { const entry: SidebarWindowEntry = item.kind === 'group' ? {
           key: `group:${item.group.id}`, height: item.group.height, pinned: true,
           render: () => <DisclosureGroup mode={item.group.mode} height={item.group.height} onDone={() => finish(item.group.id)}>
             {/* The block drifts and fades; inside it each row's connectors draw and the rows fade in turn (`../tree`). */}
@@ -175,6 +192,8 @@ export function Sidebar() {
           render: (firstMount) => risen.has(item.row.key)
             ? <Rise kind="row" play={firstMount}><TreeMotion.Provider value={firstMount ? ARRIVE : null}>{blockRow(item.row, ctx)}</TreeMotion.Provider></Rise>
             : blockRow(item.row, ctx),
+        }
+          return item.kind === 'row' && shelfAt >= 0 && item.row === rows[shelfAt] ? [{ key: '__room', height: room, render: () => <div style={{ height: room }} /> }, entry] : [entry]
         }),
         { key: '__end', height: 12, render: () => <div style={{ height: 12 }} /> },
       ]} />
@@ -202,6 +221,8 @@ function blockRow(row: Row, ctx: Parameters<typeof renderRow>[1]) {
 function renderRow(
   row: Row,
   ctx: {
+    /** Set for the one list: what its filter offers. */
+    listProjects?: readonly Project[]
     selectedId: string | null
     activity: ReturnType<typeof getNav>['activity']
     unread: ReturnType<typeof getNav>['unread']
@@ -214,7 +235,7 @@ function renderRow(
 ) {
   switch (row.kind) {
     case 'label':
-      return <SectionLabel key={row.key} text={row.text} />
+      return <SectionLabel key={row.key} text={row.text} projects={ctx.listProjects} />
     case 'message':
       return <MessageRow key={row.key} text={row.text} clearFilter={row.clearFilter} />
     case 'project':
@@ -236,6 +257,8 @@ function renderRow(
       return <CreateCoordinatorRow key={row.key} project={row.project} />
     case 'gone-copy':
       return <GoneCopyRow key={row.key} project={row.project} copy={row.copy} />
+    case 'shelf':
+      return <ShelfRow key={row.key} id={row.key} title={row.title} count={row.count} open={row.open} onToggle={ctx.toggleOlder} />
     case 'thread':
       return (
         <ThreadRow
@@ -246,6 +269,7 @@ function renderRow(
           childrenOpen={row.childrenOpen}
           nested={row.nested}
           placed={row.placed}
+          project={row.project}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}
@@ -259,6 +283,7 @@ function renderRow(
       return (
         <ChildRow
           key={row.key}
+          bare={row.bare}
           thread={row.thread}
           depth={row.depth}
           childCount={row.childCount}
