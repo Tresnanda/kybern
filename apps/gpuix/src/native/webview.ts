@@ -260,7 +260,7 @@ export const webHost = {
       ...(motion.from?.opacity !== undefined ? { fromOpacity: motion.from.opacity } : {}), ...(motion.from?.scale !== undefined ? { fromScale: motion.from.scale } : {}) })
   },
   /** The videos the host plays itself with the system's own player, no page around them: AVFoundation (macOS, no WebM) or
-   *  `MediaPlayer` (Windows). None on Linux. */
+   *  the media engine (Windows). None on Linux. */
   videoTypes: !SUPPORT.available || process.platform === 'linux' ? [] : ['video/mp4', 'video/quicktime', ...(process.platform === 'win32' ? ['video/webm'] : [])] as string[],
   /** The companion's path, for `<videosurface lib>`: the element takes a video's frames from the library bun loaded. Null where
    *  the host plays none. */

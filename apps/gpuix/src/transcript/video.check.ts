@@ -114,6 +114,8 @@ try {
     await app.getByTestId('composer').fill('Thanks. Now make it a second shorter, please.')
     await app.getByTestId('composer').press('enter')
     await Bun.sleep(2500)
+    // A PC with an agent signed out offers to sign it in, with a button as colourful as a video.
+    if (await shows('offer-later')) { await app.getByTestId('offer-later').click(); await Bun.sleep(400) }
     // Beside the next video's thumbnail, which may still be in view and is narrower.
     const sent = await look(app, '14-sent'), next = await box(1), beside = next.x + next.width + 4
     check(picture(sent, { ...chat, x: beside, width: chat.x + chat.width - beside }, 60, 60) < 0.005, 'sending a message takes the picture away with its row')
