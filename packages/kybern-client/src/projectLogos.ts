@@ -42,8 +42,8 @@ export const PROJECT_LOGO_COPY = {
   add: "Add a logo",
   change: "Change logo",
   title: (project: string) => `Logo for ${project}`,
-  upload: "Upload",
-  remove: "Remove",
+  upload: "Upload image",
+  remove: "Remove logo",
   /** A found logo's accessible name: where it is. */
   found: (path: string) => `Use ${path}`,
   current: "Current logo",

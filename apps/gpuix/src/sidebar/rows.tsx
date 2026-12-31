@@ -502,7 +502,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           <MenuItem id="new" icon={N.newThread} label="New thread" onSelect={() => newThread(project.id)} />
           <MenuItem id="resume" icon={N.clock} label="Resume session" onSelect={() => setNav({ sessions: { projectId: project.id } })} />
           <MenuItem id="rename" testId="project-menu-rename" icon={N.pencil} label={PROJECT_RENAME_COPY.menu} onSelect={() => startProjectRename(project.id)} />
-          <LogoMenuItem projectId={project.id} />
+          <LogoMenuItem projectId={project.id} row={headerRef} at={menu.at} />
           {group && <MenuItem id="repositories" testId="project-menu-repositories" icon={N.folders} label={GROUP_COPY.repositoriesMenuItem} onSelect={() => showDialog({ kind: 'repositories', projectId: project.id })} />}
           {(canMoveUp || canMoveDown) && (
             <>
@@ -744,7 +744,7 @@ export const ThreadRow = memo(function ThreadRow({
               <MenuSub id="project" testId="thread-menu-project" iconNode={<ProjectIcon menu projectId={thread.project_id} group={!!thread.members?.length} />} label={project}>
                 <MenuItem id="new-in-project" testId="thread-menu-new" icon={N.newThread} label="New thread" onSelect={() => newThread(thread.project_id)} />
                 <MenuItem id="project-archived" testId="thread-menu-archived" icon={N.archive} label="Archived threads" onSelect={() => setNav({ archived: { projectId: thread.project_id } })} />
-                <LogoMenuItem projectId={thread.project_id} />
+                <LogoMenuItem projectId={thread.project_id} row={rowRef} at={menu.at} />
               </MenuSub>
               <MenuSeparator />
             </>
