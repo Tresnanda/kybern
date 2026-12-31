@@ -12,9 +12,7 @@ import { getNav, setNav, useNav } from './nav/store.ts'
 import { filterByMachine } from './sidebar/MachineFilter.tsx'
 import { SidebarNav } from './sidebar/Nav.tsx'
 import { buildRows, spaceProjects, type Row, type SidebarInput } from './sidebar/model.ts'
-import { agentsAtWork, buildListRows, OLDER_SHELF, openRow, projectHues, useOneList } from './sidebar/oneList.ts'
-import { useListPulls } from './sidebar/listPulls.ts'
-import { ListRow, ShelfRow } from './sidebar/ListRow.tsx'
+import { buildListRows, OLDER_SHELF, useOneList } from './sidebar/oneList.ts'
 import { BlockRow, inProjectBlock, setReorderContext } from './sidebar/reorder.tsx'
 import { DisclosureGroup, diffRows, liveGroups, markDisclosure, withGroups, rowHeight, type Group } from './sidebar/motion.tsx'
 import { Rise } from './motion/kit.tsx'
@@ -33,6 +31,7 @@ import {
   RecentsHeader,
   rowPhase,
   SectionLabel,
+  ShelfRow,
   ThreadRow,
 } from './sidebar/rows.tsx'
 import { getState, goneCopiesOf, loadMoreThreads, machinesOfProject, prefetchVisible, useApp, type StateThread } from './state.ts'
@@ -42,7 +41,7 @@ import { hasMachine, machineHub, useMachines } from './machines/index.ts'
 import { withoutMovedCopies } from './machines/merged.ts'
 import { inCurrentSpace, useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
-import { isFreeChatProject, type Project, type Thread } from '../../../packages/kybern-client/src/types.ts'
+import { isFreeChatProject, type Project } from '../../../packages/kybern-client/src/types.ts'
 
 /** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by its button, enters. */
 const LAUNCH_MS = 3000
@@ -158,9 +157,6 @@ export function Sidebar() {
   const [listNode, setListNode] = useState<PublicInstance | null>(null)
   const [boxNode, setBoxNode] = useState<PublicInstance | null>(null)
   setReorderContext(rows, listNode, boxNode)
-  const pulls = useListPulls(threads, oneList)
-  const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
-  const hues = useMemo(() => projectHues(allProjects), [allProjects])
   const listProjects = useMemo(() => oneList ? spaceProjects({ projects, space: { id: space?.id ?? null }, nav: { projectOrder } } as SidebarInput) : undefined, [oneList, projects, space, projectOrder])
   // The shelves stand at the foot of the panel while the list leaves room.
   const renderer = useGpuixRequired()
@@ -168,7 +164,7 @@ export function Sidebar() {
   useEffect(() => boxNode && oneList ? observeElementBounds(renderer, boxNode.id, ({ rect }) => { if (rect) setBoxHeight(rect.height) }) : undefined, [renderer, boxNode, oneList])
   const shelfAt = rows.findIndex((row) => row.kind === 'shelf')
   const room = shelfAt < 0 ? 0 : Math.max(12, Math.floor(boxHeight - 12 - rows.reduce((sum, row) => sum + (rowHeight(row) ?? 60), 0)))
-  const ctx = { list: { byId, hues, pulls, children, projects: listProjects }, selectedId: !onHome ? null : oneList ? openRow(selectedId, children) : selectedId, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
+  const ctx = { listProjects, selectedId: onHome ? selectedId : null, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
   // `sidebar-surface-enter`: the actions and the list rise 4px into place when the panel appears (not at launch, not from the keyboard).
   const [enter] = useState(surfaceEnters)
 
@@ -225,8 +221,8 @@ function blockRow(row: Row, ctx: Parameters<typeof renderRow>[1]) {
 function renderRow(
   row: Row,
   ctx: {
-    /** What the one list's rows say that the others leave to their folder. */
-    list: { byId: Map<string, Project>; hues: ReturnType<typeof projectHues>; pulls: ReturnType<typeof useListPulls>; children: Record<string, Thread>; projects?: readonly Project[] }
+    /** Set for the one list: what its filter offers. */
+    listProjects?: readonly Project[]
     selectedId: string | null
     activity: ReturnType<typeof getNav>['activity']
     unread: ReturnType<typeof getNav>['unread']
@@ -239,7 +235,7 @@ function renderRow(
 ) {
   switch (row.kind) {
     case 'label':
-      return <SectionLabel key={row.key} text={row.text} projects={ctx.list.projects} />
+      return <SectionLabel key={row.key} text={row.text} projects={ctx.listProjects} />
     case 'message':
       return <MessageRow key={row.key} text={row.text} clearFilter={row.clearFilter} />
     case 'project':
@@ -264,22 +260,6 @@ function renderRow(
     case 'shelf':
       return <ShelfRow key={row.key} id={row.key} title={row.title} count={row.count} open={row.open} onToggle={ctx.toggleOlder} />
     case 'thread':
-      if (row.card) return (
-        <ListRow
-          key={row.key}
-          thread={row.thread}
-          slim={row.card === 'slim'}
-          placed={row.placed}
-          project={ctx.list.byId.get(row.thread.project_id)}
-          hue={ctx.list.hues.get(row.thread.project_id)}
-          pull={ctx.list.pulls.get(row.thread.id)}
-          agents={agentsAtWork(row.thread.id, ctx.list.children)}
-          selected={ctx.selectedId === row.thread.id}
-          activity={ctx.activity[row.thread.id]}
-          unread={!!ctx.unread[row.thread.id]}
-          hasDraft={!!ctx.composerDrafts[`thread:${row.thread.id}`]}
-        />
-      )
       return (
         <ThreadRow
           key={row.key}
@@ -289,6 +269,7 @@ function renderRow(
           childrenOpen={row.childrenOpen}
           nested={row.nested}
           placed={row.placed}
+          project={row.project}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}
@@ -302,6 +283,7 @@ function renderRow(
       return (
         <ChildRow
           key={row.key}
+          bare={row.bare}
           thread={row.thread}
           depth={row.depth}
           childCount={row.childCount}

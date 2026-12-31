@@ -58,13 +58,14 @@ export type Row =
       nested: boolean
       /** Says where it runs, on a second line. */
       placed?: boolean
-      /** A row of the one-list sidebar (`oneList.ts`): in full, or one line in the Older shelf. */
-      card?: 'full' | 'slim'
+      /** The one-list sidebar (`oneList.ts`): the project's name, first on the second line. */
+      project?: string
       /** Tree connectors (`flatTree`): the last of its siblings, and a bit per outer level whose stem runs on past it. */
       last?: boolean
       rails?: number
     }
-  | { kind: 'child'; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
+  /** `bare`: in the one list, where places leave out their "on". */
+  | { kind: 'child'; bare?: boolean; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Older group's disclosure; its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
@@ -339,7 +340,7 @@ export function buildRows(input: SidebarInput): Row[] {
 
 /** In a list that mixes machines every thread says where it runs, so its rows keep one height; otherwise only one that runs
  *  elsewhere does. An agent says it only where it left its parent's machine. */
-function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
+export function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
   const at = new Map<string, string>()
   for (const row of rows) if (row.kind === 'thread' || row.kind === 'child') at.set(row.thread.id, places.of(row.thread))
   for (const row of rows) {
@@ -349,7 +350,7 @@ function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
 }
 
 /** Connector facts for nested rows; every other row (headers, "Show more", Recents) closes the open levels. */
-function withTree(rows: Row[]): Row[] {
+export function withTree(rows: Row[]): Row[] {
   const tree = flatTree(rows.map((row) => (row.kind === 'child' || (row.kind === 'thread' && row.nested) ? row.depth : 0)))
   rows.forEach((row, i) => {
     if (row.kind !== 'child' && !(row.kind === 'thread' && row.nested)) return

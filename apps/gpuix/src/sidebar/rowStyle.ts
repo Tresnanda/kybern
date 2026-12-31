@@ -16,10 +16,6 @@ export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, 
 export const PLACED_ROW = 46
 export const PLACED = { height: PLACED_ROW, alignItems: 'flex-start', paddingTop: 5 } as const
 
-/** The one-list sidebar's row: project and status, title, then where it runs. Without the last line, for work on this computer only. */
-export const LIST_ROW = 68
-export const LIST_ROW_SHORT = 50
-
 /** Hover, and the row that is open. */
 export const accent = (t: Theme) => ink(t, t.variant === 'dark' ? 0.055 : 0.045)
 export const accentActive = (t: Theme) => ink(t, t.variant === 'dark' ? 0.1 : 0.08)
