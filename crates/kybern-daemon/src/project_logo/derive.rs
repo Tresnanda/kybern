@@ -32,7 +32,7 @@ const ON_LIGHT: f32 = 0.58;
 
 /// How far a black tile is lifted off a dark background, and a white one lowered on a light one.
 const TILE_ON_DARK: f32 = 0.36;
-const TILE_ON_LIGHT: f32 = 0.09;
+const TILE_ON_LIGHT: f32 = 0.14;
 
 /// A logo ready to keep.
 #[derive(Debug, Clone, PartialEq, Eq)]

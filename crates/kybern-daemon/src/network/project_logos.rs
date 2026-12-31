@@ -40,6 +40,8 @@ const MAX_BODY: usize = 65536;
 
 type Registers = BTreeMap<String, OpEnvelope>;
 type Checkout = (MachineId, ProjectId);
+/// Which of two registers is newer: clock, signer, id.
+type Stamp = (u64, String, String);
 
 /// The content hashes of a logo's pictures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +65,7 @@ fn field(e: &OpEnvelope) -> Result<(SpaceField, Value)> {
     Ok((f, value))
 }
 
-fn stamp(e: &OpEnvelope) -> (u64, String, String) {
+fn stamp(e: &OpEnvelope) -> Stamp {
     (field(e).map(|(f, _)| f.lamport).unwrap_or(0), e.signer.clone(), e.id.clone())
 }
 
@@ -97,7 +99,7 @@ fn me(state: &AppState) -> MachineId {
 
 /// What the registers say about each checkout they reach: its logo, or that it has none.
 fn resolve(registers: &Registers, checkouts: &[SpaceProject]) -> BTreeMap<Checkout, Option<Images>> {
-    let mut out: BTreeMap<Checkout, ((u64, String, String), Option<Images>)> = BTreeMap::new();
+    let mut out: BTreeMap<Checkout, (Stamp, Option<Images>)> = BTreeMap::new();
     if registers.is_empty() {
         return BTreeMap::new();
     }

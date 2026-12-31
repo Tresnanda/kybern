@@ -1342,6 +1342,17 @@ enum ProjectsCmd {
         #[arg(long)]
         depth: Option<u8>,
     },
+    /// List the logos in a project's files, or give it one on every machine.
+    Logo {
+        /// A project id, name or path.
+        project: String,
+        /// Use this one of the listed files.
+        #[arg(long = "use", value_name = "FILE", conflicts_with = "remove")]
+        file: Option<String>,
+        /// Take the project's logo away.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Show a group's repositories, or replace them.
     Members {
         /// A project id, name or path.
@@ -2257,6 +2268,38 @@ pub async fn run() -> Result<()> {
                     })
                     .await?;
                 if json { println!("{}", serde_json::to_string_pretty(&result)?) } else { render::scan(&result) }
+            }
+            ProjectsCmd::Logo { project, file, remove } => {
+                let project_id = resolve_project(&client, &project, false).await?;
+                let found =
+                    if remove { vec![] } else { client.call::<ProjectsLogosFind>(ProjectsLogosFindParams { project_id }).await?.logos };
+                if file.is_none() && !remove {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&ProjectsLogosFindResult { logos: found })?);
+                    } else if found.is_empty() {
+                        println!("no logos found in the project's files");
+                    } else {
+                        found.iter().for_each(|logo| println!("{}", logo.path));
+                    }
+                } else {
+                    let logo = match file {
+                        Some(file) => {
+                            let logo = found.into_iter().find(|logo| logo.path == file);
+                            let logo = logo.ok_or_else(|| {
+                                anyhow!("{file} isn't one of the project's logos. List them with: kybern projects logo {project}")
+                            })?;
+                            Some(ProjectLogoSource::Found { image: logo.image, dark_image: logo.dark_image })
+                        }
+                        None => None,
+                    };
+                    let reference = spaces::own_project(&client, project_id).await?;
+                    let result = client.call::<ProjectsLogosSet>(ProjectsLogosSetParams { project: reference, logo }).await?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&result)?)
+                    } else {
+                        println!("{}", if remove { "logo removed" } else { "logo set" })
+                    }
+                }
             }
             ProjectsCmd::Members { project, set, copy, retry, copy_large } => {
                 let project_id = resolve_project(&client, &project, false).await?;

@@ -2,6 +2,7 @@
 // Upload stands first, so nothing under the pointer moves when the search answers.
 import { useGpuix } from '@gpuix/react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { foundSource, PROJECT_LOGO_COPY, PROJECT_LOGO_MAX_BYTES, PROJECT_LOGO_TYPES } from '../../../../packages/kybern-client/src/projectLogos.ts'
 import type { FoundLogo, ProjectLogoSource } from '../../../../packages/kybern-client/src/types.ts'
 import { uploadPath } from '../composer/store.ts'
@@ -44,6 +45,10 @@ function Logos({ projectId, close, busy, setBusy }: { projectId: string; close: 
   const [problem, setProblem] = useState<(Failure & { retry: () => void }) | null>(null)
   const [wrongFile, setWrongFile] = useState(false)
   const [over, setOver] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const leave = () => (exit ? exit(close) : close())
+  // Once `busy` is drawn off: the dialog refuses to go before that.
+  useEffect(() => { if (saved) leave() }, [saved])
 
   const search = async () => {
     setFound(null); setProblem(null)
@@ -52,24 +57,24 @@ function Logos({ projectId, close, busy, setBusy }: { projectId: string; close: 
   }
   useEffect(() => { void search() }, [projectId])
 
-  const save = async (make: () => Promise<ProjectLogoSource | null>) => {
+  const save = async (make: () => Promise<ProjectLogoSource | null>, picked = false) => {
     if (busy) return
     setBusy(true); setProblem(null); setWrongFile(false)
     try {
       await setProjectLogo(projectId, await make())
-      setBusy(false)
-      // After `busy` is off, or the dialog would refuse to go.
-      queueMicrotask(() => (exit ? exit(close) : close()))
+      setBusy(false); setSaved(true)
     } catch (error) {
       setBusy(false)
-      setProblem({ ...failure('save the logo', error), retry: () => void save(make) })
+      // The picture reads as an image by its name, but not by what is in it.
+      if (picked && problemOf(error)?.kind === 'invalid_input') return setWrongFile(true)
+      setProblem({ ...failure('save the logo', error), retry: () => void save(make, picked) })
     }
   }
   const upload = (paths: readonly string[] | null | undefined) => {
     const path = paths?.[0]
     if (!path || busy) return
-    if (!(path.split('.').pop()?.toLowerCase() ?? '' in PROJECT_LOGO_TYPES) || Bun.file(path).size > PROJECT_LOGO_MAX_BYTES) { setProblem(null); setWrongFile(true); return }
-    void save(async () => ({ from: 'upload', asset_id: (await uploadPath(path)).id }))
+    if (!((path.split('.').pop() ?? '').toLowerCase() in PROJECT_LOGO_TYPES) || Bun.file(path).size > PROJECT_LOGO_MAX_BYTES) { setProblem(null); setWrongFile(true); return }
+    void save(async () => ({ from: 'upload', asset_id: (await uploadPath(path)).id }), true)
   }
   const choose = async () => upload(await renderer?.promptForPaths?.({ files: true, multiple: false, prompt: 'Choose' }))
 
@@ -89,7 +94,7 @@ function Logos({ projectId, close, busy, setBusy }: { projectId: string; close: 
           </div>
         </Tile>
         {!found && Array.from({ length: WAITING }, (_, i) => <Skeleton key={i} width={TILE} height={TILE} radius={RADIUS.field} />)}
-        {own && <Tile testId="logo-current" label={PROJECT_LOGO_COPY.current} selected disabled={busy} onPress={() => (exit ? exit(close) : close())}><Picture source={current} /></Tile>}
+        {own && <Tile testId="logo-current" label={PROJECT_LOGO_COPY.current} selected disabled={busy} onPress={leave}><Picture source={current} /></Tile>}
         {found?.map((logo, i) => (
           <Tile key={logo.path} testId={`logo-found-${i}`} label={PROJECT_LOGO_COPY.found(logo.path)} selected={logo.asset_id === asset} disabled={busy} onPress={() => void save(async () => foundSource(logo))}>
             <Picture source={picture(logo)} />
