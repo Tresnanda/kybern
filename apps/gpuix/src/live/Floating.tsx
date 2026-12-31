@@ -6,6 +6,7 @@ import { getNav } from '../nav/store.ts'
 import { DURATION, EASE, SCALE } from '../motion/kit.tsx'
 import { exitsInstantly, nextPresenceGeneration } from '../motion/Presence.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { WebCover } from '../native/WebCover.tsx'
 import { load, save } from '../shell/persist.ts'
 import { cornerPosition, nearestCorner } from '../../../../packages/kybern-client/src/previewMiniPlayer.ts'
 import { REDUCED_MOTION, useTheme } from '../ui.tsx'
@@ -75,7 +76,7 @@ export function Floating({ storageKey, width, height, testId, children, insetEnd
       {...(!drag && snap && !REDUCED_MOTION ? { motion: { generation: snap.generation, isExit: false, initial: { translateX: snap.x, translateY: snap.y }, animate: { translateX: 0, translateY: 0 }, transition: { type: 'spring', duration: 0.4, bounce: 0, velocityX: snap.vx, velocityY: snap.vy } } } as object : !drag && !entered.current ? { motion: { generation: 0, isExit: false, initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: DURATION.fast, ease: [...EASE.smoothOut] } } } as object : {})}
       onMotionComplete={() => { entered.current = true }}
       style={{ borderRadius: radius }}>
-    <div ref={card} testId={testId} onMouseUp={finish}
+    <WebCover stack="floating" radius={radius}><div ref={card} testId={testId} onMouseUp={finish}
       paintTransform={leaving && PATCHED_NATIVE ? { initial: { opacity: 1, scale: 1 }, animate: REDUCED_MOTION ? { opacity: 0 } : { opacity: 0, scale: SCALE.small }, transition: REDUCED_MOTION ? { ...LEAVE, duration: 0.1 } : LEAVE, generation: leaveGeneration } : undefined}
       onMotionComplete={event => { if (leaving && event.motionGeneration === leaveGeneration) onLeft?.() }}
       backdrop={frostBackdrop(g, 'menus', radius)}
@@ -87,7 +88,7 @@ export function Floating({ storageKey, width, height, testId, children, insetEnd
         if (b && p) setDrag({ x: e.x, y: e.y, left: b.x - p.x, top: b.y - p.y, dx: 0, dy: 0, parentX: p.x, parentY: p.y, parentWidth: p.width, parentHeight: p.height })
       }} style={{ ...(overlayDrag ? { position: 'absolute' as const, top: 0, left: 0, right: 72, height: 24, zIndex: 2 } : { height: 10 }), flexShrink: 0, cursor: 'grab', userSelect: 'none', backgroundColor: overlayDrag ? 'transparent' : t.buttonSecondary }} />
       {children}
-    </div>
+    </div></WebCover>
     </anchored>
     </div>
     {drag && <div testId={`${testId}-capture`} onMouseMove={move} onMouseUp={finish} onMouseDownOutside={finish} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, pointerEvents: 'auto', userSelect: 'none', cursor: 'grabbing' }} />}

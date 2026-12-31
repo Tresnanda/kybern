@@ -37,14 +37,19 @@ const problems: string[] = [], began = Date.now()
 const check = (ok: unknown, what: string) => { console.log(ok ? 'ok  ' : 'FAIL', what, `${((Date.now() - began) / 1000).toFixed(1)}s`); if (!ok) problems.push(what) }
 async function open(threadId: string, more: Record<string, string> = {}) {
   const f = await launchFixture(path.join(import.meta.dir, 'video.fixture.ts'), { GPUIX_BACKGROUND: native ? '0' : '1', KYBERN_APPEARANCE: theme, KYBERN_OPAQUE: '1', KYBERN_DATA_DIR: DATA_DIR, KYBERN_URL: `ws://127.0.0.1:${state.port}/ws`, KYBERN_TOKEN: state.token, KYBERN_GPUIX_THREAD: threadId, KYBERN_CLIENT_CONFIG_DIR: CLIENT_DIR, KYBERN_GPUIX_CREDENTIALS_DIR: CREDS_DIR, ...more })
+  pid = f.pid
   await f.app.getByTestId('app-ready').waitFor({ timeoutMs: 40_000 })
   for (const end = Date.now() + 12_000; !await f.app.getByTestId('thread-video').count(); await Bun.sleep(100)) if (Date.now() > end) { await f.app.screenshot({ path: path.join(out, 'stuck.png') }); throw Error('The reply never showed its videos.') }
   return f
 }
-/** What is on screen: the window's own picture, or with the native player, which is not in that one, the whole screen's. */
+/** What is on screen: the window's own picture has no native video in it, so with one Windows composes the window alone (nothing
+ *  else on the desktop is saved) and a Mac gives the whole screen. */
+const windows = native && process.platform === 'win32' ? await import('../../native/win-input.ts') : null
+let pid = 0
+const compose = (name: string) => windows!.capture(windows!.windowOf(windows!.findWindow(pid)), path.join(out, `${name}-${theme}.png`))
 const shoot = async (app: Awaited<ReturnType<typeof open>>['app'], name: string) => {
   const file = path.join(out, `${name}-${theme}.png`)
-  if (native && process.platform === 'win32') Bun.spawnSync(['powershell', '-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${file}')`])
+  if (windows) compose(name)
   else if (native) Bun.spawnSync(['/usr/sbin/screencapture', '-x', file])
   else await app.screenshot({ path: file })
 }
@@ -72,6 +77,13 @@ try {
   if (!native) { await Bun.sleep(300); await shoot(app, '2-opening') }
   await until('it plays in the reply', async () => await app.getByTestId('thread-video-play').count() === 1 && await runs())
   await shoot(app, '3-playing')
+  if (windows) {
+    // The clock alone would run over a frozen or black picture.
+    const at = await box(0), one = compose('3-playing'); await Bun.sleep(600); const two = compose('3-later')
+    let moved = 0
+    for (let x = 0; x < 20; x++) for (let y = 0; y < 10; y++) { const px = at.x + (x + 0.5) * at.width / 20, py = at.y + (y + 0.5) * at.height / 10, a = one.at(px, py), b = two.at(px, py); if (a.some((v, i) => Math.abs(v - b[i]!) > 12)) moved++ }
+    check(moved > 20, `the picture moves (${moved} of 200 points in 0.6 s)`)
+  }
   // Clear of the composer on a small screen.
   await scroll(-90)
   const bar = await app.getByTestId('video-scrubber').bounds()
