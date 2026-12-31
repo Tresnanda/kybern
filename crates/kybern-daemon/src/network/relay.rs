@@ -898,13 +898,23 @@ async fn forward_http(
     // The request body flows to B while the response head is awaited.
     let body_link = link.clone();
     let body_stream = stream.clone();
+    // When the last piece of the body went out: an upload that is still moving is not an idle stream.
+    let moved = Arc::new(Mutex::new(Instant::now()));
+    let body_moved = moved.clone();
     tokio::spawn(async move {
         let mut data = body.into_data_stream();
         while let Some(piece) = data.next().await {
-            let Ok(piece) = piece else { break };
+            let Ok(piece) = piece else {
+                // The caller hung up half-way (a cancelled upload). Ending the body here would hand B a cut-off file as a
+                // whole one, so the stream is closed instead.
+                send_close(&body_link, body_stream.id, Some("the request was cancelled")).await;
+                body_link.relays.remove(body_stream.id);
+                return;
+            };
             if !send_chunks(&body_link, &body_stream, &piece, false).await {
                 return;
             }
+            *body_moved.lock().unwrap() = Instant::now();
         }
         // An empty text frame ends the request body.
         let _ = send_data(&body_link, &body_stream, &[], true).await;
@@ -912,12 +922,18 @@ async fn forward_http(
 
     let idle = state.network.timing.relay_idle;
     let head = loop {
-        match tokio::time::timeout(idle, incoming.recv()).await {
+        let chunk = tokio::select! {
+            biased;
+            chunk = tokio::time::timeout(idle, incoming.recv()) => chunk,
+            _ = stream.cancel.cancelled() => break None,
+        };
+        match chunk {
             Ok(Some(Chunk::Text(bytes))) => {
                 grant(&link, &stream, bytes.len()).await;
                 break serde_json::from_slice::<Value>(&bytes).ok();
             }
             Ok(Some(Chunk::Binary(_))) => continue,
+            Err(_) if moved.lock().unwrap().elapsed() < idle => continue,
             Ok(Some(Chunk::End)) | Ok(None) | Err(_) => break None,
         }
     };

@@ -1168,6 +1168,32 @@ async fn an_attachment_goes_along_to_the_box() {
     let there = world.service.daemon(world.box_of(id).await).await.unwrap();
     assert_eq!(media(&there, id), media(&world.home.state, id));
     world.same_as_box(id).await;
+
+    // A file the person dropped: uploaded here, read by the agent from a path in its own box. An image no model takes goes the same way.
+    for (name, media_type) in [("Q3 report.pdf", "application/pdf"), ("logo.svg", "image/svg+xml")] {
+        let bytes = format!("the bytes of {name}").into_bytes();
+        let info = AssetInfo {
+            id: Uuid::now_v7(),
+            name: name.into(),
+            media_type: media_type.into(),
+            size: bytes.len() as u64,
+            created_at: chrono::Utc::now(),
+        };
+        std::fs::create_dir_all(&world.home.state.paths.assets).unwrap();
+        std::fs::write(world.home.state.paths.assets.join(info.id.to_string()), &bytes).unwrap();
+        world.home.state.store.asset_insert(&info).unwrap();
+        let word = name.split('.').next_back().unwrap();
+        let message = json!({ "parts": [
+            { "type": "text", "text": format!("say {word}\n") },
+            { "type": "attachment", "asset_id": info.id, "name": name, "media_type": media_type, "size": info.size },
+        ] });
+        world.call("queue.add", json!({ "id": Uuid::now_v7(), "thread_id": id, "message": message })).await;
+        world.says(id, word).await;
+        let heard = world.service.script.asked().pop().unwrap();
+        let path = heard.split("read it at ").nth(1).and_then(|rest| rest.split(']').next()).unwrap_or_else(|| panic!("{heard}"));
+        assert!(std::path::Path::new(path).starts_with(&there.paths.assets) && path.ends_with(word), "{path}");
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
