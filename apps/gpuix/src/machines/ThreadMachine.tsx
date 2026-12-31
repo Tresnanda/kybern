@@ -1,12 +1,17 @@
 // Where a thread runs, drawn from the one answer (`threadPlace`): a sandbox shows its service and never the machine that keeps
-// it, a thread on another machine shows that machine, and a thread here shows nothing. The sidebar's badge is the glance, the
-// title bar's pill and the composer footer's line the sentence. With one machine nothing names a machine.
-import { placeMachine, threadPlace, type ThreadPlace } from '../../../../packages/kybern-client/src/threadPlace.ts'
+// it, a thread on another machine shows that machine, and a thread here shows nothing. The sidebar's second line says it in
+// words, the title bar's pill and the composer footer's line too. With one machine nothing names a machine.
+import { placeMachine, placeWords, threadPlace, type ThreadPlace } from '../../../../packages/kybern-client/src/threadPlace.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { ink, Label, useTheme } from '../ui.tsx'
+import { Icon } from '../icons.tsx'
+import { N } from '../nav/glyphs.ts'
+import { lighter } from '../kit/menuRow.tsx'
+import { osLabels } from '../platform/os.ts'
+import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { Tip } from '../nav/overlay.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
-import { SandboxBadge, SandboxPill, ThreadSandbox } from '../sandboxes/ThreadSandbox.tsx'
+import { SandboxPill, ThreadSandbox } from '../sandboxes/ThreadSandbox.tsx'
 import { glyphOfMachine, machineHub, useMachines } from './index.ts'
 
 type Placed = Pick<Thread, 'id' | 'sandbox'> & { machineId?: string; offline?: boolean }
@@ -24,13 +29,22 @@ function useOtherMachine(machineId: string | undefined): string | undefined {
   return row && !row.isLocal ? machineId : undefined
 }
 
-/** A row's trailing mark: the service's logo or the machine's letter. A sandbox kept by an offline machine says which, the one
- *  place that machine matters. */
-export function PlaceBadge({ thread, sandboxTestId, machineTestId }: { thread: Placed; sandboxTestId?: string; machineTestId?: string }) {
+/** A sidebar row's second line: "on fedora", "on this Mac", "on instabox" for a sandbox. A sandbox kept by an offline machine says
+ *  which, the one place that machine matters. */
+export function PlaceText({ thread, testId }: { thread: Placed; testId?: string }) {
+  const t = useTheme()
+  // A renamed machine is named anew.
+  useMachines()
   const place = placeOf(thread)
-  if (place.kind === 'sandbox') return <SandboxBadge thread={thread as Thread} testId={sandboxTestId} away={thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline` : undefined} />
-  const machineId = placeMachine(place)
-  return machineId ? <MachineBadge glyph={glyphOfMachine(machineId)} name={machineName(machineId)} testId={machineTestId} /> : null
+  const service = place.kind === 'sandbox' ? place.service : null
+  const words = service && thread.offline && thread.machineId ? `${machineName(thread.machineId)} is offline`
+    : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
+  return (
+    <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
+      {service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.textTertiary} />}
+      <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{words}</Label>
+    </div>
+  )
 }
 
 /** The title bar's and the chat tab's pill. */

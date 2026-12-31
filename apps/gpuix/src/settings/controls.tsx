@@ -18,7 +18,8 @@ import { SwapOnChange, enterTransform } from '../motion/kit.tsx'
 
 
 import { SearchField } from '../kit/SearchField.tsx'
-import { SharedMark } from './Mixed.tsx'
+import { SharedMark, SharedWaiting } from './Mixed.tsx'
+import { GroupTitle, RowDetail, RowTitle } from './type.tsx'
 import { SelectTrigger } from '../kit/SelectTrigger.tsx'
 import { EASE } from '../motion/tokens.ts'
 import { land, revealHeader, SettingsList, useLanding, type SettingsSectionId } from './anchor.ts'
@@ -89,7 +90,7 @@ export function PageBlock({ children, enter, testId, blockRef }: { children: Rea
  * `id` makes the section a link target (`openSettings({ tab, section })`, `anchor.ts`): it lands at the top of the page
  * and its card is tinted once, briefly.
  */
-export function Section({ id, title, accessory, children }: { id?: SettingsSectionId; /** Left out where the page has one group and its own title says it. */ title?: string; /** Right-aligned on the title line (a status and a button). */ accessory?: ReactNode; children: ReactNode }) {
+export function Section({ id, title, accessory, note, noteTestId, children }: { id?: SettingsSectionId; /** Left out where the page has one group and its own title says it. */ title?: string; /** Right-aligned on the title line (a status and a button). */ accessory?: ReactNode; /** One line under the card, about all of its rows. */ note?: string | undefined; noteTestId?: string; children: ReactNode }) {
   const t = useTheme()
   const c = useControls()
   const g = useGlass()
@@ -111,7 +112,7 @@ export function Section({ id, title, accessory, children }: { id?: SettingsSecti
   const base = id ?? title ?? 'only'
   const segments = rows.length ? rows : [null]
   return <>
-    {(title || accessory) && <PageBlock key={`${base}:title`} enter={enter} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 8 }}><Label color={t.text} size={13} lineHeight={18} weight={600} style={{ paddingLeft: 16 }}>{title ?? ''}</Label>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>}
+    {(title || accessory) && <PageBlock key={`${base}:title`} enter={enter} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 8 }}><GroupTitle style={{ paddingLeft: 16 }}>{title ?? ''}</GroupTitle>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>}
     {segments.map((row, i) => {
       const first = i === 0
       const last = i === segments.length - 1
@@ -124,6 +125,7 @@ export function Section({ id, title, accessory, children }: { id?: SettingsSecti
           {row}
           {tinted && <div testId={first && lit && id ? `settings-section-${id}-tint` : undefined} paintTransform={{ initial: { opacity: 0 }, animate: { opacity: lit ? 1 : 0 }, transition: { duration: lit ? 0.2 : 0.4, ease: [...EASE.out] } }} style={{ position: 'absolute', left: 1, right: 1, top: 1, bottom: last ? 1 : 0, ...insetCorners(corners), backgroundColor: c.optionSelected, pointerEvents: 'none' }} />}
         </div>
+        {last && note && <div testId={noteTestId} style={{ display: 'flex', paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}><RowDetail style={{ maxWidth: 520 }}>{note}</RowDetail></div>}
       </div></PageBlock>
     })}
   </>
@@ -142,16 +144,16 @@ export function SectionHeading({ id, title, accessory }: { id?: SettingsSectionI
   const list = useContext(SettingsList)
   const { renderer } = useGpuix()
   useEffect(() => { if (aimed && id && renderer) land(id, () => revealHeader(renderer, list, header)) }, [aimed, id, renderer, list])
-  return <PageBlock enter={enterIndex >= 0 ? blockEnter(enterIndex) : undefined} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 8 }}><Label color={t.text} size={13} lineHeight={18} weight={600} style={{ paddingLeft: 16 }}>{title}</Label>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>
+  return <PageBlock enter={enterIndex >= 0 ? blockEnter(enterIndex) : undefined} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 8 }}><GroupTitle style={{ paddingLeft: 16 }}>{title}</GroupTitle>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>
 }
 
 /** The radii just inside the 1 px border (absolute children are placed against the border box). */
 const insetCorners = (corners: Record<string, number>) => Object.fromEntries(Object.entries(corners).map(([key, radius]) => [key, Math.max(0, radius - 1)]))
 
-/** `shared`: the path of a setting the machines of a network share (`default_provider`); a Mixed marker or a waiting note shows before the control.
+/** `shared`: the path of a setting the machines of a network share (`default_provider`); "Mixed" shows before the control, and a machine that
+ * still has to take the change is named under the title.
  * `mark`: an agent's mark (14px) before the title, for a row per agent. `lead`: a larger leading image (an agent's tile) beside the
  * title and description. */
 export function Row({ title, description, status, shared, mark, lead, testId, children }: { title: string; description?: ReactNode; status?: string; shared?: string; mark?: string; lead?: ReactNode; testId?: string; children?: ReactNode }) {
-  const t = useTheme()
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>{lead && <div style={{ display: 'flex', flexShrink: 0, marginRight: -8 }}>{lead}</div>}<div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title && (mark ? <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><ProviderMark kind={mark} size={14} /><Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{title}</Label></div> : <Label color={t.text} size={14} lineHeight={20} weight={500}>{title}</Label>)}{description && (typeof description === 'string' ? <SwapOnChange active={description} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><Label color={t.textSecondary} size={13} lineHeight={18} style={{ maxWidth: 451, width: '100%' }}>{description}</Label></SwapOnChange> : description)}{status && <SwapOnChange active={status} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><Label color={t.textSecondary} size={13} lineHeight={18} style={{ maxWidth: 451, width: '100%', paddingTop: 4 }}>{status}</Label></SwapOnChange>}</div>{(children || shared) && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{shared && <SharedMark path={shared} />}{children}</div>}</div>
+  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>{lead && <div style={{ display: 'flex', flexShrink: 0, marginRight: -8 }}>{lead}</div>}<div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title && (mark ? <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><ProviderMark kind={mark} size={14} /><RowTitle truncate>{title}</RowTitle></div> : <RowTitle>{title}</RowTitle>)}{description && (typeof description === 'string' ? <SwapOnChange active={description} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><RowDetail style={{ width: '100%' }}>{description}</RowDetail></SwapOnChange> : description)}{status && <SwapOnChange active={status} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><RowDetail style={{ width: '100%' }}>{status}</RowDetail></SwapOnChange>}{shared && <SharedWaiting path={shared} />}</div>{(children || shared) && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{shared && <SharedMark path={shared} />}{children}</div>}</div>
 }

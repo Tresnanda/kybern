@@ -53,7 +53,7 @@ export function SelectTrigger({ children, mark, icon, size = 'md', open = false,
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1, pointerEvents: 'none' }}>
         {mark && <ProviderMark kind={mark} size={14} />}
         {icon && <Icon source={icon} size={16} color={disabled ? c.disabled.fg : t.iconSecondary} style={{ flexShrink: 0 }} />}
-        <Label color={fg} size={g.font} lineHeight={g.line} weight={500} truncate>{children}</Label>
+        <Label color={fg} size={g.font} lineHeight={g.line} truncate>{children}</Label>
       </div>
       <div style={{ display: 'flex', pointerEvents: 'none' }}>
         <Chevron open={open} source={N.chevronDown} turn={180} duration={0.25} size={12} color={disabled ? c.disabled.fg : t.iconSecondary} />

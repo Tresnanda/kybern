@@ -11,6 +11,7 @@ import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { peerLine, peerTransport } from './choices.ts'
 import { ServerTile } from './ServerTile.tsx'
+import { RowDetail } from '../settings/type.tsx'
 
 /** What the reader can do about it, in one sentence. */
 function nextStep(peer: McpPeerServerEntry): string {
@@ -35,7 +36,7 @@ export function PeerServerSheet({ peer, onClose }: { peer: McpPeerServerEntry; o
         <ServerTile name={server.name} transport={peerTransport(server.transport)} />
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <Label color={warn ? t.warning : t.text} size={14} lineHeight={20} weight={500} truncate>{peerLine(peer)}</Label>
-          {server.transport === 'stdio' && <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{server.process === 'per_session' ? 'One per session' : 'Shared'}</Label>}
+          {server.transport === 'stdio' && <RowDetail truncate>{server.process === 'per_session' ? 'One per session' : 'Shared'}</RowDetail>}
         </div>
       </div>
       {accounts.length > 0 && <Field label="Accounts">

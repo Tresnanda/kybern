@@ -53,7 +53,7 @@ mock.module('../skills/store.ts', () => ({
     copies.push({ params, land: () => resolve({ source: 'mac', name: params.name, hash: 'h', files: 1, bytes: 1, targets: [{ machine_id: 'fedora', name: params.name, state: 'done' }] }) })
   }),
 }))
-const { useCompletion } = await import('./Completion.tsx')
+const { useCompletion, typedSkillReferences } = await import('./Completion.tsx')
 const { ThemeProvider } = await import('../ui.tsx')
 
 afterAll(() => {
@@ -226,4 +226,45 @@ test('an ACP agent\'s $ commands are listed with its skills and picked as a skil
   expect(parts()).toContainEqual({ type: 'skill', name: 'review', path: 'acp://skill/review' })
   h.root.unmount?.()
   realState.set({ threads: [], open: emptyThreadState() } as any)
+})
+
+// An open session reports its skills among its commands too, which listed them as commands and inserted `/name` as plain text.
+test('in an open thread a skill the agent also reports as a command is picked as the skill, with its chip', async () => {
+  catalogs.set('local:row-1', [skill('hairline-create', 'Draw one figure')])
+  const commands = [
+    { name: 'hairline-create', invocation: 'hairline-create', label: 'Hairline create', hint: 'Draw one figure', icon: '', insert: true, run: () => {} },
+    { name: 'hairline-status', invocation: 'hairline-status', label: 'Hairline status', hint: 'Not a skill', icon: '', insert: true, run: () => {} },
+  ]
+  let tokens: { token: string }[] = []
+  function OpenThread() {
+    const [text, setText] = useState('/hairl')
+    const completion = useCompletion({ draftKey: 'open-thread-skill', text, setText, attachments: [], commands, projectId: 'row-1', provider: { kind: 'claude-code', instance: 'default' } })
+    api = { text, setText, onKey: completion.onKey }
+    tokens = completion.tokens
+    return <div testId="probe">{completion.menu(600)}</div>
+  }
+  const h = harness()
+  h.render(<OpenThread />)
+  await settle()
+  h.render(<OpenThread />)
+  expect(h.rows().filter((row) => row.includes('Hairline'))).toHaveLength(2)
+  flushSync(() => api!.setText('/hairline-create'))
+  flushSync(() => api!.onKey('enter', false))
+  h.render(<OpenThread />)
+  expect(api!.text).toBe('$hairline-create ')
+  expect(tokens.map((t) => t.token)).toEqual(['$hairline-create'])
+  // Pasted as `/name`, it has the same chip.
+  flushSync(() => api!.setText('use /hairline-create and /hairline-status '))
+  h.render(<OpenThread />)
+  expect(tokens.map((t) => t.token)).toEqual(['/hairline-create'])
+  h.root.unmount()
+})
+
+test('a typed skill becomes a chip once it is finished, and paths never do', () => {
+  const skills = new Map([['review', skill('review')], ['interfaces:better-ui', skill('interfaces:better-ui')]])
+  const found = (text: string, typing: readonly [number, number] | null = null) => typedSkillReferences(text, skills, typing).map((r) => [r.token, r.label])
+  expect(found('/review', [0, 7])).toEqual([])
+  expect(found('/review ')).toEqual([['/review', 'review']])
+  expect(found('Run /interfaces:better-ui, then /Review.')).toEqual([['/interfaces:better-ui', 'interfaces:better-ui'], ['/Review', 'review']])
+  expect(found('open /review/app.ts and src/review')).toEqual([])
 })

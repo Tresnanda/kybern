@@ -22,6 +22,7 @@ import { Switch } from '../kit/Switch.tsx'
 import { openSystemSettings, systemSettingsFailure } from './external.ts'
 import { DRIVER_NAME, INSTALL_CHECKS, checkTitle, OWN_ROW_CHECKS, PANE_ACCESSIBILITY, PANE_SCREEN, activeDriver, computerOs, driverHint, driverSetting, noteKey, offeredDrivers, readyHint, safetyNote, thisComputer } from './computerModel.ts'
 import { latestSettings, refreshSettings, updateSettings, useSettings } from './store.ts'
+import { RowDetail, RowTitle } from './type.tsx'
 
 /** Mirrors the daemon's per-app limit (`computer/notes.rs`). */
 const APP_NOTE_MAX_CHARS = 1500
@@ -92,15 +93,13 @@ export function ComputerUse() {
   const update = (patch: Partial<NonNullable<typeof computer>>) => void updateSettings({ computer_use: { enabled, foreground: 'ask', ...latestSettings()?.computer_use, ...patch } })
   const needsInstallMessage = status?.checks.find((check) => !check.ok && INSTALL_CHECKS.includes(check.name))?.message
   return <>
-    <Section title="Access">
+    <Section title="Access" note={`Full access never asks. Approve for me asks only before using your cursor. ${safetyNote(os)}`}>
       <Row title={`Let agents use apps on ${where}`} description="You approve each app the first time a thread uses it." status={readiness}><Switch testId="computer-enabled" aria-label={`Let agents use apps on ${where}`} checked={enabled} onCheckedChange={(checked) => update({ enabled: checked })} /></Row>
       <Row title="Your cursor and keyboard" description="Whether agents may take over when a step needs the real cursor."><Select testId="computer-foreground" label="Your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>
       {driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Can use over 1 GB of memory."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
-      <Row title="When agents ask first" description="Full access never asks. Approve for me asks only before using your cursor. Other modes ask once per app." />
       <Row title="Apps allowed without asking" description={allowed.length ? 'They still ask before taking over your cursor.' : 'Choose “Always allow” when an agent asks to use an app.'}>
         {allowed.length > 0 && <div testId="computer-allowed" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, maxWidth: 320 }}>{allowed.map((app) => <AllowedApp key={app} app={app} onRemove={() => update({ always_allowed_apps: allowed.filter((item) => item !== app) })} />)}</div>}
       </Row>
-      <Row title="" description={safetyNote(os)} />
     </Section>
     <Section title="Setup">
       {status && offered.length > 1 && <Row title="Driver" description={driverHint(os, true)}>
@@ -126,7 +125,7 @@ export function ComputerUse() {
 function DriverVersion({ status, driver }: { status: ComputerStatus; driver: ComputerDriver }) {
   const t = useTheme()
   const signed = status.signed ? (driver === 'cua_driver' ? ' · Signed by Cua AI' : ' · Checksum verified') : ''
-  return <div style={{ display: 'flex', flexDirection: 'column' }}><Label color={t.textSecondary} size={14} lineHeight={21.7}>{`Version ${status.version ?? 'unknown'}${signed}${status.required_version ? ` · needs ${status.required_version} or newer` : ''}`}</Label>{status.app_path && <Label color={t.textSecondary} size={14} lineHeight={21.7} truncate>{status.app_path}</Label>}</div>
+  return <div style={{ display: 'flex', flexDirection: 'column' }}><RowDetail>{`Version ${status.version ?? 'unknown'}${signed}${status.required_version ? ` · needs ${status.required_version} or newer` : ''}`}</RowDetail>{status.app_path && <RowDetail truncate>{status.app_path}</RowDetail>}</div>
 }
 
 function InstallButton({ driver, busy, disabled, update, onClick }: { driver: ComputerDriver; busy: boolean; disabled: boolean; update: boolean; onClick: () => void }) {
@@ -140,7 +139,7 @@ function CheckRow({ check }: { check: ComputerCheck }) {
   const t = useTheme()
   const title = checkTitle(check.name)
   return <Row title={title} description={check.message} status={check.ok ? undefined : check.fix ?? undefined}>
-    <div role="status" aria-label={check.ok ? 'OK' : 'Needs attention'} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>{check.ok && <Icon source={N.check} size={14} color={t.v('--success')} />}<Label color={check.ok ? t.textSecondary : t.text} size={12} lineHeight={16}>{check.ok ? 'OK' : 'Needs attention'}</Label></div>
+    <div role="status" aria-label={check.ok ? 'OK' : 'Needs attention'} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>{check.ok && <Icon source={N.check} size={14} color={t.v('--success')} />}<Label color={check.ok ? t.textSecondary : t.text} size={13} lineHeight={18}>{check.ok ? 'OK' : 'Needs attention'}</Label></div>
   </Row>
 }
 
@@ -148,7 +147,7 @@ function CheckRow({ check }: { check: ComputerCheck }) {
 function PermissionState({ state, granted = 'Allowed' }: { state: ComputerPermission; granted?: string }) {
   const t = useTheme()
   const text = state === 'granted' ? granted : state === 'missing' ? 'Not allowed' : 'Checking…'
-  return <div role="status" aria-label={text} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{state === 'granted' && <Icon source={N.check} size={14} color={t.v('--success')} />}<Label color={state === 'missing' ? t.text : t.textSecondary} size={12} lineHeight={16}>{text}</Label></div>
+  return <div role="status" aria-label={text} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{state === 'granted' && <Icon source={N.check} size={14} color={t.v('--success')} />}<Label color={state === 'missing' ? t.text : t.textSecondary} size={13} lineHeight={18}>{text}</Label></div>
 }
 
 function AllowedApp({ app, onRemove }: { app: string; onRemove: () => void }) {
@@ -183,11 +182,10 @@ function AppNotes() {
     }
   }
   if (!notes?.length) return null
-  return <Section title="App notes">
-    <Row title="" description="What agents learned about each app, for the next thread that uses it." />
+  return <Section title="App notes" note="What agents learned about each app, for the next thread that uses it.">
     {notes.map((note) => editing?.bundleId === noteKey(note)
-      ? <div key={noteKey(note)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 16, paddingBottom: 16 }}>
-        <Label color={t.text} size={14} lineHeight={21} weight={500}>{note.app}</Label>
+      ? <div key={noteKey(note)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 16 }}>
+        <RowTitle>{note.app}</RowTitle>
         <TextArea testId="computer-note-text" label={`Notes on ${note.app}`} disabled={busy} value={editing.text} onChange={(text) => setEditing({ bundleId: noteKey(note), text })} minRows={5} maxRows={12} />
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Label color={editing.text.length > APP_NOTE_MAX_CHARS ? t.v('--destructive') : t.textSecondary} size={12} lineHeight={16}>{`${editing.text.length} of ${APP_NOTE_MAX_CHARS} characters`}</Label>
@@ -197,7 +195,7 @@ function AppNotes() {
           </div>
         </div>
       </div>
-      : <Row key={noteKey(note)} title={note.app} description={<Label color={t.textSecondary} size={14} lineHeight={21.7} style={{ maxWidth: 451 }}>{note.text.split('\n').slice(0, 4).join('\n')}</Label>}>
+      : <Row key={noteKey(note)} title={note.app} description={<RowDetail>{note.text.split('\n').slice(0, 4).join('\n')}</RowDetail>}>
         <Button testId={`computer-note-edit-${noteKey(note)}`} disabled={busy} onClick={() => setEditing({ bundleId: noteKey(note), text: note.text })}>Edit</Button>
         <IconButton testId={`computer-note-delete-${noteKey(note)}`} icon={N.x} label={`Delete the notes on ${note.app}`} size="sm" disabled={busy} onClick={() => void save(note, '')} />
       </Row>)}

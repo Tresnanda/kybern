@@ -28,10 +28,11 @@ import { Storage } from './Storage.tsx'
 import { Projects } from './Projects.tsx'
 import { Machines } from './Machines.tsx'
 import { PairedDevices } from './PairedDevices.tsx'
-import { Plugins } from '../plugins/Plugins.tsx'
+import { Plugins, PluginsHeaderAction } from '../plugins/Plugins.tsx'
 import { Sandboxes } from './Sandboxes.tsx'
 import { useSandboxesOn } from '../sandboxes/store.ts'
 import { Skills } from '../skills/Skills.tsx'
+import { RowDetail, RowValue } from './type.tsx'
 
 export const TABS = [
   ['general', 'General', '', N.settings, 'default agent permissions worktree titles close notes preview files editor open in wrap lines'],
@@ -119,13 +120,13 @@ export function SettingsScreen() {
         {/* `t-tabs` (250 ms smooth-out): the pill sits in the first row's slot and is moved by paint (`paintTransform` translation); the keyboard moves it at once. */}
         {!query && pillTop >= 0 && <div paintTransform={PATCHED_NATIVE ? { initial: false, animate: { translateY: pillTop }, transition: { duration: keyboard || REDUCED_MOTION ? 0 : DURATION.fast, ease: [...EASE.smoothOut] }, retain: true } : undefined} style={{ position: 'absolute', left: 0, right: 0, top: PATCHED_NATIVE ? 0 : pillTop, height: 30, borderRadius: 8, backgroundColor: accentActive(t), pointerEvents: 'none' }} />}
         {rows.map((row) => 'group' in row ? <div key={row.group} style={{ height: rows.indexOf(row) === 0 ? 0 : 14 }} /> : <div key={row.item[0]} testId={`settings-tab-${row.item[0]}`} tabIndex={0} aria-label={row.item[1]} onClick={() => select(row.item[0])} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') select(row.item[0], true) }} style={{ ...ROW, position: 'relative', hover: { backgroundColor: row.item[0] === tab ? 'transparent' : accent(t) } }}><Icon source={row.item[3]} size={16} color={row.item[0] === tab ? t.text : restingIcon(t)} /><Label color={row.item[0] === tab ? t.text : resting(t)} size={14} lineHeight={21}>{row.item[1]}</Label></div>)}
-        {!matches.length && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: 8 }}><Label color={t.textSecondary} size={14} lineHeight={21}>{`No settings match “${query}”.`}</Label><Button testId="settings-clear-search" variant="ghost" size="sm" onClick={() => setQuery('')}>Clear search</Button></div>}
+        {!matches.length && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: 8 }}><RowValue>{`No settings match “${query}”.`}</RowValue><Button testId="settings-clear-search" variant="ghost" size="sm" onClick={() => setQuery('')}>Clear search</Button></div>}
       </div>
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
       {error && !saveError && <div style={{ padding: 16 }}><ProblemLine error={error.error} action={error.action} retry={() => void refreshSettings()} testId="settings-problem" /></div>}
       <SettingsLayer.Provider value={layer}><SettingsList.Provider value={listNode}><SectionEnter.Provider value={sectionEnter}><virtual-list key={tab} ref={listNode} testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
-        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 24, paddingBottom: 26, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={22} lineHeight={28} weight={600} style={{ paddingLeft: 16 }}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}{tab === 'integrations' && <ToolsHeaderAction/>}</div>{current[2] && <Label color={t.textSecondary} size={13} lineHeight={19} style={{ paddingLeft: 16 }}>{current[2]}</Label>}</div></div>
+        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 24, paddingBottom: 26, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={22} lineHeight={28} weight={600} style={{ paddingLeft: 16 }}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}{tab === 'integrations' && <ToolsHeaderAction/>}{tab === 'plugins' && <PluginsHeaderAction/>}</div>{current[2] && <RowDetail style={{ paddingLeft: 16 }}>{current[2]}</RowDetail>}</div></div>
         {!settings && <div key="loading" style={{ padding: 40 }}><Label color={t.textSecondary}>Reading settings…</Label></div>}
         {settings && content}
         <div key="bottom" style={{ height: 64 }} />

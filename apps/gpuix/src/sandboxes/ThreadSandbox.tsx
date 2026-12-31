@@ -1,4 +1,4 @@
-// Where a sandbox thread runs, said quietly: the service's logo in the thread list, a pill with its name in the title bar, and the same
+// Where a sandbox thread runs, said quietly: a pill with its name in the title bar, and the same
 // with its state in the composer's footer. A sandbox that couldn't start is `Failed.tsx`.
 import { sandboxLabel, sandboxSentence, sandboxStateWord } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
@@ -11,13 +11,6 @@ import { ink, Label, useTheme } from '../ui.tsx'
 import { ServiceTile } from './ServiceTile.tsx'
 
 const said = (thread: Thread) => ({ name: sandboxLabel(thread.sandbox!), word: sandboxStateWord(thread.sandbox!), sentence: sandboxSentence(thread.sandbox!) })
-
-/** `away`: why the thread can't be reached now, said instead of the sandbox's name. */
-export function SandboxBadge({ thread, testId, away }: { thread: Thread; testId?: string; away?: string }) {
-  if (!thread.sandbox) return null
-  const label = away ?? said(thread).sentence
-  return <Tip label={label} side="right"><div testId={testId} aria-label={label} style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={thread.sandbox.service} size={14} /></div></Tip>
-}
 
 export function SandboxPill({ thread, testId }: { thread: Thread; testId?: string }) {
   const t = useTheme()

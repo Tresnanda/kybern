@@ -9,6 +9,7 @@ import { useSandboxesOn } from '../sandboxes/store.ts'
 import { useResource } from '../settings/resource.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { featuresOfMachine, useToolsMachine } from './machine.ts'
+import { RowDetail } from '../settings/type.tsx'
 
 /** Whether the machine Tools shows has sandboxes. */
 function useSandboxesThere(): boolean {
@@ -34,6 +35,6 @@ export function InSandboxes({ server, onChange }: { server: Pick<McpServer, 'in_
       <Label color={t.text} size={13} lineHeight={19.5}>Available to agents in sandboxes</Label>
       <Switch testId="mcp-server-in-sandboxes" aria-label="Available to agents in sandboxes" checked={on} onCheckedChange={(next) => onChange(next === usual ? undefined : next)} />
     </div>
-    <Collapse open={on && !usual}><div testId="mcp-server-in-sandboxes-note" style={{ display: 'flex', paddingTop: 2, paddingRight: 48 }}><Label color={t.textSecondary} size={12} lineHeight={17} style={{ flexShrink: 1, minWidth: 0, whiteSpace: 'normal' }}>{meaning}</Label></div></Collapse>
+    <Collapse open={on && !usual}><div testId="mcp-server-in-sandboxes-note" style={{ display: 'flex', paddingTop: 2, paddingRight: 48 }}><RowDetail style={{ flexShrink: 1, minWidth: 0, whiteSpace: 'normal' }}>{meaning}</RowDetail></div></Collapse>
   </div>
 }

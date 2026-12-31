@@ -11,6 +11,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { useControls } from '../kit/controls.ts'
 import { copyPlugin, pluginsClient } from './store.ts'
 import { isWindowVisible } from '../native/visibility.ts'
+import { RowTitle } from '../settings/type.tsx'
 
 interface Plan {source: PluginsMachineView; plugin: MachinePlugin}
 function InlineFrame({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number; busy?: boolean }) {
@@ -74,11 +75,11 @@ export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {
       {results ? <div testId="plugin-copy-results" style={{display: 'flex', flexDirection: 'column'}}><Rows>{results.map((r, i) => {
         const job = live?.machines.flatMap(m => m.inventory?.jobs ?? []).find(j => j.id === r.outbox_id)
         const message = job ? jobText(job) : r.result?.message ?? r.error ?? 'Queued · installs when reachable'
-        return <div key={i} style={{display: 'flex', flexDirection: 'column', gap: 2}}><Label color={t.text} size={14} lineHeight={20} weight={500}>{single ? r.name : `${r.plugin} on ${r.name}`}</Label><Hint color={r.error || job?.state === 'failed' ? t.red : undefined}>{message}</Hint></div>
+        return <div key={i} style={{display: 'flex', flexDirection: 'column', gap: 2}}><RowTitle>{single ? r.name : `${r.plugin} on ${r.name}`}</RowTitle><Hint color={r.error || job?.state === 'failed' ? t.red : undefined}>{message}</Hint></div>
       })}</Rows></div> : <>
         {sources.length > 1 && <Field label="From"><Select testId="plugin-source" label="From" value={sourceId} disabled={busy} options={sources.map(m => ({value: m.id, label: m.name}))} onValueChange={v => {setSource(v);setChosen(new Set())}} /></Field>}
         <Field label={single ? 'Contains' : 'Plugins'}><Rows>{plans.map(({source, plugin}) => <div key={pluginKey(plugin)} style={{display: 'flex', flexDirection: 'column', gap: 2}}>
-          <Label color={t.text} size={14} lineHeight={20} weight={500}>{single ? contentsText(plugin) : `${plugin.name} · ${providerName(plugin.provider)}`}</Label>
+          <RowTitle>{single ? contentsText(plugin) : `${plugin.name} · ${providerName(plugin.provider)}`}</RowTitle>
           {!single && <Label color={t.text} size={13} lineHeight={18}>{contentsText(plugin)}</Label>}
           <Hint>{[single && providerName(plugin.provider), plugin.version, plugin.enabled === false && 'Disabled', !single && `from ${source.name}`].filter(Boolean).join(' · ')}</Hint>
           <Hint>{plugin.source ?? 'Source unavailable'}</Hint>

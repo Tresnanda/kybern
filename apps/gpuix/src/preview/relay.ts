@@ -32,9 +32,11 @@ export function rewriteRelayHead(head: string, authority: string, prefix: string
 
 /** A ticket on the daemon itself, or on another machine of the network through the daemon you are paired with
  * (`/relay/<machine>/http/preview-proxy/<ticket>`, with `relayAuth` as the device token that daemon knows you by).
- * A preview proxies a whole server; an artifact preview or a visual frame is a single page. */
-export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:preview-proxy\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+)$/
-const DOCUMENT_TICKET = /\/(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+$/
+ * A preview proxies a whole server; an artifact preview, a visual frame or a reply's video is a single address. */
+export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:preview-proxy\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
+const DOCUMENT_TICKET = /\/(?:(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
+/** A paused video holds its connection open, reading nothing, for as long as the person is away. */
+const MEDIA_TICKET = /\/video\/[A-Za-z0-9_-]+\/media$/
 
 /** How much of a request body is still to come, from its head: `Content-Length`, `chunked`, or nothing. Each request of a
  * kept-alive connection is rewritten on its own, so the relay has to know where one ends and the next head begins. */
@@ -73,7 +75,7 @@ export async function openRelay(upstream: string, daemon: string, options?: { ca
   const target = new URL(upstream), endpoint = new URL(daemon)
   if (target.origin !== endpoint.origin || endpoint.username || endpoint.password || !['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash || !RELAY_TICKET_PATH.test(target.pathname)) throw Error('The preview relay must target the configured daemon ticket.')
   const extra: [string, string][] = options?.relayAuth && target.pathname.startsWith('/relay/') ? [['x-kybern-relay-auth', `Bearer ${options.relayAuth}`]] : []
-  const prefix = target.pathname.replace(/\/$/, ''), document = DOCUMENT_TICKET.test(target.pathname), sockets = new Set<Socket>()
+  const prefix = target.pathname.replace(/\/$/, ''), document = DOCUMENT_TICKET.test(target.pathname), media = MEDIA_TICKET.test(target.pathname), sockets = new Set<Socket>()
   const hostname = target.hostname.replace(/^\[|\]$/g, ''), secure = target.protocol === 'https:'
   // One upstream connection per page connection, kept alive: the page's requests reuse it (and its TLS) instead of paying a
   // new connection, and a new handshake to the other machine, for each one. Responses come back in request order.
@@ -111,7 +113,8 @@ export async function openRelay(upstream: string, daemon: string, options?: { ca
       next.once(secure ? 'secureConnect' : 'connect', () => {
         connected = true
         // Idle kept-alive connections end after a while on both sides.
-        next.setTimeout(raw ? 0 : 300000, () => next.destroy()); client.setTimeout(raw ? 0 : 300000, () => client.destroy())
+        const idle = raw || media ? 0 : 300000
+        next.setTimeout(idle, () => next.destroy()); client.setTimeout(idle, () => client.destroy())
         for (const chunk of queued.splice(0)) next.write(chunk)
         next.pipe(client)
       })

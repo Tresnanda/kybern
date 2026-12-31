@@ -1,5 +1,5 @@
 // Home's sidebar: New chat, Search and Resume session (`sidebar/Nav.tsx`), then projects with their threads and Recents. Rows are
-// 30px with an 8px radius (`sidebar/rowStyle.ts`).
+// 30px with an 8px radius, a thread's 46px with where it runs under its title (`sidebar/rowStyle.ts`).
 //
 // Native virtualization bounds paint; height-correct slots also bound rich
 // React mounts while keeping logical row identities and scroll anchors.
@@ -32,6 +32,8 @@ import {
   ThreadRow,
 } from './sidebar/rows.tsx'
 import { getState, goneCopiesOf, loadMoreThreads, machinesOfProject, prefetchVisible, useApp, type StateThread } from './state.ts'
+import { placeOf } from './machines/ThreadMachine.tsx'
+import type { ThreadPlace } from '../../../packages/kybern-client/src/threadPlace.ts'
 import { hasMachine, machineHub, useMachines } from './machines/index.ts'
 import { withoutMovedCopies } from './machines/merged.ts'
 import { useCurrentSpace } from './spaces/current.ts'
@@ -41,6 +43,8 @@ import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
 /** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by its button, enters. */
 const LAUNCH_MS = 3000
 const surfaceEnters = () => performance.now() > LAUNCH_MS && !getNav().keyboardNav && !getNav().panelInstant
+
+const placeKey = (place: ThreadPlace) => place.kind === 'machine' ? place.machineId : place.kind === 'sandbox' ? `sandbox:${place.service ?? ''}` : 'here'
 
 export function Sidebar() {
   const allProjects = useApp((s) => s.projects)
@@ -86,10 +90,11 @@ export function Sidebar() {
         nav: { children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen },
         archivedCounts,
         goneCopies: goneCopiesOf,
+        places: { several: machines.length > 1 && !machineFilter, of: (thread) => placeKey(placeOf(thread as StateThread)) },
         now: Date.now(),
         space: { id: space?.id ?? null, name: space && spaceCount >= 2 ? space.name : null, count: spaceCount },
       }),
-    [space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts],
+    [space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
   )
   const toggleChildren = useCallback((id: string, open: boolean) => {
     markDisclosure()
@@ -240,6 +245,7 @@ function renderRow(
           childCount={row.childCount}
           childrenOpen={row.childrenOpen}
           nested={row.nested}
+          placed={row.placed}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}
@@ -257,6 +263,7 @@ function renderRow(
           depth={row.depth}
           childCount={row.childCount}
           childrenOpen={row.childrenOpen}
+          placed={row.placed}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}

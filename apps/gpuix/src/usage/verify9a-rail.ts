@@ -1,7 +1,7 @@
 /**
  * settings9a rail usage card: plan limits come from the settings proxy (mocked `usage.limits` and account list, so the rings
  * exist without reading real provider accounts), everything else is the REAL scratch daemon. Hover a ring, pick a default
- * account, sign a needs-sign-in account in again, follow Manage accounts / Usage details / Add account, and assert the
+ * account, sign a needs-sign-in account in again, follow Manage accounts / Add account and the ring itself, and assert the
  * daemon's settings after each write.
  *
  *   bun src/usage/verify9a-rail.ts [--light] [--reduced]
@@ -78,15 +78,14 @@ try {
   })
   await check('rail: hovering a ring opens the card with accounts, limits, pace and the footer actions', async () => {
     await hover('codex'); await still('rail-card-codex')
-    for (const text of ['Usage details', '5-hour', 'Weekly', 'Manage accounts…', 'Add account', '% left', 'Needs sign-in']) assert.ok(await hasText(text), text)
+    for (const text of ['5-hour', 'Weekly', 'Manage accounts…', '% left', 'Sign in']) assert.ok(await hasText(text), text)
     assert.ok(await has('rail-account-default') && await has('rail-account-work') && await has('rail-account-side'))
   })
-  await check('rail: choosing an account writes default_account on the daemon and says "Default changed"', async () => {
+  await check('rail: choosing an account writes default_account on the daemon', async () => {
     // The proxy's account list is static and marks Work as the default, so the daemon starts on Work and the CLI row is the one to choose.
     assert.equal((await settingsNow()).providers.codex?.default_account, 'work')
     await app.getByTestId('rail-account-default').click()
     await until('daemon cli', async () => !(await settingsNow()).providers.codex?.default_account)
-    await until('note', () => hasText('Default changed'), 5000)
     await still('rail-default-changed')
   })
   await check('rail: Sign in on a needs-sign-in account opens the sheet signing that account in again (real daemon login)', async () => {
@@ -97,7 +96,7 @@ try {
     await app.getByTestId('account-cancel').click(); await until('closed', async () => !(await has('add-account')))
   })
   await check('rail: Add account opens the sheet with the card\'s agent selected', async () => {
-    await hover('codex'); await app.getByText('Add account').click()
+    await hover('codex'); await app.getByTestId('usage-card-add').click()
     await until('sheet', () => has('add-account')); await settle(600)
     assert.ok(await has('account-provider-codex') && await has('account-start'), 'agent picker with Continue'); await shot('rail-add-account')
     // Continue is enabled only with an agent chosen: pressing it starts the Codex sign-in (a device code, the proxy marks this environment remote).
@@ -110,8 +109,8 @@ try {
     await until('settings accounts', async () => (await has('page-settings')) && (await has('account-add')))
     await app.getByTestId('settings-back').click(); await until('closed', async () => !(await has('page-settings')))
   })
-  await check('rail: Usage details opens the Usage page', async () => {
-    await hover('claude-code'); await app.getByText('Usage details').click()
+  await check('rail: the ring opens the Usage page', async () => {
+    await app.getByTestId('rail-usage-claude-code').click()
     await until('usage page', () => has('page-usage'))
   })
 } finally {

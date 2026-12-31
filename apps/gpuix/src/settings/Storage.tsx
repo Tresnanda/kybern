@@ -14,6 +14,7 @@ import { Label, REDUCED_MOTION, ink, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Row, Section } from './controls.tsx'
 import { useResource } from './resource.ts'
+import { RowDetail, RowValue } from './type.tsx'
 
 /** Below this the daemon reports nothing to reclaim (`NOTHING_TO_RECLAIM_BYTES`). */
 const NOTHING_TO_RECLAIM = 32 * 1024 * 1024
@@ -90,7 +91,7 @@ function useSteppedBytes(target: number | null): number | null {
 
 function Value({ bytes }: { bytes: number | null }) {
   const t = useTheme()
-  return <Label color={t.textSecondary} size={14} lineHeight={21} style={TABULAR}>{bytes == null ? '…' : formatBytes(bytes)}</Label>
+  return <RowValue style={TABULAR}>{bytes == null ? '…' : formatBytes(bytes)}</RowValue>
 }
 
 /** A 4 px accent meter on an ink 12 % track, 8 px below the text above it, and one tertiary line. */
@@ -131,7 +132,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
   const here = osLabels().thisComputerInline
   const rewrite = stats?.media_rewrite
   const start = onReclaim
-  const secondary = (text: string) => <Label color={t.textSecondary} size={14} lineHeight={21.7} style={{ maxWidth: METER, width: '100%' }}>{text}</Label>
+  const secondary = (text: string) => <RowDetail style={{ maxWidth: METER, width: '100%' }}>{text}</RowDetail>
 
   let description: React.ReactNode = null
   let action: React.ReactNode = null
@@ -154,7 +155,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
       action = <Button testId="storage-reclaim" busy>Reclaim space</Button>
       break
     case 'done':
-      description = <div testId="storage-freed" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Icon source={N.check} size={14} color={t.green} /><Label color={t.text} size={14} lineHeight={21.7} style={TABULAR}>{`Freed ${formatBytes(view.freed)}.`}</Label></div>
+      description = <div testId="storage-freed" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Icon source={N.check} size={14} color={t.green} /><RowDetail color={t.text} style={TABULAR}>{`Freed ${formatBytes(view.freed)}.`}</RowDetail></div>
       break
     case 'low-disk':
       description = secondary(`Needs about ${formatBytes(view.need)} free to run, and ${here} has ${formatBytes(view.free)}. Free up some space, then try again.`)
@@ -166,7 +167,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
     case 'failed':
       // GPUIX text has one colour per label: the red first sentence sits on its own line.
       description = <div style={{ display: 'flex', flexDirection: 'column', maxWidth: METER, width: '100%' }}>
-        <Label color={t.red} size={14} lineHeight={21.7}>Reclaiming stopped before it finished.</Label>
+        <RowDetail color={t.red}>Reclaiming stopped before it finished.</RowDetail>
         {secondary('Your data is unchanged. Try again, and keep Kybern open until it’s done.')}
       </div>
       action = <Button testId="storage-reclaim" busy={starting} onClick={start}>Try again</Button>

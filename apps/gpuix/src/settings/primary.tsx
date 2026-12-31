@@ -30,6 +30,7 @@ import { Switch } from '../kit/Switch.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 import { setAppearance, useAppearance } from './appearance.ts'
 import { useResource } from './resource.ts'
+import { RowTitle, RowValue } from './type.tsx'
 import { defaultEditor, installedEditors, setDefaultEditor } from '../dock/editors.ts'
 import { setWrapLines, useWrapLines } from '../dock/filePrefs.ts'
 
@@ -52,23 +53,27 @@ export function General() {
       <Row title="Tell agents about Kybern" description="So they can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
       <Row title="Ask before closing while threads work" description="Agents keep going after the window closes."><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
     </Section>
-    <FilesSection />
-    <Section title="Notes"><Row title="Global notes" description={'Switching never moves or deletes a note.'}><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row></Section>
-    <PreviewFolders />
+    <Section title="Notes and files">
+      <Row title="Global notes" description="Switching never moves or deletes a note."><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row>
+      <OpenFilesRow />
+      <WrapLinesRow />
+      <PreviewFolders />
+    </Section>
   </>
 }
 
-/** File tabs (ADE-60/61): the editor "Open in" and ⌘⇧O use, and whether long lines wrap. Both are kept on this Mac. */
-function FilesSection() {
+/** File tabs (ADE-60/61): the editor "Open in" and ⌘⇧O use. Kept on this computer, as is whether long lines wrap. */
+function OpenFilesRow() {
   const editors = installedEditors()
   const [editor, setEditor] = useState(() => defaultEditor()?.id ?? '')
+  return <Row title="Open files in" description={editors.length ? undefined : 'No code editor was found in Applications. Install one to open files from their tabs.'}>
+    {editors.length > 0 && <Select label="Open files in" testId="settings-file-editor" value={editor} onChange={(value) => { setDefaultEditor(value); setEditor(value) }} options={editors.map((candidate) => ({ value: candidate.id, label: candidate.name }))} />}
+  </Row>
+}
+
+function WrapLinesRow() {
   const wrap = useWrapLines()
-  return <Section title="Files">
-    <Row title="Open files in" description={editors.length ? undefined : 'No code editor was found in Applications. Install one to open files from their tabs.'}>
-      {editors.length > 0 && <Select label="Open files in" testId="settings-file-editor" value={editor} onChange={(value) => { setDefaultEditor(value); setEditor(value) }} options={editors.map((candidate) => ({ value: candidate.id, label: candidate.name }))} />}
-    </Row>
-    <Row title="Wrap lines"><Switch aria-label="Wrap lines" testId="settings-file-wrap" checked={wrap} onCheckedChange={setWrapLines} /></Row>
-  </Section>
+  return <Row title="Wrap lines"><Switch aria-label="Wrap lines" testId="settings-file-wrap" checked={wrap} onCheckedChange={setWrapLines} /></Row>
 }
 
 /** Folders outside a project that the user allowed Preview to serve files from (`PreviewFoldersRow`). */
@@ -76,7 +81,7 @@ function PreviewFolders() {
   const t = useTheme()
   const { settings } = useSettings()
   const folders = settings?.preview_allowed_folders ?? []
-  return <Section title="Preview"><Row title="Allowed folders" description={folders.length > 0 ? 'Pages in these folders can open in Preview.' : 'Kybern asks the first time a page outside your projects opens.'}>{folders.length > 0 && <div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={tone(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div>}</Row></Section>
+  return <Row title="Preview folders" description={folders.length > 0 ? 'Pages in these folders can open in Preview.' : 'Kybern asks the first time a page outside your projects opens.'}>{folders.length > 0 && <div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={tone(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div>}</Row>
 }
 
 /** The desktop truncates the start of a path (`dir="rtl"`), so the folder's own name stays visible. */
@@ -99,10 +104,10 @@ export function Agents() {
     </Section>
     <OmpProfiles />
     <Section title="Delegation">
-      <Row title="Active agents per thread" description="At the limit, a thread waits for one to finish." shared="orchestration"><NumberField label="Active agents per thread" testId="settings-max-agents" unit="agents" min={1} max={16} value={current.max_active_children} onCommit={(max_active_children) => change({ max_active_children })} /></Row>
-      <Row title="Active agents per Coordinator"><NumberField label="Active agents per Coordinator" unit="agents" min={1} max={16} value={current.lead_max_children} onCommit={(lead_max_children) => change({ lead_max_children })} /></Row>
+      <Row title="Active agents per thread" description="At the limit, a thread waits for one to finish." shared="orchestration"><NumberField label="Active agents per thread" testId="settings-max-agents" min={1} max={16} value={current.max_active_children} onCommit={(max_active_children) => change({ max_active_children })} /></Row>
+      <Row title="Active agents per Coordinator"><NumberField label="Active agents per Coordinator" min={1} max={16} value={current.lead_max_children} onCommit={(lead_max_children) => change({ lead_max_children })} /></Row>
       <Row title={ROTATION_COPY.settingTitle} description={ROTATION_COPY.settingDetail} shared="orchestration"><Select label={ROTATION_COPY.settingTitle} testId="settings-rotation-budget" compact value={String(effective.rotation_budget_tokens)} options={rotationBudgetChoices(effective.rotation_budget_tokens)} onChange={(v) => change({ rotation_budget_tokens: Number(v) })} /></Row>
-      <Row title="Delegation depth" description="2 lets delegated agents delegate again."><NumberField label="Delegation depth" unit="levels" min={1} max={4} value={current.max_depth} onCommit={(max_depth) => change({ max_depth })} /></Row>
+      <Row title="Delegation depth" description="2 lets delegated agents delegate again."><NumberField label="Delegation depth" min={1} max={4} value={current.max_depth} onCommit={(max_depth) => change({ max_depth })} /></Row>
     </Section>
     <CompactionSection />
     <AskDeadlineSection />
@@ -141,7 +146,7 @@ function DaemonUpdateRow() {
  const [error, setError] = useState('')
  const status = update.data
  const act = async () => {setBusy(true);setError('');try {await getClient()!.call(status?.status === 'available' ? 'daemon_update.run' : 'daemon_update.check', {});update.refresh()} catch(e) {setError(problemSentence(e, { action: 'update the daemon' }))} finally {setBusy(false)}}
- return <Row title="kybernd" description={activeEnvironment().local ? 'Bundled with the app and updated with it.' : info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}><div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}><div style={{display:'flex',alignItems:'center',gap:12}}><Label color={t.textSecondary} size={14}>{info.data?.version??'…'}</Label>{!activeEnvironment().local && <Button testId="settings-daemon-check" disabled={busy} onClick={()=>void act()}>{busy?'Checking…':status?.status==='available'&&status.latest_version?`Update to ${status.latest_version}`:'Check for updates'}</Button>}</div>{error&&<Label color={t.red} size={12}>{error}</Label>}</div></Row>
+ return <Row title="Daemon" description={activeEnvironment().local ? 'Bundled with the app and updated with it.' : info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}><div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}><div style={{display:'flex',alignItems:'center',gap:12}}><RowValue>{info.data?.version??'…'}</RowValue>{!activeEnvironment().local && <Button testId="settings-daemon-check" disabled={busy} onClick={()=>void act()}>{busy?'Checking…':status?.status==='available'&&status.latest_version?`Update to ${status.latest_version}`:'Check for updates'}</Button>}</div>{error&&<Label color={t.red} size={12}>{error}</Label>}</div></Row>
 }
 
 function RoleRow({ label, value, onChange }: { label: string; value?: RoleDefault; onChange: (value: RoleDefault | null) => void }) {
@@ -172,7 +177,7 @@ function OmpProfiles() {
     else { if (value) next.env.OMP_PROFILE = value; else delete next.env.OMP_PROFILE }
     void updateSettings({ providers: { ...settings.providers, omp: next } })
   }
-  return <Section title="OMP profiles"><Row title="Default profile for new chats"><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row>{projects.length > 0 && <><div testId="omp-project-overrides" tabIndex={0} onClick={()=>setExpanded(!expanded)} onKeyDown={e=>{if(e.key==='enter'||e.key==='space')setExpanded(!expanded)}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:18}}><Label color={t.text} size={14}>Project overrides</Label><Chevron open={expanded} source={N.chevronDown} turn={180} duration={0.25} size={14} color={t.textSecondary} /></div>{expanded&&<Row title="Project" description="Also applies to this project’s worktrees."><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Use default above" onSave={(value) => save(value, project)} /></div></Row>}</>}</Section>
+  return <Section title="OMP profiles"><Row title="Default profile for new chats"><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row>{projects.length > 0 && <><div testId="omp-project-overrides" tabIndex={0} onClick={()=>setExpanded(!expanded)} onKeyDown={e=>{if(e.key==='enter'||e.key==='space')setExpanded(!expanded)}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:16}}><RowTitle>Project overrides</RowTitle><Chevron open={expanded} source={N.chevronDown} turn={180} duration={0.25} size={14} color={t.textSecondary} /></div>{expanded&&<Row title="Project" description="Also applies to this project’s worktrees."><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Use default above" onSave={(value) => save(value, project)} /></div></Row>}</>}</Section>
 }
 
 export { About } from './About.tsx'

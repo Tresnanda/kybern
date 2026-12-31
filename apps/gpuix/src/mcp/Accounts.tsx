@@ -19,6 +19,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { machineNameOf } from '../problems/describe.ts'
 import { toolsClient, useToolsMachine } from './machine.ts'
 import { signInTo, usePendingSignIn } from './signIn.ts'
+import { RowDetail } from '../settings/type.tsx'
 
 /** A server whose accounts are sets of header values: it sends secret headers. */
 export const takesValues = (entry: Pick<McpServerEntry, 'server'>) => entry.server.transport.type === 'http' && (entry.server.transport.headers ?? []).some((header) => header.secret)
@@ -102,7 +103,7 @@ function AccountRow({ entry, account, first, isDefault, signedOut, renaming, onR
           <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{account.label}</Label>
           {line && <Label color={signedOut ? t.warning : t.textSecondary} size={12} lineHeight={16} truncate>{line}</Label>}
         </div>}
-    {isDefault && !renaming && <Label color={t.textSecondary} size={12} lineHeight={16}>Default</Label>}
+    {isDefault && !renaming && <RowDetail>Default</RowDetail>}
     {!renaming && <Menu testId={`mcp-account-menu-${account.id}`} align="end" minWidth={200} priority={7} onOpenChange={setOpen} trigger={() => <IconButton testId={`mcp-account-more-${account.id}`} size="sm" icon={N.ellipsis} label={`More for ${account.label}`} active={open} />}>
       {!isDefault && <MenuItem id="default" testId={`mcp-account-default-${account.id}`} label="Make default" onSelect={onDefault} />}
       <MenuItem id="rename" testId={`mcp-account-rename-${account.id}`} label="Rename" onSelect={() => { done.current = false; setDraft(account.label); onRename() }} />

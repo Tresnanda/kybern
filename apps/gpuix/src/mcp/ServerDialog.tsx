@@ -33,6 +33,7 @@ import { ServerTile } from './ServerTile.tsx'
 import { SignInPanel } from './SignInPanel.tsx'
 import { toolsClient, useToolsMachine } from './machine.ts'
 import { signInTo, usePendingSignIn } from './signIn.ts'
+import { RowDetail } from '../settings/type.tsx'
 
 export interface ServerDialogProps {
   initial: ServerDraft
@@ -206,7 +207,7 @@ function VariableRow({ row, kind, error, onChange, onRemove }: { row: VariableDr
       <TextField testId={`mcp-variable-value-${row.id}`} label={`${row.name || 'Value'}`} mono secure={row.secret} placeholder={row.saved ? 'Saved' : kind === 'stdio' ? '${API_KEY}' : 'Bearer ${TOKEN}'} value={row.value} invalid={!!error && !!row.name.trim()} {...{ spellcheck: false, autocomplete: 'off' }} onChange={(value) => onChange({ ...row, value })} width="100%" />
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
         <Checkbox testId={`mcp-variable-secret-${row.id}`} aria-label="Secret" checked={row.secret} onCheckedChange={setSecret} />
-        <Label color={t.textSecondary} size={13} lineHeight={19}>Secret</Label>
+        <RowDetail>Secret</RowDetail>
       </div>
       <IconButton testId={`mcp-variable-remove-${row.id}`} icon={N.x} label={`Remove ${row.name || noun}`} onClick={onRemove} />
     </div>

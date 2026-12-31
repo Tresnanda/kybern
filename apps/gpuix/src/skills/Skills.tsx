@@ -21,6 +21,7 @@ import { FONT_MONO } from '../theme.ts'
 import { Row, Section } from '../settings/controls.tsx'
 import { CopySkillSheet } from './CopySkillSheet.tsx'
 import { copySkill, useSkillsView } from './store.ts'
+import { RowDetail, RowTitle, RowValue } from '../settings/type.tsx'
 
 /** Rows shown before "Show more": the page stays light with hundreds of skills. */
 const PAGE = 60
@@ -80,11 +81,11 @@ function MachineRow({ view, summary }: { view: SkillsNetworkView; summary: Skill
     if (failed) toast.error(`${failed} of ${requests.length} skills weren't copied to ${machine.name}`, { description: 'Open a skill’s Copy… to see why.' })
     else toast(`Copying ${sent === 1 ? '1 skill' : `${sent} skills`} to ${machine.name}`, { description: 'Each one arrives as soon as the machine is reachable.' })
   }
-  return <div testId={`skills-machine-${machine.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
+  return <div testId={`skills-machine-${machine.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}>
     <div style={{ display: 'flex', opacity: live ? 1 : 0.5 }}><MachineBadge glyph={glyphOfMachine(machine.id)} size={20} /></div>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{machine.is_self ? `${machine.name} (this computer)` : machine.name}</Label>
-      <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{summary.detail}</Label>
+      <RowTitle truncate>{machine.is_self ? `${machine.name} (this computer)` : machine.name}</RowTitle>
+      <RowDetail truncate>{summary.detail}</RowDetail>
     </div>
     {live && missing.length > 0 && <Button testId={`skills-copy-missing-${machine.id}`} size="sm" variant="secondary" busy={busy} onClick={() => void copyMissing().catch((e) => toastProblem(e, { action: 'copy the skills' }))}>{`Copy ${missing.length} missing`}</Button>}
   </div>
@@ -93,14 +94,14 @@ function MachineRow({ view, summary }: { view: SkillsNetworkView; summary: Skill
 function SkillRow({ row, several, onCopy }: { row: SkillRowModel; several: boolean; onCopy: () => void }) {
   const t = useTheme()
   const tone = row.status === 'different' ? toneColor(t, 'warning') : row.status === 'missing' ? toneColor(t, 'neutral') : null
-  return <div testId={`skill-${row.name}`} style={{ display: 'flex', alignItems: 'center', gap: 14, paddingLeft: 18, paddingRight: 14, paddingTop: 11, paddingBottom: 11 }}>
+  return <div testId={`skill-${row.name}`} style={{ display: 'flex', alignItems: 'center', gap: 14, paddingLeft: 16, paddingRight: 16, paddingTop: 11, paddingBottom: 11 }}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500} truncate>{row.title}</Label>
-      {row.description && <Label color={t.textSecondary} size={13} lineHeight={18} truncate>{row.description}</Label>}
+      <RowTitle truncate>{row.title}</RowTitle>
+      {row.description && <RowDetail truncate>{row.description}</RowDetail>}
       {/* The same everywhere is what the machine letters already say. */}
       {several && tone && <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 2 }}>
         <div style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, backgroundColor: tone }} />
-        <Label color={row.status === 'different' ? t.text : t.textSecondary} size={12.5} lineHeight={17} truncate>{row.statusText}</Label>
+        <RowDetail color={row.status === 'different' ? t.text : t.textTertiary} truncate>{row.statusText}</RowDetail>
       </div>}
     </div>
     {several && <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>{row.cells.map((cell) => <MachineCell key={cell.machine.id} machine={cell.machine} state={cell.state} pending={cell.pending} />)}</div>}
@@ -112,8 +113,8 @@ function EmptyRows({ view, query, filter, clear }: { view: SkillsNetworkView; qu
   const t = useTheme()
   const filtered = query.trim() !== '' || filter !== 'all'
   if (!view.skills.length) return <Row title="No user skills yet" description="Add a folder with a SKILL.md to one of the folders below." />
-  return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-    <Label color={t.textSecondary} size={14} lineHeight={21}>{query.trim() ? `No skills match “${query.trim()}”.` : filter === 'different' ? 'Every machine has the same version of each skill.' : 'No machine is missing a skill.'}</Label>
+  return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 14 }}>
+    <RowValue>{query.trim() ? `No skills match “${query.trim()}”.` : filter === 'different' ? 'Every machine has the same version of each skill.' : 'No machine is missing a skill.'}</RowValue>
     {filtered && <Button testId="skills-clear" size="sm" variant="ghost" onClick={clear}>Show all skills</Button>}
   </div>
 }
@@ -123,21 +124,17 @@ function Folders({ view }: { view: SkillsNetworkView }) {
   const t = useTheme()
   const self = view.machines.find((machine) => machine.is_self)
   const count = (home: string) => view.skills.filter((skill) => skill.machines.some((on) => on.machine_id === self?.id && on.copies.some((copy) => copy.home === home && !copy.linked_to))).length
-  return <Section title="Skill folders">
+  return <Section title="Skill folders" note="Project skills live in each repository and travel with git, so they aren’t listed here.">
     {SKILL_HOMES.map((home) => {
       const info = self?.homes?.find((item) => item.home === home)
       const n = count(home)
-      return <div key={home} testId={`skills-folder-${home}`} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}>
+      return <div key={home} testId={`skills-folder-${home}`} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Label color={t.text} size={13} lineHeight={19} font={FONT_MONO} truncate>{SKILL_HOME_DETAILS[home].path}</Label>
-            {SKILL_HOME_DETAILS[home].universal && <div style={{ display: 'flex', alignItems: 'center', height: 18, paddingLeft: 6, paddingRight: 6, borderRadius: 5, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={t.textSecondary} size={11} lineHeight={14} weight={500}>Most agents</Label></div>}
-          </div>
-          <Label color={t.textSecondary} size={12.5} lineHeight={17} truncate>{`Read by ${readersText(home)}`}</Label>
+          <Label color={t.text} size={13} lineHeight={20} font={FONT_MONO} truncate>{SKILL_HOME_DETAILS[home].path}</Label>
+          <RowDetail truncate>{`Read by ${readersText(home)}`}</RowDetail>
         </div>
-        <Label color={t.textTertiary} size={12.5} lineHeight={17} style={{ flexShrink: 0 }}>{info && !info.exists ? 'Not created' : n === 0 ? 'No skills' : n === 1 ? '1 skill' : `${n} skills`}</Label>
+        <RowValue color={n ? t.textSecondary : t.textTertiary} style={{ flexShrink: 0 }}>{info && !info.exists ? 'Not created' : n === 0 ? 'No skills' : n === 1 ? '1 skill' : `${n} skills`}</RowValue>
       </div>
     })}
-    <Row title="" description={<Hint>Project skills live in each repository and travel with git, so they aren’t listed here.</Hint>} />
   </Section>
 }

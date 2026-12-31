@@ -1,23 +1,19 @@
-// The rail usage card's account half: every account of the agent on any machine, with what is left of it, the machines
-// it is on, one click to make it the default everywhere, and sign-in for an account signed in nowhere ("+ Add account"
-// below the card adds the rest). `nav/NavRail.tsx` mounts
-// it between the card header and the limits.
-import { menuFill } from '../kit/menuRow.tsx'
-import { useEffect, useRef, useState } from 'react'
+// The rail usage card's accounts: every account of the agent on any machine, the one in use open on its limits, the others with
+// what is left of them. A press makes one the default everywhere; an account signed in nowhere offers its sign-in.
+// `nav/NavRail.tsx` mounts it.
+import { MENU, menuFill, MenuLine } from '../kit/menuRow.tsx'
+import { useEffect, type ReactNode } from 'react'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { PROVIDER_NAMES } from '../shared/lib/providerUsage.ts'
-import { AccountMarkStack, AccountUsageRing } from './AccountMark.tsx'
+import { limitTone, PROVIDER_NAMES } from '../shared/lib/providerUsage.ts'
+import { AccountDot, toneColor } from './AccountMark.tsx'
 import { askAccountLimits } from './accounts.ts'
 import { readMachine, useAccountsEverywhere, type UnifiedView } from '../accounts/store.ts'
 import { chipsFor, usableMachines } from '../accounts/chips.ts'
 import { makeDefault, signIn } from '../accounts/actions.ts'
 import { planOnMachine } from '../accounts/queue.ts'
-import { isUpdating } from '../../../../packages/kybern-client/src/updateRun.ts'
-import { retryMachineUpdate, useUpdateRun } from '../machines/network.ts'
-import { toastProblem } from '../problems/toast.ts'
-import { leftOf, outdatedMachineLabel, outdatedMachines, type UnifiedAccount } from '../accounts/unified.ts'
+import { leftOf, type UnifiedAccount } from '../accounts/unified.ts'
 
 /** The card's accounts of an agent: those with an identity or a name, and any login that can be used. */
 export function cardAccounts(view: UnifiedView, kind: ProviderKind): UnifiedAccount[] {
@@ -37,70 +33,52 @@ export function useCardRefresh(kind: ProviderKind, view: UnifiedView) {
 export const machineList = (names: readonly string[], total: number) =>
   names.length === total && total > 2 ? 'All machines' : names.length > 2 ? `${names.slice(0, 2).join(' · ')} +${names.length - 2}` : names.join(' · ')
 
-export function CardAccounts({ kind }: { kind: ProviderKind }) {
-  const t = useTheme()
+/** The accounts, and `limits` where they belong: in the account they are of. With one account there is nothing to choose. */
+export function CardAccounts({ kind, limits }: { kind: ProviderKind; limits: ReactNode }) {
   const view = useAccountsEverywhere()
   const accounts = cardAccounts(view, kind)
-  const outdated = outdatedMachines(view.machines)
-  const updateRun = useUpdateRun()
-  const [changed, setChanged] = useState(false)
-  const changedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(changedTimer.current), [])
-  const name = PROVIDER_NAMES[kind] ?? kind
-  const choose = async (account: UnifiedAccount) => {
-    if (account.isDefault) return
-    if (!await makeDefault(view, account)) return
-    setChanged(true)
-    clearTimeout(changedTimer.current)
-    changedTimer.current = setTimeout(() => setChanged(false), 2000)
-  }
-  if (accounts.length < 2 && view.machines.length < 2 && outdated.length === 0) return null
+  const alone = accounts.length < 2 && accounts.every((account) => usableMachines(account).length > 0)
+  const owner = alone ? undefined : accounts.find((account) => account.isDefault && usableMachines(account).length > 0)
+  // The one in use leads, open on its limits; that and its place say which it is, so it has no fill of its own.
+  const others = accounts.filter((account) => account !== owner)
   return <>
-    {accounts.length > 0 && <div testId={`rail-accounts-${kind}`} role="radiogroup" aria-label={`Default ${name} account`} style={{ display: 'flex', flexDirection: 'column', gap: 1, marginLeft: -6, marginRight: -6 }}>
-      {accounts.map((account) => <CardAccountRow key={account.id} account={account} view={view} onChoose={() => void choose(account)} />)}
+    {!owner && <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 4, paddingBottom: 8 }}>{limits}</div>}
+    {!alone && <div testId={`rail-accounts-${kind}`} role="radiogroup" aria-label={`Default ${PROVIDER_NAMES[kind] ?? kind} account`} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      {owner && <CardAccountRow key={owner.id} account={owner} view={view} limits={limits} onChoose={() => {}} />}
+      {owner && others.length > 0 && <MenuLine />}
+      {others.map((account) => <CardAccountRow key={account.id} account={account} view={view} onChoose={() => { if (!account.isDefault) void makeDefault(view, account) }} />)}
     </div>}
-    {outdated.length > 0 && <div testId={`rail-accounts-outdated-${kind}`} style={{ display: 'flex', flexDirection: 'column', gap: 1, marginLeft: -6, marginRight: -6 }}>
-      {outdated.map((machine) => {
-        const row = updateRun[machine.machineId]
-        const updating = !!row && isUpdating(row)
-        return <div key={machine.machineId} testId={`rail-account-outdated-${machine.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderRadius: 8 }}>
-          <Label color={t.textSecondary} size={13} lineHeight={19.5} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{outdatedMachineLabel(machine.name)}</Label>
-          <Button testId={`rail-account-update-${machine.machineId}`} size="sm" busy={updating} disabled={updating} onClick={() => void retryMachineUpdate(machine.machineId).catch((error) => toastProblem(error, { action: `update ${machine.name}`, machine: machine.name }))}>Update</Button>
-        </div>
-      })}
-    </div>}
-    {changed && <div role="status" style={{ display: 'flex' }}><Label color={t.textSecondary} size={13} lineHeight={19.5}>Default changed</Label></div>}
+
   </>
 }
 
-function CardAccountRow({ account, view, onChoose }: { account: UnifiedAccount; view: UnifiedView; onChoose: () => void }) {
+function CardAccountRow({ account, view, limits, onChoose }: { account: UnifiedAccount; view: UnifiedView; /** Its limits, on the account in use. */ limits?: ReactNode; onChoose: () => void }) {
   const t = useTheme()
   const left = leftOf(account, Date.now())
   const machines = usableMachines(account)
   const several = view.machines.length > 1
   const usable = machines.length > 0
-  const detail = several ? (usable ? machineList(machines, view.machines.length) : 'Signed out') : account.email && account.email !== account.name ? account.email : account.plan
+  // On every machine is what one expects; only some, or none, is worth a line.
+  const detail = !several ? (account.email && account.email !== account.name ? account.email : null) : !usable ? 'Signed out' : machines.length < view.machines.length ? machineList(machines, view.machines.length) : null
   // Machines that could have it and don't: an account signed in nowhere offers its sign-in here.
   const missing = chipsFor(account, view.machines).filter((chip) => chip.state === 'add' || (chip.state === 'signed_out' && !chip.terminal))
-  const body = <>
-    <AccountMarkStack kind={account.kind} color={account.color} size={14} />
-    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={21} truncate>{account.name}</Label>
-      {detail && <Label color={t.textSecondary} size={13} lineHeight={19.5} truncate>{detail}</Label>}
+  const here = usable ? undefined : missing.find((chip) => chip.machineId === view.primaryId) ?? missing[0]
+  const tone = left === null ? 'normal' : limitTone(100 - left)
+  const title = <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, opacity: usable ? 1 : 0.7 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><Label color={t.text} lineHeight={18} truncate>{account.name}</Label><AccountDot color={account.color} /></div>
+      {detail && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{detail}</Label>}
     </div>
-  </>
-  const row = { display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 6, paddingRight: 6, paddingTop: 6, paddingBottom: 6, borderRadius: 8, ...(account.isDefault ? menuFill(t, { selected: true }) : {}) } as const
-  if (!usable) {
-    const here = missing.find((chip) => chip.machineId === view.primaryId) ?? missing[0]
-    return <div testId={`rail-account-${account.id}`} style={row}>
-      <div role="radio" aria-checked={false} aria-disabled style={{ display: 'flex', alignItems: 'center', gap: 10, flexGrow: 1, flexShrink: 1, minWidth: 0, opacity: 0.7 }}>{body}</div>
-      {here && <Button testId={`rail-account-signin-${account.id}`} size="sm" onClick={() => signIn([planOnMachine(account, { machineId: here.machineId, name: here.machine })])}>Sign in</Button>}
-    </div>
-  }
-  return <div testId={`rail-account-${account.id}`} style={{ display: 'flex', alignItems: 'center', gap: 2, borderRadius: 8, ...(account.isDefault ? menuFill(t, { selected: true }) : {}) }}>
-    <div testId={`rail-account-choose-${account.id}`} role="radio" aria-checked={account.isDefault} aria-label={account.name} tabIndex={0} onClick={onChoose} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onChoose() }} style={{ ...row, flexGrow: 1, flexShrink: 1, minWidth: 0, backgroundColor: 'transparent', cursor: 'pointer', ...(account.isDefault ? {} : { hover: menuFill(t, { active: true }) }) }}>
-      {body}
-      {left !== null && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}><AccountUsageRing left={left} size={16} /><Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label></div>}
+    {usable && !limits && left !== null && <Label color={tone === 'normal' ? t.textSecondary : toneColor(t, tone)} size={13} lineHeight={18} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label>}
+    {here && <Button testId={`rail-account-signin-${account.id}`} size="sm" onClick={() => signIn([planOnMachine(account, { machineId: here.machineId, name: here.machine })])}>Sign in</Button>}
+  </div>
+  const box = { display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: MENU.px, paddingRight: here ? 6 : MENU.px, paddingTop: 7, paddingBottom: limits ? 10 : 7, borderRadius: MENU.rowRadius } as const
+  if (!usable) return <div testId={`rail-account-${account.id}`} style={box}>{title}</div>
+  return <div testId={`rail-account-${account.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
+    <div testId={`rail-account-choose-${account.id}`} role="radio" aria-checked={account.isDefault} aria-label={account.name} tabIndex={0} onClick={onChoose} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onChoose() }}
+      style={{ ...box, ...(account.isDefault ? {} : { cursor: 'pointer', hover: menuFill(t, { active: true }) }) }}>
+      {title}
+      {limits}
     </div>
   </div>
 }

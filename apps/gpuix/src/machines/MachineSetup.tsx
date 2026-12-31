@@ -9,6 +9,7 @@ import { showEnvironmentDialog } from '../environments/Dialogs.tsx'
 import { machineSetup, useMachineSetup } from './setupRuntime.ts'
 import { setupBusy, type SetupRow, type SetupState } from './setup.ts'
 import { MachineSymbol, SetupStatus } from './SetupVisuals.tsx'
+import { RowTitle } from '../settings/type.tsx'
 
 export function MachineSetupSection() {
   const state = useMachineSetup()
@@ -29,10 +30,10 @@ export function MachineSetupPanel({ state, onCheck, onRetry, onInstall, onCancel
   const t = useTheme()
   return <Section title="Connect your other machines" accessory={<Button testId="machine-setup-check" size="sm" busy={state.discovering} disabled={state.rows.some(row => setupBusy(row.phase))} onClick={onCheck}>Check again</Button>}>
     {!state.rows.length && <Row title="" description={state.discovering ? 'Checking saved connections…' : 'No saved connections found. Add a machine below.'} />}
-    {state.rows.map(row => <div key={row.target.id} testId={`machine-setup-${row.target.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 18, paddingTop: 11, paddingBottom: 11 }}>
+    {state.rows.map(row => <div key={row.target.id} testId={`machine-setup-${row.target.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 16, paddingTop: 11, paddingBottom: 11 }}>
       <MachineSymbol os={row.target.os} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
-        <Label color={t.text} size={14} lineHeight={20} weight={500}>{row.target.name}</Label>
+        <RowTitle>{row.target.name}</RowTitle>
         {row.phase !== 'ready' && <Label color={row.phase === 'error' ? t.red : t.textSecondary} size={13} lineHeight={18}>{row.target.online === false ? 'Offline on Tailscale. Turn it on first.' : row.detail}</Label>}
       </div>
       {setupBusy(row.phase) ? <>

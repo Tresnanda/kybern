@@ -36,6 +36,7 @@ import { PageBlock, Row, Section, SectionHeading } from './controls.tsx'
 import { useAcpIcons } from './acpIcons.ts'
 import { useResource } from './resource.ts'
 import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder, shortDescription } from './acpAgentsModel.ts'
+import { RowDetail, RowTitle, RowValue } from './type.tsx'
 
 /** How many agents "Agents you can add" shows before "Show all". */
 const FIRST_PAGE = 6
@@ -142,12 +143,12 @@ function AgentRow({ agent, icon, changed }: { agent: AcpAgentSummary; icon?: str
 /** Where an agent stands: a coloured dot and the words for a problem, the version jump for an update, else quiet text. */
 function StatusLine({ status }: { status: ReturnType<typeof agentStatus> }) {
   const t = useTheme()
-  const color = status.tone === 'danger' ? t.red : status.tone === 'warning' ? t.warning : t.textSecondary
+  const color = status.tone === 'danger' ? t.red : status.tone === 'warning' ? t.warning : t.textTertiary
   return <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
     {status.tone !== 'normal' && <div style={{ width: 7, height: 7, borderRadius: 4, flexShrink: 0, backgroundColor: color }} />}
     {status.update
-      ? <><Label color={t.textSecondary} size={13} lineHeight={19.5}>{status.update.from}</Label><Label color={t.textTertiary} size={13} lineHeight={19.5}>→</Label><Label color={t.text} size={13} lineHeight={19.5} weight={500}>{status.update.to}</Label></>
-      : <Label color={color} size={13} lineHeight={19.5} truncate>{status.line}</Label>}
+      ? <><RowDetail>{status.update.from}</RowDetail><RowDetail>→</RowDetail><RowDetail color={t.text}>{status.update.to}</RowDetail></>
+      : <RowDetail color={color} truncate>{status.line}</RowDetail>}
   </div>
 }
 
@@ -208,10 +209,10 @@ function KeysPanel({ agent, changed, onClose }: { agent: AcpAgentSummary; change
     } catch (error) { toastProblem(error, { action: `save ${variable}` }) } finally { setBusy(null) }
   }
   return <Inset gap={8}>
-    {keys.length === 0 && <Label color={t.textSecondary} size={13} lineHeight={19.5}>{`${agent.name} doesn’t name a key it reads. If its documentation names one, save it below.`}</Label>}
+    {keys.length === 0 && <RowDetail>{`${agent.name} doesn’t name a key it reads. If its documentation names one, save it below.`}</RowDetail>}
     {keys.map((variable) => <div key={variable.name} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
       <Label color={t.text} size={13} lineHeight={18} font={FONT_MONO}>{variable.name}</Label>
-      <Label color={t.textSecondary} size={12} lineHeight={16} style={{ flexGrow: 1 }}>{variable.set ? 'Saved' : 'Not set'}</Label>
+      <RowDetail style={{ flexGrow: 1 }}>{variable.set ? 'Saved' : 'Not set'}</RowDetail>
       {variable.set && <Button testId={`acp-key-remove-${variable.name}`} variant="ghost" size="sm" danger busy={busy === variable.name} disabled={!!busy} onClick={() => void write(variable.name, '')}>Remove</Button>}
     </div>)}
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -266,7 +267,7 @@ function TerminalPanel({ agent, onClose }: { agent: AcpAgentSummary; onClose: ()
     <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Button testId="acp-terminal-done" size="sm" onClick={onClose}>Done</Button></div>
   </Inset>
   return <Inset>
-    <Label color={t.textSecondary} size={13} lineHeight={19.5}>{`Runs ${agent.name}’s own sign-in in a terminal. Its next thread starts with the new login.`}</Label>
+    <RowDetail>{`Runs ${agent.name}’s own sign-in in a terminal. Its next thread starts with the new login.`}</RowDetail>
     <div style={{ display: 'flex', gap: 8 }}>
       <Button testId={`acp-terminal-${agent.instance}`} variant="primary" size="sm" busy={busy} disabled={busy} onClick={() => void open()}>Open terminal</Button>
       <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
@@ -300,7 +301,7 @@ function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
     catch (error) { toastProblem(error, { action: 'add the agent' }) } finally { setBusy(false) }
   }
   const ready = !!program.trim() && !busy
-  return <div testId="acp-local-form" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 18, paddingRight: 18, paddingBottom: 16 }}>
+  return <div testId="acp-local-form" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
     <FieldLabel>Command</FieldLabel>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <CommandField testId="acp-local-program" label="Command" autoFocus placeholder="my-agent --acp" program={program} args={args} onChange={(next, rest) => { setProgram(next); setArgs(rest) }} onSubmit={() => { if (ready) void add() }} />
@@ -308,7 +309,7 @@ function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
     </div>
     <FieldLabel>Name</FieldLabel>
     <TextField testId="acp-local-name" label="Name" placeholder={usual || 'My agent'} value={name} onChange={setName} width="100%" />
-    <Label color={t.textSecondary} size={12} lineHeight={16}>It must speak the Agent Client Protocol.</Label>
+    <RowDetail>It must speak the Agent Client Protocol.</RowDetail>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
       <Button testId="acp-local-cancel" variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
       <Button testId="acp-local-add" variant="primary" size="sm" busy={busy} disabled={!ready} onClick={() => void add()}>Add agent</Button>
@@ -350,7 +351,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   const view = problem ? describe({ data: { problem } }, { action: 'load the agents you can add' }) : null
   const search = <SearchField testId="acp-registry-search" label="Search agents" placeholder="Search agents" value={query} onChange={setQuery} width={200} />
   const action = (agent: AcpRegistryAgent) => added.has(agent.id)
-    ? <Label color={t.textSecondary} size={13}>Added</Label>
+    ? <RowValue>Added</RowValue>
     : agent.install
       ? <Button testId={`acp-install-${agent.id}`} size="sm" busy={busy === agent.id} disabled={!!busy} onClick={() => setPending({ agent })}>Install</Button>
       : agent.allows_override && own?.id !== agent.id ? <Button testId={`acp-own-${agent.id}`} size="sm" onClick={() => { setOwn(agent); setOwnProgram('') }}>Use my copy</Button> : null
@@ -390,14 +391,14 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   const card = { ...settingsCardStyle(t, g), borderRadius: 13 }
   return <>
     <SectionHeading id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={search} />
-    {ordered.length === 0 && <PageBlock key="none"><div style={{ ...card, padding: 18, marginBottom: 30 }}><Label color={t.textSecondary} size={14}>No agents run on this computer yet</Label></div></PageBlock>}
+    {ordered.length === 0 && <PageBlock key="none"><div style={{ ...card, padding: 18, marginBottom: 30 }}><RowValue>No agents run on this computer yet</RowValue></div></PageBlock>}
     {rows.map((row, r) => <PageBlock key={`row-${r}`}><div style={{ display: 'flex', gap: 10, paddingBottom: 10 }}>
       {row.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={{ ...card, display: 'flex', flexDirection: 'column', gap: 0, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 13 }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
           <AgentTile name={agent.name} svg={icons[agent.id]} size={44} testId={`acp-registry-logo-${agent.id}`} />
           {action(agent)}
         </div>
-        <div style={{ paddingTop: 10 }}><Label color={t.text} size={14} lineHeight={20} weight={600} truncate>{agent.name}</Label></div>
+        <div style={{ paddingTop: 10 }}><RowTitle truncate>{agent.name}</RowTitle></div>
         {publisherName(agent) && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{publisherName(agent)!}</Label>}
         <div style={{ paddingTop: 5, minHeight: 37 }}><RegistryLines agent={agent} compact /></div>
         {own?.id === agent.id && <div style={{ paddingTop: 8 }}>{ownForm(agent)}</div>}
@@ -419,7 +420,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
 function RegistryLines({ agent, compact }: { agent: AcpRegistryAgent; compact?: boolean }) {
   const t = useTheme()
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-    {agent.description && <Label color={t.textSecondary} size={compact ? 12 : 13} lineHeight={compact ? 16 : 19.5} truncate={!compact} style={compact ? { lineClamp: 2 } : undefined}>{compact ? shortDescription(agent.description) : agent.description}</Label>}
+    {agent.description && <RowDetail truncate={!compact} style={compact ? { lineClamp: 2 } : undefined}>{compact ? shortDescription(agent.description) : agent.description}</RowDetail>}
     {agent.looks_like && <Label color={t.warning} size={12} lineHeight={16}>{`Not ${agent.looks_like}: only its name is similar. Check who publishes it.`}</Label>}
     {!agent.install && agent.unavailable_reason && <Label color={t.textTertiary} size={12} lineHeight={16}>{agent.allows_override ? 'Install it yourself first, then choose its program.' : agent.unavailable_reason}</Label>}
   </div>
@@ -441,12 +442,12 @@ function InstallConfirm({ open, pending, icon, onClose, onInstall }: { open: boo
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingLeft: 22, paddingRight: 22, paddingTop: 26 }}>
       <AgentTile name={agent.name} svg={icon} size={64} testId="acp-install-logo" />
       <div style={{ paddingTop: 12 }}><Label color={t.text} size={19} lineHeight={24} weight={650}>{agent.name}</Label></div>
-      <Label color={t.textSecondary} size={13} lineHeight={18}>{publisher ? `by ${publisher}` : 'Publisher not listed'}</Label>
+      <RowDetail>{publisher ? `by ${publisher}` : 'Publisher not listed'}</RowDetail>
       <div testId="acp-install-facts" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, paddingTop: 12 }}>
         {installFacts(agent, program).map((fact) => <div key={fact} style={{ display: 'flex', alignItems: 'center', height: 22, paddingLeft: 8, paddingRight: 8, borderRadius: 6, backgroundColor: c.chip.bg }}><Label color={t.textSecondary} size={12} lineHeight={16} weight={500}>{fact}</Label></div>)}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: 260, paddingTop: 10 }}>
-        <Label color={t.textSecondary} size={13} lineHeight={18} style={{ textAlign: 'center', width: '100%' }}>{program ? 'Adds your own copy. Nothing is installed.' : `Installs on ${where()}. Updates only when you choose.`}</Label>
+        <RowDetail style={{ textAlign: 'center', width: '100%' }}>{program ? 'Adds your own copy. Nothing is installed.' : `Installs on ${where()}. Updates only when you choose.`}</RowDetail>
       </div>
       {agent.looks_like && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: 280, paddingTop: 8 }}><Label color={t.warning} size={12} lineHeight={16} style={{ textAlign: 'center', width: '100%' }}>{`Its name is close to ${agent.looks_like}, but it’s a different agent.`}</Label></div>}
       <div
@@ -470,7 +471,7 @@ function InstallConfirm({ open, pending, icon, onClose, onInstall }: { open: boo
             </div>)}
             {link && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Icon source={N.external} size={14} color={t.textTertiary} />
-              <Label color={t.textSecondary} size={12} lineHeight={16} truncate>{link}</Label>
+              <RowDetail truncate>{link}</RowDetail>
             </div>}
           </div>
         </Collapse>

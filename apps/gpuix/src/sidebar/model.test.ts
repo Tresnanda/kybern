@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { FREE_CHAT_PROJECT_ID, type Project, type Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { DEFAULT_FILTER } from '../nav/store.ts'
 import { buildRows, dismissedChildren, type Row } from './model.ts'
+import { rowHeight } from './motion.tsx'
 
 const delegated = (id: string, status: 'running' | 'completed'): Thread => ({
   id, title: id, status: status === 'running' ? 'running' : 'idle', parent_thread_id: 'parent',
@@ -18,6 +19,26 @@ test('the child being viewed stays listed after it was dismissed here, a remote 
   const nav = { dismissed: { r: true } as Record<string, true>, children: { r: remote } }
   expect([...dismissedChildren(nav)]).toEqual(['r'])
   expect([...dismissedChildren(nav, 'r')]).toEqual([])
+})
+
+describe('where a thread runs, under its title', () => {
+  const project = { id: 'p', name: 'p', path: '/p', is_git: false, brief_in_all_threads: false } as unknown as Project
+  const thread = (id: string, at: string, patch = {}) => ({ id, title: id, project_id: 'p', status: 'idle', updated_at: '2026-10-20T00:00:00Z', last_seq: 1, provider: { kind: 'codex', instance: 'default' }, at, ...patch }) as unknown as Thread
+  const child = (id: string, at: string) => ({ ...delegated(id, 'running'), project_id: 'p', updated_at: '2026-10-20T00:00:00Z', last_seq: 1, provider: { kind: 'codex', instance: 'default' }, at }) as unknown as Thread
+  const placed = (several: boolean, threads: Thread[], children: Thread[] = []) => {
+    const nav = { children: Object.fromEntries(children.map((c) => [c.id, c])), activity: {}, unread: {}, dismissed: {}, filter: DEFAULT_FILTER, attentionFilter: false, projectOrder: [], composerDrafts: {}, attentionDismissals: {} }
+    const rows = buildRows({ projects: [project], threads, selectedId: null, draft: null, collapsed: {}, showAll: {}, expanded: {}, nav, now: Date.parse('2026-10-20T00:00:00Z'), places: { several, of: (t) => (t as unknown as { at: string }).at } })
+    return Object.fromEntries(rows.flatMap((row) => (row.kind === 'thread' || row.kind === 'child' ? [[row.key, rowHeight(row)]] : [])))
+  }
+
+  test('every thread says it in a list of several machines, only a sandbox’s with one', () => {
+    expect(placed(true, [thread('a', 'here'), thread('b', 'fedora')])).toEqual({ a: 46, b: 46 })
+    expect(placed(false, [thread('a', 'here'), thread('b', 'sandbox:instabox')])).toEqual({ a: 30, b: 46 })
+  })
+
+  test('an agent says it only where it left its parent’s machine', () => {
+    expect(placed(true, [thread('parent', 'fedora')], [child('same', 'fedora'), child('away', 'here')])).toEqual({ parent: 46, same: 30, away: 46 })
+  })
 })
 
 describe('buildRows in a space', () => {

@@ -2,7 +2,7 @@
 // `CommandLineRow`): the app version with its update action, the update track,
 // the connected daemon, and the bundled `kybern` command (`platform/cli.ts`).
 import { useEffect, useState } from 'react'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { toast } from '../shell/toasts.tsx'
 import { canCheckForUpdates, checkForAppUpdate, installAppUpdate, manualUpdateText, updateTrackChanged, useAppUpdate, type UpdateTrack } from '../platform/update.ts'
 import { CopyUpdateCommand } from '../platform/UpdateSurface.tsx'
@@ -15,7 +15,9 @@ import { ProblemLine } from '../problems/Line.tsx'
 import { cliActionPhrase, cliRefusedCopy } from './cliProblem.ts'
 import { Button } from '../kit/Button.tsx'
 import { Segmented } from '../kit/Segmented.tsx'
+import { activeEnvironment } from '../shell/environment.ts'
 import { useResource } from './resource.ts'
+import { RowDetail, RowTitle, RowValue } from './type.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 
 type Line = { text: string; tone?: 'muted' | 'warning' | 'error' }
@@ -24,9 +26,9 @@ type Line = { text: string; tone?: 'muted' | 'warning' | 'error' }
 function DetailRow({ title, lines, children, testId }: { title: string; lines: Line[]; children?: React.ReactNode; testId?: string }) {
   const t = useTheme()
   return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, minWidth: 0 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={500}>{title}</Label>
-      {lines.map((line, i) => <Label key={i} color={line.tone === 'error' ? t.red : line.tone === 'warning' ? t.text : t.textSecondary} size={13} lineHeight={18} style={{ maxWidth: 451 }}>{line.text}</Label>)}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, minWidth: 0 }}>
+      <RowTitle>{title}</RowTitle>
+      {lines.map((line, i) => <RowDetail key={i} color={line.tone === 'error' ? t.red : line.tone === 'warning' ? t.warning : t.textTertiary}>{line.text}</RowDetail>)}
     </div>
     {children && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{children}</div>}
   </div>
@@ -42,9 +44,14 @@ function AppUpdateRow() {
   const status = update.phase === 'available' ? (update.manual ? `${update.version} is out. ${manualUpdateText(update.manual)}` : `${update.version} is ready. Installing restarts the app and the agents running on this machine.`)
     : update.phase === 'error' ? update.error
     : update.phase === 'current' && update.unpublished ? `Kybern ${update.unpublished} is out. This preview updates once its build is published.`
-    : update.phase === 'current' && update.checkedAt ? `Up to date · checked ${new Date(update.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : update.phase === 'current' && update.checkedAt ? `Up to date · Checked ${new Date(update.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
     : null
-  return <DetailRow title="Kybern" testId="about-app" lines={[{ text: update.appVersion ?? '…' }, ...(status ? [{ text: status, tone: update.phase === 'error' ? 'error' as const : 'muted' as const }] : [])]}>
+  // Up to date is one short line with the version; anything to read or do gets a line of its own.
+  const version = update.appVersion ?? '…'
+  const lines: Line[] = !status ? [{ text: version }]
+    : update.phase === 'current' && !update.unpublished ? [{ text: `${version} · ${status}` }]
+    : [{ text: version }, { text: status, tone: update.phase === 'error' ? 'error' : 'muted' }]
+  return <DetailRow title="Kybern" testId="about-app" lines={lines}>
     {update.phase === 'available' && update.manual?.command && <CopyUpdateCommand command={update.manual.command} testId="about-update-copy" />}
     {canCheckForUpdates() && <Button testId="about-update" disabled={busy} onClick={() => void (update.phase === 'available' ? installAppUpdate() : checkForAppUpdate({ manual: true }))}>{label}</Button>}
   </DetailRow>
@@ -57,55 +64,54 @@ const isDevBuild = (version: string | null) => !!version && /^v?\d+\.\d+\.\d+-/.
 
 /**
  * The daemon's `update_track` setting (shared across the machine network): this app and every daemon that updates
- * itself read it. Leaving Dev never downgrades; the status line says so.
+ * itself read it. Leaving Dev never downgrades; its line says so.
  */
 function UpdateTrackRow() {
   const { settings } = useSettings()
   const appVersion = useAppUpdate(s => s.appVersion)
   if (!settings) return null
   const track: UpdateTrack = settings.update_track === 'dev' ? 'dev' : 'stable'
-  const status = track === 'dev' ? 'Switching back to Stable keeps this version until a stable release is newer.'
-    : isDevBuild(appVersion) ? `Kybern stays on ${appVersion} until a stable release is newer.`
-    : undefined
+  // One line, about what the other choice would do (or what this one is still waiting for).
+  const description = track === 'dev' ? 'Stable takes over once it is newer than this version.'
+    : isDevBuild(appVersion) ? `Kybern stays on ${appVersion} until Stable is newer.`
+    : 'Dev gets new features first and may have rough edges.'
   const choose = (value: string) => {
     const next = value === 'dev' ? 'dev' : 'stable'
     if (next === track) return
     // Look again only once the daemon saved it; a failed save shows its error and leaves the track as it was.
     void updateSettings({ update_track: next }).then(() => { if (latestSettings()?.update_track === next) updateTrackChanged(next) })
   }
-  return <Row title="Update track" description="Dev gets new features first and may have rough edges." status={status} shared="update_track">
+  return <Row title="Update track" description={description} shared="update_track">
     <Segmented testId="about-update-track" aria-label="Update track" options={TRACK_OPTIONS} value={track} onChange={choose} />
   </Row>
 }
 
 /** A detail nobody changes here: its name leads and its value trails, selectable. */
 function Fact({ title, children }: { title: string; children: string }) {
-  const t = useTheme()
-  return <Row title={title}><Label color={t.textSecondary} size={13} lineHeight={20} truncate style={{ userSelect: 'text' }}>{children}</Label></Row>
+  return <Row title={title}><RowValue truncate style={{ userSelect: 'text' }}>{children}</RowValue></Row>
 }
 
 export function About() {
   const info = useResource('daemon.info', {})
+  const appVersion = useAppUpdate(s => s.appVersion)
+  // The daemon is worth a row only when it isn't this app's own: another version, or another machine's.
+  const other = info.data && (info.data.version !== appVersion || !activeEnvironment().local) ? info.data : null
   return <>
     <Section>
       <AppUpdateRow />
       <UpdateTrackRow />
-      {info.error ? <div style={{ padding: 16 }}><ProblemLine error={info.error} action="read this machine's details" retry={info.refresh} testId="about-problem" /></div> : [
-        <Fact key="Daemon" title="Daemon">{info.data?.version ?? '…'}</Fact>,
-        <Fact key="Protocol" title="Protocol">{info.data ? String(info.data.protocol_version) : '…'}</Fact>,
-        <Fact key="Host" title="Host">{info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}</Fact>,
-        <Fact key="Data" title="Data">{info.data?.data_dir ?? '…'}</Fact>,
-      ]}
+      {info.error && <div style={{ padding: 16 }}><ProblemLine error={info.error} action="read this machine's details" retry={info.refresh} testId="about-problem" /></div>}
+      {other && <Fact key="daemon" title="Daemon">{`${other.version} · ${other.hostname}`}</Fact>}
+      {info.data && <Fact key="data" title="Data folder">{info.data.data_dir}</Fact>}
+      <CommandLineRow key="cli" />
     </Section>
-    <Section title="Command line"><CommandLineRow /></Section>
     <PageBlock><Notice /></PageBlock>
   </>
 }
 
 /** Under the last section: the brand marks Settings → Tools draws (`mcp/brands.ts`). */
 function Notice() {
-  const t = useTheme()
-  return <div testId="about-trademarks" style={{ display: 'flex', paddingLeft: 2 }}><Label color={t.textTertiary} size={12} lineHeight={17}>{'Logos are trademarks of their owners, among them the Boat and instabox marks.'}</Label></div>
+  return <div testId="about-trademarks" style={{ display: 'flex', paddingLeft: 16 }}><RowDetail style={{ maxWidth: 640 }}>Logos are trademarks of their owners, among them the Boat and instabox marks.</RowDetail></div>
 }
 
 /** The `kybern` command shipped inside the app: a link made here (macOS, a Linux AppImage), or the installer's or package's own (Windows, deb, rpm). */
@@ -142,7 +148,7 @@ function CommandLineRow() {
     const copy = managedCliCopy(status.method === 'path' ? 'installer' : 'package') ?? ''
     return <DetailRow title="Terminal command" testId="about-cli" lines={[{ text: status.installed ? `Installed at ${where}. It updates with the app.` : copy }, ...(status.problem ? [{ text: status.problem, tone: 'warning' as const }] : [])]} />
   }
-  const description = status.installed ? `Installed at ${where}. It updates with the app.` : 'Run Kybern from a terminal with kybern. It stays in step with the app.'
+  const description = status.installed ? `Installed at ${where}. It updates with the app.` : 'Adds kybern to your terminal. It updates with the app.'
   const other = status.resolved && (status.shadowed || !status.installed) ? status.resolved : null
   const otherVersion = status.resolved_version ? `kybern ${status.resolved_version}` : 'another kybern'
   const notes: Line[] = []

@@ -49,6 +49,7 @@ import { isUpdating } from '../../../../packages/kybern-client/src/updateRun.ts'
 import { IDLE_COMPACTION_HARNESSES } from '../../../../packages/kybern-client/src/compaction.ts'
 import { retryMachineUpdate, useUpdateRun } from '../machines/network.ts'
 import { leftOf, outdatedMachineLabel, outdatedMachines, standings, type HarnessGroup, type MachineAccounts, type UnifiedAccount } from '../accounts/unified.ts'
+import { GroupTitle, RowDetail, RowTitle, RowValue } from './type.tsx'
 
 /** Skeleton rows fade in after 150 ms (the fade's own `delay`, no timer), so a fast answer never flashes them. */
 const SKELETON_DELAY = PATCHED_NATIVE ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { delay: 0.15, duration: DURATION.quick, ease: [0.23, 1, 0.32, 1] as [number, number, number, number] } } : undefined
@@ -153,8 +154,8 @@ function OutdatedMachinesCard({ machines }: { machines: readonly MachineAccounts
   const g = useGlass()
   return <PageBlock><div testId="accounts-outdated" style={{ display: 'flex', flexDirection: 'column', paddingBottom: 30 }}>
     <div style={{ display: 'flex', flexDirection: 'column', ...settingsCardStyle(t, g), overflow: 'hidden' }}><GlassEdge radius={12} color={g.highlight} />
-      {machines.map((machine, index) => <div key={machine.machineId} testId={`accounts-outdated-${machine.machineId}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 18, paddingRight: 14, paddingTop: 12, paddingBottom: 12, borderTopWidth: index === 0 ? 0 : 1, borderColor: t.v('--app-settings-card-border') }}>
-        <Label color={t.text} size={14} lineHeight={21} weight={500} truncate>{outdatedMachineLabel(machine.name)}</Label>
+      {machines.map((machine, index) => <div key={machine.machineId} testId={`accounts-outdated-${machine.machineId}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, borderTopWidth: index === 0 ? 0 : 1, borderColor: t.v('--app-settings-card-border') }}>
+        <RowTitle truncate>{outdatedMachineLabel(machine.name)}</RowTitle>
         <UpdateButton machine={machine} />
       </div>)}
     </div>
@@ -217,10 +218,10 @@ function ListRow({ item, view, selected, onSelect, onMove }: { item: Item; view:
     {flash && <FlashOverlay />}
     <AccountAvatar kind={item.kind} color={account?.color} instance={account?.color ? 'named' : here && !here.terminal ? here.instance : 'default'} size={28} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{name}</Label>
-      {line && <div testId={`account-summary-${item.id}`} style={{ display: 'flex', minWidth: 0 }}><Label color={summary.warn ? t.warning : t.textSecondary} size={12} lineHeight={16} truncate>{line}</Label></div>}
+      <RowTitle truncate>{name}</RowTitle>
+      {line && <div testId={`account-summary-${item.id}`} style={{ display: 'flex', minWidth: 0 }}><Label color={summary.warn ? t.warning : t.textTertiary} size={12} lineHeight={16} truncate>{line}</Label></div>}
     </div>
-    {left !== null && <div testId={`account-left-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}><AccountUsageRing left={left} size={14} /><Label color={t.textSecondary} size={12} lineHeight={16} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}%`}</Label></div>}
+    {left !== null && <div testId={`account-left-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}><AccountUsageRing left={left} size={14} /><RowDetail style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}%`}</RowDetail></div>}
   </div>
 }
 
@@ -244,8 +245,8 @@ function Group({ children, label, testId }: { children: ReactNode; label?: strin
   const card = settingsCardStyle(t, g)
   const rows = (Array.isArray(children) ? children : [children]).flat().filter(Boolean) as ReactNode[]
   if (!rows.length) return null
-  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-    {label && <Label color={t.textSecondary} size={12} lineHeight={16} weight={600} style={{ paddingLeft: 14 }}>{label}</Label>}
+  return <div testId={testId} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    {label && <GroupTitle style={{ paddingLeft: 14 }}>{label}</GroupTitle>}
     <div style={{ display: 'flex', flexDirection: 'column', ...card, ...(g.on || t.contrast ? {} : { borderWidth: 0 }) }}>
       {rows.map((row, i) => <div key={i} style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
         {i > 0 && <div style={{ position: 'absolute', left: 14, right: 14, top: 0, height: 1, backgroundColor: ink(t, 0.07), pointerEvents: 'none' }} />}
@@ -258,7 +259,7 @@ function Group({ children, label, testId }: { children: ReactNode; label?: strin
 function PaneRow({ title, children, testId }: { title: string; children?: ReactNode; testId?: string }) {
   const t = useTheme()
   return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, paddingLeft: 14, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}>
-    <Label color={t.text} size={13} lineHeight={19} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</Label>
+    <RowTitle style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</RowTitle>
     {children && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{children}</div>}
   </div>
 }
@@ -269,7 +270,7 @@ function PaneHeader({ kind, color, instance, title, detail, children }: { kind: 
     <AccountAvatar kind={kind} color={color} instance={instance} size={40} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <div testId="account-detail-name" style={{ display: 'flex', minWidth: 0 }}><Label color={t.text} size={17} lineHeight={22} weight={600} truncate>{title}</Label></div>
-      {detail && <Label color={t.textSecondary} size={13} lineHeight={19} truncate>{detail}</Label>}
+      {detail && <RowDetail truncate>{detail}</RowDetail>}
     </div>
     {children}
   </div>
@@ -297,8 +298,8 @@ function AccountDetail({ account, view, onPending }: { account: UnifiedAccount; 
           <div style={{ display: 'flex' }}><Switch testId={`account-default-${account.id}`} aria-label={`Default for ${agent}`} checked={account.isDefault} onCheckedChange={(on) => { if (on && !account.isDefault) void makeDefault(view, account) }} /></div>
         </Tip>
       </PaneRow>
-      {account.key && <PaneRow title="Suggest it when another account runs out">
-        <Switch testId={`account-suggest-${account.id}`} aria-label="Suggest it when another account runs out" checked={!account.manualOnly} onCheckedChange={(on) => void setProfile(view, account, { manual_only: !on }).catch((error) => toastProblem(error, { action: 'save that choice' }))} />
+      {account.key && <PaneRow title="Suggest when another runs out">
+        <Switch testId={`account-suggest-${account.id}`} aria-label="Suggest when another runs out" checked={!account.manualOnly} onCheckedChange={(on) => void setProfile(view, account, { manual_only: !on }).catch((error) => toastProblem(error, { action: 'save that choice' }))} />
       </PaneRow>}
       {here && <PaneRow title="Projects">
         {projects > 0 && <MutedText>{projects === 1 ? '1 project' : `${projects} projects`}</MutedText>}
@@ -324,7 +325,7 @@ function IdleRow({ account, instance }: { account: UnifiedAccount; instance: str
 
 function MutedText({ children }: { children: string }) {
   const t = useTheme()
-  return <Label color={t.textSecondary} size={13} lineHeight={19}>{children}</Label>
+  return <RowDetail>{children}</RowDetail>
 }
 
 /** An agent with no account yet: each machine where its own login is signed out, with a sign-in there. */
@@ -340,28 +341,24 @@ function AgentDetail({ group, view }: { group: HarnessGroup; view: UnifiedView }
   </Pane>
 }
 
-function MachineName({ row }: { row: Pick<MachineRow, 'machine' | 'isLocal'> }) {
-  const t = useTheme()
-  return <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-    <Label color={t.text} size={13} lineHeight={19} truncate>{row.machine}</Label>
-    {row.isLocal && <Label color={t.textTertiary} size={12} lineHeight={19} style={{ flexShrink: 0 }}>This computer</Label>}
-  </div>
-}
-
 function Status({ row, testId }: { row: MachineRow; testId: string }) {
   const t = useTheme()
   const tone = stateTone(row.state)
-  const color = tone === 'warn' ? t.warning : tone === 'quiet' ? t.textTertiary : t.textSecondary
+  const color = tone === 'warn' ? t.warning : t.textTertiary
   const dot = tone === 'ok' ? t.v('--success') : tone === 'warn' ? t.warning : tone === 'neutral' ? t.textTertiary : null
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 }}>
+  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
     {dot && <div style={{ width: 7, height: 7, borderRadius: 3.5, flexShrink: 0, backgroundColor: dot }} />}
-    <Label color={color} size={13} lineHeight={19} truncate>{stateLabel(row)}</Label>
+    <RowDetail color={color} truncate>{stateLabel(row) + (row.isLocal ? ' · This computer' : '')}</RowDetail>
   </div>
 }
 
-function MachineFrame({ row, testId, children }: { row: MachineRow; testId: string; children: ReactNode }) {
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 42, paddingLeft: 14, paddingRight: 8, paddingTop: 5, paddingBottom: 5 }}>
-    <MachineName row={row} />
+/** A machine: its name, how the account stands there under it, and what to do about it. */
+function MachineFrame({ row, id, children }: { row: MachineRow; id: string; children: ReactNode }) {
+  return <div testId={`machine-row-${id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, paddingLeft: 14, paddingRight: 8, paddingTop: 8, paddingBottom: 8 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <RowTitle truncate>{row.machine}</RowTitle>
+      <Status row={row} testId={`machine-status-${id}`} />
+    </div>
     {children}
   </div>
 }
@@ -404,8 +401,7 @@ function MachineLine({ row, account, view, onPending }: { row: MachineRow; accou
     if (items.length) items.push(<MenuSeparator key="sep" />)
     items.push(<MenuItem key="remove" id="remove" testId={`machine-remove-${id}`} label={`Remove from ${row.machine}…`} destructive onSelect={() => onPending({ kind: 'remove', account, machine: row.machineId })} />)
   }
-  return <MachineFrame row={row} testId={`machine-row-${id}`}>
-    <Status row={row} testId={`machine-status-${id}`} />
+  return <MachineFrame row={row} id={id}>
     {action}
     {items.length > 0 && !view.legacy ? <MachineMenu id={id} machine={row.machine}>{items}</MachineMenu> : <MenuSpace />}
   </MachineFrame>
@@ -429,7 +425,7 @@ function AgentMachineLine({ row, kind, view }: { row: MachineRow; kind: Provider
       <MenuLabel>{`Run in a terminal on ${row.machine}`}</MenuLabel>
       <MenuItem id="copy" testId={`machine-copy-${id}`} label={`Copy ${commands.signIn}`} onSelect={() => copyCommand(commands.signIn)} />
     </Menu> : null
-  return <MachineFrame row={row} testId={`machine-row-${id}`}><Status row={row} testId={`machine-status-${id}`} />{action}<MenuSpace /></MachineFrame>
+  return <MachineFrame row={row} id={id}>{action}<MenuSpace /></MachineFrame>
 }
 
 function UsageCell({ account, view }: { account: UnifiedAccount; view: UnifiedView }) {
@@ -445,7 +441,7 @@ function UsageCell({ account, view }: { account: UnifiedAccount; view: UnifiedVi
   return <Tip label={`${Math.round(left)}% of the ${window} limit left${family ? ` for ${family}` : ''}${from}`} side="top" size={64}>
     <Button testId={`account-usage-${account.id}`} variant="ghost" size="sm" label={`${Math.round(left)}% left`} onClick={() => { if (here) setUsageAnchor(account.kind, here.instance); goPage('usage') }}>
       <AccountUsageRing left={left} size={16} />
-      <Label color={t.textSecondary} size={13} lineHeight={16} weight={500} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label>
+      <Label color={t.textSecondary} size={13} lineHeight={16} style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label>
     </Button>
   </Tip>
 }
@@ -509,8 +505,7 @@ function SharedSignIns({ view, pending, onPending, onClose }: { view: UnifiedVie
   if (!kinds.length) return null
   const candidates = view.lenderOptions ?? view.machines.filter((m) => m.online && m.features.includes(LOGIN_SHARING_FEATURE)).map((m) => ({ machineId: m.machineId, name: m.name, canShare: true }))
   return <PageBlock testId="accounts-sharing"><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 30 }}>
-    <Label color={t.text} size={14} lineHeight={19.6} weight={600} style={{ paddingLeft: 2 }}>Shared sign-ins</Label>
-    <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ paddingLeft: 2, marginTop: 4, marginBottom: 12 }}>A machine without its own sign-in uses the one you choose.</Label>
+    <GroupTitle style={{ paddingLeft: 16, marginBottom: 10 }}>Shared sign-ins</GroupTitle>
     <div style={{ display: 'flex', flexDirection: 'column', ...settingsCardStyle(t, g), overflow: 'hidden' }}><GlassEdge radius={12} color={g.highlight} />
       {kinds.map((kind, index) => {
         const lender = kind ? view.lenders?.[kind] ?? null : view.sharing
@@ -524,15 +519,16 @@ function SharedSignIns({ view, pending, onPending, onClose }: { view: UnifiedVie
           void shareSignIns(value as MachineId, name, undefined, kind ?? undefined)
         }
         const id = kind ?? 'all'
-        return <div key={id} testId={`sharing-row-${id}`} style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 18, paddingRight: 14, paddingTop: 11, paddingBottom: 11, borderTopWidth: index ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
+        return <div key={id} testId={`sharing-row-${id}`} style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 16, paddingRight: 16, paddingTop: 11, paddingBottom: 11, borderTopWidth: index ? 1 : 0, borderColor: t.v('--app-settings-card-border') }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{kind && <ProviderMark kind={kind} size={14} />}<Label color={t.text} size={14} lineHeight={21} weight={500} truncate>{title}</Label></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{kind && <ProviderMark kind={kind} size={14} />}<RowTitle truncate>{title}</RowTitle></div>
             <Select testId={`sharing-${id}`} label={`${title} sign-ins`} value={lender?.machineId ?? NOBODY} options={options} onChange={choose} />
           </div>
           {lender && !lender.usable && lender.reason && <div testId={`sharing-note-${id}`} style={{ display: 'flex', paddingLeft: kind ? 22 : 0 }}><Label color={t.warning} size={12} lineHeight={18}>{lender.reason}</Label></div>}
         </div>
       })}
     </div>
+    <RowDetail style={{ paddingLeft: 16, paddingTop: 8 }}>A machine without its own sign-in uses the one you choose.</RowDetail>
     {pending && <ConfirmDialog testId="accounts-stop-sharing"
       title={pending.provider ? `Stop sharing ${agentName(pending.provider)} sign-ins?` : `Stop sharing ${pending.lender.machine}’s sign-ins?`}
       body="Machines that use them ask you to sign in when their current sign-in ends." confirm="Stop sharing"
@@ -561,7 +557,7 @@ function DialogText({ title, body }: { title: string; body?: string }) {
   const t = useTheme()
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 16, paddingTop: 16, paddingBottom: 8 }}>
     <Label color={t.text} size={18} lineHeight={22.5} weight={600}>{title}</Label>
-    {body && <Label color={t.textSecondary} size={14} lineHeight={19.25}>{body}</Label>}
+    {body && <Label color={t.textSecondary} size={13} lineHeight={18}>{body}</Label>}
   </div>
 }
 
@@ -651,11 +647,11 @@ function ProjectsDialog({ account, view, onClose }: { account: UnifiedAccount; v
         const other = otherName(project.path)
         return <div key={project.id} testId={`account-project-${project.id}`} role="checkbox" aria-checked={checked.has(project.path)} aria-label={project.name} tabIndex={0} onClick={() => toggle(project.path)} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggle(project.path) }} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 36, paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: t.hover } }}>
           <Checkbox checked={checked.has(project.path)} aria-label={project.name} style={{ pointerEvents: 'none' }} />
-          <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} lineHeight={21} truncate>{project.name}</Label><Label color={t.textSecondary} size={13} lineHeight={19.5} truncate>{project.path}</Label></div>
-          {other && <Label color={t.textSecondary} size={13} lineHeight={19.5}>{`Uses ${other}`}</Label>}
+          <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}><RowTitle truncate>{project.name}</RowTitle><RowDetail truncate>{project.path}</RowDetail></div>
+          {other && <RowDetail>{`Uses ${other}`}</RowDetail>}
         </div>
       })}
-      {sorted.length === 0 && <div style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 12, paddingBottom: 12 }}><Label color={t.textSecondary} size={14} lineHeight={21}>No projects yet. Add a project from the sidebar.</Label></div>}
+      {sorted.length === 0 && <div style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 12, paddingBottom: 12 }}><RowValue>No projects yet. Add a project from the sidebar.</RowValue></div>}
     </div>
     <DialogFooter><Button testId="account-projects-cancel" size="lg" variant="ghost" onClick={onClose}>Cancel</Button><Button testId="account-projects-save" size="lg" variant="primary" disabled={saving} onClick={() => void save()}>Save</Button></DialogFooter>
   </DialogShell>

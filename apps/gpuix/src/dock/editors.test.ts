@@ -3,7 +3,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { detectEditors, editorUrl } from './editors.ts'
+import { detectEditors, editorUrl, folderEditors, remoteFolder, remoteOpen } from './editors.ts'
 
 const root = mkdtempSync(path.join(tmpdir(), 'kybern-editors-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -39,4 +39,17 @@ test('the VS Code family opens through its URL scheme with the Windows path in U
   expect(editorUrl('cursor', 'D:\\x.ts', 1, 'win32')).toBe('cursor://file/D:/x.ts:1:1')
   expect(editorUrl('windsurf', 'C:\\a&b.ts', 3, 'win32')).toBe('windsurf://file/C:/a&b.ts:3:1')
   expect(editorUrl('vscode', '/home/ada/a b.ts', 7, 'linux')).toBe('vscode://file/home/ada/a%20b.ts:7:1')
+})
+
+test('a folder on another machine opens over SSH, signed in as the user whose home it is in', () => {
+  const vscode = { id: 'vscode', name: 'Visual Studio Code', app: '/Applications/Visual Studio Code.app' }, zed = { id: 'zed', name: 'Zed', app: '/Applications/Zed.app' }
+  const studio = remoteFolder('studio.tail1234.ts.net.', '/home/ada/my app')!
+  expect(remoteOpen(vscode, studio, 'darwin')).toEqual({ url: 'vscode://vscode-remote/ssh-remote+ada@studio.tail1234.ts.net/home/ada/my%20app' })
+  expect(remoteOpen(zed, studio, 'darwin')).toEqual({ command: '/Applications/Zed.app/Contents/MacOS/cli', args: ['ssh://ada@studio.tail1234.ts.net/home/ada/my%20app'] })
+  expect(remoteOpen(vscode, remoteFolder('pc.tail1234.ts.net', 'C:\\Users\\ada\\app')!, 'darwin')).toEqual({ url: 'vscode://vscode-remote/ssh-remote+ada@pc.tail1234.ts.net/c:/Users/ada/app' })
+  expect(remoteFolder('studio.tail1234.ts.net', '/srv/app')!.ssh).toBe('studio.tail1234.ts.net')
+  expect(remoteFolder(null, '/home/ada/app')).toBeNull()
+  const all = [vscode, zed, { id: 'xcode', name: 'Xcode', app: '' }, { id: 'textedit', name: 'TextEdit', app: '' }, { id: 'default', name: 'Default app', app: '' }]
+  expect(names(folderEditors(all, false))).toEqual(['vscode', 'zed', 'xcode'])
+  expect(names(folderEditors(all, true))).toEqual(['vscode', 'zed'])
 })

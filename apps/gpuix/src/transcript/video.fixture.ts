@@ -28,4 +28,10 @@ if (process.env.VIDEO_LOG === '1') {
   const { webHost } = await import('../native/webview.ts')
   webHost.subscribe(e => { if (e.id.startsWith('video:') && e.type !== 'visibility') console.error('[video]', Math.round(performance.now()), e.id.slice(-4), e.type, e.state ?? '', e.time?.toFixed(2) ?? '', e.message ?? '') })
 }
+// `VIDEO_RELAY=1`: pages through the loopback relay, as the videos of a thread on another machine come.
+if (process.env.VIDEO_RELAY === '1') {
+  const { KybernClient } = await import('../../../../packages/kybern-client/src/client.ts')
+  const { openRelay } = await import('../preview/relay.ts')
+  KybernClient.prototype.openPage = function (path) { const base = this.endpoint.url.replace(/^ws/, 'http').replace(/\/ws$/, ''); return openRelay(`${base}${path}`, base) }
+}
 await import('../main.tsx')

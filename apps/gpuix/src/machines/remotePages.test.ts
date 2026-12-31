@@ -11,8 +11,10 @@ import { MachineHub } from './hub.ts'
 // endpoint, which has none. A web view or the browser cannot send the relay member's header either, so the page loads
 // from a loopback relay the app's connection to that machine opens, with the header added there and never in the URL.
 const seen: { path: string; auth: string | null; relay: string | null }[] = []
+const ranges: (string | null)[] = []
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
   seen.push({ path: new URL(request.url).pathname + new URL(request.url).search, auth: request.headers.get('authorization'), relay: request.headers.get('x-kybern-relay-auth') })
+  ranges.push(request.headers.get('range'))
   return new Response('<p>page</p>', { headers: { 'content-type': 'text/html' } })
 } })
 afterAll(() => { server.stop(true) })
@@ -30,7 +32,7 @@ const routes = {
   direct: { client: proxied({ record, route: { kind: 'direct_tailnet', url: member }, token: 'tok-instabox' }), prefix: '', relay: null },
 }
 
-for (const [kind, { client, prefix, relay }] of Object.entries(routes)) for (const page of ['/visual-frame/V1', '/artifact-preview/A1']) {
+for (const [kind, { client, prefix, relay }] of Object.entries(routes)) for (const page of ['/visual-frame/V1', '/artifact-preview/A1', '/video/T1/media']) {
   test(`${page} of another machine loads from a loopback relay on a ${kind} route`, async () => {
     expect(client.endpoint.url).toBe('')
     const opened = await client.openPage(page)
@@ -50,6 +52,14 @@ for (const [kind, { client, prefix, relay }] of Object.entries(routes)) for (con
     await expect(fetch(opened.url)).rejects.toThrow()
   })
 }
+
+test('a video of another machine is read by byte range', async () => {
+  const opened = await routes.relay.client.openPage('/video/T1/media')
+  try {
+    expect((await fetch(opened.url, { headers: { range: 'bytes=4-11' } })).status).toBe(200)
+    expect(ranges.at(-1)).toBe('bytes=4-11')
+  } finally { opened.close() }
+})
 
 test('a Preview server ticket keeps its whole path through the relay', async () => {
   const opened = await routes.relay.client.openPage('/preview-proxy/P1/')

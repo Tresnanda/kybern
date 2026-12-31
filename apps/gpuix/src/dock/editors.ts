@@ -156,3 +156,40 @@ export function openInEditor(editor: Editor, file: string, line: number): Promis
     child.on('spawn', () => { child.unref(); resolve() })
   })
 }
+
+// ---- a thread's folder ----
+
+/** The folder of a thread on another machine: how SSH reaches it (`ada@studio.tail1234.ts.net`) and the path there. */
+export interface RemoteFolder { ssh: string; folder: string }
+const REMOTE_SCHEMES: Record<string, string> = { vscode: 'vscode', cursor: 'cursor', windsurf: 'windsurf' }
+
+/** The user whose home a folder is in (`/home/ada/app`, `/Users/ada/app`, `C:\\Users\\ada\\app`), which is who SSH signs in as there. */
+export const folderUser = (folder: string): string | null => /^(?:\/home|\/Users|[A-Za-z]:[\\/]Users)[\\/]([^\\/]+)/.exec(folder)?.[1] ?? null
+
+/** Where SSH finds another machine's folder; null without an address for it. */
+export function remoteFolder(tsName: string | null | undefined, folder: string): RemoteFolder | null {
+  const host = tsName?.replace(/\.$/, '')
+  if (!host || !folder) return null
+  const user = folderUser(folder)
+  return { ssh: user ? `${user}@${host}` : host, folder }
+}
+
+/** The editors that open a folder: all but the ones for a single file, and for another machine the ones that work over SSH. */
+export const folderEditors = (editors: readonly Editor[], remote: boolean): Editor[] =>
+  editors.filter((editor) => editor.id !== DEFAULT_APP.id && editor.id !== 'textedit' && (!remote || !!REMOTE_SCHEMES[editor.id] || editor.id === 'zed'))
+
+/** How `editor` opens another machine's folder: the VS Code family through its Remote SSH address, Zed through its own command. */
+export function remoteOpen(editor: Editor, { ssh, folder }: RemoteFolder, platform: NodeJS.Platform = process.platform): { url: string } | { command: string; args: string[] } {
+  const at = folder.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}:`)
+  const scheme = REMOTE_SCHEMES[editor.id]
+  if (scheme) return { url: `${scheme}://vscode-remote/ssh-remote+${ssh}${encodeURI(at)}` }
+  return { command: platform === 'darwin' ? path.join(editor.app, 'Contents/MacOS/cli') : editor.app, args: [`ssh://${ssh}${encodeURI(at)}`] }
+}
+
+/** Open a thread's folder in `editor`, here or over SSH, and remember the editor. Rejects with a message to show. */
+export function openFolderIn(editor: Editor, target: string | RemoteFolder): Promise<void> {
+  setDefaultEditor(editor.id)
+  if (typeof target === 'string') return process.platform === 'darwin' ? launch('open', ['-a', editor.app, target], editor) : launch(editor.app, [target], editor)
+  const how = remoteOpen(editor, target)
+  return 'url' in how ? openTarget(how.url) : launch(how.command, how.args, editor)
+}

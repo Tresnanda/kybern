@@ -10,9 +10,7 @@
 //
 // The hover card is 256×80 at x = 60 (`left-14` + `ml-1`), radius 18, 12px padding, a one-line
 // title and a two-line description. It appears at once, glides between rows on the same spring
-// and disappears at once. Its row grid is centred on the whole pane rather than on the rail
-// box, so the card sits `(bottomInset + 12) / 2` lower than its tick, exactly as the desktop's
-// does (`previewContainerClassName` has no inset of its own).
+// and disappears at once. Its middle is its tick's middle, wherever the composer leaves the rail.
 //
 // A rail with more rows than fit shows a window centred on the active prompt, like the
 // desktop's virtual rail does with its scroll position.
@@ -25,6 +23,7 @@ import { Para } from './kit.tsx'
 export interface RailItem { id: string; label: string; description?: string }
 
 const ROW = 14
+const RAIL_TOP = 12
 const COLUMN_LEFT = 20
 const COLUMN_WIDTH = 28
 const TICK = 16
@@ -33,6 +32,12 @@ const CARD = { left: 60, width: 256, height: 80 }
 const RAIL_SPRING = () => REDUCED_MOTION ? { duration: 0 } : { type: 'spring' as const, duration: 0.54, bounce: 0 }
 
 const scale = (distance: number) => (distance === 0 ? 1 : distance === 1 ? 0.68 : distance === 2 ? 0.44 : 0.25)
+
+/** Where the hover card starts, from the pane's top: centred on the hovered row, inside the pane. */
+export function previewTop({ height, railHeight, rows, row }: { height: number; railHeight: number; rows: number; row: number }): number {
+  const middle = RAIL_TOP + (railHeight - rows * ROW) / 2 + row * ROW + ROW / 2
+  return Math.max(12, Math.min(height - CARD.height - 12, middle - CARD.height / 2))
+}
 
 export const MessageRail = memo(function MessageRail({ items, active, height, bottomInset, onJump }: {
   items: readonly RailItem[]
@@ -46,7 +51,7 @@ export const MessageRail = memo(function MessageRail({ items, active, height, bo
   const t = useTheme()
   const g = useGlass()
   const [hovered, setHovered] = useState<string | null>(null)
-  const railHeight = Math.max(0, height - 12 - (bottomInset + 24))
+  const railHeight = Math.max(0, height - RAIL_TOP - (bottomInset + 24))
   const capacity = Math.max(1, Math.floor((railHeight - 8) / ROW))
   const activeIndex = Math.max(0, items.findIndex(item => item.id === active))
   const first = items.length <= capacity ? 0 : Math.min(items.length - capacity, Math.max(0, activeIndex - Math.floor(capacity / 2)))
@@ -55,14 +60,13 @@ export const MessageRail = memo(function MessageRail({ items, active, height, bo
   const highlighted = hovered ?? active ?? items[0]!.id
   const highlightedRow = rows.findIndex(item => item.id === highlighted)
   const hoveredRow = hovered ? rows.findIndex(item => item.id === hovered) : -1
-  // The card's row grid is centred on the whole pane (see the header).
-  const cardTop = hoveredRow < 0 ? 0 : Math.max(12, Math.min(height - CARD.height - 12, height / 2 - (rows.length * ROW) / 2 + hoveredRow * ROW + ROW / 2 - CARD.height / 2))
+  const cardTop = hoveredRow < 0 ? 0 : previewTop({ height, railHeight, rows: rows.length, row: hoveredRow })
   const hoveredItem = hoveredRow < 0 ? null : rows[hoveredRow]!
   return <>
     <div
       testId="message-rail"
       onMouseLeave={() => setHovered(null)}
-      style={{ position: 'absolute', left: COLUMN_LEFT, top: 12, width: COLUMN_WIDTH, height: railHeight, display: 'flex', flexDirection: 'column', justifyContent: 'center', overflow: 'hidden' }}
+      style={{ position: 'absolute', left: COLUMN_LEFT, top: RAIL_TOP, width: COLUMN_WIDTH, height: railHeight, display: 'flex', flexDirection: 'column', justifyContent: 'center', overflow: 'hidden' }}
     >
       {rows.map((item, index) => {
         const lit = index === highlightedRow

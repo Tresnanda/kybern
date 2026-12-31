@@ -122,6 +122,7 @@ export function GroupEnvironmentRows({ thread, diff, git, row, divider, title, o
     } finally { setBusy(false) }
   }
   const prs = rows.filter((r) => r.git?.pull_request)
+  const pulls = title(GROUP_COPY.pullRequests)
   // As for one repository: no checkout to read (the worktree was removed, or git is still loading), no remote or pull request rows.
   if (!rows.some((r) => r.git?.is_git)) return null
   return (
@@ -130,13 +131,14 @@ export function GroupEnvironmentRows({ thread, diff, git, row, divider, title, o
       {title(GROUP_COPY.repositories)}
       {rows.map((r) => <RemoteRow key={r.member.path} r={r} row={row} />)}
       {divider}
-      {title(GROUP_COPY.pullRequests)}
+      {pulls}
       {prs.map((r) => {
         const pr = r.git!.pull_request!
         return row({ key: `pr:${r.member.path}`, icon: N.pullRequest, label: `${r.member.name} #${pr.number} ${pr.title}`, onClick: () => openWeb(pr.url), testId: `group-pr-${r.member.path}`, trailing: <Label color={t.textSecondary} size={11}>{pr.is_draft ? 'Draft' : 'Open'}</Label> })
       })}
       {plan && row({ key: 'create', icon: N.pullRequest, label: busy ? 'Creating…' : plan.label, onClick: () => void create(), disabled: busy || !plan.repos.length, busy, testId: 'group-create-prs', detail: plan.caption })}
-      {!plan && !prs.length && <Label color={t.textTertiary} size={12} lineHeight={17} style={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 4 }}>{GROUP_COPY.noChanges}</Label>}
+      {/* Under its title only: without one, the Changes row has said it. */}
+      {pulls && !plan && !prs.length && <Label color={t.textTertiary} size={12} lineHeight={17} style={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 4 }}>{GROUP_COPY.noChanges}</Label>}
     </>
   )
 }

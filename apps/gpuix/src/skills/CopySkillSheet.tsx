@@ -19,6 +19,7 @@ import { DialogBody, DialogFooter, DialogHeader, Disclosure, ErrorText, Field, H
 import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { copySkill, skillsClient } from './store.ts'
+import { RowTitle } from '../settings/type.tsx'
 
 /** `inline` draws the sheet in the window instead of a popup layer (native fixtures, whose captures leave popups out). */
 export function CopySkillSheet({ view, entry, close, inline = false }: { view: SkillsNetworkView; entry: SkillNetworkEntry; close: () => void; inline?: boolean }) {
@@ -131,7 +132,7 @@ function OutcomeRow({ outcome }: { outcome: SkillsCopyResult['targets'][number] 
   const text = item?.state === 'delivered' ? 'Copied' : item && failed ? item.last_error ?? 'Not copied' : copyOutcomeText(outcome)
   return <div testId={`skill-outcome-${outcome.machine_id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 40, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 12 }}>
     <MachineBadge glyph={glyphOfMachine(outcome.machine_id)} size={20} />
-    <Label color={t.text} size={14} lineHeight={20} weight={500} style={{ flexShrink: 0 }}>{outcome.name}</Label>
+    <RowTitle style={{ flexShrink: 0 }}>{outcome.name}</RowTitle>
     <Label color={failed ? t.red : t.textSecondary} size={13} lineHeight={18} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, textAlign: 'right' }}>{text}</Label>
   </div>
 }
