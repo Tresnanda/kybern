@@ -8,7 +8,8 @@ import { infoOf, primaryId } from '../accounts/store.ts'
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
 import { useAhead } from './ahead.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, withAhead, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
+import { useListed } from './listed.ts'
+import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, withAhead, withListed, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
 import { openSandboxSetup, sandboxHomeOf, showSandboxSheet, useSandboxesOn, useSandboxSource, type SandboxHome } from './store.ts'
 
 export interface SandboxChoice {
@@ -54,16 +55,17 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
     return machines.flatMap((machine) => (machine.selectable && machine.state === 'online' && machine.project ? [{ home: machine.isLocal ? undefined : machine.machineId, projectId: machine.project.id }] : []))
   }, [offered, machines, home, projectId])
   const made = useAhead(places)
+  const listed = useListed(places)
   return useMemo(() => {
     if (!offered) return NO_SANDBOX
     const offers = sandboxOffers(services, sizes)
     // A thread in a sandbox that is there starts on the machine that keeps it, so that one has to be in reach.
     const reach = threads.filter((thread) => { const at = sandboxHomeOf(thread); return !at || machines.some((machine) => machine.machineId === at && machine.selectable && machine.state === 'online') })
-    const existing = withAhead(joinableSandboxes(reach, projectId, sandboxHomeOf), made, threads).filter((box) => offers.some((offer) => offer.service === box.service))
+    const existing = withListed(withAhead(joinableSandboxes(reach, projectId, sandboxHomeOf), made, threads), listed, offers, threads).filter((box) => offers.some((offer) => offer.service === box.service))
     const last = { service: lastService, sizes: lastSizes ?? {} }
     const wanted = next || !!picked
     return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last, existing), ...(home ? { home } : {}) }
-  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home, machines, made])
+  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home, machines, made, listed])
 }
 
 /** Run the project's next chats in `target`, or on a computer again (`null`). */
