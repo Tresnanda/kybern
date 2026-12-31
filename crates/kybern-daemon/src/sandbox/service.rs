@@ -119,10 +119,7 @@ pub trait SandboxService: Send + Sync {
     /// sooner than asked for ([`Capabilities::keep_awake`]).
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<DateTime<Utc>>;
     /// Make the disk of an awake box `gb` large in all, without a restart ([`Capabilities::grow_disk`]). Never smaller.
-    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
-        let _ = (id, gb);
-        Err(ServiceError::new(ServiceErrorKind::Unsupported, "this service can't grow a disk"))
-    }
+    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()>;
 }
 
 /// A disk that grows while its box runs.

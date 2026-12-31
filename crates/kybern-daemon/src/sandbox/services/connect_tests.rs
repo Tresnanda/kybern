@@ -148,6 +148,7 @@ async fn a_labelled_box_this_store_never_had_is_not_touched() {
     fake.on(&get, [labelled(Uuid::from_u128(9))]);
     assert_eq!(service.delete(ID).await.unwrap_err().kind, ServiceErrorKind::NotOurs);
     assert_eq!(service.wake(ID).await.unwrap_err().kind, ServiceErrorKind::NotOurs);
+    assert_eq!(service.grow_disk(ID, 40).await.unwrap_err().kind, ServiceErrorKind::NotOurs);
     // A row that names the box, and a label that names another row.
     let (row, _) = a_box(&state);
     assert_eq!(service.delete(ID).await.unwrap_err().kind, ServiceErrorKind::NotOurs);

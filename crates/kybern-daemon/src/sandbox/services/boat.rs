@@ -24,7 +24,7 @@ use super::{
 };
 use crate::sandbox::service::{
     Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, Capabilities, CommandOutput, PrivateLink, Result as ServiceResult, SandboxService,
-    SandboxServiceKind, SizeFacts,
+    SandboxServiceKind, ServiceError, ServiceErrorKind, SizeFacts,
 };
 
 pub const BASE: &str = "https://boat.dev/api/v1";
@@ -908,5 +908,9 @@ impl SandboxService for Boat {
         let until = self.client.extend(id, wanted).await?;
         // No stop time at all: it stays awake for as long as was asked.
         Ok(until.unwrap_or_else(|| Utc::now() + wanted))
+    }
+
+    async fn grow_disk(&self, _: &str, _: u32) -> ServiceResult<()> {
+        Err(ServiceError::new(ServiceErrorKind::Unsupported, "Boat can't grow a disk."))
     }
 }
