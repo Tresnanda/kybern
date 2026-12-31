@@ -247,8 +247,9 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     : style
   return (
     <anchored
-      // A dialog's layers never take GPUI's opaque backing: without motion (opened by a shortcut) the scrim would black out the app.
-      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass || appear ? { blur: 0 } : undefined)}
+      // Without motion (a dialog opened by a shortcut, a `still` menu) a layer would keep GPUI's opaque dark backing: the scrim would
+      // black out the app, and a light menu would get dark corners.
+      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass || appear || stillProp ? { blur: 0 } : undefined)}
       {...((mode === 'layout' ? { motion } : {}) as object)}
       style={{ ...(radius !== undefined ? { borderRadius: radius } : {}), ...(fade?.opacity !== undefined ? { opacity } : {}), ...(backing ? { backgroundColor: backing } : {}) }}
       {...placement}
@@ -295,9 +296,12 @@ interface MenuContextValue {
   setActive: (key: string | null) => void
   register: (entry: Entry) => () => void
   pick: (key: string) => void
+  close: () => void
 }
 
 const MenuContext = createContext<MenuContextValue | null>(null)
+/** Closes the `PickerMenu` around a body that handles its own rows and keys, and gives focus back to the trigger. */
+export const useClosePicker = () => useContext(MenuContext)!.close
 
 /** Esc belongs to a picker menu while one is open, and for the press that closed it (a window shortcut must not take the same one). */
 let openPickers = 0
@@ -332,6 +336,8 @@ export interface PickerMenuProps {
   gap?: number
   disabled?: boolean
   testId?: string
+  /** Opens at once, for a menu opened many times a day. */
+  still?: boolean
   /** Style of the wrapper that holds the trigger (shrink and truncation). */
   rootStyle?: StyleDesc
 }
@@ -351,6 +357,7 @@ export function PickerMenu({
   gap = 0,
   disabled,
   testId,
+  still,
   rootStyle,
 }: PickerMenuProps) {
   const t = useTheme()
@@ -400,7 +407,7 @@ export function PickerMenu({
     setActive(enabled[next]!.key)
   }
 
-  const context = useMemo<MenuContextValue>(() => ({ active, setActive, register, pick }), [active, register, pick])
+  const context = useMemo<MenuContextValue>(() => ({ active, setActive, register, pick, close: () => setOpen(false) }), [active, register, pick, setOpen])
 
   return (
     <div style={{ display: 'flex', position: 'relative', minWidth: 0, ...rootStyle }}>
@@ -441,6 +448,7 @@ export function PickerMenu({
           sideOffset={sideOffset}
           alignOffset={alignOffset}
           collisionPadding={8}
+          still={still}
           tabIndex={0}
           autoFocus
           testId={testId ? `${testId}-menu` : undefined}
