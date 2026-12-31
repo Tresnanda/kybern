@@ -3,7 +3,8 @@
 // import summary, which outlives the flow.
 import { useWindowSize } from '@gpuix/react'
 import { Button } from '../kit/Button.tsx'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { createStore } from './store.ts'
 import { groupSkipped, skippedTitle, unlistedSkips, type SkippedChat } from './skipped.ts'

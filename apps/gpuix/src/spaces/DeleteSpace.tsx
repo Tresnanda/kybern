@@ -46,7 +46,7 @@ export function DeleteSpace() {
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="delete-space-cancel">{SPACE_COPY.cancel}</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="delete-space-cancel">{SPACE_COPY.cancel}</AlertDialogClose>
         <AlertDialogClose variant="destructive" testId="delete-space-confirm" onClick={() => void confirm()}>{SPACE_COPY.deleteConfirm}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>

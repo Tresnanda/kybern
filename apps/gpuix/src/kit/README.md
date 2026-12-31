@@ -50,7 +50,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 | `PickerChip` | `icon`/`mark`/`dot`/`lead`, `secondary`, `chevron`, `open`, `selected`, `neutral`, `quiet`, `muted`, `size` sm/md, `square` (the size's rounded rectangle, for a toolbar row), `truncate`, `maxWidth` | `FooterChip`, `TrayChip`, Notes `Chip`, the Tasks scope chip, the model trigger, "Queue ⌄", the dock empty-state chips |
 | `TokenChip` | `onRemove`, `lead` | the Computer-use app chips, `Combobox` chips |
 | `Checkbox` | as before (`indeterminate`, `invalid`), `tone` accent/neutral; `onCheckedChange(checked, { shift })` | the Tasks `Check`, the criteria box, `WorktreeCheck`, the close-guard box, coordinator glyph checkboxes |
-| `Radio`, `RadioRow` | `checked`, `title`, `description`, `onSelect` | the question-card and PR-review radios |
+| `RadioRow` | `checked`, `title`, `description`, `onSelect`; the chosen row is filled, no radio mark | the PR review verdict, the sandbox account |
 | `Segmented` | `size` sm/md, options with `icon` (label shown as a tooltip) and `count`, `fill`, `tone` accent/neutral | `settings/controls` Segmented, `usage/controls` Segments (non-tab uses), the Tasks view toggle |
 | `TextField`, `SearchField`, `NumberField`, `TextArea`, `FieldShell` | `size` sm (24, toolbars)/md/lg, `invalid`, `disabled`, `bare`, `leading`, `trailing`, `width` | `settings/controls` TextField/NumberField, the palette, settings, PR list and Notes searches, `AnswerField`, the PR review and environment textareas, `EnvInput` |
 | `SelectTrigger` | the display name as children, `mark` or `icon`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
@@ -108,13 +108,24 @@ target, so a shared card with several triggers (the rail usage rings) survives G
 
 ## Menus (`nav/overlay.tsx`)
 
-`Menu`, `ContextMenu`, `MenuItem`, `MenuLabel`, `MenuSeparator`, `MenuCheckboxItem`/`MenuRadioItem` as before, plus
+Every menu, picker and list popup draws the row in `kit/menuRow.tsx`: 30px, a 14px glyph in the third ink with a lighter stroke, the
+label in the main ink at regular weight, and what stands beside or under it (description, shortcut, count, group title) at 12px in the
+third ink. Colour only where it says something: a destructive action, Full access. Use `MenuItem`/`PickerItem`; a popup with rows of its
+own uses `menuRow`, `MenuIcon`, `MenuLead` (the mark's column) and `MenuText`, never its own row height or icon size. The current choice is a filled row (`selected`, or `checked` on a
+`MenuItem`); there are no ticks. An option that is on or off shows a small switch (`on`).
+
+`Menu`, `ContextMenu`, `MenuItem`, `MenuLabel`, `MenuSeparator`, `MenuCheckboxItem` as before, plus
 `<MenuSub id label icon? width=192 testId? disabled? maxHeight?>…items…</MenuSub>`: a row with a trailing chevron that opens a
 nested popup (Base UI `SubmenuTrigger`: 100 ms hover open, a safe triangle from the pointer to the popup so a diagonal move
 does not close it, →, Enter and Space open it and light the first item, ← / Esc close one level). The geometry is `nav/menuGeometry.ts`
 (unit tests in `menuGeometry.test.ts`). Pointer handling reads geometry on each move; no timers run while nothing hovers.
 
 ## Dialogs and sheets (`AlertDialog.tsx`, `Sheet.tsx`)
+
+Every sheet and dialog is `nav/overlay.tsx`'s `Dialog` with the parts of `Dialog.tsx` inside: `DialogHeader` (title, one optional
+line, the X), `DialogBody` (`footer` when buttons follow, `scroll` when it can outgrow the window), `DialogFooter`, and between them
+`Field`, `Hint`, `ErrorText`, `Disclosure`. `busy` on the `Dialog` keeps Escape, the X and a press outside from closing it while its work
+runs. Machines to choose from, one or several, are `machines/MachineChoices.tsx`. Don't draw another header, footer or machine tile.
 
 `AlertDialog` (props `open`/`defaultOpen`/`onOpenChange`, `width` 512, `testId`) with `AlertDialogHeader`, `AlertDialogTitle`,
 `AlertDialogDescription`, `AlertDialogFooter` (`variant: 'default' | 'bare'`), `AlertDialogClose` (`variant` outline, `onClick`, `block` to share the footer's width).
@@ -141,7 +152,7 @@ are exported for other dialogs; the footer buttons are the one `Button` (`AlertD
 - `TimePicker` (`value` "HH:MM", `onChange`, `width` 168): two scrolling columns.
 - `Select` (`options: SelectEntry[]` = `{value,label,icon?,disabled?} | {group} | {separator:true}`, `value`/`defaultValue`/`onValueChange`,
   `placeholder`, `size` xs/sm/default/lg, `variant`, `surface` settings/composer, `side`, `align`, `sideOffset`, `width`, `label`):
-  item-aligned popup like Base UI, type-ahead, check indicator. A popup the pointer opened scales in from 0.98 (150 ms, about the
+  item-aligned popup like Base UI, type-ahead, the chosen row filled. A popup the pointer opened scales in from 0.98 (150 ms, about the
   selected row when it is laid over the trigger) and leaves in 80 ms; opened or closed from the keyboard it is instant.
 - `Combobox` (`items`, `value`/`onValueChange`, `multiple` (chips), `placeholder`, `showTrigger`, `showClear`, `emptyText`,
   `itemToLabel`, `filter`, `width`): filtering input with a popup list and the empty state.

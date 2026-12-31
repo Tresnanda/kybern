@@ -3,6 +3,7 @@
 // `views/Draft.tsx`): an attached Up next task, Checkout / New worktree, and
 // the branch to start from. The project is picked by the new chat's headline
 // (ADE-62), so it has no chip here. Menus open upward, 8px from the chip.
+import { MenuIcon, MenuSwitch } from '../kit/menuRow.tsx'
 import { useEffect, useState } from 'react'
 import { Presence } from '../motion/Presence.tsx'
 import { popTransform } from '../kit/Pop.tsx'
@@ -12,7 +13,6 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { PriorityGlyph } from '../tasks/Glyphs.tsx'
 import { ink } from '../ui.tsx'
-import { Icon } from '../icons.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, useGlass } from '../platform/glass.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -23,7 +23,7 @@ import { useApp } from '../state.ts'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { G } from './glyphs.ts'
-import { CheckMark, muted, PickerItem, PickerLabel, PickerMenu, PickerSeparator } from './Menu.tsx'
+import { muted, PickerItem, PickerLabel, PickerMenu, PickerSeparator } from './Menu.tsx'
 import { loadBranches, patchDraft, useComposer } from './store.ts'
 import { GroupBranchChip, ReposChip } from './GroupTray.tsx'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
@@ -162,27 +162,25 @@ export function WorkspaceTrayChip({ useWorktree, isGit, checkoutHint, onChange }
       )}
     >
       <PickerLabel>Run in</PickerLabel>
-      <PickerItem id="local" onSelect={() => onChange(false)}>
-        <Icon source={G.laptop} size={14} color={t.text} />
+      <PickerItem selected={!useWorktree} id="local" onSelect={() => onChange(false)}>
+        <MenuIcon source={G.laptop} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
           Checkout
         </Label>
-        <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+        <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
           {checkoutHint}
         </Label>
-        <CheckMark color={t.text} visible={!useWorktree} />
       </PickerItem>
-      <PickerItem id="worktree" disabled={!isGit} onSelect={() => onChange(true)}>
-        <Icon source={G.worktree} size={14} color={t.text} />
+      <PickerItem selected={useWorktree} id="worktree" disabled={!isGit} onSelect={() => onChange(true)}>
+        <MenuIcon source={G.worktree} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
           New worktree
         </Label>
         {!isGit && (
-          <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+          <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
             Needs git
           </Label>
         )}
-        <CheckMark color={t.text} visible={useWorktree} />
       </PickerItem>
     </PickerMenu>
   )
@@ -278,28 +276,27 @@ export function BranchTrayChip({
         // A repository can have hundreds of branches: the list scrolls inside the menu instead of growing past the window.
         <div style={{ display: 'flex', flexDirection: 'column', maxHeight: LIST_HEIGHT, overflowY: 'scroll' }}>
           {matches.map((b) => (
-            <PickerItem key={b.name} id={`branch:${b.name}`} onSelect={() => onBranch(b.name === branches.current ? null : b.name)}>
-              <Icon source={G.branch} size={14} color={t.text} />
+            <PickerItem selected={(baseBranch ?? branches.current) === b.name} key={b.name} id={`branch:${b.name}`} onSelect={() => onBranch(b.name === branches.current ? null : b.name)}>
+              <MenuIcon source={G.branch} />
               <Label color={t.text} truncate style={{ flexGrow: 1 }}>
                 {b.name}
               </Label>
               {(b.is_current || b.remote) && (
-                <Label color={muted(t, 0.7)} style={{ flexShrink: 0 }}>
+                <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
                   {b.is_current ? 'current' : 'remote'}
                 </Label>
               )}
-              <CheckMark color={t.text} visible={(baseBranch ?? branches.current) === b.name} />
             </PickerItem>
           ))}
         </div>
       )}
       {onWorktree && <PickerSeparator />}
-      {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)} style={{ paddingLeft: 10, paddingRight: 10 }}>
-        <Icon source={G.worktree} size={14} color={t.text} />
+      {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)}>
+        <MenuIcon source={G.worktree} />
         <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-          Create a worktree from this branch
+          In a new worktree
         </Label>
-        <CheckMark color={t.text} visible={useWorktree} />
+        <MenuSwitch on={useWorktree} />
       </PickerItem>}
     </PickerMenu>
   )
@@ -320,12 +317,11 @@ export function ProjectPickChip({ projectId, projects, onPick }: { projectId: Pr
     >
       <PickerLabel>Run in</PickerLabel>
       {projects.map((p) => (
-        <PickerItem key={p.id} id={p.id} onSelect={() => onPick(p.id)}>
-          <Icon name="folder" size={18} color={t.text} style={{ opacity: 0.8 }} />
+        <PickerItem selected={p.id === projectId} key={p.id} id={p.id} onSelect={() => onPick(p.id)}>
+          <MenuIcon source={G.folder} />
           <Label color={t.text} truncate style={{ flexGrow: 1 }}>
             {p.name}
           </Label>
-          {p.id === projectId && <Icon source={G.checkBold} size={14} color={t.text} />}
         </PickerItem>
       ))}
     </PickerMenu>

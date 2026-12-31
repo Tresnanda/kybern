@@ -146,8 +146,10 @@ export interface VariableDraft {
   secret: boolean
   /** A secret Kybern already keeps: empty `value` keeps it. */
   saved: boolean
-  /** The agent's config had it written in, so it must be entered again. */
+  /** Only the person knows it: the agent's config had it written in, or a guide left a stand-in for it. */
   required: boolean
+  /** Goes before what is typed (`Bearer `). */
+  prefix?: string
 }
 
 export interface ServerDraft {
@@ -217,7 +219,7 @@ export function firstToEnter(draft: ServerDraft): string | null {
 const toVariable = (row: VariableDraft): McpVariable =>
   row.saved && !row.value
     ? { name: row.name.trim(), value: '', secret: true, value_redacted: true }
-    : { name: row.name.trim(), value: row.value, ...(row.secret ? { secret: true } : {}) }
+    : { name: row.name.trim(), value: `${row.value ? row.prefix ?? '' : ''}${row.value}`, ...(row.secret ? { secret: true } : {}) }
 
 const used = (row: VariableDraft) => !!row.name.trim() || !!row.value || row.saved
 

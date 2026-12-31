@@ -6,7 +6,8 @@ import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { useWebLayer } from '../native/web-occlusion.ts'
 import { webHost } from '../native/webview.ts'
 import { WebSurface, WEB_SURFACE_HOST } from '../native/WebSurface.tsx'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { visualTheme } from '../preview/theme.ts'
 import { visualLink } from '../../../../packages/kybern-client/src/visuals.ts'
 import { artifactView, publishArtifactPrompt, type ArtifactView } from '../../../../packages/kybern-client/src/artifacts.ts'
@@ -17,9 +18,12 @@ import { openUrl } from '../pulls/PrStates.tsx'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { TaskWindow, type TaskWindowEntry } from '../tasks/TaskWindow.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { ErrorLine, Section } from './parts.tsx'
+import { DockEmpty, ErrorLine, Section } from './parts.tsx'
+import { DOCK_ICONS } from './icons.ts'
 import { asError, problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { ProblemLine } from '../problems/Line.tsx'
+import { IconButton } from '../kit/IconButton.tsx'
+import { N } from '../nav/glyphs.ts'
 import { Button } from '../kit/Button.tsx'
 import { artifactBrowserCopy, type ArtifactBrowserPhase } from './artifactFallback.ts'
 import { TextField } from '../kit/Field.tsx'
@@ -74,10 +78,16 @@ export function ArtifactsPane({ thread }: { thread: Thread }) {
     </div> }] : []
   })
   return <div testId="dock-artifacts" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 12, paddingTop: 12, marginBottom: 12 }}><Label color={t.text} size={14} lineHeight={20} weight={500} style={{ flexGrow: 1 }}>Artifacts</Label><Button size="sm" variant="ghost" disabled={busy} onClick={() => setRefresh(n => n + 1)}>Refresh</Button></div>
     <ErrorLine error={error} action={failed.current === 'older' ? 'load earlier artifacts' : failed.current === 'publish' ? 'check the publishing tools' : 'load the artifacts'} retry={failed.current === 'older' ? () => void older() : failed.current === 'load' ? () => setRefresh((n) => n + 1) : undefined} projectId={thread.project_id} />{notice && <Section label={notice} />}
-    {thread.provider.kind === 'claude-code' && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 12, paddingRight: 12, paddingBottom: 16 }}><TextField testId="artifact-path" label="Artifact file path" placeholder="artifacts/dashboard.html" value={path} onChange={setPath} width="100%" /><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><Button size="sm" testId="artifact-preview" disabled={!path.trim()} onClick={() => setSelected({ id: 'local', seq: 0, title: path.split('/').pop() || 'Artifact', path: path.trim(), url: null, status: 'completed' })}>Preview file</Button><Button size="sm" disabled={!path.trim() || busy} onClick={() => void publish({ path: path.trim(), url: null })}>Check publishing options</Button></div></div>}
-    {entries.length ? <TaskWindow entries={entries} card testId="artifacts-list" /> : <Label color={t.textSecondary} size={12} lineHeight={19.5} style={{ paddingLeft: 12, paddingRight: 12, whiteSpace: 'normal' }}>{busy ? 'Loading artifacts…' : thread.provider.kind === 'claude-code' ? 'Preview a local file or check whether Claude has a publishing tool available.' : 'Local previews stay on your computer. Hosting requires a publishing tool available to the agent.'}</Label>}
+    {thread.provider.kind === 'claude-code' && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 12, paddingRight: 12, paddingTop: 12, paddingBottom: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <TextField testId="artifact-path" label="Artifact file path" placeholder="artifacts/dashboard.html" value={path} onChange={setPath} width="100%" />
+        <Button testId="artifact-preview" disabled={!path.trim()} onClick={() => setSelected({ id: 'local', seq: 0, title: path.split('/').pop() || 'Artifact', path: path.trim(), url: null, status: 'completed' })}>Preview</Button>
+        {entries.length > 0 && <IconButton label="Refresh" icon={N.refresh} size="sm" testId="artifacts-refresh" disabled={busy} onClick={() => setRefresh(n => n + 1)} />}
+      </div>
+      {!!path.trim() && <div style={{ display: 'flex' }}><Button size="sm" variant="ghost" disabled={busy} onClick={() => void publish({ path: path.trim(), url: null })}>Check publishing options</Button></div>}
+    </div>}
+    {entries.length ? <TaskWindow entries={entries} card testId="artifacts-list" /> : busy ? null : <DockEmpty icon={DOCK_ICONS.artifacts} title="No artifacts yet" body={thread.provider.kind === 'claude-code' ? 'Pages this thread makes show up here.' : 'Artifacts come from Claude Code threads.'} />}
     {before !== null && <div style={{ display: 'flex', paddingLeft: 12, paddingTop: 12 }}><Button size="sm" variant="ghost" disabled={busy} onClick={() => void older()}>Load earlier artifacts</Button></div>}
     {selected && <ArtifactPreview key={`${thread.id}:${selected.path}`} thread={thread} artifact={selected} close={() => setSelected(null)} />}
   </div>
@@ -208,7 +218,7 @@ function ArtifactPreview({ thread, artifact, close }: { thread: Thread; artifact
   const [chosen, setSource] = useState(false), source = chosen || sourceOnly
   const width = Math.min(1024, Math.max(320, size.width - 64)), height = Math.max(160, Math.min(800, size.height * 0.9) - 170)
   return <Dialog width={width} onClose={close} testId="artifact-file-preview">
-    <DialogHeader title={artifact.title} description="Local preview. Open in Claude for live connectors, sharing, and version history." onClose={close} />
+    <DialogHeader title={artifact.title} description="Open in Claude for live connectors, sharing and version history." onClose={close} />
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
       <div style={{ display: 'flex', gap: 8 }}>
         {!sourceOnly && <Button size="sm" testId="artifact-source" onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</Button>}

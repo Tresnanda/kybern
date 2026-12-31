@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getState, useApp } from '../state.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Label, useTheme } from '../ui.tsx'
@@ -31,7 +32,7 @@ export function OpenPullRequest({ onOpen, onClose }: { onOpen: (target: PrTarget
   const target = data && url ? resolvePull(query,data.repos):null
   const open = (target: PrTarget) => {onOpen(target);onClose()}
   return <Dialog testId="pr-picker" onClose={onClose} width={600}>
-    <DialogHeader title="Open pull request" description="Search known projects on your machines, or paste a GitHub pull request URL." onClose={onClose}/>
+    <DialogHeader title="Open pull request" onClose={onClose}/>
     <div style={{...column,padding:16,gap:12}}>
       <SearchField testId="pr-picker-search" autoFocus label="Search pull requests or paste a GitHub URL" placeholder="Search or paste a GitHub URL" value={query} onChange={setQuery} onKeyDown={e=>{if(e.key==='enter'){if(target)open(target);else if(!url&&matches[0])open(targetOf(matches[0].project,matches[0].pr))}}}/>
       {!data ? <PrLoading label="Loading pull requests…"/> : url ? target ? <Button testId="pr-picker-url" variant="primary" onClick={()=>open(target)}>{`Open #${target.number} · ${url.remote}`}</Button> : <div testId="pr-picker-unknown"><Label color={t.textSecondary}>This repository is not in your known projects, or its machine is offline. Add or reconnect its project first.</Label></div> : <virtual-list testId="pr-picker-results" estimatedItemHeight={58} style={{height:Math.min(348,Math.max(58,matches.length*58))}}>

@@ -6,6 +6,7 @@ import { GroupProject } from './GroupProject.tsx'
 import { Repositories } from './Repositories.tsx'
 import { WorktreeCleanup } from './WorktreeCleanup.tsx'
 import { ForkSheet } from '../fork/ForkSheet.tsx'
+import { MoveSheet } from '../fork/MoveSheet.tsx'
 import { ProvisionSheet } from '../provision/ProvisionSheet.tsx'
 
 export function WorkspaceDialogs() {
@@ -16,7 +17,7 @@ export function WorkspaceDialogs() {
   if (dialog?.kind === 'repositories') return <Repositories key={dialog.projectId} projectId={dialog.projectId} close={close} />
   if (dialog?.kind === 'worktree') return <WorktreeCleanup key={dialog.threadId} threadId={dialog.threadId} machineId={dialog.machineId} close={close} />
   if (dialog?.kind === 'fork') return <ForkSheet key={`${dialog.machineId ?? ''}:${dialog.threadId}`} threadId={dialog.threadId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />
-  if (dialog?.kind === 'move') return <ForkSheet key={`move:${dialog.machineId ?? ''}:${dialog.threadId}`} mode="move" threadId={dialog.threadId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />
+  if (dialog?.kind === 'move') return <MoveSheet key={`move:${dialog.machineId ?? ''}:${dialog.threadId}`} threadId={dialog.threadId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />
   if (dialog?.kind === 'provision') return <ProvisionSheet key={`provision:${dialog.machineId ?? ''}:${dialog.projectId}`} projectId={dialog.projectId} {...(dialog.machineId ? { machineId: dialog.machineId } : {})} close={close} />
   if (dialog?.kind === 'report') return <ReportProblem draft={dialog.draft} close={close} />
   if (dialog?.kind === 'account') return <Account key={`${dialog.provider ?? ''}:${dialog.instance ?? ''}:${dialog.named ? 'named' : ''}:${dialog.items?.map((item) => item.id).join(',') ?? ''}`} close={close} provider={dialog.provider} instance={dialog.instance} named={dialog.named} items={dialog.items} />

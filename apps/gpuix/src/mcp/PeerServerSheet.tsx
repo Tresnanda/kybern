@@ -2,11 +2,11 @@
 // it and keeps its sign-ins and values, so it is changed there. The sheet says where it runs and how it is, which accounts it has, and
 // what to do when it can't be used (wake the machine, or sign in on it).
 import type { McpPeerServerEntry } from '../../../../packages/kybern-client/src/types.ts'
-import { DialogBody, DialogFooter, Field, Hint } from '../environments/kit.tsx'
+import { DialogHeader, DialogBody, DialogFooter, Field, Hint } from '../kit/Dialog.tsx'
 import { Avatar } from '../kit/Avatar.tsx'
 import { Button } from '../kit/Button.tsx'
 import { useControls } from '../kit/controls.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { peerLine, peerTransport } from './choices.ts'

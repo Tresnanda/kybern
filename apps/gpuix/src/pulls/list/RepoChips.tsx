@@ -2,7 +2,7 @@ import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useEffect, useRef, useState } from 'react'
 import { PickerChip } from '../../kit/PickerChip.tsx'
 import { EDGE_FADE } from '../../native/local-build.ts'
-import { observeElementBounds } from '../../native/layout.ts'
+import { observeElementBounds, scrollOffsetOf } from '../../native/layout.ts'
 import type { Project } from '../../../../../packages/kybern-client/src/types.ts'
 import { chooseRepo, listableMembers, type Scope } from './model.ts'
 
@@ -24,7 +24,7 @@ export function RepoChips({ project, scope, onChange }: { project: Project; scop
     return () => { view(); content() }
   }, [renderer, shown])
   if (!shown) return null
-  const readOffset = () => { if (scroll.current) { const offset = renderer?.getScrollOffset?.(scroll.current.id)?.[0] ?? 0; setExtent(x => x.offset === offset ? x : { ...x, offset }) } }
+  const readOffset = () => { if (scroll.current) { const offset = scrollOffsetOf(renderer, scroll.current.id)?.[0] ?? 0; setExtent(x => x.offset === offset ? x : { ...x, offset }) } }
   const overflowing = extent.content > extent.view + 0.5
   const fade = overflowing && EDGE_FADE ? { left: extent.offset < -0.5 ? 16 : 0, right: extent.content + extent.offset > extent.view + 0.5 ? 16 : 0 } : undefined
   const whole = scope.repos.length === 0

@@ -32,7 +32,8 @@ import {
   ThreadRow,
 } from './sidebar/rows.tsx'
 import { getState, goneCopiesOf, loadMoreThreads, machinesOfProject, prefetchVisible, useApp, type StateThread } from './state.ts'
-import { machineHub, useMachines } from './machines/index.ts'
+import { hasMachine, machineHub, useMachines } from './machines/index.ts'
+import { withoutMovedCopies } from './machines/merged.ts'
 import { useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
 import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
@@ -43,7 +44,7 @@ const surfaceEnters = () => performance.now() > LAUNCH_MS && !getNav().keyboardN
 
 export function Sidebar() {
   const allProjects = useApp((s) => s.projects)
-  const allThreads = useApp((s) => s.threads)
+  const allThreads = useApp((s) => withoutMovedCopies(s.threads, hasMachine))
   const chosen = useNav((s) => s.machineFilter)
   const machines = useMachines()
   // The "All machines" filter: one machine's threads, and the projects with a checkout there. A machine that is gone counts as all; with no filter these are the app's own arrays.

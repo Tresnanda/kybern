@@ -32,10 +32,11 @@ import { muted, popoverStyle, PopupLayer, surfaceShadow } from '../composer/Menu
 import { Icon } from '../icons.tsx'
 import { hoverTrigger, useHover } from '../kit/hover.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
+import { MENU, MenuIcon, MenuLead, menuRow, MenuSwitch, MenuText, MenuTrail } from '../kit/menuRow.tsx'
 import { isEmacsCtrl, keyCaps, shortcutLabel } from '../platform/keys.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { TOOLTIP_DELAY_MS, TOOLTIP_SKIP_MS } from '../kit/hoverController.ts'
-import { ink, Label, useTheme, tone } from '../ui.tsx'
+import { Label, useTheme } from '../ui.tsx'
 import { N } from './glyphs.ts'
 import { containsPoint, submenuCorridor, submenuOverlapsParent, type Point } from './menuGeometry.ts'
 import { pointerNav } from './store.ts'
@@ -255,7 +256,7 @@ function panelStyle(t: ReturnType<typeof useTheme>, width?: number, minWidth = 1
     ...popoverStyle(t),
     display: 'flex',
     flexDirection: 'column',
-    padding: 4,
+    padding: MENU.pad,
     ...(width ? { width, minWidth: width } : { minWidth }),
   }
 }
@@ -467,7 +468,7 @@ export function ContextMenu({
   )
 }
 
-/** A menu row: optional 16px icon, label, trailing shortcut, detail or `trailing` node (a status glyph with its own `Tip`). */
+/** A menu row (`kit/menuRow.tsx`): optional icon, label, trailing shortcut, detail or `trailing` node (a status glyph with its own `Tip`). */
 export function MenuItem({
   id,
   icon,
@@ -477,6 +478,7 @@ export function MenuItem({
   shortcut,
   detail,
   checked,
+  on,
   destructive,
   disabled = false,
   keepOpen = false,
@@ -490,12 +492,14 @@ export function MenuItem({
   label: string
   /** After the label and detail: a small status glyph. It keeps the pointer, so a `Tip` around it can say what it means. */
   trailing?: ReactNode
-  /** A second, muted line that says what the item does (the Projects "+" menu); the icon then sits on the first line. */
+  /** A second, muted line that says what the item does (the Projects "+" menu), where the label alone can't. */
   description?: string
   shortcut?: string
   detail?: string
-  /** A radio item: shows the 12px check when true. */
+  /** The current choice of several: the row keeps its fill. */
   checked?: boolean
+  /** Something this row turns on or off: a small switch says which. */
+  on?: boolean
   destructive?: boolean
   disabled?: boolean
   keepOpen?: boolean
@@ -515,6 +519,8 @@ export function MenuItem({
   return (
     <div
       testId={testId}
+      role={on !== undefined ? 'menuitemcheckbox' : checked !== undefined ? 'menuitemradio' : 'menuitem'}
+      aria-checked={on ?? checked}
       onMouseMove={(e) => {
         if (!disabled) menu.hover(id, e)
       }}
@@ -524,47 +530,14 @@ export function MenuItem({
       // A row inside a nested overlay only receives its click when it also listens for the press (GPUIX hit routing).
       onMouseDown={() => {}}
       onClick={() => menu.pick(id)}
-      style={{
-        display: 'flex',
-        alignItems: description ? 'flex-start' : 'center',
-        gap: 8,
-        minHeight: 26,
-        paddingLeft: 8,
-        paddingRight: 8,
-        paddingTop: description ? 5 : 1,
-        paddingBottom: description ? 6 : 1,
-        borderRadius: 8,
-        opacity: disabled ? 0.64 : 1,
-        ...(active ? { backgroundColor: t.buttonSecondaryHover } : {}),
-      }}
+      style={menuRow(t, { active, selected: checked, disabled, tall: !!description })}
     >
-      {iconNode ?? (icon && <Icon source={icon} size={16} color={destructive ? t.red : ink(t, t.variant === 'dark' ? 0.8 : 0.8)} style={description ? { marginTop: 2 } : undefined} />)}
-      {description ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, minWidth: 0 }}>
-          <Label color={color} lineHeight={20} truncate>{label}</Label>
-          <Label color={muted(t, 0.72)} size={12} lineHeight={16}>{description}</Label>
-        </div>
-      ) : (
-        <Label color={color} truncate style={{ flexGrow: 1 }}>
-          {label}
-        </Label>
-      )}
-      {detail && (
-        <Label color={muted(t, 0.72)} size={12} weight={500}>
-          {detail}
-        </Label>
-      )}
-      {shortcut && (
-        <Label color={muted(t, 0.72)} size={12} weight={500}>
-          {shortcutLabel(shortcut)}
-        </Label>
-      )}
+      {iconNode ? <MenuLead>{iconNode}</MenuLead> : (icon && <MenuIcon source={icon} color={destructive ? t.red : undefined} />)}
+      <MenuText color={color} description={description} truncate={false}>{label}</MenuText>
+      {detail && <MenuTrail>{detail}</MenuTrail>}
+      {shortcut && <MenuTrail>{shortcutLabel(shortcut)}</MenuTrail>}
       {trailing}
-      {checked !== undefined && (
-        <div style={{ display: 'flex', width: 12, height: 12, flexShrink: 0 }}>
-          {checked && <Icon source={N.check} size={12} color={t.text} />}
-        </div>
-      )}
+      {on !== undefined && <MenuSwitch on={on} />}
     </div>
   )
 }
@@ -572,8 +545,8 @@ export function MenuItem({
 /**
  * `MenuSub` + `MenuSubTrigger` + `MenuSubPopup`: a row with a trailing chevron that opens a nested menu to its right
  * (to its left when there is no room). Hover opens after 100 ms (Base UI's submenu delay); ArrowRight/Enter open it
- * with the first item lit; ArrowLeft/Escape close it and return to the trigger. The popup sits at the trigger's
- * edge, 5px above its row (`alignOffset -5`: the popup's padding and border), 192px wide like the desktop's.
+ * with the first item lit; ArrowLeft/Escape close it and return to the trigger. The popup sits 3px clear of the
+ * menu, 5px above its row (`alignOffset -5`: the popup's padding and border), 192px wide like the desktop's.
  */
 export function MenuSub({
   id,
@@ -684,7 +657,7 @@ export function MenuSub({
     }
   }
   return (
-    <div ref={wrapper} style={{ position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0, minHeight: 26 }}>
+    <div ref={wrapper} style={{ position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0, minHeight: MENU.row }}>
       <div
         testId={testId}
         role="menuitem"
@@ -700,38 +673,26 @@ export function MenuSub({
             show(false)
           }
         }}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          minHeight: 26,
-          paddingLeft: 8,
-          paddingRight: 8,
-          paddingTop: 1,
-          paddingBottom: 1,
-          borderRadius: 8,
-          opacity: disabled ? 0.64 : 1,
-          ...(lit && !disabled ? { backgroundColor: t.buttonSecondaryHover } : {}),
-        }}
+        style={menuRow(t, { active: lit && !disabled, disabled })}
       >
-        {icon && <Icon source={icon} size={16} color={tone(t, 0.8)} />}
+        {icon && <MenuIcon source={icon} />}
         <Label color={t.text} truncate style={{ flexGrow: hint ? 0 : 1, flexShrink: 1, pointerEvents: 'none' }}>
           {label}
         </Label>
         {hint && (
-          <Label color={muted(t, 0.6)} size={12} style={{ flexGrow: 1, flexShrink: 0, pointerEvents: 'none' }}>
+          <Label color={t.textTertiary} size={12} style={{ flexGrow: 1, flexShrink: 0, pointerEvents: 'none' }}>
             {hint}
           </Label>
         )}
         {trailing && <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>{trailing}</div>}
-        <Icon source={N.chevronRight} size={16} color={t.text} style={{ marginRight: -2, pointerEvents: 'none' }} />
+        <Icon source={N.chevronRight} size={14} color={t.textTertiary} style={{ marginRight: -3, pointerEvents: 'none' }} />
       </div>
       {open && (
         <PopupLayer
           ref={menu.panelRef}
           side={flipped ? 'left' : 'right'}
           align="start"
-          sideOffset={0}
+          sideOffset={MENU.pad + 4}
           alignOffset={-5}
           fit="snap"
           priority={parent.depth + 3}
@@ -760,7 +721,7 @@ export function MenuSub({
   )
 }
 
-/** `MenuCheckboxItem` (default variant): a row whose trailing 12px check shows while `checked`. Selecting toggles and keeps the menu open. */
+/** A row that turns something on or off, with a small switch at its end. Selecting it toggles and keeps the menu open. */
 export function MenuCheckboxItem({
   id,
   icon,
@@ -778,26 +739,10 @@ export function MenuCheckboxItem({
   disabled?: boolean
   testId?: string
 }) {
-  return <MenuItem id={id} icon={icon} label={label} checked={checked} keepOpen disabled={disabled} testId={testId} onSelect={() => onCheckedChange(!checked)} />
+  return <MenuItem id={id} icon={icon} label={label} on={checked} keepOpen disabled={disabled} testId={testId} onSelect={() => onCheckedChange(!checked)} />
 }
 
-/** `MenuGroupLabel`. */
-export function MenuLabel({ children }: { children: string }) {
-  const t = useTheme()
-  return (
-    <div style={{ display: 'flex', paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6 }}>
-      <Label color={muted(t, 0.45)} size={12} lineHeight={16}>
-        {children}
-      </Label>
-    </div>
-  )
-}
-
-/** `MenuSeparator`. */
-export function MenuSeparator() {
-  const t = useTheme()
-  return <div style={{ height: 1, marginTop: 4, marginBottom: 4, marginLeft: 8, marginRight: 8, backgroundColor: t.border }} />
-}
+export { MenuGroup as MenuLabel, MenuLine as MenuSeparator } from '../kit/menuRow.tsx'
 
 // ---- tooltips ----
 
@@ -936,6 +881,7 @@ export function Dialog({
   pinTop,
   radius,
   sheet = false,
+  busy = false,
   finalFocus,
 }: {
   onClose: () => void
@@ -950,6 +896,8 @@ export function Dialog({
   /** Backdrop opacity (black). */
   /** Arrive like a sheet (from 98% in 350 ms) instead of a dialog (from 96% in 250 ms). */
   sheet?: boolean
+  /** Its work is under way: Escape, a press outside and the X do nothing until it ends. */
+  busy?: boolean
   /** Override restoration, e.g. focus the opener while preserving its list anchor. */
   finalFocus?: () => void
 }) {
@@ -975,7 +923,10 @@ export function Dialog({
   closeNow.current = onClose
   const after = useRef<(() => void) | null>(null)
   /** A pointer close: play the exit, then `after` or `onClose` (the card's `onLeft`). */
+  const working = useRef(busy)
+  working.current = busy
   const closeWithExit = useCallback((then?: () => void) => {
+    if (working.current) return
     after.current = then ?? null
     if (still) (then ?? closeNow.current)()
     else setLeaving(true)
@@ -1018,7 +969,7 @@ export function Dialog({
           if (!kitOverlayOpen()) closeWithExit()
         }}
         onKeyDown={(e) => {
-          if (e.key === 'escape' && !kitOverlayOpen()) closeNow.current()
+          if (e.key === 'escape' && !working.current && !kitOverlayOpen()) closeNow.current()
         }}
         style={{
           display: 'flex',
@@ -1039,40 +990,3 @@ export function Dialog({
   )
 }
 
-/** `DialogHeader` + `DialogTitle` + `DialogDescription`, with the ghost close button. */
-export function DialogHeader({ title, description, onClose }: { title: string; description?: string; onClose: () => void }) {
-  const t = useTheme()
-  // The X plays the dialog's exit when it can (a pointer press); `onClose` runs when the exit ends.
-  const exit = useDialogClose()
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 16, paddingRight: 48, paddingTop: 16, paddingBottom: 8, position: 'relative' }}>
-      <Label color={t.text} size={18} weight={600} lineHeight={22}>
-        {title}
-      </Label>
-      {description && (
-        <Label color={muted(t, 1)} size={14} lineHeight={19}>
-          {description}
-        </Label>
-      )}
-      <div
-        testId="dialog-close"
-        onClick={() => (exit ? exit(onClose) : onClose())}
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: 32,
-          height: 32,
-          borderRadius: 10,
-          cursor: 'pointer',
-          hover: { backgroundColor: t.buttonSecondaryHover },
-        }}
-      >
-        <Icon source={N.x} size={16} color={t.iconSecondary} />
-      </div>
-    </div>
-  )
-}

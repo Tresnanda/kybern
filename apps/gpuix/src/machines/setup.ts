@@ -39,13 +39,13 @@ export interface SetupDependencies {
 }
 export const setupBusy = (phase: SetupPhase) => ['queued', 'checking', 'installing', 'starting', 'pairing'].includes(phase)
 const detail = (phase: SetupPhase) => ({
-  queued: 'Waiting to check saved access', checking: 'Checking saved access', installing: 'Installing the daemon and CLI',
-  starting: 'Starting the persistent service', pairing: 'Connecting this device',
+  queued: 'Waiting to check saved access', checking: 'Checking saved access', installing: 'Installing Kybern',
+  starting: 'Starting Kybern', pairing: 'Connecting',
   ready: 'Joins machines on the same Tailscale account automatically.',
-  off: 'Turn on networking on that machine to connect.',
-  install: 'Install the Kybern daemon and CLI to connect.',
-  access: 'Add a pairing invitation or save and verify an SSH connection to set up this machine.',
-  error: 'Unable to connect. Check access and retry.', canceled: 'Setup canceled. Retry when you are ready.',
+  off: 'Its network is off. Turn it on there.',
+  install: 'Kybern isn’t installed there.',
+  access: 'It needs a code or an SSH connection.',
+  error: 'Unable to connect. Check access and try again.', canceled: 'Canceled.',
 }[phase])
 
 /** At most three tasks, one per target. Retry is explicit; restart never replays an installation. */

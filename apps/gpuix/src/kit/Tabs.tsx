@@ -15,7 +15,7 @@ import { motion, useGpuix, type EventPayload, type PublicInstance } from '@gpuix
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { glyph, Icon } from '../icons.tsx'
 import { Menu, MenuItem, Tip } from '../nav/overlay.tsx'
-import { observeElementBounds, type LayoutRect } from '../native/layout.ts'
+import { observeElementBounds, type LayoutRect, boundsOf, scrollOffsetOf } from '../native/layout.ts'
 import { EDGE_FADE, PATCHED_NATIVE } from '../native/local-build.ts'
 import { EASE } from '../motion/tokens.ts'
 import { pressTransform } from '../motion/press.ts'
@@ -187,16 +187,16 @@ export const Tabs = memo(function Tabs(props: TabsProps) {
   useEffect(() => {
     if (!overflowing || !active || !scroll.current) return
     const node = nodes.current.get(active)
-    const tab = node && renderer?.getElementBounds?.(node.id), view = renderer?.getElementBounds?.(scroll.current.id)
+    const tab = node && boundsOf(renderer, node.id), view = boundsOf(renderer, scroll.current.id)
     if (!tab || !view) return
-    const offset = renderer?.getScrollOffset?.(scroll.current.id)?.[0] ?? 0
+    const offset = scrollOffsetOf(renderer, scroll.current.id)?.[0] ?? 0
     const left = tab.x - view.x - offset, right = left + tab.width
     const next = left < 0 ? left : right > view.width ? right - view.width : null
     if (next === null) return
     renderer?.scrollTo?.(scroll.current.id, -Math.max(0, Math.min(extent.content - view.width, next)), 0)
     setExtent((x) => ({ ...x, offset: -Math.max(0, Math.min(extent.content - view.width, next)) }))
   }, [active, overflowing, extent.content, extent.view, renderer])
-  const readOffset = () => { if (scroll.current) { const offset = renderer?.getScrollOffset?.(scroll.current.id)?.[0] ?? 0; setExtent((x) => x.offset === offset ? x : { ...x, offset }) } }
+  const readOffset = () => { if (scroll.current) { const offset = scrollOffsetOf(renderer, scroll.current.id)?.[0] ?? 0; setExtent((x) => x.offset === offset ? x : { ...x, offset }) } }
   const fade = overflowing && EDGE_FADE ? { left: extent.offset < -0.5 ? 16 : 0, right: extent.content + extent.offset > extent.view + 0.5 ? 16 : 0 } : undefined
   const tok = tabTokens(t)
   const geometry = GEOMETRY[size]

@@ -26,6 +26,6 @@ export function UpdatesSection({ rows, summary, busy, following, followBusy, onU
         {row.phase === 'failed' && <Button size="sm" testId={`update-retry-${row.machineId}`} onClick={() => onRetry(row.machineId)}>Retry</Button>}
       </div>)}
     </div>
-    <Row title="Keep all machines on the same version" description="A machine updates itself, once it is idle, when another one runs a newer version. A deb or rpm install shows the command to run instead."><Switch aria-label="Keep all machines on the same version" testId="machines-follow-updates" checked={!!following} disabled={following === undefined || followBusy} onCheckedChange={onFollow} /></Row>
+    <Row title="Keep all machines on the same version" description="A machine updates once it is idle. A deb or rpm install shows the command to run."><Switch aria-label="Keep all machines on the same version" testId="machines-follow-updates" checked={!!following} disabled={following === undefined || followBusy} onCheckedChange={onFollow} /></Row>
   </Section>
 }

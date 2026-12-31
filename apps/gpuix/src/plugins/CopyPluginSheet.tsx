@@ -1,24 +1,21 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Children, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { problemSentence } from '../problems/sentence.ts'
 import type { MachinePlugin, PluginsNetworkView, PluginsMachineView, PluginCopyOutcome } from '../../../../packages/kybern-client/src/types.ts'
-import { contentsText, enabledText, pluginCopyRequest, pluginKey, providerName, jobText, type PluginRow } from '../../../../packages/kybern-client/src/pluginSync.ts'
+import { contentsText, pluginCopyRequest, pluginKey, providerName, jobText, type PluginRow } from '../../../../packages/kybern-client/src/pluginSync.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { Button } from '../kit/Button.tsx'
-import { Card } from '../kit/Card.tsx'
-import { Checkbox } from '../kit/Checkbox.tsx'
 import { Select } from '../kit/Select.tsx'
-import { MachineBadge } from '../sidebar/MachineBadge.tsx'
-import { glyphOfMachine } from '../machines/index.ts'
-import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
+import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
+import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { useControls } from '../kit/controls.ts'
 import { copyPlugin, pluginsClient } from './store.ts'
 import { isWindowVisible } from '../native/visibility.ts'
 
 interface Plan {source: PluginsMachineView; plugin: MachinePlugin}
-function InlineFrame({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number }) {
+function InlineFrame({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number; busy?: boolean }) {
   const t = useTheme(), c = useControls()
-  return <div testId={testId} style={{display: 'flex', flexDirection: 'column', width: 600, maxHeight: 880, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(.1), backgroundColor: t.v('--popover')}}>{children}</div>
+  return <div testId={testId} style={{display: 'flex', flexDirection: 'column', width: 480, maxHeight: 880, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(.1), backgroundColor: t.v('--popover')}}>{children}</div>
 }
 
 export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {view: PluginsNetworkView; rows: PluginRow[]; targetId?: string; close: () => void; inline?: boolean}) {
@@ -32,7 +29,7 @@ export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {
   }), [rows, sourceId, single])
   const targets = view.machines.filter(m => (!single || m.id !== sourceId) && (m.state === 'reported' || m.state === 'offline'))
   const [chosen, setChosen] = useState(new Set(targetId ? [targetId] : targets.filter(m => rows.every(r => r.cells.some(c => c.machine.id === m.id && c.state === 'missing'))).map(m => m.id)))
-  const [replace, setReplace] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [results, setResults] = useState<(PluginCopyOutcome & {plugin: string})[] | null>(null)
   const [live, setLive] = useState<PluginsNetworkView | null>(null)
   const selected = targets.filter(m => chosen.has(m.id))
@@ -44,7 +41,7 @@ export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {
     const done: (PluginCopyOutcome & {plugin: string})[] = []
     try {
       for (const plan of plans) {
-        try { const result = await copyPlugin(pluginCopyRequest(plan.source, plan.plugin, selected.filter(m => m.id !== plan.source.id), view, replace)); done.push(...result.targets.map(t => ({...t, plugin: plan.plugin.name}))) }
+        try { const result = await copyPlugin(pluginCopyRequest(plan.source, plan.plugin, selected.filter(m => m.id !== plan.source.id), view, differs)); done.push(...result.targets.map(t => ({...t, plugin: plan.plugin.name}))) }
         catch (e) {done.push({machine: '', name: plan.source.name, plugin: plan.plugin.name, outbox_id: null, result: null, error: problemSentence(e, { action: `copy ${plan.plugin.name}` })})}
       }
       setResults(done)
@@ -70,37 +67,46 @@ export function CopyPluginSheet({view, rows, targetId, close, inline = false}: {
     }
     void read();return () => {stopped = true;clearTimeout(timer)}
   }, [results])
-  return <Frame testId="plugin-copy-sheet" onClose={dismiss} width={600}>
-    <DialogHeader title={results ? 'Copy results' : single ? `Copy ${plans[0]?.plugin.name ?? 'plugin'}` : `Copy ${rows.length} missing plugins and sources`} description={results ? 'Queued installs continue when the target is reachable. Results also appear on the Plugins page.' : 'Review what each plugin brings. Its agent installs it on the target; plugin code can run hooks, tools and servers.'} onClose={dismiss} />
-    <DialogBody scroll>
-      {results ? <div testId="plugin-copy-results" style={{display: 'flex', flexDirection: 'column', gap: 12}}>{results.map((r, i) => {
+  const where = selected.length === 1 ? selected[0]!.name : `${selected.length} machines`
+  return <Frame testId="plugin-copy-sheet" onClose={dismiss} busy={busy} width={480}>
+    <DialogHeader title={results ? 'Copying plugins' : single ? `Copy ${plans[0]?.plugin.name ?? 'plugin'}` : `Copy ${rows.length} plugins`} description={results ? results.some(r => r.outbox_id) ? 'You can close this. A machine that is offline installs them when it returns.' : undefined : 'A plugin can run its own hooks, tools and servers on the machine it goes to.'} onClose={dismiss} />
+    <DialogBody footer scroll>
+      {results ? <div testId="plugin-copy-results" style={{display: 'flex', flexDirection: 'column'}}><Rows>{results.map((r, i) => {
         const job = live?.machines.flatMap(m => m.inventory?.jobs ?? []).find(j => j.id === r.outbox_id)
         const message = job ? jobText(job) : r.result?.message ?? r.error ?? 'Queued · installs when reachable'
-        return <Card key={i}><Label color={t.text} size={14} weight={500}>{`${r.plugin} → ${r.name}`}</Label><Hint>{message}</Hint></Card>
-      })}</div> : <>
-        <Field label="From">{single ? <Select testId="plugin-source" label="Source machine" value={sourceId} options={sources.map(m => ({value: m.id, label: m.name}))} onValueChange={v => {setSource(v);setChosen(new Set());setReplace(false)}} /> : <Hint>Each plugin uses the source listed below.</Hint>}</Field>
-        <Field label="What will be installed">{plans.map(({source, plugin}) => <Card key={pluginKey(plugin)}>
-          <Label color={t.text} size={14} weight={500}>{`${plugin.name} · ${providerName(plugin.provider)}`}</Label>
-          <Hint>{`${plugin.version ?? 'Version chosen by the agent'} · ${enabledText(plugin)} · from ${source.name}`}</Hint>
-          <Label color={t.text} size={13} lineHeight={20}>{contentsText(plugin)}</Label>
+        return <div key={i} style={{display: 'flex', flexDirection: 'column', gap: 2}}><Label color={t.text} size={14} lineHeight={20} weight={500}>{single ? r.name : `${r.plugin} on ${r.name}`}</Label><Hint color={r.error || job?.state === 'failed' ? t.red : undefined}>{message}</Hint></div>
+      })}</Rows></div> : <>
+        {sources.length > 1 && <Field label="From"><Select testId="plugin-source" label="From" value={sourceId} disabled={busy} options={sources.map(m => ({value: m.id, label: m.name}))} onValueChange={v => {setSource(v);setChosen(new Set())}} /></Field>}
+        <Field label={single ? 'Contains' : 'Plugins'}><Rows>{plans.map(({source, plugin}) => <div key={pluginKey(plugin)} style={{display: 'flex', flexDirection: 'column', gap: 2}}>
+          <Label color={t.text} size={14} lineHeight={20} weight={500}>{single ? contentsText(plugin) : `${plugin.name} · ${providerName(plugin.provider)}`}</Label>
+          {!single && <Label color={t.text} size={13} lineHeight={18}>{contentsText(plugin)}</Label>}
+          <Hint>{[single && providerName(plugin.provider), plugin.version, plugin.enabled === false && 'Disabled', !single && `from ${source.name}`].filter(Boolean).join(' · ')}</Hint>
           <Hint>{plugin.source ?? 'Source unavailable'}</Hint>
-          {Object.keys(plugin.resources).length > 0 && <Hint>{`Resource filters: ${Object.entries(plugin.resources).map(([key, values]) => `${key}: ${values.join(', ') || 'none'}`).join(' · ')}`}</Hint>}
-          {plugin.contents.notes.map((note, i) => <Label key={i} color={t.textSecondary} size={12} lineHeight={18}>{note}</Label>)}
-        </Card>)}</Field>
-        <Field label="To">{targets.map(m => {
+          {Object.keys(plugin.resources).length > 0 && <Hint>{Object.entries(plugin.resources).map(([key, values]) => `${key}: ${values.join(', ') || 'none'}`).join(' · ')}</Hint>}
+          {plugin.contents.notes.map((note, i) => <Hint key={i}>{note}</Hint>)}
+        </div>)}</Rows></Field>
+        <Field label="To"><MachineChoices label="To" multiple>{targets.map(m => {
           const existing = plans.map(p => m.inventory?.plugins.find(v => pluginKey(v) === pluginKey(p.plugin))).filter(Boolean)
-          const different = existing.some(p => plans.some(plan => pluginKey(plan.plugin) === pluginKey(p!) && plan.plugin.fingerprint !== p!.fingerprint))
+          const different = existing.filter(p => plans.some(plan => pluginKey(plan.plugin) === pluginKey(p!) && plan.plugin.fingerprint !== p!.fingerprint))
           const unknown = !m.inventory || plans.some(p => m.inventory!.warnings.some(w => w.startsWith(p.plugin.provider)))
-          return <div key={m.id} style={{display: 'flex', alignItems: 'center', gap: 10, paddingTop: 6, paddingBottom: 6}}>
-            <Checkbox testId={`plugin-to-${m.id}`} aria-label={`Copy to ${m.name}`} checked={chosen.has(m.id)} onCheckedChange={on => toggle(m.id, on)} />
-            <MachineBadge glyph={glyphOfMachine(m.id)} size={18} />
-            <div style={{display: 'flex', flexDirection: 'column', gap: 3}}><Label color={t.text} size={14}>{m.name}</Label><Hint>{m.state === 'offline' ? 'Offline · installs when it returns' : unknown ? 'Unknown · fix the inventory warning on this machine' : different ? `Different · ${existing.map(p => `${p!.version ?? 'unknown version'}, ${enabledText(p!)}`).join('; ')}` : existing.length ? 'Already has this declaration' : 'Missing'}</Hint></div>
-          </div>
-        })}</Field>
-        {differs && <div style={{display: 'flex', gap: 10, alignItems: 'center'}}><Checkbox testId="plugin-replace" aria-label="Replace the different declarations shown" checked={replace} onCheckedChange={setReplace} /><Hint>Replace the different versions and enabled states shown above.</Hint></div>}
+          const detail = m.state === 'offline' ? 'Offline · installs when it returns' : unknown ? 'Couldn’t read its plugins' : different.length ? `Has ${different.length === 1 ? different[0]!.version ?? 'another version' : 'other versions'}${different.some(p => p!.enabled === false) ? ', disabled' : ''}` : existing.length ? 'Has it' : undefined
+          return <MachineChoice key={m.id} multiple testId={`plugin-to-${m.id}`} machineId={m.id} name={m.name} online={m.state !== 'offline'} detail={detail} checked={chosen.has(m.id)} disabled={busy} onSelect={() => toggle(m.id, !chosen.has(m.id))} />
+        })}</MachineChoices></Field>
         {error && <ErrorText>{error}</ErrorText>}
       </>}
     </DialogBody>
-    <DialogFooter><Button testId="plugin-copy-close" variant="secondary" disabled={busy} onClick={dismiss}>{results ? 'Done' : 'Cancel'}</Button>{!results && <Button testId="plugin-copy-confirm" variant="primary" busy={busy} disabled={!plans.length || !selected.length || (differs && !replace)} onClick={() => void confirm()}>{differs ? 'Confirm replacement' : 'Confirm install'}</Button>}</DialogFooter>
+    <DialogFooter>{results ? <Button size="lg" testId="plugin-copy-close" variant="primary" onClick={dismiss}>Done</Button> : <>
+      <Button size="lg" testId="plugin-copy-close" variant="secondary" disabled={busy} onClick={dismiss}>Cancel</Button>
+      {/* Naming the replacement on the button is the consent: a different version is only replaced through it. */}
+      <Button size="lg" testId="plugin-copy-confirm" variant={differs ? 'destructive' : 'primary'} busy={busy} disabled={!plans.length || !selected.length} onClick={() => void confirm()}>{selected.length ? differs ? `Replace on ${where}` : `Copy to ${where}` : 'Copy'}</Button>
+    </>}</DialogFooter>
   </Frame>
+}
+
+/** Facts to read in one outlined list, like the machines under it. */
+function Rows({ children }: { children: ReactNode }) {
+  const c = useControls()
+  return <div style={{display: 'flex', flexDirection: 'column', borderRadius: 10, borderWidth: 1, borderColor: c.ink(0.1)}}>
+    {Children.toArray(children).map((row, i) => <div key={i} style={{display: 'flex', flexDirection: 'column', paddingTop: 10, paddingBottom: 10, paddingLeft: 12, paddingRight: 12, ...(i ? {borderTopWidth: 1, borderColor: c.ink(0.07)} : {})}}>{row}</div>)}
+  </div>
 }

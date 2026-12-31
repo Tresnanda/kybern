@@ -4,6 +4,7 @@
 // place with the reading look (desktop `NoteBody` + `.note-prose`); this component
 // feeds it Markdown, reads Markdown back, and draws the desktop's slash menu,
 // selection format bar and link bubble around it. See src/editor/README.md.
+import { MENU, MenuIcon, menuRow } from '../kit/menuRow.tsx'
 import { useGpuix, useWindowSize, type EventPayload, type PublicInstance, type StyleDesc } from '@gpuix/react'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STATUS_LABEL } from '@/state/tasksModel'
@@ -411,15 +412,15 @@ function SlashMenu({ rect, items, index, query, onHover, onChoose }: { rect: Rec
   useEffect(() => { const row = rows.current.get(index); if (row) renderer?.scrollIntoView?.(row.id) }, [index])
   return <PopupLayer testId="editor-slash-menu" still position={above ? { x: left, y: y - 6 } : { x: left, y: y + h + 6 }} anchor={above ? 'bottomLeft' : 'topLeft'} kind="menu"
     style={{ ...popoverStyle(t), display: 'flex', flexDirection: 'column', width: SLASH_MENU_WIDTH }}>
-    <div testId="editor-slash-list" role="listbox" aria-label="Insert" style={{ display: 'flex', flexDirection: 'column', maxHeight, overflow: 'scroll', padding: 6 }}>
+    <div testId="editor-slash-list" role="listbox" aria-label="Insert" style={{ display: 'flex', flexDirection: 'column', maxHeight, overflow: 'scroll', padding: MENU.pad }}>
       {items.length === 0
         ? <div style={{ paddingLeft: 10, paddingRight: 10, paddingTop: 8, paddingBottom: 8 }}><Label color={tone(t, 0.4)} size={13}>{`No blocks match “${query}”`}</Label></div>
         : items.map((item, i) => <div key={item.id} ref={(node) => { if (node) rows.current.set(i, node); else rows.current.delete(i) }} testId={`editor-slash-${item.id}`} role="option" aria-selected={i === index}
             onMouseEnter={() => onHover(i)} onClick={() => onChoose(item)}
-            style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 36, flexShrink: 0, paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', backgroundColor: i === index ? t.buttonSecondary : undefined }}>
-            <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon source={SLASH_ICON[item.icon]} size={16} color={tone(t, 0.85)} /></div>
+            style={{ ...menuRow(t, { active: i === index }), cursor: 'pointer' }}>
+            <MenuIcon source={SLASH_ICON[item.icon]} />
             <div style={{ flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} truncate>{item.title}</Label></div>
-            {item.shortcut ? <Label color={tone(t, 0.36)} size={13} font={FONT_MONO}>{item.shortcut}</Label> : null}
+            {item.shortcut ? <Label color={t.textTertiary} size={12} font={FONT_MONO}>{item.shortcut}</Label> : null}
           </div>)}
     </div>
   </PopupLayer>

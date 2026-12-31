@@ -1,10 +1,10 @@
 // "New sandbox" of the Sandboxes page: for which project, at which service and how large. The services and sizes look as in the Run
 // on picker. Env files nobody decided about are asked for in the same sheet, before the sandbox is made.
+import { menuFill } from '../kit/menuRow.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { defaultEnvFiles } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { SANDBOX_SUBJECTS, type SandboxProjectInfo } from '../../../../packages/kybern-client/src/types.ts'
-import { CheckMark } from '../composer/Menu.tsx'
 import { listRowStyle, RailRowContent, railStyle, useRailRow } from '../composer/PickerPanel.tsx'
 import { LIST_PAD, RAIL_GAP, RAIL_PAD, RAIL_ROW_HEIGHT, ROW_HEIGHT } from '../composer/pickerSizes.ts'
 import { SizeLine } from '../composer/RunOnPicker.tsx'
@@ -135,14 +135,13 @@ function Sizes({ offers, service, size, disabled, onService, onSize, onEnter }: 
         return <div
           key={item.id} testId={`sandbox-new-size-${item.id}`} role="radio" aria-checked={on} aria-label={[`${item.size.cpus} CPUs, ${item.size.memoryGb} GB`, item.size.price].filter(Boolean).join(', ')}
           onClick={() => { if (!disabled) onSize(item.id) }}
-          style={{ ...listRowStyle(t, { selected: on, active: false }), height: ROW_HEIGHT, flexShrink: 0, ...(on ? {} : { hover: { backgroundColor: t.buttonSecondaryHover } }) }}
+          style={{ ...listRowStyle(t, { selected: on, active: false }), height: ROW_HEIGHT, flexShrink: 0, ...(on ? {} : { hover: menuFill(t, { active: true }) }) }}
         >
           <SizeLine size={item.size} cpuDigits={cpus} memoryDigits={memory} />
-          <CheckMark color={t.text} visible={on} />
         </div>
       })}
       {/* The service hasn't said what it has: it gives the size it usually does. */}
-      {!cells.length && !!service && <div style={{ ...listRowStyle(t, { selected: true, active: false }), height: ROW_HEIGHT }}><Label color={t.text} lineHeight={18} style={{ flexGrow: 1 }}>Usual size</Label><CheckMark color={t.text} /></div>}
+      {!cells.length && !!service && <div style={{ ...listRowStyle(t, { selected: true, active: false }), height: ROW_HEIGHT }}><Label color={t.text} lineHeight={18} style={{ flexGrow: 1 }}>Usual size</Label></div>}
     </div>
   </div>
 }

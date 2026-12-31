@@ -8,7 +8,8 @@ import { agoPhrase } from '@/views/pullRequests/prFormat'
 import { assessPullRequest, groupChecks, type CheckGroup } from '../../../../packages/kybern-client/src/pullRequests.ts'
 import type { Project } from '../../../../packages/kybern-client/src/types.ts'
 import { useApp } from '../state.ts'
-import { Menu, MenuItem, MenuSeparator, Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator, Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { popoverStyle, PopupLayer } from '../composer/Menu.tsx'
 import { getNav } from '../nav/store.ts'
 import { ensureLoaded, useComposer } from '../composer/store.ts'
@@ -157,7 +158,7 @@ function ConfirmDialog({ confirmation, number, base, linkedTitle, linkedId, revi
     : `Check out #${number} in ${linkedTitle ?? 'the linked conversation'}. Running work, dirty files and open terminals block checkout.`
   const label = r.kind === 'merge' ? anyway ? 'Merge anyway' : 'Merge pull request' : r.kind === 'close' ? 'Close pull request' : 'Check out pull request'
   const submit = () => { void review.submit(r.kind, confirmation.head, r.kind === 'checkout' ? linkedId : undefined, r.kind === 'merge' ? { merge_method: r.method, ...(r.admin ? { admin: true } : {}) } : {}).then(ok => { if (ok) onDone(r) }) }
-  return <Dialog instant={getNav().keyboardNav} testId="pr-confirm" onClose={() => { if (!review.busy) close() }}><DialogHeader title={title} description={description} onClose={() => { if (!review.busy) close() }} />{review.actionError && <div style={{ padding: 16 }}><Label color={t.red}>{`${actionFailure(review.actionError)} Your draft is kept.`}</Label></div>}<div style={{ ...row, justifyContent: 'flex-end', gap: 8, padding: 16 }}><Button size="lg" disabled={review.busy} onClick={close}>Cancel</Button><Button size="lg" variant={anyway || r.kind === 'close' ? 'destructive' : 'primary'} testId="pr-confirm-submit" disabled={review.busy} onClick={submit}>{review.busy ? 'Working…' : label}</Button></div></Dialog>
+  return <Dialog busy={review.busy} instant={getNav().keyboardNav} testId="pr-confirm" onClose={() => { if (!review.busy) close() }}><DialogHeader title={title} description={description} onClose={() => { if (!review.busy) close() }} />{review.actionError && <div style={{ padding: 16 }}><Label color={t.red}>{`${actionFailure(review.actionError)} Your draft is kept.`}</Label></div>}<div style={{ ...row, justifyContent: 'flex-end', gap: 8, padding: 16 }}><Button size="lg" disabled={review.busy} onClick={close}>Cancel</Button><Button size="lg" variant={anyway || r.kind === 'close' ? 'destructive' : 'primary'} testId="pr-confirm-submit" disabled={review.busy} onClick={submit}>{review.busy ? 'Working…' : label}</Button></div></Dialog>
 }
 
 function ReviewPopover({ review, close, onChanged }: { review: Review; close: () => void; onChanged: () => void }) {
@@ -169,13 +170,13 @@ function ReviewPopover({ review, close, onChanged }: { review: Review; close: ()
   const effective = verdict !== 'comment' && (!isOpen || stale || (verdict === 'request_changes' && empty)) ? 'comment' : verdict
   const submitLabel = effective === 'approve' ? 'Approve' : effective === 'request_changes' ? 'Request changes' : `Post comment${draft.inline.length ? ` and ${draft.inline.length} inline ${draft.inline.length === 1 ? 'draft' : 'drafts'}` : ''}`
   return <PopupLayer still={getNav().keyboardNav || REDUCED_MOTION} testId="pr-review-popover" side="bottom" align="end" sideOffset={6} tabIndex={0} onMouseDownOutside={close} onKeyDown={e => { if (e.key === 'escape') close() }} style={{ ...popoverStyle(t), ...column, width: 416, padding: 16, gap: 8 }}>
-    <div style={column}><Label color={t.text} size={14} lineHeight={21} weight={500}>Review</Label><Label color={t.textSecondary} size={13} lineHeight={19.5}>Drafts stay here until GitHub accepts them.</Label></div>
+    <div style={column}><Label color={t.text} size={14} lineHeight={21} weight={500}>Review</Label></div>
     {stale && detail && <div style={{ ...column, gap: 8 }}><Label color={t.warning} size={14}>{`This draft refers to commit ${draft.sourceHead?.slice(0, 8) ?? 'unknown'}. The current commit is ${detail.head_sha.slice(0, 8)}. Review its changes before reusing your text. Inline comments need new line anchors.`}</Label><Button size="sm" disabled={busy || !!draft.inline.length || !!draft.pendingInline} onClick={() => review.saveDraft(reuseReviewDraftText(draft, detail.head_sha))}>Use draft text for current commit</Button><Button size="sm" disabled={busy} onClick={() => review.saveDraft(clearReviewDraft(draft))}>Clear review draft</Button></div>}
     {draft.inline.length > 0 && <div style={{ ...column, gap: 4 }}><Label color={t.textSecondary} size={13}>{`${draft.inline.length} inline ${draft.inline.length === 1 ? 'comment' : 'comments'}`}</Label><virtual-list estimatedItemHeight={48} style={{ height: Math.min(144, draft.inline.length * 48) }}>{draft.inline.map((c, i) => <div key={`${i}:${c.path}`} style={{ ...row, paddingTop: 4, paddingBottom: 4 }}><Label color={t.textSecondary} size={13} truncate style={{ flexGrow: 1 }}>{`${c.path}:${c.line} · ${c.body}`}</Label><Button variant="ghost" size="sm" onClick={() => review.updateDraft({ inline: draft.inline.filter((_, j) => i !== j) })}>Remove draft</Button></div>)}</virtual-list></div>}
     <Label color={t.textSecondary} size={13}>Summary</Label><TextArea label="Review summary" testId="pr-review-body" value={draft.body} onChange={v => review.updateDraft({ body: v.slice(0, 65536) })} minRows={4} maxRows={6} />
-    <div role="radiogroup" aria-label="Review type" style={{ ...column, gap: 2 }}>{([['comment', 'Comment', 'Post feedback without a verdict.'], ['approve', 'Approve', 'Approve these changes.'], ['request_changes', 'Request changes', 'Block merging until these are addressed.']] as const).map(([value, label, hint]) => {
+    <div role="radiogroup" aria-label="Review type" style={{ ...column, gap: 2 }}>{([['comment', 'Comment'], ['approve', 'Approve'], ['request_changes', 'Request changes']] as const).map(([value, label]) => {
       const disabled = value !== 'comment' && (!isOpen || stale || (value === 'request_changes' && empty))
-      return <RadioRow key={value} testId={`pr-verdict-${value}`} checked={effective === value} title={label} description={hint} disabled={disabled} onSelect={() => setVerdict(value)} />
+      return <RadioRow key={value} testId={`pr-verdict-${value}`} checked={effective === value} title={label} disabled={disabled} onSelect={() => setVerdict(value)} />
     })}</div>
     {review.actionError && <Label color={t.red} size={14}>{`${review.actionError} Your draft is kept.`}</Label>}
     <div style={{ ...row, justifyContent: 'flex-end', gap: 8 }}><Button variant="ghost" onClick={close}>Cancel</Button><Button testId="pr-review-submit" variant="primary" disabled={busy || stale || (effective !== 'approve' && empty)} onClick={() => { void review.submit(effective).then(ok => { if (ok) { close(); onChanged() } }) }}>{busy ? 'Submitting…' : submitLabel}</Button></div>

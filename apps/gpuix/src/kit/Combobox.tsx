@@ -12,7 +12,7 @@
 //   `--color-background-elevated-secondary`, 12/16 medium, 8px left padding, a 26px remove button (14px X at 80%).
 // - Popup: under the input's text box (1px in from the control, 2.5px below it; for chips 4px under the
 //   field), as wide as that anchor; radius 10, 1px border, `bg-popover`, `shadow-lg/5`. List padding 4,
-//   rows 24px (10px sides, radius 10, 12px gap, 14/20) with a 12px check on selected rows; the highlighted row
+//   rows 24px (10px sides, radius 10, 12px gap, 14/20) , the selected row filled; the highlighted row
 //   takes `--color-background-button-secondary-hover`. Empty: 8px padding, centred 14/20 muted. Max 368px.
 // - Motion: none. `ComboboxPopup` declares `transition-[scale,opacity]` but no starting or ending style, so
 //   the desktop popup appears and disappears at once (`document.getAnimations()` is empty); so does this one.
@@ -22,11 +22,13 @@
 // and closes; multiple: toggles a chip and keeps the list open). Escape closes the list (innermost overlay
 // first, `useEscapeLayer`), Tab closes it, Backspace in an empty chips input removes the last chip. Leaving a
 // single combobox restores the input to its selected value.
-import { Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons'
+import { boundsOf, scrollOffsetOf } from '../native/layout.ts'
+import { MENU, menuRow } from './menuRow.tsx'
+import { UnfoldMoreIcon } from '@hugeicons/core-free-icons'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { muted } from '../composer/Menu.tsx'
-import { glyph, Icon } from '../icons.tsx'
+import { glyph } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { FONT_UI } from '../theme.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -38,8 +40,7 @@ import { IconButton } from './IconButton.tsx'
 import { TokenChip } from './TokenChip.tsx'
 
 const UNFOLD = glyph(UnfoldMoreIcon)
-const CHECK = glyph(Tick02Icon)
-const ROW = 24
+const ROW = MENU.row
 const MAX_HEIGHT = 368
 
 type Value = string | null | string[]
@@ -138,7 +139,7 @@ export function Combobox({
     const list = listRef.current
     if (!open || !active || !reveal.current || !list) return
     reveal.current = false
-    const scroll = renderer?.getScrollOffset?.(list.id), bounds = renderer?.getElementBounds?.(list.id)
+    const scroll = scrollOffsetOf(renderer, list.id), bounds = boundsOf(renderer, list.id)
     const index = shown.indexOf(active)
     if (!scroll || !bounds || index < 0) return
     const top = -(scroll[1] ?? 0), viewport = Math.min(bounds.height, MAX_HEIGHT - 2)
@@ -207,10 +208,10 @@ export function Combobox({
       snapMargin={8}
       deferred
       priority={7}
-      style={{ borderRadius: 10 }}
+      style={{ borderRadius: MENU.radius }}
       backdrop={frostBackdrop(g, 'menus', 10) ?? (g.on ? { blur: 0 } : undefined)}
     >
-      <div style={{ display: 'flex', borderRadius: 10, ...(g.on ? {} : { boxShadow: { offsetX: 0, offsetY: 10, blurRadius: 15, spreadRadius: -3, color: 'rgba(0, 0, 0, 0.05)' } }) }}>
+      <div style={{ display: 'flex', borderRadius: MENU.radius, ...(g.on ? {} : { boxShadow: { offsetX: 0, offsetY: 10, blurRadius: 15, spreadRadius: -3, color: 'rgba(0, 0, 0, 0.05)' } }) }}>
         <div
           testId={testId ? `${testId}-popup` : undefined}
           role="listbox"
@@ -226,7 +227,7 @@ export function Combobox({
             flexDirection: 'column',
             width: anchorW !== null ? anchorW - (multiple ? 0 : 2) : undefined,
             maxHeight: MAX_HEIGHT,
-            borderRadius: 10,
+            borderRadius: MENU.radius,
             borderWidth: 1,
             position: 'relative',
             borderColor: g.on ? g.frostRim : t.border,
@@ -235,7 +236,7 @@ export function Combobox({
             overflow: 'hidden',
           }}
         >
-          <GlassEdge radius={10} color={g.frostHighlight} />
+          <GlassEdge radius={MENU.radius} color={g.frostHighlight} />
           {shown.length === 0 ? (
             <div testId={testId ? `${testId}-empty` : undefined} style={{ display: 'flex', justifyContent: 'center', padding: 8 }}>
               <Label color={muted(t, 1)} size={14} lineHeight={20}>{emptyText}</Label>
@@ -253,10 +254,9 @@ export function Combobox({
                     onMouseMove={() => { if (active !== item) setActive(item) }}
                     onMouseLeave={() => { if (active === item) setActive(null) }}
                     onClick={() => { pick(item); focusInput() }}
-                    style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: ROW, flexShrink: 0, paddingLeft: 10, paddingRight: 10, paddingTop: 1, paddingBottom: 1, borderRadius: 10, ...(on ? { backgroundColor: t.buttonSecondaryHover } : {}) }}
+                    style={menuRow(t, { active: on, selected: selectedList.includes(item) })}
                   >
                     <Label color={t.text} size={14} lineHeight={20} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{itemToLabel(item)}</Label>
-                    {selectedList.includes(item) && <Icon source={CHECK} size={12} color={t.text} style={{ pointerEvents: 'none' }} />}
                   </div>
                 )
               })}

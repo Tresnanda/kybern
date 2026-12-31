@@ -173,6 +173,9 @@ pub struct PeerMoveCommitParams {
     /// Items dropped from the front to fit [`MAX_HISTORY_BYTES`].
     #[serde(default)]
     pub omitted: u32,
+    /// The thread was pinned, so it stays pinned where it continues.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

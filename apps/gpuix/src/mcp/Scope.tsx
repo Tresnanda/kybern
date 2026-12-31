@@ -143,7 +143,7 @@ export function ThreadToolsMenu({ threadId, machineId, sandbox = false }: { thre
             <MenuSeparator />
             <ChoiceItems choice={choice} here={list.machine_name} testId={`header-tool-${choice.name}`} onChange={(patch) => change(choice, patch)} />
           </MenuSub>
-        : <MenuItem key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} detail={onlyElsewhere(choice) ?? undefined} checked={choice.enabled} keepOpen onSelect={() => change(choice, turn(choice, !choice.enabled))} />)}
+        : <MenuItem key={choice.name} id={`tool:${choice.name}`} testId={`header-tool-${choice.name}`} label={choice.name} detail={onlyElsewhere(choice) ?? undefined} on={choice.enabled} keepOpen onSelect={() => change(choice, turn(choice, !choice.enabled))} />)}
     </MenuSub>
   </>
 }

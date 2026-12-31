@@ -91,6 +91,8 @@ export const pageScenes = (run: Run): Record<string, (theme: string) => Promise<
     await a.getByTestId('sandbox-new-project-option-repos').waitFor()
     await shot('new-sandbox-projects')
     await click('sandbox-new-project-option-repos')
+    // A click that lands while the list still closes only closes it.
+    await gone('sandbox-new-project-option-repos')
     await click('sandbox-new-service-instabox')
     await shot('new-sandbox-instabox')
     await click('sandbox-new-size-8x16')

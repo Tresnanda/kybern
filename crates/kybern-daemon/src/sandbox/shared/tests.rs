@@ -400,7 +400,8 @@ async fn each_machine_lists_its_own_sandboxes_and_the_days_are_about_both() {
         let [one] = list.as_slice() else { panic!("{list:#?}") };
         assert_eq!((one.box_id, one.project_id, one.cost.running_seconds), (own, machine.project, hours * 3600));
         let cost = machine.cost().await;
-        let hours = cost.days.iter().map(|day| day.cost.running_seconds).sum::<i64>() / 3600;
+        // Hours that cross midnight are in two days, each in whole seconds.
+        let hours = (cost.days.iter().map(|day| day.cost.running_seconds).sum::<i64>() + 60) / 3600;
         let micros = cost.days.iter().flat_map(|day| &day.cost.amounts).map(|amount| amount.micros).sum::<i64>();
         assert_eq!((hours, micros), (8, 8 * HOUR), "{:#?}", cost.days);
         assert!(cost.days.is_sorted_by(|one, next| one.date < next.date));

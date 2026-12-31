@@ -16,7 +16,7 @@
   "threads.move_to_machine": {
     "why": "The menus leave these items out for a sandbox thread.",
     "callers": [
-      "apps/gpuix/src/fork/ForkSheet.tsx",
+      "apps/gpuix/src/fork/MoveSheet.tsx",
       "apps/mobile/app/fork-machine.tsx"
     ]
   },

@@ -119,23 +119,23 @@ function VariantSection({ variant, active, save }: { variant: ThemeVariant; acti
     <Row title="Window" description={WINDOW_MATERIAL_DESCRIPTION} status={status}>
       <Segmented testId={`settings-window-${variant}`} aria-label={`${Name} theme window material`} options={WINDOW_OPTIONS} value={m.material} onChange={(material) => { setDisclose(true); patch({ material: material as typeof m.material }) }} />
     </Row>
-    {translucent && <div key="sidebar" paintTransform={rise}><Row title="Sidebar only" description={DESKTOP_MATERIAL === 'none' ? 'Keep the conversation solid. Only the sidebar and window frame are glass.' : 'Keep the conversation solid. Only the sidebar and window frame are translucent.'}>
+    {translucent && <div key="sidebar" paintTransform={rise}><Row title="Sidebar only" description="The conversation stays solid.">
       <Switch aria-label={`${Name} theme translucent sidebar only`} testId={`settings-sidebar-only-${variant}`} checked={sidebarOnly} onCheckedChange={(next) => patch({ sidebarOnly: next })} />
     </Row></div>}
     {translucent && <div key="advanced" paintTransform={rise}><AdvancedRow testId={`settings-advanced-${variant}`} open={open} summary={summary} label={`${Name} theme advanced window settings`} onToggle={toggleAdvanced} /></div>}
-    {translucent && open && <div key="sidebar-opacity" paintTransform={advanced}><Row title="Sidebar opacity" description="How much color covers your desktop behind the sidebar and window frame. Very low values stop where text stays readable.">
+    {translucent && open && <div key="sidebar-opacity" paintTransform={advanced}><Row title="Sidebar opacity">
       <Slider testId={`settings-sidebar-opacity-${variant}`} aria-label={`${Name} theme sidebar opacity`} ariaValueText={`${sidebarValue} percent`} value={sidebarValue} min={OPACITY_MIN} max={100} valueLabel={`${sidebarValue}%`} onChange={sidebar.onChange} onCommit={sidebar.onCommit} />
     </Row></div>}
-    {translucent && open && <div key="content-opacity" paintTransform={advanced}><Row title="Content opacity" description="How much color covers your desktop behind the conversation. At 100%, only the sidebar is translucent.">
+    {translucent && open && <div key="content-opacity" paintTransform={advanced}><Row title="Content opacity" description="At 100%, only the sidebar is translucent.">
       <Slider testId={`settings-content-opacity-${variant}`} aria-label={`${Name} theme content opacity`} ariaValueText={`${contentValue} percent`} value={contentValue} min={OPACITY_MIN} max={100} valueLabel={`${contentValue}%`} onChange={content.onChange} onCommit={content.onCommit} />
     </Row></div>}
-    {translucent && open && <div key="surface-opacity" paintTransform={advanced}><Row title="Surface opacity" description="How solid the composer, menus and cards are on glass. Applies once content opacity is below 100%.">
+    {translucent && open && <div key="surface-opacity" paintTransform={advanced}><Row title="Surface opacity" description="Applies once content opacity is below 100%.">
       <Slider testId={`settings-surface-opacity-${variant}`} aria-label={`${Name} theme surface opacity`} ariaValueText={`${surfaceValue} percent`} value={surfaceValue} min={SURFACE_MIN} max={100} valueLabel={`${surfaceValue}%`} onChange={surface.onChange} onCommit={surface.onCommit} />
     </Row></div>}
-    {translucent && open && DESKTOP_MATERIAL === 'dwm' && <div key="backdrop" paintTransform={advanced}><Row title="Backdrop" description="Mica tints Kybern with your desktop wallpaper. Acrylic also blurs the windows behind it. Windows sets the strength of both.">
+    {translucent && open && DESKTOP_MATERIAL === 'dwm' && <div key="backdrop" paintTransform={advanced}><Row title="Backdrop" description="Mica takes its tint from your wallpaper. Acrylic also blurs the windows behind.">
       <Segmented testId={`settings-backdrop-${variant}`} aria-label={`${Name} theme window backdrop`} options={DWM_OPTIONS} value={m.blur === null ? 'mica' : 'acrylic'} onChange={(value) => patch({ blur: value === 'mica' ? null : m.blur ?? VIBRANCY_EQUIVALENT_BLUR })} />
     </Row></div>}
-    {translucent && open && BLUR_STRENGTH && <div key="blur" paintTransform={advanced}><Row title="Blur" description="How much your desktop is blurred behind the whole window. Auto uses the macOS material.">
+    {translucent && open && BLUR_STRENGTH && <div key="blur" paintTransform={advanced}><Row title="Blur" description="Auto uses the macOS material.">
       {m.blur !== null && <Button variant="secondary" size="sm" testId={`settings-blur-auto-${variant}`} label={`${Name} theme automatic blur`} onClick={() => patch({ blur: null })}>{active && unavailable ? 'Unavailable, use Auto' : 'Auto'}</Button>}
       <Slider testId={`settings-blur-${variant}`} aria-label={`${Name} theme blur`} ariaValueText={blurValue === null ? 'Automatic' : `${blurValue} points`} value={blurValue ?? VIBRANCY_EQUIVALENT_BLUR} min={BLUR_MIN} max={BLUR_MAX} muted={blurValue === null} valueLabel={blurValue === null ? 'Auto' : String(blurValue)} onChange={blur.onChange} onCommit={blur.onCommit} />
     </Row></div>}

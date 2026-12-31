@@ -57,7 +57,7 @@ export function AntigravitySetup() {
 
   return (
     <Section title="Antigravity">
-      <Row title="Use a Gemini API key" description={hasKey ? 'A key is saved on this machine. Antigravity uses it for every chat.' : 'Paste a key from Google AI Studio. It stays on this machine.'}>
+      <Row title="Use a Gemini API key" description={hasKey ? 'Saved on this machine.' : 'Paste a key from Google AI Studio. It stays on this machine.'}>
         {hasKey ? (
           <Button testId="antigravity-key-remove" disabled={busy} onClick={() => void writeKey(null)}>Remove key</Button>
         ) : (
@@ -72,7 +72,7 @@ export function AntigravitySetup() {
           {signedIn ? 'Sign in again' : 'Sign in with Google'}
         </Button>
       </Row>
-      <Row title="Kybern tools" description="Lets Antigravity use Kybern's notes, tasks and agents. Kybern adds one entry, kybern, to Antigravity's MCP servers.">
+      <Row title="Kybern tools" description="Adds a kybern entry to Antigravity’s MCP servers.">
         <Switch aria-label="Kybern tools" testId="antigravity-kybern-tools" checked={toolsOn} onCheckedChange={(on) => void setTools(on)} />
       </Row>
     </Section>

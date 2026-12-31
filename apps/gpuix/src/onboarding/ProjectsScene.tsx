@@ -21,7 +21,7 @@ import { createPress } from './once.ts'
 import { hostLabel, noun } from './model.ts'
 import { useEnvironment } from '../shell/environment.ts'
 import { In, Roll, Words } from './motion.tsx'
-import { chipsFor, ctaLabel, failureLine, MODE_CAPTION, MODE_OPTIONS, totalLabel, totals, type CtaLabel } from './projects.ts'
+import { chipsFor, ctaLabel, failureLine, MODE_OPTIONS, totalLabel, totals, type CtaLabel } from './projects.ts'
 import { allRows, cancelScan, chooseFolder, isEmptyScan, rescan, setMode, startImport, startScan, useProjects } from './projectsStore.ts'
 import type { ImportMode } from './model.ts'
 
@@ -90,9 +90,6 @@ function Toolbar({ width }: { width: number }) {
           ) : <Label color={t.textSecondary} size={12.5} lineHeight={20}>{' '}</Label>}
         </SwapOnChange>
       </div>
-      <SwapOnChange active={mode} kind="text" blur={false} style={{ justifyContent: 'flex-start', width: '100%', minHeight: 16 }} innerStyle={{ justifyContent: 'flex-start' }}>
-        <Label color={t.textTertiary} size={12} lineHeight={16} style={{ paddingLeft: 8 }}>{MODE_CAPTION[mode]}</Label>
-      </SwapOnChange>
     </div>
   )
 }

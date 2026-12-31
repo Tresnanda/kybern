@@ -112,6 +112,7 @@ impl Pair {
             from_title: self.parent.title.clone(),
             items: vec![HistoryItem { role: HistoryRole::User, text: "an earlier question".into(), at: None, tool: None }],
             omitted: 0,
+            pinned: false,
         }
     }
 
@@ -140,6 +141,7 @@ async fn a_move_carries_the_work_and_the_conversation_and_leaves_a_read_only_sou
     let Some(p) = Pair::new().await else { return };
     p.make_dirty();
     p.idle_parent().await;
+    p.a.state.store.thread_upsert(&Thread { pinned: true, ..p.parent_now() }).unwrap();
     let status_before = run_git(&p.repo_a, &["status", "--porcelain"]);
 
     let queued = p.a.state.orchestrator.move_to_machine(p.move_params()).await.unwrap();
@@ -151,6 +153,7 @@ async fn a_move_carries_the_work_and_the_conversation_and_leaves_a_read_only_sou
     let origin = thread.origin.clone().unwrap();
     assert_eq!((origin.machine_id.as_str(), origin.thread_id, origin.operation_id), (p.a.id().as_str(), Some(p.parent.id), queued.operation_id));
     assert!(!super::fork_machine::second_hop(&thread), "a moved thread is the user's own");
+    assert!(thread.pinned, "a pinned thread stays pinned");
     let worktree = thread.worktree.clone().expect("the moved thread gets a worktree");
     assert!(worktree.branch.starts_with("kybern/move-"), "{}", worktree.branch);
     let dir = std::path::Path::new(&thread.cwd);

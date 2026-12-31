@@ -56,7 +56,7 @@ import { listRowStyle, PickerPanel, SectionHeader } from './PickerPanel.tsx'
 import { DESCRIBED_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD, PANE_WIDTH, PANEL_HEIGHT, PANEL_WIDTH, RAIL_WIDTH, ROW_HEIGHT, ROW_RADIUS, SIGN_IN_MARK_ROOM } from './pickerSizes.ts'
 import { observeElementBounds } from '../native/layout.ts'
 import { G } from './glyphs.ts'
-import { CheckMark, muted, PickerItem, PickerMenu, PopupLayer, popoverStyle } from './Menu.tsx'
+import { muted, PickerItem, PickerMenu, PopupLayer, popoverStyle } from './Menu.tsx'
 import { DURATION, EASE, SPRING } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { Dim, SwapOnChange } from './motion.tsx'
@@ -1109,7 +1109,7 @@ function TraitRow({
       {parameter.values.map((entry) => {
         const reason = unavailable(entry.value)
         return (
-          <PickerItem key={entry.value} id={entry.value} disabled={!!reason} onSelect={() => onChange(entry.value)}>
+          <PickerItem selected={entry.value === value} key={entry.value} id={entry.value} disabled={!!reason} onSelect={() => onChange(entry.value)}>
             <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
               <Label color={t.text} truncate>
                 {entry.label}
@@ -1120,7 +1120,6 @@ function TraitRow({
                 </Label>
               )}
             </div>
-            <CheckMark color={t.text} visible={entry.value === value} />
           </PickerItem>
         )
       })}

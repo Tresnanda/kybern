@@ -61,7 +61,7 @@ export function CompactionSection() {
       <Row title="Compact idle threads" description={option.description} status={overridesStatus(accountOverrides(s))} shared="compaction">
         <Select label="Compact idle threads" testId="settings-idle-compaction" value={current.idle} options={IDLE_COMPACTION_OPTIONS.map(({ value, label }) => ({ value, label }))} onChange={(value) => change({ idle: value as IdleCompaction })} />
       </Row>
-      {agents.length > 0 && <Row title="Auto-compact at" description="Agents summarize a thread when its context passes this size. Default keeps each agent’s own limit." />}
+      {agents.length > 0 && <Row title="Auto-compact at" description="Agents summarize a thread once its context passes this size." />}
       {agents.map((provider) => {
         const tokens = current.auto_compact_tokens?.[provider.kind] ?? null
         return (

@@ -14,7 +14,8 @@ import { ModelPicker } from '../composer/ModelPicker.tsx'
 import { failure, type Failure } from '../problems/Line.tsx'
 import { N } from '../nav/glyphs.ts'
 import { loadProviders } from '../nav/live.ts'
-import { Dialog, DialogHeader } from '../nav/overlay.tsx'
+import { Dialog } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { useNav } from '../nav/store.ts'
 import { callThread, getState, set, requireThreadClient, threadClientOrNull, useApp, useThreadLive } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
@@ -115,7 +116,7 @@ export function ProjectPane({ thread }: { thread: Thread }) {
       <DockFooter key="all-notes" testId="dock-project-all-notes" onClick={() => { setNotesPage({ selected: null, filter: { kind: 'project', projectId } }); goPage('notes') }}>Show all in Notes</DockFooter>
     </virtual-list>
     {selected && <NoteDialog threadId={thread.id} summary={selected} onClose={() => setSelected(null)} />}
-    {confirm && <Dialog onClose={() => { if (!busy) setConfirm(null) }} width={430}>
+    {confirm && <Dialog busy={busy} onClose={() => { if (!busy) setConfirm(null) }} width={430}>
       <DialogHeader title={confirm === 'redo' ? COPY.redoTitle : COPY.resetTitle} description={confirm === 'redo' ? COPY.redoDetail : COPY.resetDetail} onClose={() => { if (!busy) setConfirm(null) }} />
       <div style={{ display: 'flex', justifyContent: 'flex-end', padding: 12, gap: 8 }}>
         <Button size="lg" disabled={busy} onClick={() => setConfirm(null)}>Cancel</Button>

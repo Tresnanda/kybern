@@ -20,8 +20,10 @@ fn agent_steps(world: &World) -> usize {
 }
 
 impl World {
+    /// Of the last days and not of this month: on its last day a test's clock passes into the next one.
     async fn cost(&self) -> SandboxesCostResult {
-        serde_json::from_value(self.call("sandboxes.cost", json!({})).await).unwrap()
+        let since = self.now() - Time::days(7);
+        serde_json::from_value(self.call("sandboxes.cost", json!({ "since": since })).await).unwrap()
     }
 
     /// The keeper looked at every awake box since time last passed, so all of it counts.

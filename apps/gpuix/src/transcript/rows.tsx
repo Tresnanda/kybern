@@ -1,3 +1,4 @@
+import { N } from '../nav/glyphs.ts'
 import { ProviderMark } from '../ui.tsx'
 import { getState, type StateThread } from '../state.ts'
 import { getNav, useNav } from '../nav/store.ts'
@@ -23,7 +24,6 @@ import { AccountNoticeRow } from './AccountNotice.tsx'
 import { SandboxNoticeRow } from './SandboxNotice.tsx'
 import { accountNotice } from '../../../../packages/kybern-client/src/accountNotices.ts'
 import { sandboxNotice } from '../../../../packages/kybern-client/src/sandboxRecovery.ts'
-import { HistoryRow } from './HistoryBlock.tsx'
 import { forkNotice, forkNoticeText } from '../../../../packages/kybern-client/src/forkMachine.ts'
 import type { LoginRecipe } from '../../../../packages/kybern-client/src/loginRecipes.ts'
 // Work rows inside a turn (`views/Transcript.tsx` WorkRows → ToolRow/WorkRow):
@@ -432,17 +432,18 @@ export const WorkRow = memo(function WorkRow({
       )
       const text = approvalRowText(block.approval, block.decision, live, block.auto)
       const denied = block.decision?.decision === 'deny'
-      const color = denied ? destructive(t, 0.85) : block.decision ? fg(t, 0.8) : muted(t)
+      // Declining is a choice, not a failure: it stays quiet, with a cross where an approval has its tick.
+      const color = block.decision && !denied ? fg(t, 0.8) : muted(t)
       const secret = secretRequestInput(block.approval)
       const coordinator = coordinatorCardLine(block.approval, block.decision, live)
       const userInput = isUserInput(block.approval)
       const icon = secret || coordinator ? <RowIcon box={20} size={16} source={block.decision?.decision === 'submit' || block.decision?.decision === 'allow_once' ? T.check : secret ? T.key : T.note} color={block.decision?.decision === 'submit' ? t.green : muted(t)} /> : userInput ? (
-        <RowIcon box={20} size={16} source={!block.decision ? T.question : denied ? T.alert : T.checkSquare} color={denied ? destructive(t, 0.85) : block.decision ? fg(t, 0.75) : muted(t)} />
+        <RowIcon box={20} size={16} source={!block.decision ? T.question : denied ? N.x : T.checkSquare} color={block.decision && !denied ? fg(t, 0.75) : muted(t)} />
       ) : null
       return (
         <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
           {/* `IconSwap` loader → check once the request is answered. */}
-          {icon ?? <ApprovalStatus decided={!!block.decision} color={fg(t, 0.75)} />}
+          {icon ?? (denied ? <RowIcon box={20} size={16} source={N.x} color={muted(t)} /> : <ApprovalStatus decided={!!block.decision} color={fg(t, 0.75)} />)}
           <Label color={color} lineHeight={ROW_LINE} truncate>
             {text}
           </Label>
@@ -469,8 +470,6 @@ export const WorkRow = memo(function WorkRow({
         </div>
       )
     }
-    case 'history':
-      return <HistoryRow block={block} />
     case 'user':
       // A message sent mid-turn sits between work rows with a bubble's breathing room.
       return <MidTurnMessage parts={block.message.parts} at={block.at} />

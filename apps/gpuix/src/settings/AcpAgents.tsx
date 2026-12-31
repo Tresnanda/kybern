@@ -4,6 +4,8 @@
 // terminal, removing it) is in the row's ··· menu and opens under the row. The agents you can add list popular ones first,
 // each with Install; the confirmation says in plain words what Kybern will do. The daemon installs at the registry's exact
 // version and never updates by itself.
+import { pickProgramDialog } from '../platform/os.ts'
+import { CommandField } from './CommandField.tsx'
 import { useState } from 'react'
 import { ACP_AGENTS_FEATURE, type AcpAgentSummary, type AcpAuthEnvVar, type AcpRegistryAgent, type TerminalInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { describe } from '../problems/describe.ts'
@@ -24,7 +26,6 @@ import { Collapse } from '../motion/kit.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { TextField } from '../kit/Field.tsx'
-import { TextArea } from '../kit/TextArea.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
@@ -34,7 +35,7 @@ import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { PageBlock, Row, Section, SectionHeading } from './controls.tsx'
 import { useAcpIcons } from './acpIcons.ts'
 import { useResource } from './resource.ts'
-import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder, shortDescription, splitArguments } from './acpAgentsModel.ts'
+import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder, shortDescription } from './acpAgentsModel.ts'
 
 /** How many agents "Agents you can add" shows before "Show all". */
 const FIRST_PAGE = 6
@@ -131,7 +132,7 @@ function AgentRow({ agent, icon, changed }: { agent: AcpAgentSummary; icon?: str
         <AlertDialogDescription>{agent.agent.source === 'registry' ? 'Its keys and the files Kybern installed are deleted. Threads that used it keep their history.' : 'Its keys are deleted. Your program stays where it is, and threads that used it keep their history.'}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="acp-remove-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="acp-remove-cancel">Cancel</AlertDialogClose>
         <AlertDialogClose variant="destructive" testId="acp-remove-confirm" onClick={() => void remove()}>{`Remove ${agent.name}`}</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>
@@ -226,20 +227,23 @@ function KeysPanel({ agent, changed, onClose }: { agent: AcpAgentSummary; change
 function CommandPanel({ agent, onDone }: { agent: AcpAgentSummary; onDone: (saved: boolean) => void }) {
   const t = useTheme()
   const [program, setProgram] = useState(agent.agent.program)
-  const [args, setArgs] = useState((agent.agent.args ?? []).join('\n'))
+  const [args, setArgs] = useState(agent.agent.args ?? [])
   const [busy, setBusy] = useState(false)
   const facts = agentFacts(agent)
   const local = agent.agent.source === 'local'
   const save = async () => {
     setBusy(true)
-    try { await requireClient().call('acp.agents.update', { instance: agent.instance, program: program.trim(), ...(local ? { args: splitArguments(args) } : {}) }); toast.success(`${agent.name} saved`); onDone(true) }
+    try { await requireClient().call('acp.agents.update', { instance: agent.instance, program: program.trim(), ...(local ? { args } : {}) }); toast.success(`${agent.name} saved`); onDone(true) }
     catch (error) { toastProblem(error, { action: `save ${agent.name}’s command` }) } finally { setBusy(false) }
   }
   return <Inset>
-    <FieldLabel>Program</FieldLabel>
-    <TextField testId={`acp-command-program-${agent.instance}`} label="Program" mono placeholder="/usr/local/bin/my-agent" value={program} onChange={setProgram} width="100%" />
-    {local && <FieldLabel>Arguments, one per line</FieldLabel>}
-    {local && <TextArea testId={`acp-command-args-${agent.instance}`} label="Arguments, one per line" placeholder={'--acp'} value={args} onChange={setArgs} width="100%" minRows={2} maxRows={6} style={{ fontFamily: FONT_MONO }} />}
+    <FieldLabel>{local ? 'Command' : 'Program'}</FieldLabel>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      {local
+        ? <CommandField testId={`acp-command-program-${agent.instance}`} label="Command" placeholder="my-agent --acp" program={program} args={args} onChange={(next, rest) => { setProgram(next); setArgs(rest) }} />
+        : <TextField testId={`acp-command-program-${agent.instance}`} label="Program" mono placeholder="/usr/local/bin/my-agent" value={program} onChange={setProgram} width="100%" />}
+      <ChooseProgram testId={`acp-command-choose-${agent.instance}`} onPick={setProgram} />
+    </div>
     <Label color={t.textTertiary} size={12} lineHeight={16}>{[...facts.can, `Not yet in Kybern: ${facts.cannot.replace(/^No /, '').toLowerCase()}`].join(' · ')}</Label>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
       <Button testId={`acp-command-cancel-${agent.instance}`} variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
@@ -270,27 +274,41 @@ function TerminalPanel({ agent, onClose }: { agent: AcpAgentSummary; onClose: ()
   </Inset>
 }
 
+/** `/usr/local/bin/my-agent` → "My agent". */
+const programName = (program: string) => {
+  const words = (program.trim().split(/[\\/]/).at(-1) ?? '').replace(/\.(?:exe|cmd|[cm]?js|py|sh)$/i, '').split(/[-_ ]+/).filter(Boolean).join(' ')
+  return words && words[0]!.toUpperCase() + words.slice(1)
+}
+/** Picks the program instead of typing its path (this computer only: the picker can't see another machine). */
+function ChooseProgram({ testId, onPick }: { testId: string; onPick: (program: string) => void }) {
+  if (!activeEnvironment().local) return null
+  return <Button testId={testId} onClick={() => void pickProgramDialog().then((picked) => { if (picked) onPick(picked) })}>Choose…</Button>
+}
+
 /** "Add your own": a program you already have, run without a shell. */
 function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
   const t = useTheme()
   const [name, setName] = useState('')
   const [program, setProgram] = useState('')
-  const [args, setArgs] = useState('')
+  const [args, setArgs] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  // Named after its program until the person names it.
+  const usual = programName(program)
   const add = async () => {
     setBusy(true)
-    try { const agent = await requireClient().call('acp.agents.add_local', { name: name.trim(), program: program.trim(), args: splitArguments(args) }); toast.success(`${agent.name} added`); onDone(true) }
+    try { const agent = await requireClient().call('acp.agents.add_local', { name: name.trim() || usual, program: program.trim(), args }); toast.success(`${agent.name} added`); onDone(true) }
     catch (error) { toastProblem(error, { action: 'add the agent' }) } finally { setBusy(false) }
   }
-  const ready = !!name.trim() && !!program.trim() && !busy
+  const ready = !!program.trim() && !busy
   return <div testId="acp-local-form" style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 18, paddingRight: 18, paddingBottom: 16 }}>
+    <FieldLabel>Command</FieldLabel>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <CommandField testId="acp-local-program" label="Command" autoFocus placeholder="my-agent --acp" program={program} args={args} onChange={(next, rest) => { setProgram(next); setArgs(rest) }} onSubmit={() => { if (ready) void add() }} />
+      <ChooseProgram testId="acp-local-choose" onPick={setProgram} />
+    </div>
     <FieldLabel>Name</FieldLabel>
-    <TextField testId="acp-local-name" label="Name" placeholder="My agent" value={name} onChange={setName} width="100%" />
-    <FieldLabel>Program</FieldLabel>
-    <TextField testId="acp-local-program" label="Program" mono placeholder="/usr/local/bin/my-agent" value={program} onChange={setProgram} width="100%" />
-    <FieldLabel>Arguments, one per line</FieldLabel>
-    <TextArea testId="acp-local-args" label="Arguments, one per line" placeholder={'--acp'} value={args} onChange={setArgs} width="100%" minRows={2} maxRows={6} style={{ fontFamily: FONT_MONO }} />
-    <Label color={t.textTertiary} size={12} lineHeight={16}>Kybern runs the program directly, without a shell. It must speak the Agent Client Protocol.</Label>
+    <TextField testId="acp-local-name" label="Name" placeholder={usual || 'My agent'} value={name} onChange={setName} width="100%" />
+    <Label color={t.textSecondary} size={12} lineHeight={16}>It must speak the Agent Client Protocol.</Label>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
       <Button testId="acp-local-cancel" variant="ghost" size="sm" disabled={busy} onClick={() => onDone(false)}>Cancel</Button>
       <Button testId="acp-local-add" variant="primary" size="sm" busy={busy} disabled={!ready} onClick={() => void add()}>Add agent</Button>
@@ -338,6 +356,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
       : agent.allows_override && own?.id !== agent.id ? <Button testId={`acp-own-${agent.id}`} size="sm" onClick={() => { setOwn(agent); setOwnProgram('') }}>Use my copy</Button> : null
   const ownForm = (agent: AcpRegistryAgent) => own?.id === agent.id && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
     <TextField testId={`acp-own-program-${agent.id}`} label={`${agent.name} program`} mono autoFocus placeholder="/usr/local/bin/agent" value={ownProgram} onChange={setOwnProgram} width="100%" />
+    <ChooseProgram testId={`acp-own-choose-${agent.id}`} onPick={setOwnProgram} />
     <Button testId={`acp-own-add-${agent.id}`} variant="primary" size="sm" disabled={!ownProgram.trim() || !!busy} onClick={() => setPending({ agent, program: ownProgram.trim() })}>Add</Button>
     <Button variant="ghost" size="sm" onClick={() => setOwn(null)}>Cancel</Button>
   </div>
@@ -458,7 +477,7 @@ function InstallConfirm({ open, pending, icon, onClose, onInstall }: { open: boo
       </div>
     </div>
     <AlertDialogFooter variant="bare">
-      <AlertDialogClose variant="outline" testId="acp-install-cancel" block>Cancel</AlertDialogClose>
+      <AlertDialogClose variant="secondary" testId="acp-install-cancel" block>Cancel</AlertDialogClose>
       <AlertDialogClose variant="default" testId="acp-install-go" block onClick={() => onInstall(agent, program)}>{program ? 'Add agent' : 'Install'}</AlertDialogClose>
     </AlertDialogFooter>
   </AlertDialog>

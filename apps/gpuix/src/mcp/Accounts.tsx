@@ -4,7 +4,7 @@
 // name; projects and threads pick the account in their tool settings.
 import { useRef, useState } from 'react'
 import { MCP_FIRST_ACCOUNT, type McpAccount, type McpServerEntry, type McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
-import { Field } from '../environments/kit.tsx'
+import { Field } from '../kit/Dialog.tsx'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../kit/AlertDialog.tsx'
 import { Avatar } from '../kit/Avatar.tsx'
 import { Button } from '../kit/Button.tsx'
@@ -67,7 +67,7 @@ export function AccountsField({ entry, onChanged }: { entry: McpServerEntry; onC
           <AlertDialogDescription>{removing.values ? 'Kybern forgets these values. Projects and threads that use this account switch to the default.' : 'Kybern forgets this sign-in. Projects and threads that use this account switch to the default.'}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose variant="outline" testId="mcp-account-remove-cancel">Cancel</AlertDialogClose>
+          <AlertDialogClose variant="secondary" testId="mcp-account-remove-cancel">Cancel</AlertDialogClose>
           <AlertDialogClose variant="destructive" testId="mcp-account-remove-confirm" onClick={() => void call(`remove ${removing.label}`, () => toolsClient(machine).call('mcp.accounts.remove', { name: entry.name, account: removing.id }))}>Remove account</AlertDialogClose>
         </AlertDialogFooter>
       </>}

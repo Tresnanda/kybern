@@ -38,7 +38,7 @@ for (const theme of themes) {
         const text = await painted()
         assert.ok(text.includes('Which branch should the pull request target?') && text.includes('Something else…') && text.includes('Send'), 'the question is the title, the free row and Send show')
         assert.ok(!text.includes('Question 1 of 1') && !text.includes('Write your own answer'), 'no "1 of 1", no old free-answer copy')
-        assert.ok(text.includes('to choose') && /\b3\b/.test(text), 'the hint counts every row (1–3)')
+        assert.ok(/\b3\b/.test(text) && !text.includes('to choose'), 'every row has its number, and nothing repeats them')
       }
       if (mode === 'a-preview' || mode === 'a-markdown') { await card().press('down'); assert.ok((await app.getByTestId('question-split').count()) === 1, 'a 700 pt card shows the preview beside the rows') }
       if (mode === 'b-narrow') assert.ok((await app.getByTestId('question-split').count()) === 0, 'a 440 pt card opens the preview under the row')
@@ -51,7 +51,7 @@ for (const theme of themes) {
       if (mode === 'b-clamp') {
         assert.ok((await painted()).includes('Show all 10 lines'), 'a long preview clamps at six lines')
         await shot(mode)
-        await card().press('cmd-e')
+        await card().press(process.platform === 'darwin' ? 'cmd-e' : 'ctrl-e')
         await settle()
         assert.ok((await painted()).includes('Show less'), '⌘E expands the preview')
         await shot('b-clamp-expanded')

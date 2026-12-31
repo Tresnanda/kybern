@@ -9,6 +9,7 @@ import { shortSandboxName } from '../../../../packages/kybern-client/src/sandbox
 import type { Project, ProjectId } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
+import { MenuIcon, MenuLead } from '../kit/menuRow.tsx'
 import { digitsWidth, Tabular } from '../kit/Tabular.tsx'
 import { useControls } from '../kit/controls.ts'
 import { glyphOfMachine, machineHub } from '../machines/index.ts'
@@ -30,7 +31,7 @@ import { useFooterFit } from './footerWidth.tsx'
 import { revealItem } from './listReveal.ts'
 import { finishMachineSetup } from './machineSetup.ts'
 import { chooseMachine, loadGroupPaths, type MachineTarget } from './machineTarget.ts'
-import { CheckMark, muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
+import { muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
 import { listRowStyle, PickerPanel, RailRowContent, railStyle, SectionHeader, useRailRow } from './PickerPanel.tsx'
 import { LIST_PAD, PANE_WIDTH, PANEL_WIDTH, RAIL_GAP, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 import {
@@ -326,7 +327,7 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
       onClick={() => onPick(row)}
       style={{ ...listRowStyle(t, { selected: row.checked, active }), ...(row.detail ? { minHeight: 38, paddingTop: 4, paddingBottom: 4 } : { height: ROW_HEIGHT }) }}
     >
-      {row.glyph && <PlaceIcon glyph={row.glyph} size={14} />}
+      {row.glyph && (row.glyph.kind === 'machine' || row.glyph.kind === 'service' ? <MenuLead><PlaceIcon glyph={row.glyph} size={16} /></MenuLead> : <MenuIcon source={row.glyph.kind === 'sandboxes' ? N.sandboxes : N.laptop} />)}
       {row.size ? (
         <SizeLine size={row.size} cpuDigits={cpuDigits} memoryDigits={memoryDigits} />
       ) : (
@@ -335,10 +336,9 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
             <Label color={t.text} lineHeight={18} truncate style={{ flexGrow: 1, minWidth: 0 }}>{row.action.do === 'join' ? shortSandboxName(row.title, row.hint ? 20 : 32) : row.title}</Label>
             {hint}
           </div>
-          {row.detail && <Label color={t.textSecondary} size={13} lineHeight={17} truncate>{row.detail}</Label>}
+          {row.detail && <Label color={t.textTertiary} size={12} lineHeight={17} truncate>{row.detail}</Label>}
         </div>
       )}
-      <CheckMark color={t.text} visible={row.checked} />
     </div>
   )
 })

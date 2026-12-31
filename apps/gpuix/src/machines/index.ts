@@ -134,3 +134,6 @@ export function glyphOfMachine(machineId: string): MachineGlyph {
 export const clientFor = (machineId: string): KybernClient => machineHub().clientFor(machineId)
 export const clientForThread = (threadId: string, machineId?: string): KybernClient => machineHub().clientForThread(threadId, machineId)
 export const clientForProject = (projectId: string, machineId?: string): KybernClient => machineHub().clientForProject(projectId, machineId)
+
+/** Whether a machine is one of this person's: paused and offline ones are, removed ones are not. */
+export const hasMachine = (machineId: string): boolean => !!machineHub().set.connection(machineId)

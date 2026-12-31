@@ -8,9 +8,9 @@ export const PANE_WIDTH = 300
 export const PANEL_WIDTH = RAIL_WIDTH + PANE_WIDTH + 2
 /** The tallest a panel gets; its list scrolls. */
 export const PANEL_HEIGHT = 404
-export const ROW_RADIUS = 6.4
+export const ROW_RADIUS = 8
 /** Row heights in the list: a plain row, a row with its description line (4 + 18 + 17 + 4), a section header. */
-export const ROW_HEIGHT = 28
+export const ROW_HEIGHT = 30
 export const DESCRIBED_ROW_HEIGHT = 43
 export const HEADER_HEIGHT = 35
 /** The list's top and bottom padding. */

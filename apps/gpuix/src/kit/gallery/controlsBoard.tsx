@@ -8,7 +8,6 @@ import { IconButton } from '../IconButton.tsx'
 import { Kbd } from '../Kbd.tsx'
 import { NumberField } from '../NumberField.tsx'
 import { PickerChip } from '../PickerChip.tsx'
-import { Radio } from '../Radio.tsx'
 import { RadioRow } from '../RadioRow.tsx'
 import { SearchField } from '../SearchField.tsx'
 import { Segmented } from '../Segmented.tsx'
@@ -53,7 +52,6 @@ function Board() {
         <Row title="token"><Group><TokenChip onRemove={noop}>Calculator</TokenChip><TokenChip onRemove={noop}>Notes</TokenChip><TokenChip>src/date.ts</TokenChip></Group></Row>
         <Head>Checkbox, radio, switch</Head>
         <Row title="checkbox"><Group><Checkbox testId="b-check" aria-label="a" /><Checkbox aria-label="b" defaultChecked /><Checkbox aria-label="c" indeterminate /><Checkbox aria-label="d" disabled /><Checkbox aria-label="e" disabled defaultChecked /><Checkbox aria-label="f" invalid /></Group></Row>
-        <Row title="radio"><Group><Radio checked={false} /><Radio checked /><Radio checked={false} disabled /><Radio checked disabled /></Group></Row>
         <Row title="switch"><Group><Switch aria-label="a" /><Switch aria-label="b" defaultChecked /><Switch aria-label="c" disabled /><Switch aria-label="d" disabled defaultChecked /></Group></Row>
         <Head>Segmented and slider</Head>
         <Row title="md 28"><Segmented aria-label="material" value={seg} onChange={setSeg} options={[{ value: 'solid', label: 'Solid' }, { value: 'translucent', label: 'Translucent' }]} /></Row>

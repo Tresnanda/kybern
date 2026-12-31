@@ -1,5 +1,6 @@
 // The create/edit popover (`docs/specs/spaces.md` §7.6), anchored to the "+" tile or the space's
 // tile: a live preview with the name, an image well, eight swatches and the icon grid.
+import { lighter } from '../kit/menuRow.tsx'
 import { problemSentence } from '../problems/sentence.ts'
 import { useGpuixRequired, type EventPayload, type PublicInstance } from '@gpuix/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -220,7 +221,7 @@ export function SpaceEditor({ mode, space, still }: { mode: 'create' | 'edit'; s
         >
           {uploading ? <Spinner size={14} color={t.textSecondary} />
             : hasImage && (previewImage || stored.kind === 'image') ? <SpaceLogo space={preview} size={44} previewImage={previewImage} />
-            : <Icon source={N.imageUpload} size={18} color={fileHover ? t.link : t.textTertiary} style={{ pointerEvents: 'none' }} />}
+            : <Icon source={lighter(N.imageUpload)} size={16} color={fileHover ? t.link : t.textTertiary} style={{ pointerEvents: 'none' }} />}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flexGrow: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: -8 }}>
@@ -307,7 +308,7 @@ function Cell({ index, label, glyph, selected, fill, fg, focused, onPick }: { in
         ...(focused ? { borderWidth: 2, borderColor: t.composerFocusBorder } : {}),
       }}
     >
-      {glyph ? <Icon source={glyph} size={18} color={selected ? fg : tone(t, 0.62)} /> : <Label color={selected ? fg : tone(t, 0.62)} size={13} weight={600}>{label ?? ''}</Label>}
+      {glyph ? <Icon source={lighter(glyph)} size={16} color={selected ? fg : t.textTertiary} /> : <Label color={selected ? fg : tone(t, 0.62)} size={13} weight={600}>{label ?? ''}</Label>}
     </div>
   )
 }

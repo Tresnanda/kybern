@@ -1,6 +1,7 @@
 // The Issues tab of the Pull requests page (#217): one repository's issues in the pull request list's column, filtered by state
 // (Open / Closed), search, labels and assignee on GitHub's side and paged ("Show more"); the selected issue, with its comments and
 // the action that starts a thread from it, beside it. An issue link in a chat opens here (`openIssue.ts`).
+import { ListEmpty } from '../ListEmpty.tsx'
 import { useContentWidth } from '../../shell/panel.ts'
 import { Tag01Icon, User02Icon } from '@hugeicons/core-free-icons'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
@@ -143,10 +144,7 @@ export function IssuesPage() {
   }
 
   if (!choice) return <div testId="page-issues" style={{ ...column, flexGrow: 1 }}>
-    <div style={{ ...column, gap: 10, padding: 24, paddingTop: 64 }}>
-      <Label color={t.text} size={16} weight={500}>No GitHub projects</Label>
-      <Label color={t.textSecondary} size={13}>Add a project with a GitHub remote to see its issues here.</Label>
-    </div>
+    <ListEmpty title="No GitHub projects" body="Add a project with a GitHub remote to see its issues here." />
   </div>
 
   const labelWord = labels.length === 0 ? 'Labels' : labels.length === 1 ? labels[0]! : `${labels.length} labels`
@@ -198,7 +196,7 @@ export function IssuesPage() {
     {selected !== null
       ? <IssueDetail key={`${key}:${selected}`} project={choice.project} number={selected} {...(choice.repo ? { repo: choice.repo } : {})} onBack={() => select(null)} showBack={!wide} width={available - (wide ? list.width : 0)} />
       : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <Label color={t.textTertiary} size={15}>Select an issue</Label>
+        {issues.length > 0 && <Label color={t.textTertiary} size={15}>Select an issue</Label>}
       </div>}
   </div>
 }

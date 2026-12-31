@@ -18,7 +18,7 @@ import { getNav } from '../nav/store.ts'
 import { openThread } from '../nav/history.ts'
 import { parseThreadLink } from '../../../../packages/kybern-client/src/forkMachine.ts'
 import { Button } from '../kit/Button.tsx'
-import { observeElementBounds } from '../native/layout.ts'
+import { observeElementBounds, scrollOffsetOf } from '../native/layout.ts'
 import { onWindowVisibility } from '../native/visibility.ts'
 import { useApp } from '../state.ts'
 import { EASE_OUT, REDUCED_MOTION, Label, ink, useTheme } from '../ui.tsx'
@@ -180,7 +180,7 @@ export function NoteEditor({ id, compact = false, width, onClose }: { id: string
   }, [renderer, compact, id, outlineSignature, room, size.height, outline, snap.phase])
   const scrollToHeading = (y: number) => {
     const at = editorTop()
-    const offset = scroller.current ? renderer?.getScrollOffset?.(scroller.current.id) : null
+    const offset = scroller.current ? scrollOffsetOf(renderer, scroller.current.id) : null
     if (!at || !offset || !scroller.current) return
     const contentY = at.box.y - at.view.y - (offset[1] ?? 0) + y
     renderer?.scrollTo?.(scroller.current.id, 0, -Math.max(0, contentY - 96))

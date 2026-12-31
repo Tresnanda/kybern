@@ -15,7 +15,7 @@ import { useControls } from '../kit/controls.ts'
 import { MachineChoice, MachineChoices } from '../machines/MachineChoices.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { glyphOfMachine } from '../machines/index.ts'
-import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../environments/kit.tsx'
+import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { EnvFileList, FolderField, ProgressBar, targetClient, useProvisionPlan } from './parts.tsx'
 import { useMachineLive } from '../machines/away.ts'
@@ -26,7 +26,7 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   const t = useTheme()
   const c = useControls()
   const Frame = inline
-    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 560, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
+    ? ({ children, testId }: { children: ReactNode; testId?: string; onClose: () => void; width: number; busy?: boolean }) => <div testId={testId} style={{ display: 'flex', flexDirection: 'column', width: 560, alignSelf: 'center', borderRadius: 16, borderWidth: 1, borderColor: c.ink(0.1), backgroundColor: t.v('--popover') }}>{children}</div>
     : Dialog
   const [sourceId, setSourceId] = useState<string | null>(null)
   const context = useMemo(() => provisionContextOf(projectId, machineId, sourceId), [projectId, machineId, sourceId])
@@ -72,14 +72,16 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
   if (status) {
     const done = status.phase === 'done'
     const failed = status.phase === 'failed' || status.phase === 'cancelled'
+    // The title already says it was added; what is left to say is the env files.
+    const doing = done ? provisionStatusText(status).split(' · ')[1] ?? '' : provisionStatusText(status)
     const where = status.result?.project.path ?? status.path ?? ''
     return <Frame onClose={dismiss} width={560} testId="provision-sheet">
-      <DialogHeader title={done ? `Added to ${status.target_name}` : failed ? `Unable to add ${project}` : COPY.adding(status.target_name)} description={done ? `${project} is in the sidebar on ${status.target_name} now.` : failed ? 'Nothing else changed on either machine.' : 'You can close this; it keeps going and waits if the machine goes offline.'} onClose={dismiss} />
+      <DialogHeader title={done ? `Added to ${status.target_name}` : failed ? `Unable to add ${project}` : COPY.adding(status.target_name)} description={done ? undefined : failed ? 'Nothing else changed on either machine.' : 'You can close this; it keeps going.'} onClose={dismiss} />
       <DialogBody footer>
         <div testId="provision-status" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <TargetSummary machineId={status.target} name={status.target_name} line={where ? displayPath(where, plan?.target_home, plan?.target.os) : ''} />
           {!done && <ProgressBar fraction={provisionFraction(status)} failed={failed} />}
-          {failed ? <ErrorText testId="provision-error">{provisionStatusText(status)}</ErrorText> : <Label color={t.textSecondary} size={13} lineHeight={20}>{provisionStatusText(status)}</Label>}
+          {failed ? <ErrorText testId="provision-error">{provisionStatusText(status)}</ErrorText> : doing && <Label color={t.textSecondary} size={13} lineHeight={20}>{doing}</Label>}
         </div>
       </DialogBody>
       <DialogFooter>
@@ -89,8 +91,8 @@ export function ProvisionSheet({ projectId, machineId, close, inline = false }: 
     </Frame>
   }
 
-  return <Frame onClose={dismiss} width={560} testId="provision-sheet">
-    <DialogHeader title={title} description={COPY.sheetDescription(target?.machineName ?? 'The machine', source?.machineName ?? 'this machine')} onClose={dismiss} />
+  return <Frame onClose={dismiss} busy={busy} width={560} testId="provision-sheet">
+    <DialogHeader title={title} onClose={dismiss} />
     <DialogBody footer scroll>
       {!context || !source ? <Hint>{context ? `No machine that has ${project} is online to send it.` : 'This project is not on any machine of your network.'}</Hint> : <>
         {context.instances.length > 1 && <Field label={COPY.from}><div role="radiogroup" aria-label={COPY.from} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

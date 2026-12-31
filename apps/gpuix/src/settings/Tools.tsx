@@ -20,7 +20,7 @@ import { useControls } from '../kit/controls.ts'
 import { Icon } from '../icons.tsx'
 import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, shownName, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
-import { draftFromFound, draftFromServer, emptyDraft, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
+import { draftFromFound, draftFromServer, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
 import { peerLine, peerTransport } from '../mcp/choices.ts'
 import { featuresOfMachine, pickToolsMachine, toolsClient, toolsMachineOf, toolsMachineOptions, toolsSupport, ToolsMachine, usePickedToolsMachine, useToolsMachine } from '../mcp/machine.ts'
 import { PeerServerSheet } from '../mcp/PeerServerSheet.tsx'
@@ -28,6 +28,7 @@ import { ServerDialog } from '../mcp/ServerDialog.tsx'
 import { ServerTile } from '../mcp/ServerTile.tsx'
 import { forgetSignIn, onSignedIn, pendingSignIn, signInFinished, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
 import { TokenDialog } from '../mcp/TokenDialog.tsx'
+import { AddServer } from '../mcp/AddServer.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Tip } from '../nav/overlay.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
@@ -207,6 +208,7 @@ function Gateway() {
   const found = useResource('mcp.found', {}, true, machine)
   const layer = useContext(SettingsLayer)
   const [editing, setEditing] = useState<Editing | null>(null)
+  const [pasting, setPasting] = useState(false)
   const [token, setToken] = useState<CatalogEntry | null>(null)
   const [shared, setShared] = useState<McpPeerServerEntry | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
@@ -257,6 +259,12 @@ function Gateway() {
       toastProblem(error, { action: `add ${entry.name}`, ...where })
     } finally { setAdding(null) }
   }
+  /** Pasted servers are in the list: one at an address that asks for a sign-in opens it, as a catalog service does. */
+  const added = (next: McpServersListResult, names: string[]) => {
+    setPasting(false); changed(next)
+    for (const name of names) if (next.servers.find((entry) => entry.name === name)?.server.transport.type === 'http')
+      void client().call('mcp.check', { name }).then((entry) => { servers.patch(name, entry); if (needsSignIn(entry)) void signInTo(name, machine) }, () => { /* its row says what is wrong */ })
+  }
   const yours = sortServers(entries).filter((entry) => {
     const service = catalogEntryOf(entry)
     const transport = entry.server.transport
@@ -276,7 +284,7 @@ function Gateway() {
     <PageBlock blockRef={toolbar}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 32 }}>
         <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0 }}><SearchField testId="mcp-search" label="Search tools" placeholder="Search tools" value={query} onChange={setQuery} width="100%" /></div>
-        <Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} onClick={() => setEditing({ draft: emptyDraft() })}>Add custom</Button>
+        <Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} onClick={() => setPasting(true)}>Add server</Button>
       </div>
     </PageBlock>
     {servers.error && !servers.list && <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} {...where} testId="mcp-servers-problem" /></div></PageBlock>}
@@ -313,6 +321,7 @@ function Gateway() {
       onCheck={(name) => actions.check(name)}
       onAccountsChanged={changed}
     />}
+    {pasting && <AddServer taken={names} onClose={() => setPasting(false)} onAdded={added} />}
     {sharedNow && <PeerServerSheet peer={sharedNow} onClose={() => setShared(null)} />}
     {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}</>)}
   </>

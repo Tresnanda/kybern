@@ -7,7 +7,7 @@ import { useState, type ReactNode, type Ref } from 'react'
 import { Icon } from '../icons.tsx'
 import { SCALE } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
-import { useTheme } from '../ui.tsx'
+import { ink, useTheme } from '../ui.tsx'
 import { glyphSource } from './Button.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 
@@ -27,6 +27,8 @@ export interface IconButtonProps {
   onKeyboard?: () => void
   /** Glyph size; defaults to 14 at `sm` and 16 above. */
   glyph?: number
+  /** Dim until the pointer is on it: an action that repeats down a list (a project's New thread). */
+  quiet?: boolean
   /** Overrides the rest glyph colour (a status colour). */
   color?: string
   /** Replaces the glyph (a spinner, or a glyph that swaps on change); `icon` is then unused. */
@@ -46,13 +48,13 @@ export interface IconButtonProps {
   ref?: Ref<PublicInstance>
 }
 
-export function IconButton({ icon, label, size = 'md', active = false, secondary = false, disabled = false, onClick, onKeyboard, glyph, color, children, onFocus, onBlur, onMouseEnter, onMouseLeave, onMouseDown, tabIndex, testId, style, ref }: IconButtonProps) {
+export function IconButton({ icon, label, size = 'md', active = false, secondary = false, quiet = false, disabled = false, onClick, onKeyboard, glyph, color, children, onFocus, onBlur, onMouseEnter, onMouseLeave, onMouseDown, tabIndex, testId, style, ref }: IconButtonProps) {
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
   const [hover, setHover] = useState(false)
   const lit = (hover || false) && !disabled
-  const fg = disabled ? c.disabled.fg : active ? c.iconButton.activeFg : color ? color : lit || secondary ? t.text : t.iconSecondary
+  const fg = disabled ? c.disabled.fg : active ? c.iconButton.activeFg : color ? color : lit || secondary ? t.text : quiet ? ink(t, t.variant === 'dark' ? 0.4 : 0.5) : t.iconSecondary
   const rest = active ? c.iconButton.activeBg : secondary ? c.secondary.bg : 'rgba(0, 0, 0, 0)'
   return (
     <div

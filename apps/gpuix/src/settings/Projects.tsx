@@ -49,13 +49,13 @@ export function Projects() {
   return <>
     <Section title="When a thread settles">
       {projects.length > 1 && <Row title="Project"><Select label="Project" testId="projects-select" value={project.id} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: p.name }))} /></Row>}
-      <Row title="Settle threads" description="A thread settles when you archive it, or after it sits idle this long. Finishing a turn never settles it.">
+      <Row title="Settle threads" description="Archived threads settle at once.">
         <Select label="Settle threads" testId="projects-settle-after" value={cleanup.settle_after ?? 'never'} onChange={(value) => change({ settle_after: value as SettleAfter })} options={SETTLE_CHOICES} />
       </Row>
       <Row title="Stop what a thread started when it settles" description="Dev servers and other processes its agent or terminals left running.">
         <Switch aria-label="Stop what a thread started when it settles" testId="projects-stop-on-settle" checked={!!cleanup.stop_on_settle} onCheckedChange={(stop_on_settle) => change({ stop_on_settle })} />
       </Row>
-      <Row title="Clean build output when archiving" description="Removes the build folders below from the thread’s worktree. Source, tracked files and files in use stay.">
+      <Row title="Clean build output when archiving" description="Source, tracked files and files in use stay.">
         <Switch aria-label="Clean build output when archiving" testId="projects-clean-on-archive" checked={!!cleanup.clean_on_archive} onCheckedChange={(clean_on_archive) => change({ clean_on_archive })} />
       </Row>
       <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />

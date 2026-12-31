@@ -259,7 +259,7 @@ function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: 
       wrapTab={(id, node) => <TabSlot id={id as DockTab}>{node}</TabSlot>}
     />
     <Menu align="end" minWidth={196} testId="dock-add" trigger={() => <KitIconButton icon={N.plus} label="Add panel" />}>
-      {panels.map((panel) => <MenuItem key={panel.id} id={panel.id} icon={panel.icon} label={panel.label} shortcut={dock.tabs.includes(panel.id) ? 'Open' : undefined} testId={`dock-add-${panel.id}`} onSelect={() => select(panel.id, keyboard)} />)}
+      {panels.map((panel) => <MenuItem key={panel.id} id={panel.id} icon={panel.icon} label={panel.label} checked={tab === panel.id} testId={`dock-add-${panel.id}`} onSelect={() => select(panel.id, keyboard)} />)}
       {threadId && <>
         <MenuSeparator />
         <MenuLabel>Open beside the chat</MenuLabel>

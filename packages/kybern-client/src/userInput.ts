@@ -175,6 +175,16 @@ export function parseKybernMention(path: string): { kind: "note" | "task"; id: s
   return null
 }
 
+/** One of Kybern's own tools, picked in the composer ("@Preview"): the daemon expands `kybern://tool/<id>` into the ask in the provider's copy. */
+export const TOOL_MENTION_PREFIX = "kybern://tool/"
+export type KybernTool = "computer" | "preview" | "agents" | "schedule" | "tasks"
+
+/** The mention part for a tool. A daemon that predates tool chips passes the name on ("@Kybern preview"). */
+export function toolMentionPart(tool: KybernTool, label: string): MentionPart {
+  if (tool === "computer") return { type: "mention", name: COMPUTER_MENTION_SKILL.name, path: COMPUTER_MENTION_PATH, display_name: label }
+  return { type: "mention", name: `Kybern ${tool}`, path: `${TOOL_MENTION_PREFIX}${tool}`, display_name: label }
+}
+
 const mentionLabel = (value: string, fallback: string) => value.replace(/\s+/g, " ").trim() || fallback
 
 /** The mention part for a note. The chip reads as the note's title. */

@@ -20,7 +20,8 @@ import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { sandboxServiceName } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { N } from '../nav/glyphs.ts'
 import { openThread } from '../nav/history.ts'
-import { Dialog, DialogHeader, muted } from '../nav/overlay.tsx'
+import { Dialog, muted } from '../nav/overlay.tsx'
+import { DialogHeader } from '../kit/Dialog.tsx'
 import { getNav, setNav, useNav } from '../nav/store.ts'
 import { useDock } from './store.ts'
 import { Chevron } from '../sidebar/rows.tsx'
@@ -125,7 +126,7 @@ export function Agents({ thread }: { thread: Thread }) {
 
   return <>
     {error?.action === 'remove the worktree' ? <div style={{ padding: 8 }}><WorktreeProblem error={error.error} action={error.action} /></div> : <ErrorLine error={error?.error} action={error?.action} retry={() => setReload((n) => n + 1)} projectId={ownProjectId(thread)} />}
-    {!rows.length ? loaded && !error ? <DockEmpty lineage instant={dockInstant} icon={N.users} title="No agents yet" body="Ask the agent to delegate work to another agent; children appear here." /> : null : <>
+    {!rows.length ? loaded && !error ? <DockEmpty lineage instant={dockInstant} icon={N.users} title="No agents yet" body="Agents this thread delegates to show up here." /> : null : <>
       <Section label={lineageSummary(counts) || `${counts.total} ${counts.total === 1 ? 'agent' : 'agents'}`}>
         {stoppable.length >= 2 && <Button variant="ghost" size="sm" danger disabled={busy} onClick={() => void run('stop the agents', () => Promise.all(stoppable.map((th) => requireThreadClient(thread.id).call('threads.interrupt', { thread_id: th.id }))))}>Stop all</Button>}
       </Section>
@@ -135,7 +136,7 @@ export function Agents({ thread }: { thread: Thread }) {
         </virtual-list>
       </div>
     </>}
-    {removing && <Dialog onClose={() => { if (!busy) setRemoving(null) }} width={420} testId="dock-remove-worktree">
+    {removing && <Dialog busy={busy} onClose={() => { if (!busy) setRemoving(null) }} width={420} testId="dock-remove-worktree">
       <DialogHeader title="Remove this worktree?" description={`${removing?.title || 'This agent'} left its worktree on disk because it has unmerged changes. Removing it deletes those files from ${osLabels().thisComputerInline}. The branch is deleted only if already merged.`} onClose={() => { if (!busy) setRemoving(null) }} />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 12 }}>
         <Button size="lg" disabled={busy} onClick={() => setRemoving(null)}>Cancel</Button>

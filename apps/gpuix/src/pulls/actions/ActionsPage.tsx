@@ -3,6 +3,7 @@
 // every branch, latest push first, with its pull request), filtered by status and workflow (read from GitHub) and by branch
 // (as you type); the selected run, or the form that starts a workflow, beside it. Lists refresh every 10 s while a run in them is in progress, every 60 s otherwise, and not at
 // all while the window is hidden (`refreshDelay`). Every list read also feeds the finished-run notices (`watch.ts`).
+import { ListEmpty } from '../ListEmpty.tsx'
 import { useContentWidth } from '../../shell/panel.ts'
 import { asError } from '../../../../../packages/kybern-client/src/problem.ts'
 import { PlayIcon } from '@hugeicons/core-free-icons'
@@ -188,10 +189,7 @@ function ActionsTab() {
   const showList = wide || (selected === null && !dispatching)
 
   if (!choice) return <div testId="page-actions" style={{ ...column, flexGrow: 1 }}>
-    <div style={{ ...column, gap: 10, padding: 24, paddingTop: 64 }}>
-      <Label color={t.text} size={16} weight={500}>No GitHub projects</Label>
-      <Label color={t.textSecondary} size={13}>Add a project with a GitHub remote to see its workflow runs here.</Label>
-    </div>
+    <ListEmpty title="No GitHub projects" body="Add a project with a GitHub remote to see its workflow runs here." />
   </div>
 
   return <div {...PR_SCROLL_LAYOUT} testId="page-actions" onMouseMove={measure} style={{ display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 }}>
@@ -237,25 +235,20 @@ function ActionsTab() {
         onClose={() => setDispatching(false)} onStarted={() => { setDispatching(false); refresh(n => n + 1) }} />
       : selected !== null ? <RunDetail key={`${key}:${selected}${opened ? `:${focusSeq}` : ''}`} target={choice} runId={selected} {...(opened ? { initial: opened } : {})} listed={selectedRun} {...(reference ? { reference } : {})} usual={usual} width={detailWidth} height={windowHeight} showBack={!wide} visible={visible} onBack={() => setSelected(null)} onActive={setSelectedActive} onChanged={() => refresh(n => n + 1)} />
       : wide && <div style={{ ...column, flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 }}>
-        <Label color={t.textTertiary} size={15}>Select a run</Label>
+        {runs.length > 0 && <Label color={t.textTertiary} size={15}>Select a run</Label>}
       </div>}
   </div>
 }
 
 /** The header's repository menu; `testId` names it for the page that uses it (Actions, Issues). */
 export function RepoPicker({ choices, current, onPick, testId = 'actions-repo' }: { choices: Choice[]; current: Choice; onPick: (c: ActionsRepo) => void; testId?: string }) {
-  const t = useTheme()
   const groups = [...new Set(choices.filter(c => c.repo).map(c => c.projectId))]
   return <Menu testId={testId} align="start" width={264} trigger={open => <PickerChip size="sm" open={open} truncate maxWidth={260} label={`Repository: ${current.name}`}>{current.repo ? current.name.split(' / ').pop()! : current.name}</PickerChip>}>
-    {choices.filter(c => !c.repo).map(c => <MenuItem key={repoKey(c)} id={repoKey(c)} testId={`${testId}-${c.projectId}`} label={c.name} iconNode={<Lead on={repoKey(c) === repoKey(current)} color={t.link} />} onSelect={() => onPick(c)} />)}
+    {choices.filter(c => !c.repo).map(c => <MenuItem key={repoKey(c)} id={repoKey(c)} testId={`${testId}-${c.projectId}`} label={c.name} checked={repoKey(c) === repoKey(current)} onSelect={() => onPick(c)} />)}
     {groups.map(id => <div key={id} style={column}>
       <MenuSeparator />
       <MenuLabel>{choices.find(c => c.projectId === id)!.project.name}</MenuLabel>
-      {choices.filter(c => c.projectId === id && c.repo).map(c => <MenuItem key={repoKey(c)} id={repoKey(c)} label={c.name.split(' / ').pop()!} iconNode={<Lead on={repoKey(c) === repoKey(current)} color={t.link} />} onSelect={() => onPick(c)} />)}
+      {choices.filter(c => c.projectId === id && c.repo).map(c => <MenuItem key={repoKey(c)} id={repoKey(c)} label={c.name.split(' / ').pop()!} checked={repoKey(c) === repoKey(current)} onSelect={() => onPick(c)} />)}
     </div>)}
   </Menu>
-}
-
-function Lead({ on, color }: { on: boolean; color: string }) {
-  return <div style={{ width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{on && <Icon source={N.check} size={14} color={color} />}</div>
 }

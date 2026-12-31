@@ -226,13 +226,8 @@ export function totalLabel(t: Totals, mode: ImportMode): TotalLabel {
   return { kind: 'chats', chats: t.chats, noun: noun(t.chats, 'chat') }
 }
 
-export const MODE_CAPTION: Record<ImportMode, string> = {
-  latest: `Brings in the ${LATEST_CHATS} most recent chats from each project.`,
-  all: 'Brings in every chat. Big projects take a little longer.',
-  none: 'Adds the projects without their chats.',
-}
 export const MODE_OPTIONS: readonly { value: ImportMode; label: string }[] = [
-  { value: 'latest', label: `Latest ${LATEST_CHATS}` },
+  { value: 'latest', label: `Latest ${LATEST_CHATS} each` },
   { value: 'all', label: 'All chats' },
   { value: 'none', label: 'Don’t import chats' },
 ]

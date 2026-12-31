@@ -171,7 +171,7 @@ function DeleteSchedule() {
         <AlertDialogDescription>It stops running and its run history is removed. The threads it started stay.</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogClose variant="outline" testId="delete-schedule-cancel">Cancel</AlertDialogClose>
+        <AlertDialogClose variant="secondary" testId="delete-schedule-cancel">Cancel</AlertDialogClose>
         <AlertDialogClose variant="destructive" testId="delete-schedule-confirm" onClick={() => { void deleteSchedule(listKey(schedule.holder, schedule.id)); openSchedule(null) }}>Delete schedule</AlertDialogClose>
       </AlertDialogFooter>
     </AlertDialog>

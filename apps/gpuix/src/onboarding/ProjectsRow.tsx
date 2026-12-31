@@ -1,5 +1,5 @@
-// One project row (SPEC §4): checkbox · name and path · per-harness badges · count line and age. Surface and a 1 px ring; checked is
-// an accent ring and the tile shadow. Rows are a fixed 60 px (the list is a virtual list with known heights). Everything that moves
+// One project row (SPEC §4): checkbox · name and path · per-harness badges · count line and age. Surface and a hairline; the checkbox
+// and the name's ink say what is picked. Rows are a fixed 60 px (the list is a virtual list with known heights). Everything that moves
 // is paint-only: the drop-in on arrival, the slide that makes room (FLIP), the count line rewriting after a mode change, the
 // import bar and the pop. The scene's stores own all state, so a row that scrolls out and back keeps its checkmark and its progress.
 import { memo, useRef, useState } from 'react'
@@ -26,8 +26,6 @@ export function badgesFor(row: Row, rowWidth: number) {
   const shown = [...row.providers].filter((p) => p.sessions > 0).sort((a, b) => b.sessions - a.sessions).slice(0, BADGE_MAX)
   return { shown, width: shown.reduce((n, p) => n + badgeWidth(p.sessions), 0) + Math.max(0, shown.length - 1) * 4 }
 }
-
-const tileShadow = (variant: 'light' | 'dark') => ({ offsetX: 0, offsetY: 5, blurRadius: 14, spreadRadius: -6, color: variant === 'dark' ? 'rgba(0, 0, 0, 0.55)' : 'rgba(13, 13, 13, 0.26)' })
 
 export const ProjectRow = memo(function ProjectRow({ row, rank, rowWidth, arrival, flip }: { row: Row; rank: number; rowWidth: number; arrival?: Arrival; flip?: Flip }) {
   const t = useTheme()
@@ -59,7 +57,6 @@ export const ProjectRow = memo(function ProjectRow({ row, rank, rowWidth, arriva
   const badges = badgesFor(row, rowWidth)
   // Padding 14 + 16, the 1 px ring, the gaps between children (14 each), the check, the badges and the right column are fixed; the text takes the rest.
   const textWidth = Math.max(120, rowWidth - (badges.width > 0 ? 104 + badges.width : 90) - RIGHT_W)
-  const ring = checked ? t.text : t.cardEdge
   const toggle = () => { if (!locked) toggleRow(root) }
 
   return (
@@ -84,9 +81,8 @@ export const ProjectRow = memo(function ProjectRow({ row, rank, rowWidth, arriva
           paintTransform={stateTransform({ opacity: dimmed ? 0.45 : 1 }, { duration: 0.25 })}
           style={{
             position: 'relative', display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 14, width: '100%', height: ROW_H, paddingLeft: 14, paddingRight: 16, borderRadius: 16,
-            backgroundColor: t.surface, borderWidth: 1, borderColor: ring, cursor: locked ? 'default' : 'pointer',
-            ...(checked ? { boxShadow: tileShadow(t.variant) } : {}),
-            ...(locked ? {} : { hover: { borderColor: checked ? t.text : ink(t, 0.22) }, focusVisible: { outlineWidth: 2, outlineColor: t.accentBlue, outlineOffset: 1 } }),
+            backgroundColor: t.surface, borderWidth: 1, borderColor: t.cardEdge, cursor: locked ? 'default' : 'pointer',
+            ...(locked ? {} : { hover: { borderColor: ink(t, 0.22) }, focusVisible: { outlineWidth: 2, outlineColor: t.accentBlue, outlineOffset: 1 } }),
             ...(PATCHED_NATIVE ? {} : { opacity: dimmed ? 0.45 : 1 }),
           }}
         >

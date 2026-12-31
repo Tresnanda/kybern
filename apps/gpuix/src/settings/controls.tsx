@@ -1,8 +1,9 @@
 
+import { MENU } from '../kit/menuRow.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import type { PublicInstance } from '@gpuix/react'
 import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { PickerMenu, PickerItem, CheckMark } from '../composer/Menu.tsx'
+import { PickerMenu, PickerItem } from '../composer/Menu.tsx'
 
 
 
@@ -51,8 +52,8 @@ export function Select({ value, onChange, options, label, disabled, testId, comp
   const current = options.find((o) => o.value === value)
   return <PickerMenu open={open} testId={testId} disabled={disabled} side="bottom" align="end" minWidth={190} onOpenChange={(next) => { setOpen(next); setQuery('') }} trigger={() => <SelectTrigger label={label} mark={current?.mark} open={open} disabled={disabled} minWidth={compact ? 96 : 144} maxWidth={248}>{current?.label ?? value}</SelectTrigger>}>
     {options.length > 10 && <SearchField label={`Search ${label}`} value={query} onChange={setQuery} width={230} />}
-    <virtual-list style={{ width: 250, height: Math.max(28, Math.min(filtered.length, 9) * 28) }}>
-      {filtered.map((option) => <PickerItem key={option.value} id={option.value} testId={testId ? `${testId}-${option.value}` : undefined} disabled={option.disabled} onSelect={() => onChange(option.value)} style={{ height: 28 }}>{option.mark && <ProviderMark kind={option.mark} size={12} />}<Label color={t.text} size={12} truncate style={{ flexGrow: 1 }}>{option.label}</Label><CheckMark color={t.text} visible={option.value === value} /></PickerItem>)}
+    <virtual-list style={{ width: 250, height: Math.max(MENU.row, Math.min(filtered.length, 9) * MENU.row) }}>
+      {filtered.map((option) => <PickerItem selected={option.value === value} key={option.value} id={option.value} testId={testId ? `${testId}-${option.value}` : undefined} disabled={option.disabled} onSelect={() => onChange(option.value)} style={{ height: MENU.row }}>{option.mark && <ProviderMark kind={option.mark} size={14} />}<Label color={t.text} truncate style={{ flexGrow: 1 }}>{option.label}</Label></PickerItem>)}
     </virtual-list>
   </PickerMenu>
 }

@@ -65,10 +65,13 @@ import { AskBlock, isAsked, type AskedBlock } from '../ui/AskBlock.tsx'
 import { asksWithBlock } from '../../../../packages/kybern-client/src/ui/question.ts'
 import { alpha, cachedMarkdownTheme, Chevron, fg, META, muted, Para, ROW_LINE, RowIcon, TEXT } from './kit.tsx'
 import { over } from '../theme.ts'
-import { Collapse, Rise } from '../motion/kit.tsx'
-import { Shimmer } from './motion.tsx'
+import { Collapse, enterTransform, Rise } from '../motion/kit.tsx'
+import { Shimmer, useFresh } from './motion.tsx'
 import { agentName } from '../requests/model.ts'
 import { TurnProblem, TurnTextProblem } from './TurnProblem.tsx'
+import { moveLineOf, isCarriedTurn, olderElsewhere, type MoveLine } from './moved.ts'
+import { openMovedCopy } from '../fork/follow.ts'
+import { machineHub } from '../machines/index.ts'
 import { silenceNotice } from '../../../../packages/kybern-client/src/silence.ts'
 import { accountNotice } from '../../../../packages/kybern-client/src/accountNotices.ts'
 import { sandboxNotice } from '../../../../packages/kybern-client/src/sandboxRecovery.ts'
@@ -86,6 +89,31 @@ function tasksOf(work: readonly Block[]): Map<string, RuntimeTask> {
   const map = new Map<string, RuntimeTask>()
   for (const block of work) if (block.kind === 'runtime_task' && block.task.tool_call_id) map.set(block.task.tool_call_id, block.task)
   return map
+}
+
+/** One line where a thread changed machines; what came before and after it is one conversation (`moved.ts`). */
+function MovedLine({ line, at }: { line: MoveLine; at: string }) {
+  const t = useTheme()
+  const machineId = useApp(s => s.selectedMachineId) ?? machineHub().localMachineId
+  const text = `Moved from ${line.from} to ${line.to ?? (machineId ? machineName(machineId) : 'this computer')}`
+  const fresh = useFresh(at)
+  const arrival = useMemo(() => fresh ? enterTransform('label') : undefined, [fresh])
+  return (
+    <div testId="moved-line" role="separator" aria-label={text} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 4, paddingBottom: 16 }}>
+      <div style={{ height: 1, minWidth: 16, flexGrow: 1, backgroundColor: t.border }} />
+      <div paintTransform={arrival} style={{ display: 'flex', flexShrink: 1, minWidth: 0 }}><Label color={muted(t)} size={12} lineHeight={16} truncate>{text}</Label></div>
+      <div style={{ height: 1, minWidth: 16, flexGrow: 1, backgroundColor: t.border }} />
+    </div>
+  )
+}
+
+/** A very long thread leaves its oldest messages on the machine it came from. */
+function OlderElsewhere({ history }: { history: Extract<Block, { kind: 'history' }> }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: 16 }}>
+      <Button size="sm" variant="ghost" testId="moved-older" onClick={() => openMovedCopy(history.fromThread, history.fromMachine)}>{`Earlier messages on ${history.fromMachineName}`}</Button>
+    </div>
+  )
 }
 
 export function DateSeparator({ at }: { at: string }) {
@@ -144,6 +172,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   const t = useTheme()
   const subagentThread = useApp(s => s.open.thread?.subagent ? s.open.thread : null)
   const subagent = !!subagentThread
+  const move = moveLineOf(group), older = olderElsewhere(group)
   const firstUserId = useApp(s => s.open.blocks.find(b => b.kind === 'user')?.id)
   // An optimistic send the daemon rejected (`composer/pending.ts`): its bubble stays, with Retry and Edit, and no turn runs.
   const send = usePendingSend(threadId, group.user?.id)
@@ -264,7 +293,9 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       {subagentThread && group.user?.id === firstUserId && <SubagentDivider thread={subagentThread} />}
-      {group.user && (
+      {older && <OlderElsewhere history={older} />}
+      {move && <MovedLine line={move} at={group.user!.at} />}
+      {group.user && !move && (
         <div ref={promptRef} highlight={promptMark.highlight} testId={`turn-user:${group.user.id}`} style={{ paddingBottom: running ? 20 : 16 }}>
           <UserBubble parts={group.user.message.parts} at={group.user.at} id={group.user.id} clampLines={subagent ? 6 : undefined} />
           {failed && <SendFailed threadId={threadId} id={send.id} error={send.error} parts={group.user.message.parts} />}
@@ -362,7 +393,7 @@ export const TurnFooter = memo(function TurnFooter({ group, threadId, isLast }: 
     if (!group.end) return
     for (const block of group.work) if (block.kind === 'tool' && block.outputOmitted && agentItemTool(block.call.name)?.write) void hydrateToolOutput(threadId, block)
   }, [threadId, group.work, group.end])
-  const diff = useTurnDiff(threadId, group.turnId, !!group.end)
+  const diff = useTurnDiff(threadId, group.turnId, !!group.end && !isCarriedTurn(group.turnId))
   return <div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 10 }}>
           {group.end && cards.below.map(card => <AgentItemCard key={card.id} result={card.result} inset={false} threadId={threadId} />)}
           {group.end?.error && (

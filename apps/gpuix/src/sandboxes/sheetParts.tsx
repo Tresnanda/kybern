@@ -3,13 +3,13 @@
 // way back from it, is the quiet button at the leading end. Nothing in the body looks like one of these buttons. A sheet keeps
 // its `Dialog` while its steps change, so going on or back never plays its entrance again.
 import type { ReactNode } from 'react'
-import { DialogBody, DialogFooter, Hint } from '../environments/kit.tsx'
+import { DialogHeader, DialogBody, DialogFooter, Hint } from '../kit/Dialog.tsx'
 import { Button } from '../kit/Button.tsx'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Dialog, DialogHeader, useDialogClose } from '../nav/overlay.tsx'
+import { Dialog, useDialogClose } from '../nav/overlay.tsx'
 import { openQuietly } from '../platform/os.ts'
 import { describe } from '../problems/describe.ts'
 import type { Failure } from '../problems/Line.tsx'

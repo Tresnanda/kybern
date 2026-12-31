@@ -599,6 +599,7 @@ impl Orchestrator {
             from_title: thread.title.clone(),
             items: history.items,
             omitted: history.omitted,
+            pinned: thread.pinned,
         };
         match hub.call(&item.target, PeerMoveCommit::NAME, serde_json::to_value(&commit).unwrap_or(Value::Null)).await {
             Ok(value) => match serde_json::from_value::<PeerMoveCommitResult>(value.clone()) {
@@ -1112,7 +1113,7 @@ impl Orchestrator {
             worktree: Some(worktree),
             cwd: path,
             provider_session_id: None,
-            pinned: false,
+            pinned: params.pinned,
             created_at: now,
             updated_at: now,
             last_seq: 0,

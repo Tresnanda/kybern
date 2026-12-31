@@ -1,6 +1,6 @@
-// The @ list's attached rows (#246): everything the draft already carries, in one inset panel with hairlines between rows. A
-// leading accent check says "attached"; the grey fill says "the row Enter acts on", and only that row shows a × (Enter, Backspace
-// and Delete remove it, as before). No count header and no "Attached"/"Remove" labels: the check and the × say it.
+// The @ list's attached rows (#246): everything the draft already carries, in one inset panel with hairlines between rows. The
+// panel's own fill says "attached"; the stronger one says "the row Enter acts on", and only that row shows a × (Enter, Backspace
+// and Delete remove it). No count header, no tick and no "Attached"/"Remove" labels: the panel and the × say it.
 import type { ReactNode } from 'react'
 import { Icon } from '../icons.tsx'
 import { useControls } from '../kit/controls.ts'
@@ -21,11 +21,10 @@ export interface AttachedRow {
 }
 
 const MEDIA = 20
-const CHECK = 14
 const GAP = 10
 const PAD = 8
-/** A hairline starts under the title: padding, check, gap, media, gap. */
-const SEPARATOR_INSET = PAD + CHECK + GAP + MEDIA + GAP
+/** A hairline starts under the title: padding, media, gap. */
+const SEPARATOR_INSET = PAD + MEDIA + GAP
 
 export function AttachedGroup({
   rows,
@@ -62,7 +61,7 @@ export function AttachedGroup({
                 display: 'flex',
                 alignItems: 'center',
                 gap: GAP,
-                minHeight: 36,
+                minHeight: 32,
                 paddingLeft: PAD,
                 paddingRight: PAD,
                 paddingTop: 6,
@@ -73,10 +72,7 @@ export function AttachedGroup({
                 hover: { backgroundColor: highlight },
               }}
             >
-              <div testId={`completion-attached-${row.index}`} style={{ display: 'flex', width: CHECK, height: CHECK, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon source={G.check} size={CHECK} color={controls.neutral.selFg} />
-              </div>
-              <div style={{ position: 'relative', display: 'flex', width: MEDIA, height: MEDIA, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+              <div testId={`completion-attached-${row.index}`} style={{ position: 'relative', display: 'flex', width: MEDIA, height: MEDIA, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
                 {row.preview ? (
                   <>
                     <img src={row.preview} objectFit="cover" style={{ width: MEDIA, height: MEDIA, borderRadius: 4, pointerEvents: 'none' }} />
