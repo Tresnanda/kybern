@@ -73,7 +73,7 @@ import { answersInBlock, pendingBlockQuestion, replyToQuestion, useQuestionDrawi
 import { registerThreadModelPicker, setThreadComposerFocus } from './composer/focus.ts'
 import { markLaunchEnter } from './draft/store.ts'
 import { handleCardKey, isRowCard } from './requests/actions.ts'
-import { agentCardKey, cardKeyHandler, focusCard, leaveAgentCard, setComposerEmpty } from './requests/ui.ts'
+import { agentCardKey, cardKeyHandler, focusCard, hasAgentCard, leaveAgentCard, setComposerEmpty } from './requests/ui.ts'
 import { noteKeystroke, openHeldCard } from './requests/typingGuard.ts'
 import { createDraftStore } from './composer/drafts.ts'
 import { kitOverlayOpen } from './kit/AlertDialog.tsx'
@@ -977,10 +977,11 @@ export function ComposerView(input: ComposerViewProps) {
     const m = e.modifiers
     if (m?.cmd || m?.alt || m?.ctrl || m?.shift) return false
     if (!empty || sending || !props.currentThreadId || !/^([1-9]|escape)$/.test(e.key ?? '')) return false
+    const threadId = props.currentThreadId
+    const route = cardRoute(pane.get().open.pendingApprovals[0]) ?? (hasAgentCard(threadId) ? (key: string) => agentCardKey(threadId, key) : null)
+    if (!route) return false
     // Last: off macOS the focus query waits on the UI thread, and this runs for every key typed anywhere.
     if (pane.frozen || !editor.current || renderer.getFocusedElementId?.() !== editor.current.id) return false
-    const threadId = props.currentThreadId
-    const route = cardRoute(pane.get().open.pendingApprovals[0]) ?? ((key: string) => agentCardKey(threadId, key))
     // Return is never taken from the composer, so a stray Enter cannot approve anything.
     if (!route(e.key!)) return false
     keyboardAnswer()

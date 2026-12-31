@@ -10,6 +10,8 @@ import { pngPixels } from '../../native/clip-pixels.ts'
 const out = process.env.KYBERN_VERIFY_OUTPUT ?? '/Users/mymac/projects/ade/previews/composer-tray/skill-token'
 mkdirSync(out, { recursive: true })
 const until = async (check: () => Promise<boolean>, label: string) => { for (let i = 0; i < 100; i++) { try { if (await check()) return } catch {} await Bun.sleep(40) } throw Error(`Timed out: ${label}`) }
+/** `--color-accent-blue` of each appearance (`shared/lib/kit/theme/theme.logic.ts`). */
+const accents = { dark: [0x6f, 0x97, 0xe8], light: [0x2f, 0x62, 0xcc] } as const
 for (const variant of ['dark', 'light'] as const) {
   const scratch = mkdtempSync(tmpdir() + '/gpuix-skill-')
   const f = await launchFixture(import.meta.dir + '/conversation.fixture.tsx', { GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: variant, KYBERN_DATA_DIR: scratch, KYBERN_CLIENT_CONFIG_DIR: scratch, KYBERN_GPUIX_CREDENTIALS_DIR: scratch, KYBERN_GPUIX_ENVIRONMENT: 'local', KYBERN_URL: '', KYBERN_TOKEN: '' })
@@ -30,15 +32,16 @@ for (const variant of ['dark', 'light'] as const) {
     console.log(`painted after pick: ${JSON.stringify(first.slice(first.indexOf('review-ui') - 12, first.indexOf('review-ui') + 14))}`)
     assert.ok(!first.includes('$review-ui'), 'the raw $review-ui token never paints')
     assert.ok(first.includes('  review-ui'), 'the chip label (icon room + name) paints at once')
-    // The text alone was right before the fix too; what was missing is the chip's accent (`--color-accent-blue`, #0169cc).
+    // The text alone was right before the fix too; what was missing is the chip's accent (`--color-accent-blue`).
     // Counted in logical pixels (the capture's scale is 2 on a Retina Mac, the display scale elsewhere), within 40 per channel.
     const box = await composer.bounds(), png = pngPixels(`${out}/picked-${variant}.png`)
     const scale = png.width / (await app.getByTestId('conversation-ready').bounds()).width
+    const [red, green, blue] = accents[variant]
     let hits = 0
     for (let y = Math.round(box.y * scale); y < Math.round((box.y + Math.min(box.height, 24)) * scale); y++) {
       for (let x = Math.round(box.x * scale); x < Math.round((box.x + 200) * scale); x++) {
         const [r, g, b] = png.at(x, y)
-        if (Math.abs(r! - 1) <= 40 && Math.abs(g! - 105) <= 40 && Math.abs(b! - 204) <= 40) hits++
+        if (Math.abs(r! - red) <= 40 && Math.abs(g! - green) <= 40 && Math.abs(b! - blue) <= 40) hits++
       }
     }
     const accent = hits / (scale * scale)
