@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.36.0-dev.4
+
+<!-- kybern-release-title: A calmer desktop, and videos in the reply -->
+<!-- kybern-release-summary: The whole desktop app has a cleaner look that is easier to scan, videos play where the agent put them, and a thread moves to another machine without breaking off. -->
+
+- **A new look, everywhere.** What you came for is the strongest thing on the screen, and the rest steps back. Dark mode is darker, blue is kept for the main action and links, and a selected row is filled instead of ticked. Menus, sheets and pickers all look the same now, and Usage has line charts.
+- **Videos play in the reply.** You see a picture from the video with a play button. Play it right there, or make it large. This works on Mac and Windows; on Linux a video opens in your own player.
+- **Continue on another machine.** Pick the machine and the same conversation goes on there, with one line that says it moved. If the agent is still working, it moves when the turn ends, and you can still change your mind. The sidebar lists the thread once.
+- **A shorter + menu.** Image, video or file, mentions, commands, and Kybern's own tools: Computer, Preview, Agents, Schedule and Tasks.
+- **Less to type when you add things.** Paste a link, a command or a settings snippet to add an MCP server, and Kybern fills in the rest. Setting up a project on several machines goes one machine at a time, and SSH machines come from your own SSH settings.
+- **Notices stay in front.** Toasts, alerts and small cards no longer disappear behind an embedded page.
+- **Fewer red error pages** when your computer is very busy.
+
+Update Kybern on each of your machines to get this.
+
 ## 0.36.0-dev.3
 
 <!-- kybern-release-title: Your sandboxes on one page -->
