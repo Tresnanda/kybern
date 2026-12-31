@@ -1,4 +1,4 @@
-import { setBoringSidebar, useBoringSidebar } from '../sidebar/boring.ts'
+import { setOneList, useOneList } from '../sidebar/oneList.ts'
 import { setAppearance } from '../settings/appearance.ts'
 import { StatusGlyph } from '../tasks/Glyphs.tsx'
 import { quickAdd, openTask, useTasks } from '../tasks/store.ts'
@@ -110,7 +110,7 @@ function PaletteDialog() {
   const close = () => setNav({ paletteOpen: false })
 
   const sandboxesOn = useSandboxesPage()
-  const boring = useBoringSidebar()
+  const oneList = useOneList()
   const groups = useMemo(() => {
     const kbd = (keys: string[]) => <Kbd keys={keys} />
     const projectName = (id: string) => (isFreeChatProject(id) ? 'Free chat' : (projects.find((p) => p.id === id)?.name ?? ''))
@@ -246,7 +246,7 @@ function PaletteDialog() {
       },
     ]
     // Found by name only, like Sandboxes.
-    const sidebarItems: Item[] = query.trim() ? [{ id: 'boring-sidebar', label: boring ? 'Turn off boring sidebar' : 'Turn on boring sidebar', keywords: 'toggle boring sidebar plain compact threads', group: 'Themes', icon: <MenuIcon source={N.layoutSidebar} />, run: () => setBoringSidebar(!boring) }] : []
+    const sidebarItems: Item[] = query.trim() ? [{ id: 'one-list', label: oneList ? 'Group threads by project' : 'Show threads in one list', keywords: 'sidebar boring flat inbox toggle', group: 'Themes', icon: <MenuIcon source={N.layoutSidebar} />, run: () => setOneList(!oneList) }] : []
     const projectItems: Item[] = projects
       .filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, projects, spaceId))
       .map((p) => ({
@@ -300,7 +300,7 @@ function PaletteDialog() {
     const matched = q ? [...all.filter((item) => `${item.label} ${item.keywords}`.toLowerCase().includes(q)), ...archivedItems] : all
     const order: Item['group'][] = ['Suggested', 'Threads', 'Notes', 'Tasks', 'Projects', 'Themes']
     return order.map((group) => ({ group, items: matched.filter((item) => item.group === group) })).filter((g) => g.items.length > 0)
-  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer, sandboxesOn, boring])
+  }, [archived, notes, threads, projects, taskMap, spaceId, spaces, spacesOn, selectedId, inSplit, history, settingsOpen, page, query, t, renamable, groupsOn, renderer, sandboxesOn, oneList])
 
   const flat = groups.flatMap((g) => g.items)
   const active = Math.min(highlight, Math.max(0, flat.length - 1))

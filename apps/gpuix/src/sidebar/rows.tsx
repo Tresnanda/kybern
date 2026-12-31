@@ -55,15 +55,14 @@ import { raisedFill, useGlass } from '../platform/glass.ts'
 import type { Theme } from '../theme.ts'
 import { beginProjectDrag, consumeProjectDrag, endProjectPending, trackProjectDrag } from './reorder.tsx'
 import { leftSource } from '../drag/leave.ts'
-import { filterSummary, isFiltering, providerLabel, threadAgents, type Row } from './model.ts'
+import { filterSummary, isFiltering, providerLabel, threadAgents } from './model.ts'
 import { pendingBadge } from '../../../../packages/kybern-client/src/threadAttention.ts'
 import { popAnimation, popTransform, usePopOnChange } from '../kit/Pop.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { SwapOnChange } from '../motion/kit.tsx'
 import { pressRow } from '../shell/motion.ts'
 import { TICK_GAP, TreeLines, type TreeShape } from '../tree/Tree.tsx'
-import { accent, accentActive, INSET, PLACED, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet, PLAIN_X } from './rowStyle.ts'
-import { plainStatus, type PlainStatus } from './boring.ts'
+import { accent, accentActive, INSET, PLACED, PLACED_ROW, THREAD_LABEL, THREAD_X, resting, restingIcon, ROW, quiet } from './rowStyle.ts'
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
@@ -78,14 +77,14 @@ function toggleProject(id: string) {
 }
 
 /** Whether a row has been hovered since it mounted: its glyph fades back only after a hover. */
-function useWasRevealed(reveal: boolean) {
+export function useWasRevealed(reveal: boolean) {
   const [was, setWas] = useState(false)
   if (reveal && !was) setWas(true)
   return was
 }
 
 /** `pr-[4.75rem]`: room for the revealed actions. */
-const ACTIONS_PAD = 76
+export const ACTIONS_PAD = 76
 /** The project row's trailing room for the New thread button, which never leaves: 4px clear of what stands before it. */
 const PROJECT_PAD = 24
 /** Room for an age ("59m", "Dec 12" is cut by the title's ellipsis first). */
@@ -100,12 +99,12 @@ const TRAILING = { position: 'absolute', top: 0, bottom: 0, right: 4, display: '
 /** amber-500 / dark:amber-300/90 (`StatusGlyph` pending dot). */
 const amberDot = (t: Theme) => (t.variant === 'dark' ? 'rgba(255, 210, 48, 0.9)' : '#fe9a00')
 /** amber-600 / dark:amber-300/90 (the "Pending" word). */
-const amberText = (t: Theme) => (t.variant === 'dark' ? 'rgba(255, 210, 48, 0.9)' : '#e17100')
+export const amberText = (t: Theme) => (t.variant === 'dark' ? 'rgba(255, 210, 48, 0.9)' : '#e17100')
 
 /** One native ancestor owns the entire row, including its revealed controls.
  * Child enter/leave counters become unbalanced when controls unmount on reflow.
  */
-function useHover() {
+export function useHover() {
   const [hover, setHover] = useState(false)
   return { hover, bind: {
     onMouseEnter: () => setHover(true),
@@ -114,7 +113,7 @@ function useHover() {
 }
 
 /** Right-click opens a context menu at the pointer. */
-function useContextMenu() {
+export function useContextMenu() {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   useSidebarRowLease(at !== null)
   return {
@@ -147,9 +146,6 @@ function LegacyIconButton({ size = 20, glyph = 14, tooltip, tooltipSide, ...rest
 }
 export { LegacyIconButton as IconButton }
 
-/** The boring sidebar's status words and folder dots. */
-const plainColor = (t: Theme, tone: PlainStatus['tone']) => tone === 'waiting' ? amberText(t) : tone === 'failed' ? t.red : tone === 'done' ? t.link : t.textTertiary
-
 export function Dot({ color, pop = false }: { color: string; /** Pops in (`t-pop`) when it mounts. */ pop?: boolean }) {
   return <div paintTransform={pop ? popTransform() : undefined} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, flexShrink: 0 }} />
 }
@@ -181,7 +177,7 @@ export function StatusGlyph({ status, activity, unread, pinned = false }: { stat
 }
 
 /** `DraftMarker`: the 12px pencil for an unsent composer draft. */
-function DraftMarker() {
+export function DraftMarker() {
   const t = useTheme()
   return (
     <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -288,7 +284,7 @@ function AddProjectButton() {
 
 // ---- section label ("Projects", with filter and add) ----
 
-export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { text?: string }) {
+export const SectionLabel = memo(function SectionLabel({ text = 'Projects', projects }: { text?: string; /** The one-list sidebar filters by project; folders don't need to. */ projects?: readonly Project[] }) {
   const t = useTheme()
   const filter = useNav((s) => s.filter)
   const threads = useNav(() => getState().threads)
@@ -305,7 +301,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
           <>
             <Label color={muted(t, 0.58)}>·</Label>
             <Label color={tone(t, 0.7)} truncate paintAnimation={summaryPop ? popAnimation() : undefined}>
-              {filterSummary(filter)}
+              {[filterSummary(filter), projects?.find((project) => project.id === filter.project)?.name].filter(Boolean).join(' · ')}
             </Label>
           </>
         )}
@@ -330,6 +326,16 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects' }: { 
                   onSelect={() => setNav({ filter: { ...getNav().filter, threads: value } })}
                 />
               ))}
+              {projects && projects.length > 1 && (
+                <>
+                  <MenuSeparator />
+                  <MenuLabel>Project</MenuLabel>
+                  <MenuItem id="project-all" label="All projects" checked={!filter.project} onSelect={() => setNav({ filter: { ...getNav().filter, project: null } })} />
+                  {projects.map((project) => (
+                    <MenuItem key={project.id} id={`project-${project.id}`} testId={`filter-project-${project.id}`} label={project.name} checked={filter.project === project.id} onSelect={() => setNav({ filter: { ...getNav().filter, project: project.id } })} />
+                  ))}
+                </>
+              )}
               {agents.length > 1 && (
                 <>
                   <MenuSeparator />
@@ -382,7 +388,6 @@ export const ProjectHeader = memo(function ProjectHeader({
   hasDraft,
   canMoveUp,
   canMoveDown,
-  plain,
 }: {
   project: Project
   first: boolean
@@ -393,7 +398,6 @@ export const ProjectHeader = memo(function ProjectHeader({
   hasDraft: boolean
   canMoveUp: boolean
   canMoveDown: boolean
-  plain?: Extract<Row, { kind: 'project' }>['plain']
 }) {
   const t = useTheme()
   const { hover, bind } = useHover()
@@ -445,8 +449,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           onAuxClick={menu.onAuxClick}
           onClick={() => {
             if (renaming || consumeProjectDrag(project.id)) return
-            // The boring sidebar's folder only opens and closes; its button starts a thread.
-            if (active || plain) toggleProject(project.id)
+            if (active) toggleProject(project.id)
             else newThread(project.id)
           }}
           style={{
@@ -489,8 +492,6 @@ export const ProjectHeader = memo(function ProjectHeader({
               <StatusGlyph status={status} activity={activity} />
             </div>
           )}
-          {plain?.tone && <Dot color={plainColor(t, plain.tone)} />}
-          {!!plain?.count && <Label color={t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{String(plain.count)}</Label>}
           <PadTween width={PROJECT_PAD} cancelGap={8} />
         </div>
         {/* The folder gives way to the disclosure control on hover; both leave with a fade when the pointer does. */}
@@ -523,13 +524,6 @@ export const ProjectHeader = memo(function ProjectHeader({
               <MenuItem id="down" icon={N.arrowDown} label="Move down" disabled={!canMoveDown} onSelect={() => move(1)} />
             </>
           )}
-          {plain && (
-            <>
-              <MenuSeparator />
-              {!getState().threads.some((thread) => thread.coordinator_project_id === project.id) && <MenuItem id="coordinator" testId="project-menu-coordinator" icon={N.users} label="Create coordinator" onSelect={() => newThread(project.id, 'coordinator')} />}
-              <MenuItem id="archived" testId="project-menu-archived" icon={N.archive} label="Archived threads" onSelect={() => setNav({ archived: { projectId: project.id } })} />
-            </>
-          )}
           <MoveToSpaceMenu project={project} />
           {canProvision(project.id) && <MenuItem id="provision" testId="project-menu-provision" icon={N.laptop} label={PROVISION_COPY.menu} onSelect={() => showDialog({ kind: 'provision', projectId: project.id })} />}
           <MenuSeparator />
@@ -551,6 +545,45 @@ const nameOf = (id: string) => getState().projects.find((p) => p.id === id)?.nam
 
 // ---- thread rows ----
 
+/** A thread's context menu, on either sidebar's row. `children` go first. */
+export function ThreadMenu({ thread, at, onClose, onRename, children }: { thread: Thread; at: NonNullable<ReturnType<typeof useContextMenu>['at']>; onClose: () => void; onRename: () => void; children?: ReactNode }) {
+  const remote = thread as StateThread
+  return (
+    <ContextMenu at={at} onClose={onClose} testId="thread-menu">
+      {children}
+      <MenuItem
+        id="rename"
+        icon={N.pencil}
+        label="Rename thread"
+        onSelect={onRename}
+      />
+      <MenuItem
+        id="pin"
+        icon={thread.pinned ? N.pinFilled : N.pin}
+        label={thread.pinned ? 'Unpin' : 'Pin'}
+        onSelect={() => void updateThread(thread.id, { pinned: !thread.pinned })}
+      />
+      {thread.older_at && !thread.pinned && (
+        <MenuItem id="move-out-of-older" testId="thread-menu-move-out-of-older" icon={N.arrowUp} label="Move out of Older" onSelect={() => void updateThread(thread.id, { move_out_of_older: true }).catch((e) => toastProblem(e, { action: 'move the thread out of Older', projectId: thread.project_id }))} />
+      )}
+      {!thread.coordinator_project_id && (
+        <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label={thread.keep_out_of_older ? 'Let it move to Older' : 'Never move to Older'} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
+      )}
+      {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
+      {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.worktree} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+      {!thread.sandbox && !thread.moved && forkTargetsOf(remote).length > 0 && <MenuItem id="move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+      <MenuSeparator />
+      <MenuItem id="right" icon={N.splitRight} label="Open to the right" disabled={!canOpenInSplit(thread.id, 'horizontal')} onSelect={() => { openThreadInSplit(thread.id, 'horizontal') }} />
+      <MenuItem id="below" icon={N.splitDown} label="Open below" disabled={!canOpenInSplit(thread.id, 'vertical')} onSelect={() => { openThreadInSplit(thread.id, 'vertical') }} />
+      <SandboxMenuItems thread={thread} lead />
+      <MenuSeparator />
+      {thread.worktree && !thread.sandbox && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
+      {thread.worktree && !thread.sandbox && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
+      <MenuItem id="archive" icon={N.archive} label="Archive" onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />
+    </ContextMenu>
+  )
+}
+
 export const ThreadRow = memo(function ThreadRow({
   thread,
   depth,
@@ -558,7 +591,6 @@ export const ThreadRow = memo(function ThreadRow({
   childrenOpen,
   nested,
   placed = false,
-  plain,
   last = false,
   rails = 0,
   selected,
@@ -573,7 +605,6 @@ export const ThreadRow = memo(function ThreadRow({
   childrenOpen: boolean
   nested: boolean
   placed?: boolean
-  plain?: 'line' | 'pinned'
   last?: boolean
   rails?: number
   selected: boolean
@@ -602,9 +633,7 @@ export const ThreadRow = memo(function ThreadRow({
   const inSplit = collectThreadPanes(splitRoot).some((pane) => pane.threadId === thread.id)
   const { renderer } = useGpuix()
   const rowRef = useRef<PublicInstance | null>(null)
-  const pending = useNav((s) => s.pending[thread.id])
-  const badge = plain ? null : pendingBadge(thread.status, pending)
-  const says = plain ? plainStatus(thread, activity, unread, pending) : null
+  const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
   const hasGlyph = thread.status !== 'idle' || !!activity || unread || !!badge
   const reveal = hover && !renaming
   const now = useMinute()
@@ -612,7 +641,7 @@ export const ThreadRow = memo(function ThreadRow({
   const wasRevealed = useWasRevealed(reveal)
   /** What the title's end needs: the actions, a state's glyph, or the age, which has the second line's end where there is one. */
   const trailing = reveal ? ACTIONS_PAD : hasGlyph || thread.pinned ? 28 : placed ? 16 : AGE_PAD
-  const worktree = thread.worktree && !thread.sandbox && !plain && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
+  const worktree = thread.worktree && !thread.sandbox && <Icon source={N.worktree} size={12} color={muted(t, 0.55)} />
   const age = <FadeBack play={wasRevealed}><Label color={placed ? t.textTertiary : muted(t, 0.62)} size={12} lineHeight={16}>{relativeTime(thread.updated_at, now)}</Label></FadeBack>
   const tree = useRowTree({ depth, last, rails, open: nested && childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15 })
   const commitRename = () => {
@@ -637,7 +666,7 @@ export const ThreadRow = memo(function ThreadRow({
           style={{
             ...ROW,
             ...(placed ? PLACED : {}),
-            paddingLeft: plain === 'pinned' ? ROW.paddingLeft : plain ? PLAIN_X : THREAD_X + depth * STEP,
+            paddingLeft: THREAD_X + depth * STEP,
             paddingRight: 0,
             overflow: 'hidden',
             userSelect: 'none',
@@ -646,9 +675,7 @@ export const ThreadRow = memo(function ThreadRow({
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          {plain === 'pinned'
-            ? <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon source={N.pinFilled} size={12} color={restingIcon(t)} /></div>
-            : !plain && <Mark kind={thread.provider.kind} tall={placed} />}
+          <Mark kind={thread.provider.kind} tall={placed} />
           <Lines place={placed && (
             <>
               <PlaceText thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />
@@ -689,8 +716,7 @@ export const ThreadRow = memo(function ThreadRow({
           </Lines>
           {!placed && worktree}
           {/* The trailing padding, less the row's 8px gap: the actions, a state's glyph, or the age. */}
-          {plain && !reveal && (says ? <Label color={plainColor(t, says.tone)} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{says.word}</Label> : age)}
-          {!placed && <PadTween width={plain && !reveal ? 0 : trailing - 8} />}
+          {!placed && <PadTween width={trailing - 8} />}
         </div>
         {childCount > 0 && (
           <ChildToggle
@@ -704,12 +730,12 @@ export const ThreadRow = memo(function ThreadRow({
         )}
         {/* The resting glyph and the hover actions share the row's right edge: the glyph fades back in as the actions fade out. The glyph box stays
             mounted so a status change cross-swaps (`StatusGlyph`); it is passive, so the actions above it keep the pointer. */}
-        {!placed && !plain && !reveal && !hasGlyph && !thread.pinned && (
+        {!placed && !reveal && !hasGlyph && !thread.pinned && (
           <div style={{ position: 'absolute', top: 0, bottom: 0, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             {age}
           </div>
         )}
-        {!reveal && !plain && (
+        {!reveal && (
           <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }}>
               <StatusGlyph status={badge ? 'awaiting-approval' : thread.status} activity={activity} unread={unread} pinned={thread.pinned} />
@@ -742,42 +768,7 @@ export const ThreadRow = memo(function ThreadRow({
         </div>
       </div>
       {nested && <TreeLines shape={tree} />}
-      {menu.at && (
-        <ContextMenu at={menu.at} onClose={menu.close} testId="thread-menu">
-          <MenuItem
-            id="rename"
-            icon={N.pencil}
-            label="Rename thread"
-            onSelect={() => {
-              setTitle(thread.title)
-              setRenaming(true)
-            }}
-          />
-          <MenuItem
-            id="pin"
-            icon={thread.pinned ? N.pinFilled : N.pin}
-            label={thread.pinned ? 'Unpin' : 'Pin'}
-            onSelect={() => void updateThread(thread.id, { pinned: !thread.pinned })}
-          />
-          {thread.older_at && !thread.pinned && (
-            <MenuItem id="move-out-of-older" testId="thread-menu-move-out-of-older" icon={N.arrowUp} label="Move out of Older" onSelect={() => void updateThread(thread.id, { move_out_of_older: true }).catch((e) => toastProblem(e, { action: 'move the thread out of Older', projectId: thread.project_id }))} />
-          )}
-          {!thread.coordinator_project_id && (
-            <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label={thread.keep_out_of_older ? 'Let it move to Older' : 'Never move to Older'} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
-          )}
-          {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
-          {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.worktree} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
-          {!thread.sandbox && !thread.moved && forkTargetsOf(remote).length > 0 && <MenuItem id="move-machine" icon={N.laptop} label="Continue on another machine…" onSelect={() => showDialog({ kind: 'move', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
-          <MenuSeparator />
-          <MenuItem id="right" icon={N.splitRight} label="Open to the right" disabled={!canOpenInSplit(thread.id, 'horizontal')} onSelect={() => { openThreadInSplit(thread.id, 'horizontal') }} />
-          <MenuItem id="below" icon={N.splitDown} label="Open below" disabled={!canOpenInSplit(thread.id, 'vertical')} onSelect={() => { openThreadInSplit(thread.id, 'vertical') }} />
-          <SandboxMenuItems thread={thread} lead />
-          <MenuSeparator />
-          {thread.worktree && !thread.sandbox && <MenuItem id="cleanup" icon={N.worktree} label="Remove worktree…" onSelect={() => showDialog({ kind: 'worktree', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
-          {thread.worktree && !thread.sandbox && <MenuItem id="branch" icon={N.branch} label={thread.worktree.branch} disabled onSelect={() => {}} />}
-          <MenuItem id="archive" icon={N.archive} label="Archive" onSelect={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))} />
-        </ContextMenu>
-      )}
+      {menu.at && <ThreadMenu thread={thread} at={menu.at} onClose={menu.close} onRename={() => { setTitle(thread.title); setRenaming(true) }} />}
     </div>
   )
 })
@@ -1018,21 +1009,6 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
   )
 })
 
-/** The boring sidebar's one Older shelf, headed like Recents. */
-export const OlderShelf = memo(function OlderShelf({ id, open, count, onToggle }: { id: string; open: boolean; count: number; onToggle: (id: string) => void }) {
-  const t = useTheme()
-  return (
-    <div style={{ paddingTop: 12, ...INSET }}>
-      <div testId="older-shelf" role="button" aria-expanded={open} onClick={() => onToggle(id)} style={{ ...ROW, gap: 4, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
-        <Label color={muted(t, 0.75)} size={13} weight={500}>Older</Label>
-        <Chevron open={open} size={12} color={muted(t, 0.65)} />
-        <div style={{ flexGrow: 1 }} />
-        {!open && <Label color={t.textTertiary} size={12} lineHeight={16}>{String(count)}</Label>}
-      </div>
-    </div>
-  )
-})
-
 /** The last row of a project with archived threads: opens their list. */
 export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId: string }) {
   const t = useTheme()
@@ -1052,11 +1028,11 @@ export const ArchivedRow = memo(function ArchivedRow({ projectId }: { projectId:
   )
 })
 
-export const MoreRow = memo(function MoreRow({ projectId, count, showAll, onToggle, older = false, plain = false }: { projectId: string; count: number; showAll: boolean; onToggle: (id: string) => void; older?: boolean; plain?: boolean }) {
+export const MoreRow = memo(function MoreRow({ projectId, count, showAll, onToggle, older = false }: { projectId: string; count: number; showAll: boolean; onToggle: (id: string) => void; older?: boolean }) {
   const t = useTheme()
   return (
     <div style={{ ...INSET }}>
-      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: plain ? PLAIN_X : THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
+      <div testId={`${older ? 'older-more' : 'more'}-${projectId}`} onClick={() => onToggle(projectId)} style={{ ...ROW, paddingLeft: THREAD_LABEL, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}>
         <Label color={quiet(t)} truncate>{showAll ? 'Show less' : `Show ${count} more`}</Label>
       </div>
     </div>

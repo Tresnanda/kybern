@@ -8,7 +8,6 @@
 // threads ends with its Archived row.
 import { agentKind } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import type { GoneCopy } from '../machines/merged.ts'
-import type { PlainStatus } from './boring.ts'
 import { orderProjects, threadMatchesFilter } from '@/state/sidebarOrganize'
 import { nestedThreadRows } from '../../../../packages/kybern-client/src/threadRows.ts'
 import { isChildThread, visibleSubagentThreads } from '../../../../packages/kybern-client/src/subagents.ts'
@@ -45,8 +44,6 @@ export type Row =
       hasDraft: boolean
       canMoveUp: boolean
       canMoveDown: boolean
-      /** The boring sidebar's folder: how many threads it hides while closed, and a dot for what they want. */
-      plain?: { count: number; tone: PlainStatus['tone'] | null }
     }
   | { kind: 'create-coordinator'; key: string; project: Project }
   /** A machine's copy of the project whose folder is gone there: add it again or remove it. */
@@ -61,17 +58,18 @@ export type Row =
       nested: boolean
       /** Says where it runs, on a second line. */
       placed?: boolean
-      /** The boring sidebar's one line, in a folder or among the pinned ones on top. */
-      plain?: 'line' | 'pinned'
+      /** A row of the one-list sidebar (`oneList.ts`): in full, or one line in the Older shelf. */
+      card?: 'full' | 'slim'
       /** Tree connectors (`flatTree`): the last of its siblings, and a bit per outer level whose stem runs on past it. */
       last?: boolean
       rails?: number
     }
   | { kind: 'child'; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
-  | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean; plain?: boolean }
+  | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Older group's disclosure; its threads follow while it is open. */
-  /** `count` makes it the boring sidebar's one shelf, for every project. */
-  | { kind: 'older'; key: string; projectId: string; open: boolean; count?: number }
+  | { kind: 'older'; key: string; projectId: string; open: boolean }
+  /** The one-list sidebar's Working and Older, closed until opened. */
+  | { kind: 'shelf'; key: string; title: string; count: number; open: boolean }
   /** Opens the project's archived threads. */
   | { kind: 'archived'; key: string; projectId: string }
   | { kind: 'no-threads'; key: string }
@@ -93,7 +91,7 @@ export function dismissedChildren(nav: Pick<NavState, 'dismissed' | 'children'>,
 }
 
 export function isFiltering(filter: SidebarFilter) {
-  return filter.threads !== 'all' || filter.agent !== null
+  return filter.threads !== 'all' || filter.agent !== null || !!filter.project
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -175,20 +173,9 @@ export function spaceProjects({ projects, space, nav }: SidebarInput): Project[]
   return orderProjects(projects.filter((p) => !isFreeChatProject(p.id) && inSpace(p.id, projects, space?.id ?? null)), nav.projectOrder)
 }
 
-/** What stands under "Projects" when there is no project to list; null when there is. */
-export function emptyRow({ nav, space }: SidebarInput, shown: Set<string> | null, projects: number, hasFree: boolean, matches: boolean): Row | null {
-  const filtering = isFiltering(nav.filter)
-  if (projects === 0) {
-    if ((space?.id ?? null) !== null) return { kind: 'empty-space', key: '__empty-space', onlySpace: (space?.count ?? 0) < 2 }
-    return { kind: 'message', key: '__none', text: 'No projects yet. Add a folder to see its threads here.' }
-  }
-  if (shown && shown.size === 0 && nav.attentionFilter && !filtering) return { kind: 'message', key: '__caught-up', text: "You're all caught up. No threads need attention." }
-  if (filtering && !matches) return { kind: 'message', key: '__filtered', text: `${filterEmptyText(nav.filter)}${hasFree ? ' in projects' : ''}.`, clearFilter: true }
-  return null
-}
-
 export function buildRows(input: SidebarInput): Row[] {
   const { nav } = input
+  const filtering = isFiltering(nav.filter)
   const rows: Row[] = []
   const shown = shownThreads(input)
 
@@ -210,15 +197,21 @@ export function buildRows(input: SidebarInput): Row[] {
     childrenByProject.set(child.project_id, list)
   }
 
+  const spaceId = input.space?.id ?? null
   const ordered = spaceProjects(input)
   const visibleProjects = shown
     ? ordered.filter((p) => (byProject.get(p.id) ?? []).some((t) => shown!.has(t.id)) || input.threads.some((t) => shown!.has(t.id) && t.coordinator_project_id === p.id))
     : ordered
 
   rows.push({ kind: 'label', key: '__projects', ...(input.space?.name ? { text: input.space.name } : {}) })
-  const empty = emptyRow(input, shown, ordered.length, free.length > 0, visibleProjects.length > 0)
-  if (empty) rows.push(empty)
-  else {
+  if (ordered.length === 0) {
+    if (spaceId !== null) rows.push({ kind: 'empty-space', key: '__empty-space', onlySpace: (input.space?.count ?? 0) < 2 })
+    else rows.push({ kind: 'message', key: '__none', text: 'No projects yet. Add a folder to see its threads here.' })
+  } else if (shown && shown.size === 0 && nav.attentionFilter && !filtering) {
+    rows.push({ kind: 'message', key: '__caught-up', text: "You're all caught up. No threads need attention." })
+  } else if (filtering && visibleProjects.length === 0) {
+    rows.push({ kind: 'message', key: '__filtered', text: `${filterEmptyText(nav.filter)}${free.length > 0 ? ' in projects' : ''}.`, clearFilter: true })
+  } else {
     visibleProjects.forEach((project, index) => {
       const threads = byProject.get(project.id) ?? []
       const coordinator = input.threads.find((t) => t.coordinator_project_id === project.id)

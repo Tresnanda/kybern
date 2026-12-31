@@ -41,7 +41,7 @@ const GAP = 12
 const HEADER = 30
 const END = 6
 const BLOCK_KINDS = new Set<Row['kind']>(['project', 'thread', 'child', 'more', 'no-threads', 'create-coordinator', 'older', 'archived'])
-export const inProjectBlock = (row: Row) => BLOCK_KINDS.has(row.kind) && !(row.kind === 'older' && row.count !== undefined)
+export const inProjectBlock = (row: Row) => BLOCK_KINDS.has(row.kind)
 
 export type Block = { id: string; keys: string[]; top: number; height: number }
 type Drag = {

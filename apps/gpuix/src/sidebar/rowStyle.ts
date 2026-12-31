@@ -9,14 +9,16 @@ export const INSET = { paddingLeft: 8, paddingRight: 8 } as const
 export const THREAD_X = 28
 /** Where a thread's title starts: its 16px mark and an 8px gap further in. Rows about a project's threads share the edge. */
 export const THREAD_LABEL = THREAD_X + 24
-/** Where a boring sidebar's title starts: under its folder's name, there being no mark. */
-export const PLAIN_X = 32
 /** A 30px row with an 8px radius. */
 export const ROW = { display: 'flex', alignItems: 'center', gap: 8, height: 30, flexShrink: 0, paddingLeft: 8, paddingRight: 8, borderRadius: 8, cursor: 'pointer' } as const
 /** A thread's row with where it runs under the title. The title's line stays where a 30px row has it, so marks, arrows and
  *  connectors don't move. */
 export const PLACED_ROW = 46
 export const PLACED = { height: PLACED_ROW, alignItems: 'flex-start', paddingTop: 5 } as const
+
+/** The one-list sidebar's row: project and status, title, then where it runs. Without the last line, for work on this computer only. */
+export const LIST_ROW = 68
+export const LIST_ROW_SHORT = 50
 
 /** Hover, and the row that is open. */
 export const accent = (t: Theme) => ink(t, t.variant === 'dark' ? 0.055 : 0.045)

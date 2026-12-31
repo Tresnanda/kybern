@@ -38,6 +38,8 @@ export interface NavHistory {
 export interface SidebarFilter {
   threads: 'all' | 'pinned' | 'working'
   agent: ProviderKind | null
+  /** One project's threads; offered by the one-list sidebar only. */
+  project?: string | null
 }
 
 export interface NavState {

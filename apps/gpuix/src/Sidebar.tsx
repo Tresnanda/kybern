@@ -3,15 +3,18 @@
 //
 // Native virtualization bounds paint; height-correct slots also bound rich
 // React mounts while keeping logical row identities and scroll anchors.
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EDGE_FADE } from './native/local-build.ts'
-import type { PublicInstance } from '@gpuix/react'
+import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
+import { observeElementBounds } from './native/layout.ts'
 import { SidebarWindow, type SidebarWindowEntry } from './sidebar/Window.tsx'
 import { getNav, setNav, useNav } from './nav/store.ts'
 import { filterByMachine } from './sidebar/MachineFilter.tsx'
 import { SidebarNav } from './sidebar/Nav.tsx'
-import { buildRows, type Row, type SidebarInput } from './sidebar/model.ts'
-import { buildBoringRows, openRow, SHELF, useBoringSidebar } from './sidebar/boring.ts'
+import { buildRows, spaceProjects, type Row, type SidebarInput } from './sidebar/model.ts'
+import { agentsAtWork, buildListRows, OLDER_SHELF, openRow, projectHues, useOneList } from './sidebar/oneList.ts'
+import { useListPulls } from './sidebar/listPulls.ts'
+import { ListRow, ShelfRow } from './sidebar/ListRow.tsx'
 import { BlockRow, inProjectBlock, setReorderContext } from './sidebar/reorder.tsx'
 import { DisclosureGroup, diffRows, liveGroups, markDisclosure, withGroups, rowHeight, type Group } from './sidebar/motion.tsx'
 import { Rise } from './motion/kit.tsx'
@@ -25,7 +28,6 @@ import {
   NoThreadsRow,
   GoneCopyRow,
   OlderRow,
-  OlderShelf,
   ArchivedRow,
   ProjectHeader,
   RecentsHeader,
@@ -40,7 +42,7 @@ import { hasMachine, machineHub, useMachines } from './machines/index.ts'
 import { withoutMovedCopies } from './machines/merged.ts'
 import { inCurrentSpace, useCurrentSpace } from './spaces/current.ts'
 import { useSpaces } from './spaces/store.ts'
-import { isFreeChatProject } from '../../../packages/kybern-client/src/types.ts'
+import { isFreeChatProject, type Project, type Thread } from '../../../packages/kybern-client/src/types.ts'
 
 /** `useState(() => !isLaunching())` (`views/Sidebar.tsx`): the list's first appearance at launch is plain; a surface mounted later, by its button, enters. */
 const LAUNCH_MS = 3000
@@ -77,9 +79,9 @@ export function Sidebar() {
   const omitted = useApp((s) => s.omitted)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
-  const boring = useBoringSidebar()
-  // The boring sidebar's folders say what the threads they hide want; the other one reads this in each row.
-  const pending = useNav((s) => (boring ? s.pending : undefined))
+  const oneList = useOneList()
+  // One list sorts by what threads wait for; with folders each row reads this itself.
+  const pending = useNav((s) => (oneList ? s.pending : undefined))
   const onHome = page === 'home'
   const rows = useMemo(
     () => {
@@ -99,9 +101,9 @@ export function Sidebar() {
         now: Date.now(),
         space: { id: space?.id ?? null, name: space && spaceCount >= 2 ? space.name : null, count: spaceCount },
       }
-      return boring ? buildBoringRows(input) : buildRows(input)
+      return oneList ? buildListRows(input) : buildRows(input)
     },
-    [boring, pending, space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
+    [oneList, pending, space, spaceCount, projects, threads, selectedId, draft, onHome, collapsed, showAll, omitted, expanded, children, activity, unread, dismissed, filter, attentionFilter, projectOrder, composerDrafts, attentionDismissals, olderOpen, archivedCounts, machines.length > 1, machineFilter],
   )
   const toggleChildren = useCallback((id: string, open: boolean) => {
     markDisclosure()
@@ -115,20 +117,20 @@ export function Sidebar() {
     setNav({ olderOpen: open })
   }, [])
   const loadOlder = useCallback((id: string) => {
-    // The boring sidebar's shelf is every project's: each loads its next ones.
-    const ids = id === SHELF ? Object.keys(getState().omitted).filter((project) => inCurrentSpace(project)) : [id]
+    // The one list's shelf is every project's: each loads its next ones.
+    const ids = id === OLDER_SHELF ? Object.keys(getState().omitted).filter((project) => inCurrentSpace(project)) : [id]
     for (const project of ids) void loadMoreThreads(project).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
   }, [])
   const toggleMore = useCallback((id: string) => {
     markDisclosure()
     // Rows the bounded list left out load first; the project then stays open.
-    if (!boring && (getState().omitted[id] ?? 0) > 0) {
+    if ((getState().omitted[id] ?? 0) > 0) {
       setShowAll((v) => ({ ...v, [id]: true }))
       void loadMoreThreads(id).catch((e) => console.error('[sidebar] Unable to load more threads:', e))
       return
     }
     setShowAll((v) => ({ ...v, [id]: !v[id] }))
-  }, [boring])
+  }, [])
   const freeDraftSelected = onHome && !selectedId && !draft.projectId
   // The thread rows on screen get their first page fetched ahead (at most 6, two at a time; `state.ts`).
   const threadRows = useRef(new Map<string, StateThread>())
@@ -156,7 +158,17 @@ export function Sidebar() {
   const [listNode, setListNode] = useState<PublicInstance | null>(null)
   const [boxNode, setBoxNode] = useState<PublicInstance | null>(null)
   setReorderContext(rows, listNode, boxNode)
-  const ctx = { selectedId: !onHome ? null : boring ? openRow(selectedId, children) : selectedId, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
+  const pulls = useListPulls(threads, oneList)
+  const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  const hues = useMemo(() => projectHues(allProjects), [allProjects])
+  const listProjects = useMemo(() => oneList ? spaceProjects({ projects, space: { id: space?.id ?? null }, nav: { projectOrder } } as SidebarInput) : undefined, [oneList, projects, space, projectOrder])
+  // The shelves stand at the foot of the panel while the list leaves room.
+  const renderer = useGpuixRequired()
+  const [boxHeight, setBoxHeight] = useState(0)
+  useEffect(() => boxNode && oneList ? observeElementBounds(renderer, boxNode.id, ({ rect }) => { if (rect) setBoxHeight(rect.height) }) : undefined, [renderer, boxNode, oneList])
+  const shelfAt = rows.findIndex((row) => row.kind === 'shelf')
+  const room = shelfAt < 0 ? 0 : Math.max(12, Math.floor(boxHeight - 12 - rows.reduce((sum, row) => sum + (rowHeight(row) ?? 60), 0)))
+  const ctx = { list: { byId, hues, pulls, children, projects: listProjects }, selectedId: !onHome ? null : oneList ? openRow(selectedId, children) : selectedId, activity, unread, composerDrafts, toggleChildren, toggleMore, toggleOlder, loadOlder }
   // `sidebar-surface-enter`: the actions and the list rise 4px into place when the panel appears (not at launch, not from the keyboard).
   const [enter] = useState(surfaceEnters)
 
@@ -167,7 +179,7 @@ export function Sidebar() {
       {/* Rows dissolve at both ends instead of being cut by a line: the first and last 10px are padding at rest. */}
       <div testId="sidebar-viewport" ref={setBoxNode} edgeFade={EDGE_FADE ? { top: 10, bottom: 16 } : undefined} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 }}>
       <SidebarWindow list={listNode} box={boxNode} setList={setListNode} onVisible={onVisibleRows} entries={[
-        ...withGroups(rows, groups).map((item): SidebarWindowEntry => item.kind === 'group' ? {
+        ...withGroups(rows, groups).flatMap((item): SidebarWindowEntry[] => { const entry: SidebarWindowEntry = item.kind === 'group' ? {
           key: `group:${item.group.id}`, height: item.group.height, pinned: true,
           render: () => <DisclosureGroup mode={item.group.mode} height={item.group.height} onDone={() => finish(item.group.id)}>
             {/* The block drifts and fades; inside it each row's connectors draw and the rows fade in turn (`../tree`). */}
@@ -184,6 +196,8 @@ export function Sidebar() {
           render: (firstMount) => risen.has(item.row.key)
             ? <Rise kind="row" play={firstMount}><TreeMotion.Provider value={firstMount ? ARRIVE : null}>{blockRow(item.row, ctx)}</TreeMotion.Provider></Rise>
             : blockRow(item.row, ctx),
+        }
+          return item.kind === 'row' && shelfAt >= 0 && item.row === rows[shelfAt] ? [{ key: '__room', height: room, render: () => <div style={{ height: room }} /> }, entry] : [entry]
         }),
         { key: '__end', height: 12, render: () => <div style={{ height: 12 }} /> },
       ]} />
@@ -211,6 +225,8 @@ function blockRow(row: Row, ctx: Parameters<typeof renderRow>[1]) {
 function renderRow(
   row: Row,
   ctx: {
+    /** What the one list's rows say that the others leave to their folder. */
+    list: { byId: Map<string, Project>; hues: ReturnType<typeof projectHues>; pulls: ReturnType<typeof useListPulls>; children: Record<string, Thread>; projects?: readonly Project[] }
     selectedId: string | null
     activity: ReturnType<typeof getNav>['activity']
     unread: ReturnType<typeof getNav>['unread']
@@ -223,7 +239,7 @@ function renderRow(
 ) {
   switch (row.kind) {
     case 'label':
-      return <SectionLabel key={row.key} text={row.text} />
+      return <SectionLabel key={row.key} text={row.text} projects={ctx.list.projects} />
     case 'message':
       return <MessageRow key={row.key} text={row.text} clearFilter={row.clearFilter} />
     case 'project':
@@ -239,14 +255,31 @@ function renderRow(
           hasDraft={row.hasDraft}
           canMoveUp={row.canMoveUp}
           canMoveDown={row.canMoveDown}
-          plain={row.plain}
         />
       )
     case 'create-coordinator':
       return <CreateCoordinatorRow key={row.key} project={row.project} />
     case 'gone-copy':
       return <GoneCopyRow key={row.key} project={row.project} copy={row.copy} />
+    case 'shelf':
+      return <ShelfRow key={row.key} id={row.key} title={row.title} count={row.count} open={row.open} onToggle={ctx.toggleOlder} />
     case 'thread':
+      if (row.card) return (
+        <ListRow
+          key={row.key}
+          thread={row.thread}
+          slim={row.card === 'slim'}
+          placed={row.placed}
+          project={ctx.list.byId.get(row.thread.project_id)}
+          hue={ctx.list.hues.get(row.thread.project_id)}
+          pull={ctx.list.pulls.get(row.thread.id)}
+          agents={agentsAtWork(row.thread.id, ctx.list.children)}
+          selected={ctx.selectedId === row.thread.id}
+          activity={ctx.activity[row.thread.id]}
+          unread={!!ctx.unread[row.thread.id]}
+          hasDraft={!!ctx.composerDrafts[`thread:${row.thread.id}`]}
+        />
+      )
       return (
         <ThreadRow
           key={row.key}
@@ -256,7 +289,6 @@ function renderRow(
           childrenOpen={row.childrenOpen}
           nested={row.nested}
           placed={row.placed}
-          plain={row.plain}
           last={row.last}
           rails={row.rails}
           selected={ctx.selectedId === row.thread.id}
@@ -282,9 +314,9 @@ function renderRow(
         />
       )
     case 'more':
-      return <MoreRow key={row.key} projectId={row.projectId} count={row.count} showAll={row.showAll} older={row.older} plain={row.plain} onToggle={row.older ? ctx.loadOlder : ctx.toggleMore} />
+      return <MoreRow key={row.key} projectId={row.projectId} count={row.count} showAll={row.showAll} older={row.older} onToggle={row.older ? ctx.loadOlder : ctx.toggleMore} />
     case 'older':
-      return row.count !== undefined ? <OlderShelf key={row.key} id={row.projectId} open={row.open} count={row.count} onToggle={ctx.toggleOlder} /> : <OlderRow key={row.key} projectId={row.projectId} open={row.open} onToggle={ctx.toggleOlder} />
+      return <OlderRow key={row.key} projectId={row.projectId} open={row.open} onToggle={ctx.toggleOlder} />
     case 'archived':
       return <ArchivedRow key={row.key} projectId={row.projectId} />
     case 'no-threads':
