@@ -31,19 +31,22 @@ describe('threads in one list', () => {
     expect(read(build([...rest, at('one', 20, '2026-12-05T00:00:00Z')], {}, { pending: { one: { child: 'question' } } } as never))).toEqual(['pinned', 'asks', 'x', 'one'])
   })
 
-  test('older threads share one shelf with the ones still on the daemon', () => {
+  test('done and inactive threads share one shelf with the ones still on the daemon', () => {
     const threads = [thread('x', 20), thread('o1', 9, older), thread('o2', 8, { ...older, project_id: 'b' })]
-    expect(read(build(threads, { omitted: { b: 4 } }))).toEqual(['x', 'Older 6'])
-    expect(read(build(threads, { omitted: { b: 4 } }, { olderOpen: { [OLDER_SHELF]: true } }))).toEqual(['x', 'Older 6', 'o1', 'o2', 'more 4'])
+    expect(read(build(threads, { omitted: { b: 4 } }))).toEqual(['x', 'Done 6'])
+    const failed = { ...older, done_at: older.older_at, status: 'failed', keep_out_of_older: true }
+    expect(read(build([...threads, thread('d', 21, failed)]))).toEqual(['x', 'Done 3'])
+    expect(read(build([...threads, thread('d', 21, { ...failed, done_at: null })]))).toEqual(['d', 'x', 'Done 2'])
+    expect(read(build(threads, { omitted: { b: 4 } }, { olderOpen: { [OLDER_SHELF]: true } }))).toEqual(['x', 'Done 6', 'o1', 'o2', 'more 4'])
   })
 
   const agent = (id: string, parent: string) => thread(id, 20, { parent_thread_id: parent, status: 'running', delegation: { task_id: id, operation_id: id, parent_thread_id: parent, depth: 1, role: 'general', workspace: 'shared', status: 'running', started_at: '2026-12-20T00:00:00Z' } })
 
-  test('the open thread stays listed under a closed Older', () => {
+  test('the open thread stays listed under a closed Done', () => {
     const children = { c: agent('c', 'busy'), d: agent('d', 'c') }
     const threads = [thread('busy', 20, { status: 'running' }), thread('o', 9, older)]
-    expect(read(build(threads, { selectedId: 'o' }))).toEqual(['busy', 'Older 1', 'o'])
-    expect(read(build(threads, { selectedId: 'd' }, { children }))).toEqual(['busy', 'c', 'd', 'Older 1'])
+    expect(read(build(threads, { selectedId: 'o' }))).toEqual(['busy', 'Done 1', 'o'])
+    expect(read(build(threads, { selectedId: 'd' }, { children }))).toEqual(['busy', 'c', 'd', 'Done 1'])
   })
 
   test('agents hang under their thread, wherever it is listed, and never on their own', () => {
@@ -56,6 +59,7 @@ describe('threads in one list', () => {
   test('a filter lists every match together, by project too', () => {
     const threads = [thread('x', 20), thread('busy', 19, { status: 'running', project_id: 'b' }), thread('o', 9, { ...older, project_id: 'b' })]
     expect(read(build(threads, {}, { filter: { ...DEFAULT_FILTER, project: 'b' } }))).toEqual(['busy', 'o'])
+    expect(build(threads, {}, { filter: { ...DEFAULT_FILTER, project: 'b' } })[2]).toMatchObject({ done: true })
     expect(read(build([thread('x', 20)], {}, { filter: { ...DEFAULT_FILTER, threads: 'working' } }))).toEqual(['message'])
   })
 

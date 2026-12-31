@@ -98,6 +98,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::GROK_BUILD_V2.to_string());
                     features.push(kybern_protocol::features::SANDBOX_GROUPS_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_AHEAD_V1.to_string());
+                    features.push(kybern_protocol::features::THREADS_DONE_V1.to_string());
                     features
                 },
             };
@@ -841,6 +842,7 @@ async fn dispatch_part_9(state: &AppState, _ctx: &ConnectionCtx, method: &str, s
                     effort: None,
                     keep_out_of_older: None,
                     move_out_of_older: false,
+                    done: None,
                 })
                 .map_err(bad)?;
             ok(thread)

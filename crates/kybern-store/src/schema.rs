@@ -1038,6 +1038,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sandbox_running ADD COLUMN at_least INTEGER NOT NULL DEFAULT 0;
     COMMIT;
     ",
+    // v41: "Mark as done". `done_at` is set while a person has put a thread away; it is in Older for as long
+    // (`older_at` is set with it), however short its rest. Only the Older code writes it.
+    "
+    BEGIN;
+    ALTER TABLE threads ADD COLUMN done_at TEXT;
+    COMMIT;
+    ",
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

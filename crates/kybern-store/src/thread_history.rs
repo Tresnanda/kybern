@@ -255,7 +255,7 @@ fn search_sql() -> String {
          )
          SELECT id,project_id,title,provider_kind,provider_instance,model,effort,permission_mode,status,
                 worktree_path,worktree_branch,cwd,provider_session_id,pinned,created_at,updated_at,last_seq,
-                parent_thread_id,coordinator_project_id,subagent,delegation,members,origin,inbound,moved,older_at,keep_out_of_older,sandbox,preference_rank,created_second
+                parent_thread_id,coordinator_project_id,subagent,delegation,members,origin,inbound,moved,older_at,keep_out_of_older,sandbox,done_at,preference_rank,created_second
          FROM candidates
          WHERE (created_second<:snapshot_second OR (created_second=:snapshot_second AND id<=:snapshot_id))
            AND (:cursor_rank IS NULL OR preference_rank>:cursor_rank
@@ -569,6 +569,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,

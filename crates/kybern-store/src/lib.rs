@@ -219,6 +219,8 @@ pub struct OlderRow {
     pub pinned: bool,
     pub status: ThreadStatus,
     pub keep_out_of_older: bool,
+    /// A person marked it done.
+    pub done: bool,
     pub older_at: Option<DateTime<Utc>>,
     /// When its inactivity clock last started: the latest turn, "Move out of Older" or unarchive, else its creation.
     pub active_at: DateTime<Utc>,
@@ -968,7 +970,8 @@ impl Store {
                         (SELECT e.at FROM events e WHERE e.thread_id = t.id AND e.kind = 'turn_started' ORDER BY e.seq DESC LIMIT 1),
                         EXISTS (SELECT 1 FROM queued_messages q WHERE q.thread_id = t.id AND q.pending = 1)
                           OR EXISTS (SELECT 1 FROM thread_messages m WHERE m.to_thread_id = t.id AND m.state IN ('held', 'queued', 'steered'))
-                          OR EXISTS (SELECT 1 FROM approvals a WHERE a.thread_id = t.id AND a.resolved = 0)
+                          OR EXISTS (SELECT 1 FROM approvals a WHERE a.thread_id = t.id AND a.resolved = 0),
+                        t.done_at IS NOT NULL
                  FROM threads t
                  WHERE t.status != 'archived' AND t.parent_thread_id IS NULL AND t.subagent IS NULL AND t.delegation IS NULL
                    AND t.inbound IS NULL AND t.coordinator_project_id IS NULL",
@@ -983,6 +986,7 @@ impl Store {
                     pinned: r.get(1)?,
                     status: serde_json::from_value(serde_json::Value::String(status)).map_err(other)?,
                     keep_out_of_older: r.get(3)?,
+                    done: r.get(9)?,
                     older_at: r.get::<_, Option<String>>(4)?.map(parse_time).transpose()?,
                     active_at: [Some(created_at), last_turn, reset].into_iter().flatten().max().unwrap_or(created_at),
                     waiting: r.get(8)?,
@@ -1041,18 +1045,37 @@ impl Store {
     }
 
     /// Move a thread into Older (`Some`) or out of it (`None`) without restarting its inactivity clock. Returns
-    /// the thread as it is afterwards.
+    /// the thread as it is afterwards. Out of Older is out of done too.
     pub fn thread_set_older(&self, id: ThreadId, older_at: Option<DateTime<Utc>>) -> Result<Option<Thread>> {
         self.with(|c| {
-            c.execute("UPDATE threads SET older_at = ?2 WHERE id = ?1", params![id.to_string(), older_at.map(|at| at.to_rfc3339())])?;
+            c.execute(
+                "UPDATE threads SET older_at = ?2, done_at = CASE WHEN ?2 IS NULL THEN NULL ELSE done_at END WHERE id = ?1",
+                params![id.to_string(), older_at.map(|at| at.to_rfc3339())],
+            )?;
             Ok(c.query_row(&format!("{THREAD_SELECT} WHERE id = ?1"), [id.to_string()], row_to_thread).optional()?)
+        })
+    }
+
+    /// "Mark as done" (`Some`) or its undo (`None`, which restarts the inactivity clock at `now`). A done thread is in
+    /// Older and no longer pinned; `pinned` says otherwise, so an undo can pin it again.
+    pub fn thread_set_done(&self, id: ThreadId, done: bool, pinned: Option<bool>, now: DateTime<Utc>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE threads SET done_at = CASE WHEN ?2 THEN ?3 END, older_at = CASE WHEN ?2 THEN COALESCE(older_at, ?3) END,
+                    older_reset_at = CASE WHEN ?2 THEN older_reset_at ELSE ?3 END, pinned = COALESCE(?4, pinned AND NOT ?2) WHERE id = ?1",
+                params![id.to_string(), done, now.to_rfc3339(), pinned],
+            )?;
+            Ok(())
         })
     }
 
     /// Take a thread out of Older and restart its inactivity clock at `now`, as a turn would ("Move out of Older").
     pub fn thread_restart_older_clock(&self, id: ThreadId, now: DateTime<Utc>) -> Result<()> {
         self.with(|c| {
-            c.execute("UPDATE threads SET older_at = NULL, older_reset_at = ?2 WHERE id = ?1", params![id.to_string(), now.to_rfc3339()])?;
+            c.execute(
+                "UPDATE threads SET older_at = NULL, done_at = NULL, older_reset_at = ?2 WHERE id = ?1",
+                params![id.to_string(), now.to_rfc3339()],
+            )?;
             Ok(())
         })
     }
@@ -1061,7 +1084,8 @@ impl Store {
     pub fn thread_set_keep_out_of_older(&self, id: ThreadId, keep: bool) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE threads SET keep_out_of_older = ?2, older_at = CASE WHEN ?2 THEN NULL ELSE older_at END WHERE id = ?1",
+                "UPDATE threads SET keep_out_of_older = ?2, older_at = CASE WHEN ?2 THEN NULL ELSE older_at END,
+                    done_at = CASE WHEN ?2 THEN NULL ELSE done_at END WHERE id = ?1",
                 params![id.to_string(), keep],
             )?;
             Ok(())
@@ -1073,7 +1097,7 @@ impl Store {
     pub fn thread_unarchive(&self, id: ThreadId, now: DateTime<Utc>) -> Result<bool> {
         self.with(|c| {
             Ok(c.execute(
-                "UPDATE threads SET status = 'idle', older_at = NULL, older_reset_at = ?2 WHERE id = ?1 AND status = 'archived'",
+                "UPDATE threads SET status = 'idle', older_at = NULL, done_at = NULL, older_reset_at = ?2 WHERE id = ?1 AND status = 'archived'",
                 params![id.to_string(), now.to_rfc3339()],
             )? > 0)
         })
@@ -2391,7 +2415,7 @@ fn stamp_runtime_task_sequence(payload: &mut EventPayload, seq: EventSeq) -> boo
 const THREAD_SELECT: &str = "SELECT id, project_id, title, provider_kind, provider_instance, model, effort, permission_mode, status,
     worktree_path, worktree_branch, cwd, provider_session_id, pinned, created_at, updated_at, last_seq,
     parent_thread_id, coordinator_project_id, subagent, delegation, members, origin, inbound, moved, older_at, keep_out_of_older,
-    sandbox FROM threads";
+    sandbox, done_at FROM threads";
 
 const THREAD_MESSAGE_SELECT: &str = "SELECT id, operation_id, from_thread_id, to_thread_id, purpose, reply_to, body, delivery, state,
     held_reason, created_at, updated_at FROM thread_messages";
@@ -2539,6 +2563,7 @@ fn row_to_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         keep_out_of_older: r.get(26)?,
         latest_reply_preview: None,
         sandbox: r.get::<_, Option<String>>(27)?.map(|json| serde_json::from_str(&json).map_err(other)).transpose()?,
+        done_at: r.get::<_, Option<String>>(28)?.map(parse_time).transpose()?,
     })
 }
 
@@ -3297,6 +3322,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -3370,6 +3396,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -3500,6 +3527,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -3612,6 +3640,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -4364,6 +4393,7 @@ mod orchestration_tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -4488,6 +4518,16 @@ mod orchestration_tests {
         assert_eq!(store.older_candidates().unwrap()[0].active_at, moved_at);
         store.thread_set_keep_out_of_older(id, true).unwrap();
         assert!(store.thread_get(id).unwrap().unwrap().keep_out_of_older);
+
+        store.thread_set_done(id, true, None, moved_at).unwrap();
+        thread.pinned = true;
+        store.thread_upsert(&thread).unwrap();
+        let done = store.thread_get(id).unwrap().unwrap();
+        assert!(done.done_at.is_some() && done.older_at.is_some(), "an upsert of a stale copy keeps the mark");
+        store.thread_set_done(id, true, None, moved_at).unwrap();
+        assert!(!store.thread_get(id).unwrap().unwrap().pinned && store.older_candidates().unwrap()[0].done);
+        store.thread_set_older(id, None).unwrap();
+        assert!(store.thread_get(id).unwrap().unwrap().done_at.is_none(), "a new turn takes the mark with it");
 
         thread.status = ThreadStatus::Archived;
         store.thread_upsert(&thread).unwrap();
@@ -4947,6 +4987,7 @@ mod coordinator_upgrade_tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,

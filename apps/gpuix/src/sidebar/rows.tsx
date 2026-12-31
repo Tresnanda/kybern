@@ -36,6 +36,7 @@ import { SUBAGENT_SIDEBAR_HOLD_MS, subagentThreadPhase, type SubagentPhase } fro
 import { FREE_CHAT_PROJECT_ID, type Project, type Thread, type ThreadActivityState } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { MatrixLoader } from '../MatrixLoader.tsx'
+import { doneStep, markDone, moveBack } from '../nav/done.ts'
 import { archiveThread, removeProject, removeProjectCopy, renameProject, updateThread } from '../nav/actions.ts'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
@@ -536,6 +537,7 @@ export const ThreadRow = memo(function ThreadRow({
   nested,
   placed = false,
   project,
+  done = false,
   last = false,
   rails = 0,
   selected,
@@ -552,6 +554,8 @@ export const ThreadRow = memo(function ThreadRow({
   placed?: boolean
   /** The one list names the project, before the place. */
   project?: string
+  /** In Done: quieter, and its actions take it back or archive it. */
+  done?: boolean
   last?: boolean
   rails?: number
   selected: boolean
@@ -582,7 +586,13 @@ export const ThreadRow = memo(function ThreadRow({
   const { renderer } = useGpuix()
   const rowRef = useRef<PublicInstance | null>(null)
   const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
-  const hasGlyph = thread.status !== 'idle' || !!activity || unread || !!badge
+  // Marked done after it failed or finished: its dot has said what it had to.
+  const status = thread.done_at && thread.status === 'failed' ? 'idle' : thread.status
+  const news = unread && !thread.done_at
+  const hasGlyph = status !== 'idle' || !!activity || news || !!badge
+  const step = done ? 'done' : doneStep(thread)
+  /** At work there is nothing to finish: its loader keeps its place beside the pin. */
+  const busy = step === 'busy' && hasGlyph
   const reveal = hover && !renaming
   const now = useMinute()
   const pendingPop = usePopOnChange(!!badge)
@@ -627,7 +637,7 @@ export const ThreadRow = memo(function ThreadRow({
             <>
               {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
               {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <Icon source={thread.members?.length ? N.folders : N.folder} size={12} color={t.textTertiary} />}</div>}
-              {project !== undefined && <Label color={t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
+              {project !== undefined && <Label color={done ? t.textTertiary : t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
                 {placed && <PlaceText lead={project === undefined} bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
@@ -655,7 +665,7 @@ export const ThreadRow = memo(function ThreadRow({
               />
             ) : (
               <TitleSwap text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'}>
-                <MarqueeLabel hover={hover} text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'} color={selected ? t.text : resting(t)} />
+                <MarqueeLabel hover={hover} text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'} color={selected ? t.text : done ? quiet(t) : resting(t)} />
               </TitleSwap>
             )}
             {hasDraft && !renaming && <DraftMarker />}
@@ -688,17 +698,17 @@ export const ThreadRow = memo(function ThreadRow({
             {age}
           </div>
         )}
-        {!reveal && (
+        {(!reveal || busy) && (
           <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
-            <FadeBack play={wasRevealed} style={{ width: 15 }}>
-              <StatusGlyph status={badge ? 'awaiting-approval' : thread.status} activity={activity} unread={unread} pinned={thread.pinned} />
+            <FadeBack play={wasRevealed && !busy} style={{ width: 15 }}>
+              <StatusGlyph status={badge ? 'awaiting-approval' : status} activity={activity} unread={news} pinned={thread.pinned} />
             </FadeBack>
           </div>
         )}
-        <div style={{ position: 'absolute', top: 0, bottom: 0, right: 6, display: 'flex', alignItems: 'center' }}>
+        <div style={{ position: 'absolute', top: 0, ...(busy ? { height: ROW.height } : { bottom: 0 }), right: 6, display: 'flex', alignItems: 'center' }}>
           <Reveal show={reveal}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <SidebarIconButton
+              {done ? <SidebarIconButton icon={N.undo} size="sm" glyph={15} label="Move back" tooltip="Move back" testId={`move-back-${thread.id}`} onClick={() => moveBack(thread)} /> : <SidebarIconButton
                 icon={thread.pinned ? N.pinFilled : N.pin}
                 size="sm"
                 glyph={15}
@@ -706,8 +716,10 @@ export const ThreadRow = memo(function ThreadRow({
 
                 testId={`pin-${thread.id}`}
                 onClick={() => void updateThread(thread.id, { pinned: !thread.pinned }).catch((e) => toastProblem(e, { action: thread.pinned ? 'unpin the thread' : 'pin the thread', projectId: thread.project_id }))}
-              />
-              <SidebarIconButton
+              />}
+              {step === 'busy' ? <div style={{ width: CONTROL.sm.height }} />
+              : step === 'ready' ? <SidebarIconButton icon={N.circleCheck} size="sm" glyph={15} label="Mark as done" tooltip="Mark as done" testId={`done-${thread.id}`} onClick={() => void markDone(thread)} />
+              : <SidebarIconButton
                 icon={N.archive}
                 size="sm"
                 glyph={15}
@@ -715,7 +727,7 @@ export const ThreadRow = memo(function ThreadRow({
 
                 testId={`archive-${thread.id}`}
                 onClick={() => void archiveThread(thread.id).catch((e) => toastProblem(e, { action: 'archive the thread', projectId: thread.project_id }))}
-              />
+              />}
             </div>
           </Reveal>
         </div>
@@ -746,11 +758,10 @@ export const ThreadRow = memo(function ThreadRow({
             label={thread.pinned ? 'Unpin' : 'Pin'}
             onSelect={() => void updateThread(thread.id, { pinned: !thread.pinned })}
           />
-          {thread.older_at && !thread.pinned && (
-            <MenuItem id="move-out-of-older" testId="thread-menu-move-out-of-older" icon={N.arrowUp} label="Move out of Older" onSelect={() => void updateThread(thread.id, { move_out_of_older: true }).catch((e) => toastProblem(e, { action: 'move the thread out of Older', projectId: thread.project_id }))} />
-          )}
+          {step === 'ready' && <MenuItem id="done" testId="thread-menu-done" icon={N.circleCheck} label="Mark as done" shortcut={selected ? '⌘⇧D' : undefined} onSelect={() => void markDone(thread)} />}
+          {step === 'done' && <MenuItem id="move-back" testId="thread-menu-move-back" icon={N.undo} label="Move back" shortcut={selected ? '⌘⇧D' : undefined} onSelect={() => moveBack(thread)} />}
           {!thread.coordinator_project_id && (
-            <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label={thread.keep_out_of_older ? 'Let it move to Older' : 'Never move to Older'} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
+            <MenuItem id="keep-out-of-older" testId="thread-menu-keep-out-of-older" icon={N.clock} label={thread.keep_out_of_older ? 'Move to Done when inactive' : 'Keep in list when inactive'} onSelect={() => void updateThread(thread.id, { keep_out_of_older: !thread.keep_out_of_older }).catch((e) => toastProblem(e, { action: 'update the thread', projectId: thread.project_id }))} />
           )}
           {!thread.sandbox && <MenuItem id="handoff" icon={N.handoff} label="Hand off to another agent" onSelect={() => setNav({ handoff: { threadId: thread.id, target: null } })} />}
           {!thread.sandbox && forkTargetsOf(remote).length > 0 && <MenuItem id="fork-machine" icon={N.worktree} label="Fork to another machine…" onSelect={() => showDialog({ kind: 'fork', threadId: thread.id, ...(remote.machineId ? { machineId: remote.machineId } : {}) })} />}
@@ -985,7 +996,7 @@ export const GoneCopyRow = memo(function GoneCopyRow({ project, copy }: { projec
   )
 })
 
-/** The Older group's disclosure: the project's inactive threads, collapsed until opened (remembered per project). */
+/** The Done group's disclosure: what the reader finished and what went quiet, collapsed until opened (remembered per project). */
 export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { projectId: string; open: boolean; onToggle: (id: string) => void }) {
   const t = useTheme()
   return (
@@ -999,14 +1010,14 @@ export const OlderRow = memo(function OlderRow({ projectId, open, onToggle }: { 
           <Chevron open={open} size={12} color={muted(t, 0.65)} />
         </div>
         <Label color={quiet(t)} size={13} truncate>
-          Older
+          Done
         </Label>
       </div>
     </div>
   )
 })
 
-/** The one list's Older, at its foot: how many, and a chevron that opens them. */
+/** The one list's Done, at its foot: how many, and a chevron that opens them. */
 export const ShelfRow = memo(function ShelfRow({ id, title, count, open, onToggle }: { id: string; title: string; count: number; open: boolean; onToggle: (id: string) => void }) {
   const t = useTheme()
   return (

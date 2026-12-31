@@ -28,8 +28,8 @@ function replaceThread(thread: Thread) {
   set({ threads: getState().threads.map((t) => (t.id === thread.id ? thread : t)) })
 }
 
-/** Rename, pin, or move out of Older (`updateThread`). */
-export async function updateThread(threadId: ThreadId, patch: { title?: string; pinned?: boolean; keep_out_of_older?: boolean; move_out_of_older?: boolean }) {
+/** Rename, pin, mark as done or move back (`updateThread`). */
+export async function updateThread(threadId: ThreadId, patch: { title?: string; pinned?: boolean; keep_out_of_older?: boolean; move_out_of_older?: boolean; done?: boolean }) {
   const thread = await rpc({ thread: threadId }).call('threads.update', { thread_id: threadId, ...patch })
   replaceThread(thread)
   // Pinned threads sort first; keep the list in the desktop's order.

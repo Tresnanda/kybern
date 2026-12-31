@@ -6,6 +6,9 @@
 //! take a thread back out. [`plan`] is the pure rule; the background sweep applies it at most every
 //! [`SWEEP_EVERY`], or at once after the setting changed. Whether a thread is unread is the client's to know: clients
 //! keep an unread thread out of the Older group until it is read (`packages/kybern-client/src/older.ts`).
+//!
+//! "Mark as done" (`threads.done_at`) is the person's own way in: at once, whatever the setting or the thread's opt-out
+//! say. The desktop calls the group Done.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -38,12 +41,8 @@ impl OlderSweeps {
 
 /// Whether a thread belongs in Older under `after`.
 fn belongs_in_older(row: &OlderRow, after: Option<chrono::Duration>, now: DateTime<Utc>) -> bool {
-    let Some(after) = after else { return false };
-    !row.pinned
-        && !row.keep_out_of_older
-        && !row.waiting
-        && matches!(row.status, ThreadStatus::Idle | ThreadStatus::Failed)
-        && now.signed_duration_since(row.active_at) >= after
+    let inactive = after.is_some_and(|after| !row.keep_out_of_older && now.signed_duration_since(row.active_at) >= after);
+    !row.pinned && !row.waiting && matches!(row.status, ThreadStatus::Idle | ThreadStatus::Failed) && (row.done || inactive)
 }
 
 /// The moves one sweep makes: each thread whose place changes, with its new `older_at` (`None`: out of Older).
@@ -97,6 +96,7 @@ impl Orchestrator {
     /// A turn is starting: the thread leaves Older. The caller then writes the thread, which publishes it.
     pub(super) fn older_turn_started(&self, thread: &mut Thread) -> Result<()> {
         if thread.older_at.take().is_some() {
+            thread.done_at = None;
             self.inner.store.thread_set_older(thread.id, None)?;
         }
         Ok(())
@@ -112,6 +112,17 @@ impl Orchestrator {
             self.inner.store.thread_restart_older_clock(thread.id, Utc::now())?;
         }
         Ok(())
+    }
+
+    /// "Mark as done" and its undo (`threads.update`). A thread at work is not done: its turn would bring it straight back.
+    pub(super) fn mark_done(&self, thread: &Thread, done: bool, pinned: Option<bool>) -> Result<Thread> {
+        if thread.parent_thread_id.is_some() || thread.delegation.is_some() || thread.coordinator_project_id.is_some() {
+            return Err(anyhow!("Only a thread of your own can be marked as done."));
+        }
+        if done && !matches!(thread.status, ThreadStatus::Idle | ThreadStatus::Failed) {
+            return Err(anyhow!("This thread is still working. Mark it as done when it finishes."));
+        }
+        self.publish_older(thread.id, |store| store.thread_set_done(thread.id, done, pinned, Utc::now()))
     }
 
     /// `threads.unarchive`: the thread is idle again, at the top of its project's list, out of Older with its
@@ -146,6 +157,7 @@ mod tests {
             pinned: false,
             status: ThreadStatus::Idle,
             keep_out_of_older: false,
+            done: false,
             older_at: None,
             active_at: now - chrono::Duration::days(days_idle),
             waiting: false,
@@ -202,6 +214,19 @@ mod tests {
         assert_eq!(plan(&[pinned.clone(), turned.clone()], WEEK, now), vec![(pinned.thread_id, None), (turned.thread_id, None)]);
         assert_eq!(plan(std::slice::from_ref(&settled), None, now), vec![(settled.thread_id, None)], "turning it off empties Older");
         assert_eq!(plan(std::slice::from_ref(&settled), Some(chrono::Duration::days(30)), now), vec![(settled.thread_id, None)]);
+    }
+
+    #[test]
+    fn a_done_thread_stays_whatever_the_setting_or_its_opt_out_say_until_it_is_needed() {
+        let now = Utc::now();
+        let mut done = row(0, now);
+        done.done = true;
+        done.keep_out_of_older = true;
+        done.older_at = Some(now);
+        assert!(plan(std::slice::from_ref(&done), WEEK, now).is_empty() && plan(std::slice::from_ref(&done), None, now).is_empty());
+        let mut waiting = done.clone();
+        waiting.waiting = true;
+        assert_eq!(plan(&[waiting.clone()], WEEK, now), vec![(waiting.thread_id, None)], "a queued message brings it back");
     }
 
     #[test]

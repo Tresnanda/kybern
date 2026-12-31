@@ -1,9 +1,9 @@
 // "Show threads in one list" (Settings → Appearance, off by default), after T3 Code's sidebar: every project's threads together,
-// instead of a folder per project: the pinned ones, the ones at work, then the newest. Older ones wait in a shelf at the foot. T3
+// instead of a folder per project: the pinned ones, the ones at work, then the newest. Done ones wait in a shelf at the foot. T3
 // shelves the ones at work too; the owner wants to see them. `buildListRows` answers `buildRows` (`model.ts`) for it; the rows are the
 // same ones, with the project's name before where a thread runs.
 import { useSyncExternalStore } from 'react'
-import { splitOlder } from '../../../../packages/kybern-client/src/older.ts'
+import { inOlder, splitOlder } from '../../../../packages/kybern-client/src/older.ts'
 import { visibleSubagentThreads, isChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
 import { pendingBadge } from '../../../../packages/kybern-client/src/threadAttention.ts'
 import { nestedThreadRows } from '../../../../packages/kybern-client/src/threadRows.ts'
@@ -64,7 +64,7 @@ export function buildListRows(input: SidebarInput): Row[] {
     for (const { thread, depth, childCount, open } of nestedThreadRows([...list, ...agents.filter((agent) => ids.has(rootOf(agent.id, nav.children)!))], input.expanded, input.selectedId ?? undefined, (thread) => parents.has(thread.id)))
       rows.push(isChildThread(thread)
         ? { kind: 'child', bare: true, key: thread.id, thread, depth, childCount, childrenOpen: open }
-        : { kind: 'thread', key: thread.id, thread, depth, childCount, childrenOpen: open, nested: true, project: names.get(thread.project_id) ?? 'No project' })
+        : { kind: 'thread', key: thread.id, thread, depth, childCount, childrenOpen: open, nested: true, project: names.get(thread.project_id) ?? 'No project', ...(inOlder(thread, nav) ? { done: true } : {}) })
   }
 
   if (projects.length === 0 && (input.space?.id ?? null) !== null) rows.push({ kind: 'empty-space', key: '__empty-space', onlySpace: (input.space?.count ?? 0) < 2 })
@@ -74,7 +74,7 @@ export function buildListRows(input: SidebarInput): Row[] {
   add(recent)
   const open = !!nav.olderOpen?.[OLDER_SHELF]
   if (older.length + left > 0) {
-    rows.push({ kind: 'shelf', key: OLDER_SHELF, title: 'Older', count: older.length + left, open })
+    rows.push({ kind: 'shelf', key: OLDER_SHELF, title: 'Done', count: older.length + left, open })
     // Closed, it still lists the open thread, so that never leaves the reader's sight.
     add(open ? older : older.filter((thread) => thread.id === selected))
   }

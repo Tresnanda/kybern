@@ -1974,6 +1974,11 @@ pub struct ThreadsUpdateParams {
     /// clock starts again. Ignored when the thread is not in Older.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub move_out_of_older: bool,
+    /// "Mark as done" (`true`): the thread goes to its project's Older group now and loses its pin. `false` takes it
+    /// back. Neither changes its place in the list (`updated_at`), so an undo puts it where it was; `pinned` in the
+    /// same call wins. Refused for a thread at work. Needs `threads.done.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
 }
 method!(ThreadsUpdate, "threads.update", Some(Scope::OrchestrationOperate), ThreadsUpdateParams, Thread);
 

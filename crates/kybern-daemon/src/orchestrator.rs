@@ -1801,6 +1801,7 @@ impl Orchestrator {
             // Only the Older code (`older.rs`) moves a thread to or from Older; a stale copy must not undo it.
             thread.older_at = current.older_at;
             thread.keep_out_of_older = current.keep_out_of_older;
+            thread.done_at = current.done_at;
         }
         thread.updated_at = Utc::now();
         self.inner.store.thread_upsert(&thread)?;
@@ -2101,6 +2102,7 @@ impl Orchestrator {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -2324,6 +2326,7 @@ impl Orchestrator {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -2433,6 +2436,23 @@ impl Orchestrator {
         }
         if t.inbound.is_some() {
             return Err(inbound::read_only(&t));
+        }
+        if let Some(done) = params.done {
+            t = self.mark_done(&t, done, params.pinned)?;
+            // On its own it is no change to the thread, which keeps its place in the list.
+            let methods::ThreadsUpdateParams {
+                title: None,
+                permission_mode: None,
+                model: None,
+                effort: None,
+                keep_out_of_older: None,
+                move_out_of_older: false,
+                ..
+            } = &params
+            else {
+                return self.update_thread_fields(methods::ThreadsUpdateParams { done: None, pinned: None, ..params });
+            };
+            return Ok(t);
         }
         if let Some(title) = params.title {
             t.title = title;
@@ -7811,6 +7831,7 @@ mod tests {
             moved: None,
             older_at: None,
             keep_out_of_older: false,
+            done_at: None,
             latest_reply_preview: None,
             sandbox: None,
             subagent: None,
@@ -8239,6 +8260,7 @@ mod tests {
                 moved: None,
                 older_at: None,
                 keep_out_of_older: false,
+                done_at: None,
                 latest_reply_preview: None,
                 sandbox: None,
                 subagent: None,
@@ -12145,6 +12167,7 @@ for line in sys.stdin:
                 effort: None,
                 keep_out_of_older: None,
                 move_out_of_older: false,
+                done: None,
             })
             .is_err()
         );

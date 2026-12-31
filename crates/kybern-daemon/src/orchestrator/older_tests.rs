@@ -22,6 +22,7 @@ fn older_update(thread: &Thread, keep_out_of_older: Option<bool>, move_out_of_ol
         effort: None,
         keep_out_of_older,
         move_out_of_older,
+        done: None,
     }
 }
 
@@ -86,6 +87,37 @@ async fn move_out_of_older_restarts_the_clock_and_the_opt_out_keeps_a_thread_out
     o.update_thread_fields(older_update(&kept, Some(false), false)).unwrap();
     o.apply_older(OLDER_WEEK, chrono::Utc::now()).unwrap();
     assert!(fixture.store.thread_get(kept.id).unwrap().unwrap().older_at.is_some(), "turning the opt-out off lets it move again");
+}
+
+#[tokio::test]
+async fn mark_as_done_puts_a_thread_away_undo_puts_it_where_it_was_and_a_turn_brings_it_back() {
+    let fixture = Fixture::new();
+    let o = &fixture.orchestrator;
+    let mut thread = idle_for_days(&fixture, 1);
+    thread.pinned = true;
+    fixture.store.thread_upsert(&thread).unwrap();
+    let mark = |done, pinned| methods::ThreadsUpdateParams { done: Some(done), pinned, ..older_update(&thread, None, false) };
+
+    let done = o.update_thread_fields(mark(true, None)).unwrap();
+    assert!(done.done_at.is_some() && done.older_at.is_some() && !done.pinned);
+    assert_eq!(done.updated_at, thread.updated_at, "it keeps its place");
+    assert_eq!(o.apply_older(None, chrono::Utc::now()).unwrap(), 0, "the sweep leaves it, with the setting on Never");
+    o.update_thread(thread.clone()).unwrap();
+    assert!(fixture.store.thread_get(thread.id).unwrap().unwrap().done_at.is_some(), "a stale copy cannot take it out");
+    o.update_thread_fields(mark(true, None)).unwrap();
+
+    let before = fixture.store.thread_get(thread.id).unwrap().unwrap();
+    let undone = o.update_thread_fields(mark(false, Some(true))).unwrap();
+    assert!(undone.done_at.is_none() && undone.older_at.is_none() && undone.pinned);
+    assert_eq!(undone.updated_at, before.updated_at, "back where it was");
+
+    let done = o.update_thread_fields(mark(true, None)).unwrap();
+    let (live, _) = fixture.park(&done, Instant::now()).await;
+    o.send(thread.id, UserMessage::text("one more thing")).await.unwrap();
+    live.turn_ready.notified().await;
+    let back = fixture.store.thread_get(thread.id).unwrap().unwrap();
+    assert!(back.done_at.is_none() && back.older_at.is_none(), "a new turn brings it back");
+    assert!(o.update_thread_fields(mark(true, None)).unwrap_err().to_string().contains("still working"));
 }
 
 #[tokio::test]

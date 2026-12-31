@@ -738,6 +738,7 @@ mod tests {
                 moved: None,
                 older_at: None,
                 keep_out_of_older: false,
+                done_at: None,
                 latest_reply_preview: None,
                 sandbox: None,
                 subagent: None,

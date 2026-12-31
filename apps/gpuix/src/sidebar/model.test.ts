@@ -103,7 +103,7 @@ describe('"Show more" with a bounded list (#248)', () => {
   })
 })
 
-describe('the Older group and the Archived row', () => {
+describe('the Done group and the Archived row', () => {
   const project = { id: 'p', name: 'p', path: '/p', is_git: false, brief_in_all_threads: false } as unknown as Project
   const thread = (id: string, extra: Partial<Thread> = {}) => ({ id, title: id, project_id: 'p', status: 'idle', pinned: false, updated_at: '2026-10-20T00:00:00Z', last_seq: 1, provider: { kind: 'claude-code', instance: 'default' }, ...extra }) as unknown as Thread
   const old = (id: string, extra: Partial<Thread> = {}) => thread(id, { older_at: '2026-11-01T00:00:00Z', ...extra })
@@ -112,7 +112,7 @@ describe('the Older group and the Archived row', () => {
     ({ projects: [project], threads, selectedId: null, draft: null, collapsed: {}, showAll: {}, expanded: {}, nav, now: 0, ...extra }) as Parameters<typeof buildRows>[0]
   const keys = (rows: Row[]) => rows.filter((row) => row.kind !== 'label' && row.kind !== 'project' && row.kind !== 'create-coordinator').map((row) => row.key)
 
-  test('inactive threads wait in a collapsed Older group below the rest', () => {
+  test('inactive threads wait in a collapsed Done group below the rest', () => {
     expect(keys(buildRows(input([thread('a'), old('b'), thread('c'), old('d')])))).toEqual(['a', 'c', 'p:older'])
     expect(buildRows(input([old('b')])).find((row) => row.kind === 'older')).toMatchObject({ open: false })
   })
@@ -123,11 +123,17 @@ describe('the Older group and the Archived row', () => {
     expect(rows.find((row) => row.kind === 'older')).toMatchObject({ open: true })
   })
 
+  test('chats without a project have a Done group of their own', () => {
+    const chats = [thread('a', { project_id: FREE_CHAT_PROJECT_ID }), old('b', { project_id: FREE_CHAT_PROJECT_ID, done_at: '2026-11-01T00:00:00Z' })]
+    expect(keys(buildRows(input(chats)))).toEqual(['p:empty', '__recents', 'a', '__recents:older'])
+    expect(keys(buildRows(input(chats, { nav: { ...nav, olderOpen: { [FREE_CHAT_PROJECT_ID]: true } } })))).toEqual(['p:empty', '__recents', 'a', '__recents:older', 'b'])
+  })
+
   test('an unread thread stays in the main list until it is read', () => {
     expect(keys(buildRows(input([old('b')], { nav: { ...nav, unread: { b: true } } })))).toEqual(['b'])
   })
 
-  test('the rows the daemon left out load from the Older group when there is one', () => {
+  test('the rows the daemon left out load from the Done group when there is one', () => {
     const rows = buildRows(input([thread('a'), old('b')], { omitted: { p: 30 }, nav: { ...nav, olderOpen: { p: true } } }))
     expect(keys(rows)).toEqual(['a', 'p:older', 'b', 'p:older-more'])
     expect(rows.find((row) => row.key === 'p:older-more')).toMatchObject({ kind: 'more', count: 30, older: true })
