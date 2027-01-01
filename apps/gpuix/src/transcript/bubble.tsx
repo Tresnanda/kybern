@@ -90,6 +90,8 @@ export function messageText(parts: ContentPart[]): string {
 
 /** The footer's height: `pt-1` over a 24px action. */
 const FOOTER_HEIGHT = 28
+/** Every row leaves 16 under a message. The footer stands in that gap and in 16 more, so what follows starts 4 below it. */
+const FOOTER_MARGIN = 4 - 16
 
 /** What a sent message sits on; the new chat's flying copy (`draft/Morph.tsx`) draws the same. */
 export const BUBBLE = { paddingLeft: 14, paddingRight: 14, paddingTop: 8, paddingBottom: 8, borderRadius: 16 } as const
@@ -168,7 +170,7 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
             testId="user-bubble"
             onMouseEnter={() => setHover(true)}
             onMouseLeave={() => setHover(false)}
-            style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1, maxWidth: '80%', position: 'relative', opacity: pending ? 0.7 : 1, paddingBottom: FOOTER_HEIGHT, marginBottom: -FOOTER_HEIGHT }}
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1, maxWidth: '80%', position: 'relative', opacity: pending ? 0.7 : 1, paddingBottom: FOOTER_HEIGHT, marginBottom: FOOTER_MARGIN }}
           >
             {files.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, maxWidth: 240, marginBottom: 4 }}>
@@ -220,7 +222,7 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
             {clampLines && (overflowing || expanded) && <Button variant="ghost" size="sm" testId="subagent-prompt-toggle" onClick={() => setExpanded(!expanded)} style={{ alignSelf: 'flex-start' }}>{expanded ? 'Show less' : 'Show full prompt'}</Button>}
 
             {/* Hover footer below the bubble (`absolute top-full right-0 pt-1`). The owner's own bounds
-                reach down over it (`FOOTER_HEIGHT` padding, cancelled by the margin), so the pointer keeps
+                reach down over it (`FOOTER_HEIGHT` padding), so the pointer keeps
                 hover while it travels onto Copy; hidden, it takes no pointer so it shows no hand. */}
             <div
               testId="user-footer"

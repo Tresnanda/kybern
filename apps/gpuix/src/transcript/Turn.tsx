@@ -300,7 +300,7 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
           <UserBubble parts={group.user.message.parts} at={group.user.at} id={group.user.id} clampLines={subagent ? 6 : undefined} />
           {failed && <SendFailed threadId={threadId} id={send.id} error={send.error} parts={group.user.message.parts} />}
           {sandbox?.failed && <SandboxFailed thread={sandbox.failed} waiting />}
-          {waiting && !running && <div testId={`send-waiting:${send!.id}`} style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 6 }}><Label color={muted(t)} size={12} lineHeight={16}>{waiting}</Label></div>}
+          {waiting && !running && <div testId={`send-waiting:${send!.id}`} style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 12 }}><Label color={muted(t)} size={12} lineHeight={16}>{waiting}</Label></div>}
         </div>
       )}
 
@@ -659,9 +659,8 @@ function SendFailed({ threadId, id, error, parts }: { threadId: ThreadId; id: st
   const t = useTheme()
   return (
     <Rise kind="row" style={{ alignItems: 'flex-end', width: '100%' }}>
-      {/* Below the bubble's hover footer (Copy, Save to note), which reaches 28 px under it. */}
       {/* The reason wraps instead of truncating: its last clause is usually what to do next. */}
-      <div testId="send-failed" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, paddingTop: 30, maxWidth: '80%' }}>
+      <div testId="send-failed" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, paddingTop: 14, maxWidth: '80%' }}>
         <Label color={t.v('--destructive')} size={META.size} lineHeight={META.lineHeight} style={{ textAlign: 'right' }}>
           {/* `composer/failure.ts` wrote the reason: what happened, what to do, and that the text is saved. */}
           {error ?? "Kybern didn’t answer. Try again. Your message is saved."}
