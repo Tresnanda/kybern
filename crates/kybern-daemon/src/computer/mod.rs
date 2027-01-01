@@ -63,6 +63,8 @@ const SCREENSHOT_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 72;
 const MAX_WINDOWS_LISTED: usize = 60;
 const MAX_WAIT_MS: u64 = 10_000;
+/// What a step did shows in the window's elements after this long.
+const SETTLES: Duration = Duration::from_millis(120);
 const REPEAT_LIMIT: usize = 3;
 /// A desktop that polled a thread's frame this recently counts as watching.
 const WATCH_WINDOW: Duration = Duration::from_secs(6);
@@ -1209,6 +1211,9 @@ impl ComputerUse {
         let mut last_action: Option<String> = None;
         let mut last_point: Option<[f64; 2]> = None;
         let pixel_batch = steps.iter().any(|step| step.click_at.is_some());
+        // CuaDriver on Linux acts where an element was when the window was last read, and a page moves: the agent thought about it
+        // for seconds, and a step of this call may have added a row above.
+        let mut may_have_moved = self.inner.sandbox;
         for (index, step) in steps.iter().enumerate() {
             let number = index + 1;
             if ctx.consent.cancelled().await {
@@ -1242,6 +1247,18 @@ impl ComputerUse {
                 stopped = true;
                 break;
             }
+            if may_have_moved && step.names_an_element() {
+                if index > 0 {
+                    tokio::time::sleep(SETTLES).await;
+                }
+                if let Err(error) = self.refresh(&backend, ctx.thread_id, target, &app, &session).await {
+                    lines.push(StepLine::Note(format!("{number} {} not run: the window could not be read: {error}", step.summary())));
+                    stopped = true;
+                    break;
+                }
+                may_have_moved = false;
+            }
+            may_have_moved |= self.inner.sandbox && !matches!(step.action(), Some(Action::WaitFor { .. }));
             let action = self.describe_step(ctx.thread_id, window_id, step).await;
             let point = self.step_point(ctx.thread_id, window_id, step).await;
             match self.run_step(ctx, &backend, target, &app, step, mode, &session).await {
@@ -1300,7 +1317,7 @@ impl ComputerUse {
         let screenshot = args.screenshot.unwrap_or(false);
         // A requested screenshot still needs the window read, even with observe "none".
         if window_open && (observe != "none" || screenshot) {
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            tokio::time::sleep(SETTLES).await;
             let capture = screenshot || self.watched(ctx.thread_id);
             let options = ReadOptions { tree: true, image_edge: capture.then_some(SCREENSHOT_EDGE), query: None };
             match backend.read(target, options, &session).await {
@@ -2173,6 +2190,15 @@ impl Step {
         self.unless_present.as_deref().map(|label| Condition { label, want_present: false })
     }
 
+    /// It acts on `@12` rather than at a place or on what has the focus.
+    fn names_an_element(&self) -> bool {
+        match self.action() {
+            Some(Action::Press { .. } | Action::Set { .. }) => true,
+            Some(Action::Type { into: on, .. } | Action::Key { on, .. } | Action::Scroll { on, .. }) => on.is_some(),
+            _ => false,
+        }
+    }
+
     fn mutates(&self) -> bool {
         self.wait_for.is_none() && self.wait_ms.is_none()
     }
@@ -2929,6 +2955,27 @@ mod tests {
         let report = rig.act(json!([{"press":"@2"}])).await;
         assert!(report.contains("✗ refused: again"), "{report}");
         assert_eq!(rig.fake.acts().len(), 4);
+    }
+
+    /// CuaDriver on Linux clicks where the element was at the last look.
+    #[tokio::test]
+    async fn in_a_sandbox_a_step_finds_its_element_where_the_step_before_moved_it() {
+        let (settings, root) = temp_settings(false);
+        let (sandbox, thread) = (ComputerUse::in_sandbox(settings), uuid::Uuid::now_v7());
+        let fake = Arc::new(Fake { new_tokens: true, ..Arc::into_inner(Fake::new(everything())).unwrap() });
+        sandbox.use_backend(fake.clone());
+        let gate = Counts { asked: Default::default(), steps: 9.into() };
+        called(&sandbox, &gate, thread, "kybern_computer_observe", json!({ "window": "w7" })).await.unwrap();
+        let steps =
+            json!([{ "press": "@1" }, { "set": "@2", "value": "Ada" }, { "key": "tab" }, { "type": "Lovelace" }, { "press": "@1" }]);
+        called(&sandbox, &gate, thread, "kybern_computer_act", json!({ "window": "w7", "steps": steps })).await.unwrap();
+        let tokens = fake.acts().into_iter().filter_map(|act| match act {
+            backend::Act::Press { token, .. } | backend::Act::Set { token, .. } => Some(token),
+            _ => None,
+        });
+        // The first read is the agent's own, and steps without an element don't look.
+        assert_eq!(tokens.collect::<Vec<_>>(), ["t1 of read 2", "t2 of read 3", "t1 of read 4"]);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]
