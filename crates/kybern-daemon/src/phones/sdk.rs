@@ -69,6 +69,10 @@ fn exe(name: &str) -> String {
 
 impl Sdk {
     pub async fn find(in_box: bool) -> Self {
+        // A test pretends the phones it needs, whatever the computer it runs on has.
+        if cfg!(test) {
+            return Self { in_box, ..Self::default() };
+        }
         let android_home = android_homes().into_iter().find(|home| home.join("platform-tools").join(exe("adb")).is_file());
         let in_home = |folder: &str, name: &str| {
             let at = android_home.as_ref()?.join(folder).join(exe(name));
@@ -90,7 +94,7 @@ impl Sdk {
         sdk
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn with_xcrun(xcrun: PathBuf) -> Self {
         Self { developer: xcrun.parent().map(Into::into), xcrun: Some(xcrun), ..Self::default() }
     }

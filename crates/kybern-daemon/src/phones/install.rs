@@ -59,7 +59,7 @@ pub struct Tools {
 }
 
 impl Tools {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn at(node: PathBuf, home: PathBuf) -> Self {
         Self { node, home }
     }

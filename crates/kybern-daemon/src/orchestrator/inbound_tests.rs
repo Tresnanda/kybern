@@ -787,6 +787,7 @@ async fn b_has_an_iphone(p: &Pair, agents: Option<bool>) -> crate::phones::prete
     mac
 }
 
+#[cfg(unix)]
 fn told(answer: &serde_json::Value) -> String {
     crate::computer::content_blocks(answer).iter().filter_map(|block| block["text"].as_str().map(str::to_owned)).collect::<Vec<_>>().join("\n")
 }
@@ -897,6 +898,7 @@ async fn an_agent_uses_the_phone_of_a_sandbox_that_another_machine_keeps() {
 }
 
 /// The person's card on a, as soon as an agent's call brings it up.
+#[cfg(unix)]
 async fn phones_card(p: &Pair) -> ApprovalRequest {
     let ours = |card: &ApprovalRequest| card.tool_name == PHONES_AGENTS_TOOL;
     eventually(|| async { p.a.state.store.approvals_pending(None).unwrap().into_iter().find(ours) }).await

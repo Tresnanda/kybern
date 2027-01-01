@@ -152,7 +152,7 @@ impl Hub {
     }
 
     /// One that runs already.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn at(port: u16, token: &str) -> Self {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let (gone, stop) = (Default::default(), CancellationToken::new());

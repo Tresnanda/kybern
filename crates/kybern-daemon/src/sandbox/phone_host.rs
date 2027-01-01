@@ -368,12 +368,12 @@ impl Drop for Watching {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn is_watched(state: &AppState, box_id: Uuid) -> bool {
     lock(&state.sandboxes.macs.0).get(&box_id).is_some_and(|used| used.watching > 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn touched_within(state: &AppState, box_id: Uuid, minutes: i64) -> bool {
     let now = state.sandboxes.now();
     lock(&state.sandboxes.macs.0).get(&box_id).is_some_and(|used| now - used.touched < Duration::minutes(minutes))
