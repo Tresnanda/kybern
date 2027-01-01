@@ -655,11 +655,23 @@ impl Sandboxes {
         lock(&self.boxes).get(&box_id)?.link()
     }
 
-    /// Wake a box for somebody who wants to see its phone.
-    pub fn wake_box(&self, box_id: Uuid) {
-        if let Some(handle) = lock(&self.boxes).get(&box_id) {
+    /// The connection to a box whose phone somebody needs, which is woken for it, also when no thread is in it. `None`: it isn't
+    /// there yet.
+    pub async fn wake_box(&self, box_id: Uuid) -> Option<Arc<Link>> {
+        let handle = lock(&self.boxes).get(&box_id).cloned()?;
+        let _waits = Waiter::new(&handle.waiting);
+        if handle.link().is_none() {
             handle.want();
         }
+        let there = async {
+            loop {
+                if let Some(link) = handle.link() {
+                    return link;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(self.timing().wake, there).await.ok()
     }
 
     /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that

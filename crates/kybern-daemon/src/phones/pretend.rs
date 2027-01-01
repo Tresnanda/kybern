@@ -58,7 +58,13 @@ impl Mac {
         });
         let at = |name: &str| folder.path().join(name);
         std::fs::write(at("list.json"), list.to_string()).unwrap();
-        let xcrun = format!("#!/bin/sh\n[ \"$2\" = list ] && exec cat '{}'\nexit 0\n", at("list.json").display());
+        image::RgbImage::new(40, 87).save(at("screen.png")).unwrap();
+        // A "-" isn't the standard output for the real one, so it gets no picture.
+        let xcrun = format!(
+            "#!/bin/sh\n[ \"$2\" = list ] && exec cat '{}'\n[ \"$2 $4\" = 'io screenshot' ] && [ \"$6\" != - ] && exec cp '{}' \"$6\"\nexit 0\n",
+            at("list.json").display(),
+            at("screen.png").display()
+        );
         write_executable(&at("xcrun"), &xcrun).unwrap();
         // agent-device is started as `node agent-device.mjs <command> <words…> --session …`.
         let node = "#!/bin/sh\nshift; case \"$1 $2\" in *http://*) echo \"Opened $2\"; exec curl -sf \"$2\";; esac\n\

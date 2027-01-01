@@ -42,7 +42,10 @@ pub async fn answer(state: &AppState, ctx: &ConnectionCtx, method: &str, params:
         PhonesStart::NAME => {
             let PhoneParams { phone } = parse(params)?;
             match boxes::id_in(&phone) {
-                Some(box_id) => state.sandboxes.wake_box(box_id),
+                Some(box_id) => {
+                    let state = state.clone();
+                    tokio::spawn(async move { state.sandboxes.wake_box(box_id).await });
+                }
                 None => phones.start(&phone).await.map_err(refused)?,
             }
             ok(Empty {})

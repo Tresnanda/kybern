@@ -132,6 +132,9 @@ fn work(state: &AppState) -> Result<Option<&'static str>> {
     if state.box_work.is_running() || state.box_work.is_receiving(state.sandboxes.now()) {
         return Ok(Some("work is being prepared"));
     }
+    if state.phones.has_guest() {
+        return Ok(Some("an agent uses the phone"));
+    }
     let mut threads = state.store.threads_list(None, false)?;
     // An agent's own agents are jobs of its thread.
     threads.retain(|thread| thread.subagent.is_none());

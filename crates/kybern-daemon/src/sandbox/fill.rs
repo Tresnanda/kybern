@@ -548,7 +548,7 @@ pub fn skill_upload(hash: &str) -> String {
     format!("skill-{hash}")
 }
 
-fn upload_path(state: &AppState, name: &str) -> Result<PathBuf> {
+pub fn upload_path(state: &AppState, name: &str) -> Result<PathBuf> {
     let plain = !name.is_empty() && name.len() <= 100 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
     ensure!(plain, "an upload has a name that is not allowed");
     Ok(uploads(state).join(name))

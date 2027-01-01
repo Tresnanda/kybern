@@ -8,6 +8,7 @@ It follows T3 Code's device panel and runs the same programs underneath.
 web view ──(loopback relay, for another machine)──> daemon of the phone's machine ──loopback, a token──> Device Hub ──> phone
    pictures, state <──  /phone/<ticket>/stream, one WebSocket  ──> touches, keys, text, buttons, settings
 agent ──kybern_phone_*──> its daemon ──peer.tool.call──> daemon of the phone's machine ──> agent-device ──> phone
+                                                           └──the box's link──> daemon in an Android sandbox ──> its phone
 ```
 
 ## Who does what
@@ -55,10 +56,33 @@ closes the app it had open.
 - **A phone on a cable** is a person's own. An agent asks before it uses one, once a chat and in every permission mode, Full
   access too. An agent in a sandbox or on another machine doesn't see it.
 - **An agent in a sandbox** reaches the phones of the person's machines only with the switch on, through its home machine.
+- **The phone of an Android sandbox** is used from chats outside it too, on its home machine and on others (`phones/boxes.rs`). See
+  below.
 - **localhost.** The page an agent opens may be served where the agent is: another machine, or a sandbox. The port goes through
   Kybern's forwarding to the phone's machine, and from there to the phone. An app file goes the same way.
 - **Released.** A phone that an agent started is turned off when its thread is archived or goes to Done, or 30 minutes after an
   agent of another machine was last heard of. One that the person started, or uses, stays on.
+
+## Agents outside an Android sandbox
+
+An agent of an ordinary chat lists the sandbox's phone as `box:<id>`, from another machine as `fedora/box:<id>`, with the sandbox's name
+as its `machine`. The home machine decides and the box does the rest: it runs the same `phones::agent` with the same line, so turns,
+Take control, the fingertip and "the user used the phone" are those of its own agents.
+
+- **Who may.** The switch for phones, and then what lets an agent put another agent into that sandbox (`kybern_agent_delegate`): sandboxes
+  are on, the sandbox is the chat's own project's, and the project allows sandboxes for agents, with its card where it says "ask". The
+  answer holds until the agent closes the phone or leaves it alone for 10 minutes. A chat of another machine belongs to the project here
+  with the same repository. An agent in a sandbox never gets the phone of another one.
+- **Waking.** Listing wakes nothing and says that the sandbox sleeps. `_open` wakes it under those rules, and not at the monthly limit.
+  `_use` never does.
+- **Staying awake.** Each call counts for the sandbox as the end of a turn does, so it rests 5 minutes after the last one
+  (`boxes::is_used`). Meanwhile the box tells its service that it is busy (`sandbox/probe.rs`). Both go by the clock: an agent that is gone
+  says nothing more. The box lets go of it after a minute, as of every agent from elsewhere.
+- **An app file** goes up as the files of a project do (`/box/uploads`), and is removed after 10 minutes.
+- **localhost.** The box can't reach its home, and that stays so. Home opens a few sockets to the box (`/box/phone/ports/<door>`), and the
+  box listens on a loopback port of its own; each connection of the phone takes one socket, which home joins to the port that the
+  agent named. The box never says which port, Kybern's own ports are refused, and everything ends when the agent closes the phone, after
+  10 minutes without it, or with the connection. While it lasts, other programs in the box reach that one port too.
 
 ## When a machine lacks something
 
@@ -73,7 +97,7 @@ its phones. A Mac with an older Kybern is a line in the picker that says it need
 ## Testing
 
 - `phones/pretend.rs` is a Mac for tests: `xcrun`, the hub with a picture, and agent-device. Its answers have the shapes of the
-  real ones, read from their source. `network/` tests use it on a second machine.
+  real ones, read from their source. `network/` tests use it on a second machine, and `sandbox/phone_tests.rs` in a box.
 - Nothing in CI starts a real phone. `KYBERN_PHONES_XCRUN` names another `xcrun`.
 - `bun src/remote/remote.shots.ts` shows every state on a fixture. `scripts/phones/try-on-mac.sh` starts an app and a daemon of
   their own for a check on a real Mac.

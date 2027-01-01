@@ -96,13 +96,7 @@ impl Orchestrator {
                 Vec::new()
             };
             let done = self.dispatch_native_tool(&thread, turn_id, &live, session, &name, arguments).await;
-            // Commands that go on after the call need them.
-            if !kept.is_empty() {
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(600)).await;
-                    drop(kept);
-                });
-            }
+            phone_tools::keep_for_a_while(kept);
             return done;
         }
         let mut result = match name.as_str() {

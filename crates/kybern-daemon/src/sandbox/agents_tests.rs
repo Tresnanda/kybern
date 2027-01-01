@@ -8,6 +8,9 @@ use super::*;
 mod paused_boxes;
 #[path = "steer_tests.rs"]
 mod steered;
+#[cfg(unix)]
+#[path = "phone_tests.rs"]
+mod with_a_phone;
 
 const DELEGATE: &str = "kybern_agent_delegate";
 
@@ -23,6 +26,10 @@ impl Caller {
         let here = Script::default();
         let world = World::with(Some(here.clone())).await;
         world.keep();
+        Self::in_world(world, here, may).await
+    }
+
+    async fn in_world(world: World, here: Script, may: &str) -> Self {
         let project = json!({ "project_id": world.project.id, "service": fake::ID, "agents": may, "env_files": [] });
         world.call("sandboxes.project.update", project).await;
         let created = json!({

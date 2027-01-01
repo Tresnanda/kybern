@@ -69,8 +69,8 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
         if handle.wanted.swap(false, Ordering::SeqCst) {
             (owed, tries) = (true, 0);
         }
-        // Its last thread moved away. The keeper deletes it.
-        owed &= !handle.places().is_empty() || ahead::is_making(&state.store, handle.id);
+        // Its last thread moved away. The keeper deletes it. One that somebody waits for has a phone.
+        owed &= !handle.places().is_empty() || ahead::is_making(&state.store, handle.id) || handle.waiting.load(Ordering::SeqCst) > 0;
         if !owed && !handle.look.load(Ordering::SeqCst) {
             tokio::select! {
                 _ = state.shutdown.cancelled() => return,

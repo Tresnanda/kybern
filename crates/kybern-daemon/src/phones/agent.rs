@@ -39,7 +39,7 @@ pub const CLOSE: &str = "kybern_phone_close";
 pub const APPROVAL_TOOL: &str = "kybern_phone_use_real";
 
 /// How long a call waits for what it started. Less than the shortest limit that an agent sets on a tool, a minute.
-const WAITS: Duration = Duration::from_secs(48);
+pub const WAITS: Duration = Duration::from_secs(48);
 /// An agent whose turn nobody sees end, because it works elsewhere, has let go after this long.
 const RESTS: Duration = Duration::from_secs(60);
 /// The longest a single command may run. An iPhone's test runner took two minutes on a fast Mac.
@@ -123,6 +123,12 @@ impl Agents {
         lock(&self.threads).values().any(|using| using.is_busy() || using.last.elapsed() < within)
     }
 
+    /// One from elsewhere has a phone here. The turns of those aren't told, so this is by the clock too.
+    pub fn has_guest(&self) -> bool {
+        let has = |using: &Using| using.by_clock && (using.is_busy() || using.current.is_some() && using.last.elapsed() < RESTS);
+        lock(&self.threads).values().any(has)
+    }
+
     /// The agents that use this phone now.
     pub fn using(&self, phone: &str) -> Vec<Agent> {
         lock(&self.threads).values().filter(|using| using.used.contains(phone)).map(|using| using.agent.clone()).collect()
@@ -146,7 +152,12 @@ pub fn definitions() -> Vec<NativeToolDefinition> {
         input_schema: json!({ "type": "object", "additionalProperties": false, "properties": properties, "required": required }),
     };
     vec![
-        tool(LIST, "List the user's iPhone simulators, Android emulators and phones, on every machine, and which are on.", json!({}), &[]),
+        tool(
+            LIST,
+            "List the user's iPhone simulators, Android emulators, Android sandboxes and phones, on every machine, and which are on.",
+            json!({}),
+            &[],
+        ),
         tool(
             OPEN,
             "Get a phone ready for testing and turn it on if it is off. The user can watch it beside the chat. Returns how to use it.",
@@ -199,8 +210,21 @@ pub fn files_of(list: &[Command]) -> Vec<String> {
     list.iter().filter(|command| command.kind == Kind::Install).filter_map(|command| command.words.last().cloned()).collect()
 }
 
-const TURNED_OFF: &str =
+pub const TURNED_OFF: &str =
     "Agents may not use phones on this machine. The user can allow it in Settings → Computer use, or in the Phone panel beside the chat.";
+
+pub fn state_of(state: PhoneState) -> &'static str {
+    match state {
+        PhoneState::On => "on",
+        PhoneState::Starting => "starting",
+        PhoneState::Off => "off",
+    }
+}
+
+/// The answer to [`OPEN`] when that takes longer than a call may.
+pub fn still_starting() -> Value {
+    json!({ "state": "starting", "next": "It is still starting. Call kybern_phone_open again to wait for it." })
+}
 
 impl Phones {
     /// Run one of the tools. What comes back is the tool's result.
@@ -221,12 +245,7 @@ impl Phones {
     async fn list_for_agent(self: &Arc<Self>, caller: &Caller<'_>) -> Result<Value> {
         let found = self.look(Duration::from_secs(3)).await;
         let phones = self.phones(&found).into_iter().filter(|phone| !(phone.real && caller.elsewhere)).map(|phone| {
-            let state = match phone.state {
-                PhoneState::On => "on",
-                PhoneState::Starting => "starting",
-                PhoneState::Off => "off",
-            };
-            let mut row = json!({ "id": phone.id, "name": phone.name, "system": phone.version, "state": state });
+            let mut row = json!({ "id": phone.id, "name": phone.name, "system": phone.version, "state": state_of(phone.state) });
             if phone.real {
                 row["real"] = "A person's own phone: using it asks them first.".into();
             }
@@ -295,9 +314,7 @@ impl Phones {
                     break;
                 }
                 if Instant::now() >= until {
-                    return Ok(
-                        json!({ "state": "starting", "next": "It is still starting. Call kybern_phone_open again to wait for it." }),
-                    );
+                    return Ok(still_starting());
                 }
             }
         }

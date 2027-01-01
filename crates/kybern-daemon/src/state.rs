@@ -240,7 +240,7 @@ impl AppState {
         network.revoke_revoked_devices();
         // Clients paired before the network existed hold the network scopes too (N4).
         crate::access::upgrade_paired_tokens(&store);
-        Ok(Self {
+        let state = Self {
             inner: Arc::new(Inner {
                 paths: paths.clone(),
                 store,
@@ -295,7 +295,10 @@ impl AppState {
                 idle_since: std::sync::RwLock::new(None),
                 on_battery: std::sync::RwLock::new(None),
             }),
-        })
+        };
+        // The agents' tools have only the phones, and the phone of a sandbox needs the rest of the daemon.
+        let _ = state.phones.daemon.set(Arc::downgrade(&state.inner));
+        Ok(state)
     }
 }
 

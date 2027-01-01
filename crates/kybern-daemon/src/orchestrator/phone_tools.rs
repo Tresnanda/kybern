@@ -3,11 +3,13 @@
 //! ```text
 //! agent on this machine ───────────────────────────────> phone here
 //!                        ── peer.tool.call ─> its machine > phone there      localhost, files: a port of ours, forwarded
+//!   either of them ─> home machine of an Android sandbox ─> phone in the box  localhost, files: through the box's link
 //! agent in a sandbox ─> its home machine ─ as above                           localhost, files: through the box's link
-//!                     └> the sandbox's own phone
+//!                     └> the sandbox's own phone, and no other sandbox's
 //! ```
 //!
-//! A phone of another machine is named with it, `Mac Studio/sim:…`, so an agent never says a machine on its own.
+//! A phone of another machine is named with it, `Mac Studio/sim:…`, so an agent never says a machine on its own. One of a sandbox is
+//! `box:…`.
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -15,10 +17,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow, bail, ensure};
 use futures::future::BoxFuture;
 use kybern_protocol::{PhoneOpenedNotification, features};
+use kybern_store::SandboxBoxRow;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::phones::agent::{self, Ask, Caller, Own};
+use crate::phones::boxes;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
 
@@ -75,7 +79,10 @@ fn place(list: &mut Value, called: &str, name: &str) {
     for phone in list["phones"].as_array_mut().into_iter().flatten() {
         if let Some(id) = phone["id"].as_str() {
             phone["id"] = format!("{called}/{id}").into();
-            phone["machine"] = name.into();
+            // One of a sandbox there is known by that.
+            if phone["machine"].is_null() {
+                phone["machine"] = name.into();
+            }
         }
     }
 }
@@ -96,7 +103,22 @@ impl Orchestrator {
 
     /// Whether a new session of this thread gets the phone tools: agents may use phones, and there is a machine that can have some.
     pub(crate) fn phone_tools_offered(&self, thread: &Thread) -> bool {
-        self.inner.phones.offers_agents() || !self.phone_machines(thread).is_empty()
+        self.inner.phones.offers_agents() || !self.phone_machines(thread).is_empty() || !self.phones_in_boxes(thread).is_empty()
+    }
+
+    /// The sandboxes of this machine whose phone the agent of this thread may use, once the person allowed it where they have to: those
+    /// it could put another agent into. One that is in a sandbox itself gets no other.
+    fn phones_in_boxes(&self, thread: &Thread) -> Vec<SandboxBoxRow> {
+        if thread.sandbox.is_some() || !self.inner.phones.agents_may() {
+            return Vec::new();
+        }
+        let project = self.inner.store.project_get(thread.project_id).ok().flatten();
+        if !project.is_some_and(|project| matches!(self.sandboxes_unusable(&project), Ok(None))) {
+            return Vec::new();
+        }
+        let mut androids = boxes::androids(&self.inner.store);
+        androids.retain(|row| row.project_id == thread.project_id);
+        androids
     }
 
     /// Run one of the tools for an agent of this machine, one that another machine sent, or one in a sandbox that asked home.
@@ -114,24 +136,38 @@ impl Orchestrator {
         let own_name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_default();
         let is_ours = |machine: &str| machine.eq_ignore_ascii_case(&own_name);
         let named = arguments["phone"].as_str().map(str::to_owned);
-        let machine = match named.as_deref().map(placed) {
+        // A machine, or a phone of a sandbox here.
+        let away = match named.as_deref().map(placed) {
             Some((machine, phone)) => {
                 arguments["phone"] = phone.into();
-                machine.filter(|machine| !is_ours(machine)).map(str::to_owned)
+                let machine = machine.filter(|machine| !is_ours(machine));
+                machine.or_else(|| boxes::id_in(phone).map(|_| phone)).map(str::to_owned)
             }
             // The one it opened last, wherever that is.
             None => self.inner.phones.away(thread.id),
         };
-        if let (agent::OPEN, Some(phone), None) = (name, arguments["phone"].as_str(), &thread.inbound) {
+        let in_box = arguments["phone"].as_str().and_then(boxes::id_in).is_some();
+        ensure!(!in_box || thread.sandbox.is_none(), "An agent in a sandbox can't use the phone of another sandbox.");
+        let opens = arguments["phone"].as_str().filter(|_| name == agent::OPEN && thread.inbound.is_none()).map(str::to_owned);
+        if let Some(phone) = opens.as_deref().filter(|_| !in_box) {
+            self.show_phone(thread, away.as_deref(), phone);
+        }
+        self.inner.phones.went_to(thread.id, away.clone());
+        let box_id = away.as_deref().and_then(boxes::id_in);
+        let machine = away.filter(|_| box_id.is_none());
+        let done = match (box_id, &machine) {
+            (Some(box_id), _) => self.phone_in_box(thread, turn_id, live, name, box_id, arguments).await?,
+            (None, None) => self.phone_here(thread, turn_id, live, name, arguments).await?,
+            (None, Some(machine)) => {
+                ensure!(thread.inbound.is_none(), "This phone is on a third machine.");
+                self.phone_there(thread, machine, name, arguments).await?
+            }
+        };
+        // The person may have been asked for it first, and it may have been asleep.
+        if let Some(phone) = opens.as_deref().filter(|_| in_box) {
             self.show_phone(thread, machine.as_deref(), phone);
         }
-        let Some(machine) = machine else {
-            self.inner.phones.went_to(thread.id, None);
-            return self.phone_here(thread, turn_id, live, name, arguments).await;
-        };
-        ensure!(thread.inbound.is_none(), "This phone is on a third machine.");
-        self.inner.phones.went_to(thread.id, Some(machine.clone()));
-        self.phone_there(thread, &machine, name, arguments).await
+        Ok(done)
     }
 
     /// The person can watch the phone that an agent opens, beside the chat. One that they have to allow first isn't shown yet.
@@ -151,11 +187,18 @@ impl Orchestrator {
     }
 
     async fn phone_list(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, arguments: Value) -> Result<Value> {
+        let in_boxes = async {
+            let (rows, daemon) = (self.phones_in_boxes(thread), self.inner.phones.daemon());
+            let Some(state) = daemon.filter(|_| !rows.is_empty()) else { return Vec::new() };
+            futures::future::join_all(rows.iter().map(|row| boxes::for_agent(&state, row))).await
+        };
         let here = async {
             if !self.inner.phones.agents_may() {
                 return None;
             }
-            let mut list = self.phone_here(thread, turn_id, live, agent::LIST, arguments).await.ok()?;
+            let (list, in_boxes) = tokio::join!(self.phone_here(thread, turn_id, live, agent::LIST, arguments), in_boxes);
+            let mut list = list.ok()?;
+            list["phones"].as_array_mut()?.extend(in_boxes);
             if thread.sandbox.is_some() {
                 // The sandbox has one of its own, perhaps, and tells them apart by this.
                 let name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(|| "home".into());
@@ -174,6 +217,10 @@ impl Orchestrator {
         let there = machines.iter().map(|target| async move {
             let asked = self.phone_there(thread, &target.id, agent::LIST, json!({}));
             let mut list = tokio::time::timeout(SAYS, asked).await.ok()?.ok()?;
+            if thread.sandbox.is_some() {
+                let of_box = |phone: &Value| phone["id"].as_str().and_then(boxes::id_in).is_some();
+                list["phones"].as_array_mut()?.retain(|phone| !of_box(phone));
+            }
             place(&mut list, &called(target), &target.name);
             Some(list)
         });
@@ -202,36 +249,11 @@ impl Orchestrator {
         mut arguments: Value,
     ) -> Result<Value> {
         let inbound = thread.inbound.as_ref();
-        // What another machine sends along is at that machine.
-        let mut fetched = Vec::new();
-        if let Some(from) = inbound
-            && name == agent::USE
-        {
-            let mut own: Own = serde_json::from_value(arguments[agent::OWN].take()).unwrap_or_default();
-            let hub = self.remote_hub().context("this machine is in no network")?;
-            let commands = agent::commands_of(&arguments)?;
-            for port in crate::phones::commands::ports(&commands) {
-                let theirs = own.ports.get(&port).copied().unwrap_or(port);
-                let ours = hub
-                    .forward_port(&from.machine_id, theirs)
-                    .await
-                    .map_err(|why| anyhow!("Your port {port} can't be reached from the phone: {why}"))?;
-                own.ports.insert(port, ours);
-            }
-            for file in &mut own.files {
-                let got = fetch_file(hub, &from.machine_id, file, &self.inner.paths.root).await?;
-                *file = got.0.to_string_lossy().into_owned();
-                fetched.push(got);
-            }
-            ensure!(own.files.len() == agent::files_of(&commands).len(), "A file to install didn't come along.");
-            arguments[agent::OWN] = serde_json::to_value(own)?;
-        }
+        let fetched = if name == agent::USE { self.fetch_own(thread, &mut arguments).await? } else { Vec::new() };
         let consent = PhoneConsent { orchestrator: self, thread_id: thread.id, turn_id, live: live.clone() };
         let caller = Caller {
             thread: thread.id,
-            provider: inbound
-                .and_then(|_| arguments["_agent"].as_str().and_then(|agent| agent.parse().ok()))
-                .unwrap_or(thread.provider.kind),
+            provider: agent_of(thread, &arguments),
             part: None,
             elsewhere: inbound.is_some() || thread.sandbox.is_some(),
             by_clock: inbound.is_some(),
@@ -243,14 +265,115 @@ impl Orchestrator {
             arguments.remove("_agent");
         }
         let done = self.inner.phones.call(&caller, name, arguments).await;
-        // The commands may still run when the call ends, and need their files.
-        if !fetched.is_empty() {
-            tokio::spawn(async move {
-                tokio::time::sleep(SERVED).await;
-                drop(fetched);
-            });
+        keep_for_a_while(fetched);
+        done
+    }
+
+    /// What another machine sends along with its agent's commands is at that machine, and comes here.
+    async fn fetch_own(&self, thread: &Thread, arguments: &mut Value) -> Result<Vec<PathGuard>> {
+        let Some(from) = thread.inbound.as_ref() else { return Ok(Vec::new()) };
+        let mut own: Own = serde_json::from_value(arguments[agent::OWN].take()).unwrap_or_default();
+        let hub = self.remote_hub().context("this machine is in no network")?;
+        let commands = agent::commands_of(arguments)?;
+        for port in crate::phones::commands::ports(&commands) {
+            let theirs = own.ports.get(&port).copied().unwrap_or(port);
+            let ours = hub
+                .forward_port(&from.machine_id, theirs)
+                .await
+                .map_err(|why| anyhow!("Your port {port} can't be reached from the phone: {why}"))?;
+            own.ports.insert(port, ours);
+        }
+        let mut fetched = Vec::new();
+        for file in &mut own.files {
+            let got = fetch_file(hub, &from.machine_id, file, &self.inner.paths.root).await?;
+            *file = got.0.to_string_lossy().into_owned();
+            fetched.push(got);
+        }
+        ensure!(own.files.len() == agent::files_of(&commands).len(), "A file to install didn't come along.");
+        arguments[agent::OWN] = serde_json::to_value(own)?;
+        Ok(fetched)
+    }
+
+    /// Run a tool for the phone of a sandbox of this machine, in there.
+    async fn phone_in_box(
+        &self,
+        thread: &Thread,
+        turn_id: TurnId,
+        live: &Arc<LiveSession>,
+        name: &str,
+        box_id: Uuid,
+        mut arguments: Value,
+    ) -> Result<Value> {
+        ensure!(self.inner.phones.agents_may(), "{}", agent::TURNED_OFF);
+        let state = self.inner.phones.daemon().context("Kybern is stopping.")?;
+        let row = self.phones_in_boxes(thread).into_iter().find(|row| row.id == box_id);
+        let row = row.with_context(|| format!("There is no phone \"box:{box_id}\" for this chat. kybern_phone_list has the ids."))?;
+        let (guest, guests) = ((thread.id, box_id), &state.phone_boxes);
+        if !guests.stays(guest) {
+            ensure!(name == agent::OPEN, "Open this phone first, with kybern_phone_open.");
+            self.may_have_phone_of(thread, turn_id, live, &row).await?;
+            guests.welcome(guest);
+        }
+        boxes::is_used(&state, box_id);
+        let provider = agent_of(thread, &arguments);
+        if name == agent::OPEN {
+            let opened = async {
+                let link = match state.sandboxes.open_link(box_id) {
+                    Some(link) => link,
+                    None => {
+                        self.sandbox_may_spend("wake the sandbox of this phone")?;
+                        let Some(link) = state.sandboxes.wake_box(box_id).await else { return Ok(agent::still_starting()) };
+                        link
+                    }
+                };
+                boxes::ask_guest(&link, &boxes::Asked { thread: thread.id, provider, name: name.into(), arguments: json!({}) }).await
+            };
+            return tokio::time::timeout(agent::WAITS, opened).await.unwrap_or_else(|_| Ok(agent::still_starting()));
+        }
+        let link = state.sandboxes.open_link(box_id).context("The sandbox of this phone is asleep. kybern_phone_open wakes it.")?;
+        let mut asked = json!({});
+        if name == agent::USE {
+            let fetched = self.fetch_own(thread, &mut arguments).await?;
+            let mut own: Own = serde_json::from_value(arguments[agent::OWN].take()).unwrap_or_default();
+            let commands = agent::commands_of(&arguments)?;
+            for port in crate::phones::commands::ports(&commands) {
+                let here = own.ports.get(&port).copied().unwrap_or(port);
+                own.ports.insert(port, boxes::way(&state, &link, guest, here).await?);
+            }
+            if own.files.is_empty() {
+                own.files = files_at(thread, &commands);
+            }
+            for file in &mut own.files {
+                installable(Path::new(file)).await?;
+                *file = boxes::bring(&state, box_id, &link, Path::new(file)).await?;
+            }
+            drop(fetched);
+            asked = json!({ "commands": arguments["commands"], agent::OWN: own });
+        }
+        let done = boxes::ask_guest(&link, &boxes::Asked { thread: thread.id, provider, name: name.into(), arguments: asked }).await;
+        boxes::is_used(&state, box_id);
+        if name == agent::CLOSE {
+            guests.leaves(guest);
+            self.inner.phones.went_to(thread.id, None);
+            let mut done = done?;
+            if arguments["turn_off"] == true {
+                done["note"] = "This phone is on for as long as its sandbox is, which goes to sleep by itself.".into();
+            }
+            return Ok(done);
         }
         done
+    }
+
+    /// The phone runs in a sandbox, so what lets this agent put another one in there lets it have the phone.
+    async fn may_have_phone_of(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, row: &SandboxBoxRow) -> Result<()> {
+        let project = self.inner.store.project_get(thread.project_id)?.context("project not found")?;
+        self.sandbox_permission(thread, &project, turn_id, live, &sandbox_agents::Choice::Join(row.clone().into())).await?;
+        if thread.permission_mode == PermissionMode::Supervised {
+            let consent = PhoneConsent { orchestrator: self, thread_id: thread.id, turn_id, live: live.clone() };
+            let name = crate::sandbox::names::shown(&row.name).unwrap_or_else(|| "an Android sandbox".into());
+            consent.may_use(&row.id.to_string(), &format!("the phone of {name}"), false).await.map_err(|why| anyhow!(why))?;
+        }
+        Ok(())
     }
 
     /// Run a tool for a phone of another machine, there.
@@ -258,8 +381,7 @@ impl Orchestrator {
         if name == agent::USE {
             let mut own: Own = serde_json::from_value(arguments[agent::OWN].take()).unwrap_or_default();
             if own.files.is_empty() {
-                let named = agent::files_of(&agent::commands_of(&arguments)?);
-                own.files = named.into_iter().map(|file| Path::new(&thread.cwd).join(file).to_string_lossy().into_owned()).collect();
+                own.files = files_at(thread, &agent::commands_of(&arguments)?);
             }
             for file in &mut own.files {
                 *file = serve_file(Path::new(file)).await?;
@@ -347,6 +469,18 @@ impl Orchestrator {
     }
 }
 
+/// Who calls, also where another machine sent the call.
+fn agent_of(thread: &Thread, arguments: &Value) -> ProviderKind {
+    let said = thread.inbound.as_ref().and_then(|_| arguments["_agent"].as_str()?.parse().ok());
+    said.unwrap_or(thread.provider.kind)
+}
+
+/// The files to install, where the agent of this thread means them.
+fn files_at(thread: &Thread, commands: &[crate::phones::commands::Command]) -> Vec<String> {
+    let named = agent::files_of(commands).into_iter();
+    named.map(|file| Path::new(&thread.cwd).join(file).to_string_lossy().into_owned()).collect()
+}
+
 fn phones_of(list: &Value) -> usize {
     list["phones"].as_array().map_or(0, Vec::len)
 }
@@ -354,14 +488,36 @@ fn phones_of(list: &Value) -> usize {
 /// A file that is gone with this.
 pub(crate) struct PathGuard(PathBuf);
 
+impl PathGuard {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Commands may still run when their call ends, and need their files.
+pub(crate) fn keep_for_a_while(files: Vec<PathGuard>) {
+    if !files.is_empty() {
+        tokio::spawn(async move {
+            tokio::time::sleep(SERVED).await;
+            drop(files);
+        });
+    }
+}
+
 impl Drop for PathGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// Only the end of a name that another side chose is used.
 fn keep_file(root: &Path, named: &str, bytes: &[u8]) -> Result<PathGuard> {
+    let at = file_named(root, named)?;
+    std::fs::write(&at.0, bytes)?;
+    Ok(at)
+}
+
+/// A place for a file that came from elsewhere. Only the end of a name that another side chose is used.
+pub(crate) fn file_named(root: &Path, named: &str) -> Result<PathGuard> {
     let name: String = named
         .rsplit(['/', '\\'])
         .next()
@@ -371,17 +527,21 @@ fn keep_file(root: &Path, named: &str, bytes: &[u8]) -> Result<PathGuard> {
         .collect();
     let folder = crate::phones::hub::folder(root)?.join("files");
     std::fs::create_dir_all(&folder)?;
-    let at = PathGuard(folder.join(format!("{}-{name}", Uuid::new_v4())));
-    std::fs::write(&at.0, bytes)?;
-    Ok(at)
+    Ok(PathGuard(folder.join(format!("{}-{name}", Uuid::new_v4()))))
+}
+
+/// A file that is small enough to go to another machine.
+async fn installable(path: &Path) -> Result<()> {
+    let about = tokio::fs::metadata(path).await.with_context(|| format!("There is no file {}.", path.display()))?;
+    ensure!(about.is_file(), "{} is a folder. Pack it first: tar -czf app.tar.gz <folder>.", path.display());
+    ensure!(about.len() <= LARGEST_FILE, "{} is larger than 400 MB.", path.display());
+    Ok(())
 }
 
 /// Offer one file on loopback, under an address that nobody can guess, until it is old.
 async fn serve_file(path: &Path) -> Result<String> {
     use axum::routing::get;
-    let about = tokio::fs::metadata(path).await.with_context(|| format!("There is no file {}.", path.display()))?;
-    ensure!(about.is_file(), "{} is a folder. Pack it first: tar -czf app.tar.gz <folder>.", path.display());
-    ensure!(about.len() <= LARGEST_FILE, "{} is larger than 400 MB.", path.display());
+    installable(path).await?;
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let (port, key, path) = (listener.local_addr()?.port(), Uuid::new_v4().simple().to_string(), path.to_path_buf());

@@ -60,7 +60,7 @@ mod note_tidy;
 mod notes;
 mod older;
 mod omp_recovery;
-mod phone_tools;
+pub(crate) mod phone_tools;
 mod pick_request;
 mod project_map;
 pub(crate) mod provision;

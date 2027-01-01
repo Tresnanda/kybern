@@ -685,14 +685,15 @@ async fn upload(link: &Link, from: &Path, to: &str) -> Result<(), LinkError> {
 }
 
 async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
-    let thread = state.store.sandbox_box_threads(box_id).ok()?.first()?.thread_id;
+    // One without a thread can run for its phone.
+    let thread = state.store.sandbox_box_threads(box_id).ok()?.first().map(|place| place.thread_id);
     let handle = lock(&state.sandboxes.boxes).get(&box_id).cloned()?;
     // A thread that can't be opened doesn't keep the box on. One with a message that waits does.
     // Neither does one that waits for a newer daemon, which needs to hear that the others are done.
     let waits = !state.sandboxes.runs_older(box_id) && worker::is_needed(state, &handle);
     let link = match handle.link().filter(|_| !waits) {
         Some(link) => link,
-        None => link(state, thread).await.ok()?,
+        None => link(state, thread?).await.ok()?,
     };
     let seen = link.call_typed::<methods::BoxActivity>(&Empty {}).await.ok()?;
     if let Some(disk) = seen.disk {

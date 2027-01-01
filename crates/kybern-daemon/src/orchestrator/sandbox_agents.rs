@@ -144,7 +144,7 @@ impl Orchestrator {
     // ---- may an agent use sandboxes ----
 
     /// Why agents of this project can't use sandboxes at all, in words for an agent.
-    fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
+    pub(super) fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
         let settings = self.inner.settings.get();
         if !settings.sandboxes.enabled {
             return Ok(Some("Sandboxes are turned off. The user can turn them on in Settings → Sandboxes.".into()));
@@ -240,7 +240,7 @@ impl Orchestrator {
 
     /// At the user's monthly limit an agent neither makes a sandbox nor wakes one. A person is asked about a new one
     /// (`sandbox::cost::may_create`), and may always wake one.
-    fn sandbox_may_spend(&self, what: &str) -> Result<()> {
+    pub(super) fn sandbox_may_spend(&self, what: &str) -> Result<()> {
         let Some(status) = cost::status_now(self)?.filter(|status| status.reached) else { return Ok(()) };
         bail!(
             "Sandboxes reached the user's limit of {} for this month, so agents can't {what}. Use a sandbox that is awake (kybern_agent_capabilities lists them) or workspace \"worktree\", or ask the user to raise the limit in Settings → Sandboxes.",

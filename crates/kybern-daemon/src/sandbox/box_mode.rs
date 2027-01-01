@@ -284,6 +284,7 @@ pub fn router(state: AppState) -> Router {
         .merge(super::box_work::routes())
         .merge(super::fill::routes())
         .merge(super::box_push::routes())
+        .merge(crate::phones::boxes::routes())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), only_home))
         .route("/health", any(|| async { "ok" }))

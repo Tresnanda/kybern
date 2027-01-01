@@ -843,3 +843,55 @@ async fn phones_are_kept_from_agents_until_the_person_allows_it() {
         assert_eq!(p.tool("kybern_phone_list", json!({})).await.unwrap()["phones"], json!([]));
     }
 }
+
+/// The whole way: an agent on a, a sandbox that b keeps, and its phone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_uses_the_phone_of_a_sandbox_that_another_machine_keeps() {
+    use crate::sandbox::fake::{self, FakeService};
+    use crate::sandbox::{setup, systems};
+    let Some(p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    let (b, service) = (&p.b.state, FakeService::new());
+    service.set_capabilities(|can| can.copy = false);
+    let project = b.store.projects_list().unwrap().into_iter().find(|project| project.name == "repo-b").unwrap();
+    run_git(p.cluster.dir.path(), &["clone", "-q", p.repo_b.to_str().unwrap(), service.image().join(crate::sandbox::project_dir(&project)).to_str().unwrap()]);
+    setup::decide(&b.store, project.id, SandboxSetupState::Declined, Vec::new()).unwrap();
+    crate::sandbox::project::set_agents(&b.store, project.id, SandboxAgentsPermission::Allowed).unwrap();
+    let mut settings = b.settings.get();
+    (settings.sandboxes.enabled, settings.phones.agents) = (true, Some(true));
+    b.settings.set(settings).unwrap();
+    b.sandboxes.connect_service(service.clone());
+    tokio::spawn(crate::sandbox::run(b.clone()));
+    tokio::spawn(crate::sandbox::keep::run(b.clone()));
+    let client = kybern_client::Client::connect(&kybern_client::Endpoint { url: p.b.ws_url(), token: p.b.device_token(&Scope::ALL) }).await.unwrap();
+    let made = client.call_raw("sandboxes.create", json!({ "project_id": project.id, "service": fake::ID, "name": "pocket" })).await.unwrap();
+    let box_id: Uuid = made["box_id"].as_str().unwrap().parse().unwrap();
+    eventually(|| async { (b.store.sandbox_box(box_id).unwrap().unwrap().state == SandboxBoxState::Asleep).then_some(()) }).await;
+    b.store.sandbox_box_update(box_id, |row| systems::set(row, Some(SandboxSystem::Android))).unwrap();
+    b.network.set_dynamic_feature(kybern_protocol::features::PHONES_AGENTS_V1, true);
+
+    let listed = eventually(|| async { p.tool("kybern_phone_list", json!({})).await.unwrap()["phones"].get(0).cloned() }).await;
+    let id = listed["id"].as_str().unwrap();
+    assert!(id.ends_with(&format!("/box:{box_id}")) && listed["machine"] == "pocket" && listed["state"] == "off", "{listed}");
+    let without_project = p.serve_on_b(p.call_params("kybern_phone_list", json!({}), PermissionMode::FullAccess)).await.unwrap();
+    assert_eq!(without_project.result["phones"], json!([]), "a chat of another project");
+
+    let phone = async {
+        let there = eventually(|| async { service.daemon(box_id).await }).await;
+        crate::phones::pretend::Mac::for_daemon(&there.phones).await
+    };
+    let (opened, _phone) = tokio::join!(p.tool("kybern_phone_open", json!({ "phone": id })), phone);
+    assert_eq!(opened.unwrap()["state"], "on");
+    let page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = page.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(page, axum::Router::new().fallback(|| async { "the shop of a" })).await });
+    let commands = json!({ "commands": [format!("open http://localhost:{port}/cart")] });
+    let said = told(&p.tool("kybern_phone_use", commands).await.unwrap());
+    assert!(said.contains("the shop of a"), "{said}");
+    std::fs::write(std::path::Path::new(&p.parent.cwd).join("shop.apk"), "an app that was built on a").unwrap();
+    let installed = told(&p.tool("kybern_phone_use", json!({ "commands": ["install shop.apk"] })).await.unwrap());
+    assert_eq!(installed, "an app that was built on a");
+    p.tool("kybern_phone_close", json!({})).await.unwrap();
+    service.close();
+}

@@ -108,6 +108,7 @@ pub struct Phones {
     away: Mutex<HashMap<kybern_protocol::ThreadId, String>>,
     person: Mutex<Option<Instant>>,
     opened: tokio::sync::broadcast::Sender<PhoneOpenedNotification>,
+    pub daemon: std::sync::OnceLock<std::sync::Weak<crate::state::Inner>>,
 }
 
 impl Shared for Phones {
@@ -148,6 +149,7 @@ impl Phones {
             away: Default::default(),
             person: Default::default(),
             opened: tokio::sync::broadcast::channel(8).0,
+            daemon: Default::default(),
         }
     }
 
@@ -162,6 +164,11 @@ impl Phones {
 
     fn person_was_here(&self) {
         *lock(&self.person) = Some(Instant::now());
+    }
+
+    /// In a box: an agent outside of it uses the phone.
+    pub fn has_guest(&self) -> bool {
+        self.agents.has_guest()
     }
 
     /// How long ago a person used a phone here.
@@ -190,6 +197,11 @@ impl Phones {
     /// Whether agents may use the phones of this machine. A box's phone is there for them.
     pub fn agents_may(&self) -> bool {
         self.in_box || self.settings.get().phones.agents == Some(true)
+    }
+
+    /// The daemon that these phones belong to, until it stops.
+    pub fn daemon(&self) -> Option<crate::state::AppState> {
+        self.daemon.get()?.upgrade().map(|inner| crate::state::AppState { inner })
     }
 
     // ---- which phones there are ----
@@ -610,14 +622,16 @@ pub async fn run(state: crate::state::AppState) {
                 if matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                     break;
                 }
-                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, state.phones.offers_agents());
+                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, offered(&state));
             }
             _ = every.tick() => {
+                // The hub does it too, and a phone can be used without one.
+                state.phones.rest_by_the_clock();
                 if state.phones.agents_may() {
                     // Only where the tools are: nothing is started for it.
                     state.phones.sdk().await;
                 }
-                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, state.phones.offers_agents());
+                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, offered(&state));
                 for (phone, thread) in state.phones.started() {
                     if state.phones.is_forgotten(thread) || crate::settle::is_settled(&state, thread).await {
                         state.phones.release(&phone, thread).await;
@@ -628,6 +642,11 @@ pub async fn run(state: crate::state::AppState) {
         }
     }
     *state.phones.hub.lock().await = None;
+}
+
+/// Whether agents of other machines find a phone here that they may use.
+fn offered(state: &crate::state::AppState) -> bool {
+    state.phones.offers_agents() || (state.phones.agents_may() && !boxes::androids(&state.store).is_empty())
 }
 
 /// How far xcodebuild is: "… 12.3% (1.1 GB of 8.4 GB)" is "1.1 of 8.4 GB".

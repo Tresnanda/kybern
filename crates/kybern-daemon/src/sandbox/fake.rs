@@ -1192,6 +1192,13 @@ impl Script {
 
     /// Use one of Kybern's tools as the newest session of `thread` does. `Err`: the tool says what is wrong.
     pub async fn tool(&self, thread: ThreadId, name: &str, arguments: Value) -> Result<Value, String> {
+        let content = self.content(thread, name, arguments).await?;
+        let text = content[0]["text"].as_str().unwrap_or_default();
+        Ok(serde_json::from_str(text).unwrap_or_else(|_| text.into()))
+    }
+
+    /// The same, with everything that the tool gives: texts and pictures.
+    pub async fn content(&self, thread: ThreadId, name: &str, arguments: Value) -> Result<Vec<Value>, String> {
         let bridge = self.session(thread).native_tool_bridge.expect("a session with tools");
         let call =
             json!({ "jsonrpc": "2.0", "id": Uuid::now_v7(), "method": "tools/call", "params": { "name": name, "arguments": arguments } });
@@ -1199,10 +1206,10 @@ impl Script {
         let request = request.header("accept", "application/json, text/event-stream");
         let answer = request.bearer_auth(bridge.authorization.unwrap()).send().await.unwrap().text().await.unwrap();
         let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{name}: {answer}"));
-        let Some(text) = answer["result"]["content"][0]["text"].as_str() else { return Err(answer["error"]["message"].to_string()) };
+        let Some(content) = answer["result"]["content"].as_array() else { return Err(answer["error"]["message"].to_string()) };
         match answer["result"]["isError"] == true {
-            true => Err(text.into()),
-            false => Ok(serde_json::from_str(text).unwrap_or_else(|_| text.into())),
+            true => Err(content[0]["text"].as_str().unwrap_or_default().into()),
+            false => Ok(content.clone()),
         }
     }
 
