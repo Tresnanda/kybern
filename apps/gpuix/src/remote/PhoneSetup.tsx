@@ -37,7 +37,7 @@ export function PhoneSetup({ view }: { view: Exclude<PhoneView, { show: 'phone' 
     case 'failed': return <Failed error={view.host.problem} title={`Phones couldn’t be set up${on}`} retry={() => fixHost(view.host.id)} />
     case 'looking': return <ScreenState testId="phone-looking" icon={icon} title="Looking for phones" busy />
     case 'offline': return <ScreenState testId="phone-offline" icon={icon} title={`${view.host.name} is offline`} body="Its phones show up when it’s back." action={sandbox} />
-    case 'none': return <ScreenState testId="phone-none" icon={icon} title="No phones" body="iPhones run on a Mac with Xcode, Android in a sandbox." action={sandbox} />
+    case 'none': return <ScreenState testId="phone-none" icon={icon} title="No phones" body="iPhones need a Mac with Xcode, Android needs Android Studio." action={sandbox} />
   }
 }
 

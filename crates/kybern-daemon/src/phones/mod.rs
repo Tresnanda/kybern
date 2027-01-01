@@ -333,9 +333,13 @@ impl Phones {
             }
             Err(error) => {
                 tracing::warn!(target: "kybern::phones", error = %format!("{error:#}"), "the phone helpers can't be installed");
-                let problem = Problem::new(ProblemKind::Offline, format!("{error:#}"))
+                let (kind, help) = match error.chain().any(|cause| cause.is::<reqwest::Error>()) {
+                    true => (ProblemKind::Offline, "Check the internet connection, then try again."),
+                    false => (ProblemKind::Internal, "Check that there is free disk space, then try again."),
+                };
+                let problem = Problem::new(kind, format!("{error:#}"))
                     .with_subject(phone_subjects::HELPERS)
-                    .with_copy("Phones couldn’t be set up", "Check the internet connection, then try again.");
+                    .with_copy("Phones couldn’t be set up", help);
                 *lock(&self.getting) = Getting::Failed(problem.clone().into());
                 Err(problem.into())
             }

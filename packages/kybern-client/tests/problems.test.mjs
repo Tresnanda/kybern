@@ -234,3 +234,9 @@ test("an agent's own failure in a sandbox offers the sandboxes' sign-in, never t
   // On the computer, as before.
   assert.equal(describeTurnFailure({ error: "401", problem: { kind: "signed_out", subject: "codex" } }, { provider: "codex" }).action.id, "sign_in");
 });
+
+test("a phone's problem is told in the daemon's words, and its raw text stays in the details", () => {
+  const problem = { kind: "offline", subject: "phone_helpers", title: "Phones couldn’t be set up", hint: "Check the internet connection, then try again.", detail: "getaddrinfo ENOTFOUND" };
+  const view = describeProblem({ message: "getaddrinfo ENOTFOUND", data: { problem } }, { action: "set up phones" });
+  assert.deepEqual([view.title, view.body, view.detail, view.action.id], [problem.title, problem.hint, problem.detail, "retry"]);
+});

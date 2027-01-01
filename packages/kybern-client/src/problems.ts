@@ -235,6 +235,9 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
   const goal = context.goal ?? context.action
   const plain = plainSentence(message)
   const subject = problem.subject
+  // A phone's problem: the daemon knows the phone and why, so its words are used as they are.
+  if (subject?.startsWith("phone_") && problem.title)
+    return { title: problem.title, body: plainSentence(problem.hint ?? "") ?? TRY_AGAIN_OR_REPORT, action: fixOf(problem.action) ?? retry(), secondary: copyDetail, retryable: true }
   if (subject === LOGIN_BORROW_SUBJECT) return borrowCopy(problem, plain, context)
   if (context.borrow) {
     const legacy = legacyBorrowCopy(problem, message, context.borrow)
