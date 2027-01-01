@@ -39,7 +39,7 @@ pub use notes::{
 };
 pub use sandboxes::{
     BoxEventOutcome, BoxEventWrite, BoxThreadRow, JoinRefusal, PreparedBoxRow, PreparedState, RunningRow, SandboxBoxRow, SandboxProjectRow,
-    SandboxServiceRow, UnpricedRow,
+    SandboxServiceRow, UnpricedRow, agent_at_work,
 };
 pub use schedules::ScheduleClaim;
 pub use secrets::{SecretMeta, SecretRow};

@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use kybern_protocol::process::{NoWindow, write_executable};
 use kybern_protocol::*;
 use kybern_store::SandboxBoxRow;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::install::tail;
 use super::service::CommandOutput;
@@ -88,6 +88,14 @@ pub fn note(state: &AppState, row: &SandboxBoxRow, started: &CommandOutput) {
 }
 
 // ---- in the box ----
+
+/// The same, as the installed program reads it from a daemon of any age.
+#[derive(Debug, Deserialize)]
+pub struct Busy {
+    pub busy: bool,
+    #[serde(default)]
+    pub seq: Option<EventSeq>,
+}
 
 #[derive(Debug, Serialize)]
 struct Answer {

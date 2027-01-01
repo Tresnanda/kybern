@@ -58,8 +58,24 @@ pub const LOGO_EDGE: u32 = 128;
 /// A 128×128 PNG of the centre square of a PNG, JPEG or WebP upload, with its
 /// EXIF orientation applied. Every other format (GIF, SVG, AVIF…) is refused.
 pub fn square_logo(bytes: &[u8]) -> Result<Vec<u8>> {
+    let image = decode_within(bytes, &[ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP])?;
+    let edge = image.width().min(image.height());
+    ensure!(edge > 0, "logo image is empty");
+    let square = image.crop_imm((image.width() - edge) / 2, (image.height() - edge) / 2, edge, edge);
+    let logo = square.resize_exact(LOGO_EDGE, LOGO_EDGE, image::imageops::FilterType::Lanczos3);
+    let mut output = Cursor::new(Vec::new());
+    logo.write_to(&mut output, ImageFormat::Png)?;
+    Ok(output.into_inner())
+}
+
+/// A picture that may become a project's logo, decoded within bounds, with its EXIF orientation applied.
+pub fn decode_logo(bytes: &[u8]) -> Result<DynamicImage> {
+    decode_within(bytes, &[ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Ico])
+}
+
+fn decode_within(bytes: &[u8], formats: &[ImageFormat]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    ensure!(matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)), "unsupported logo format");
+    ensure!(reader.format().is_some_and(|format| formats.contains(&format)), "unsupported logo format");
     let mut limits = Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -71,13 +87,7 @@ pub fn square_logo(bytes: &[u8]) -> Result<Vec<u8>> {
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    let edge = image.width().min(image.height());
-    ensure!(edge > 0, "logo image is empty");
-    let square = image.crop_imm((image.width() - edge) / 2, (image.height() - edge) / 2, edge, edge);
-    let logo = square.resize_exact(LOGO_EDGE, LOGO_EDGE, image::imageops::FilterType::Lanczos3);
-    let mut output = Cursor::new(Vec::new());
-    logo.write_to(&mut output, ImageFormat::Png)?;
-    Ok(output.into_inner())
+    Ok(image)
 }
 
 #[cfg(test)]

@@ -409,7 +409,9 @@ async fn each_machine_lists_its_own_sandboxes_and_the_days_are_about_both() {
         let since = machine.state().sandboxes.now() - Time::hours(2);
         let params = SandboxesCostParams { since: Some(since), time_zone: Some("UTC".into()), ..Default::default() };
         let part = cost::cost(machine.state(), params).await.unwrap();
-        assert_eq!(part.days.iter().map(|day| day.cost.running_seconds).sum::<i64>(), part.total.running_seconds);
+        // Each day counts whole seconds: two boxes lose less than one each in every day their hours touch.
+        let rounded = part.total.running_seconds - part.days.iter().map(|day| day.cost.running_seconds).sum::<i64>();
+        assert!((0..=4).contains(&rounded), "{rounded} s are missing: {part:#?}");
     }
 }
 

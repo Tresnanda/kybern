@@ -453,6 +453,8 @@ export interface Thread {
 /** `DaemonInfo.features`: threads can run in a sandbox (`ThreadsCreateParams.sandbox`) once `Settings.sandboxes.enabled` is on. */
 export const SANDBOXES_FEATURE = "sandboxes.v1";
 /** `DaemonInfo.features`: `SandboxRequest.sign_in` is understood. */
+/** `projects.logos*`: projects can have a logo. */
+export const PROJECT_LOGOS_FEATURE = "projects.logos.v1";
 /** `threads.update` takes `done`. */
 export const THREADS_DONE_FEATURE = "threads.done.v1";
 export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
@@ -473,6 +475,7 @@ export type SandboxStep =
   | "creating_box"
   | "waking"
   | "preparing_box"
+  | "updating"
   | "connecting"
   | "copying_project"
   | "copying_skills"
@@ -1096,8 +1099,8 @@ export const SANDBOX_AGENTS_CHANGED_NOTIFICATION = "sandboxes.agents.changed";
  *  with `sandbox.sign_ins.set_key`), or with an account of the daemon's machine. */
 export type SandboxSignInMethod = "browser" | "setup_token" | "api_key" | "account";
 export type SandboxSignInSource =
-  /** Made for sandboxes in the browser, apart from the normal login. */
-  | { kind: "browser" }
+  /** Made for sandboxes in the browser, apart from the normal login. `account`: the Google account's email address. */
+  | { kind: "browser"; account?: string }
   /** A pasted `claude setup-token` token. Only its form was checked, and when it ends is unknown (no `expires_at`). */
   | { kind: "setup_token" }
   | { kind: "api_key"; variable: string }
@@ -1146,13 +1149,15 @@ export interface SandboxSignInModels {
 export interface SandboxSignInFlow {
   id: string;
   agent: ProviderKind;
-  phase: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "canceled";
+  phase: "starting" | "waiting" | "checking" | "choosing" | "signed_in" | "failed" | "canceled";
   /** For a browser on any computer. It ends with a code for `sandbox.sign_ins.submit_code`. */
   page?: string;
   /** Finishes by itself, but only in a browser on the daemon's own machine. */
   local_page?: string;
-  /** The last code didn't work; another one is awaited. */
+  /** The last code didn't work; another one is awaited. `page` can be a new one then, and only its code works. */
   code_rejected?: boolean;
+  /** While `phase` is `choosing`: the plans of the account. Answer with `sandbox.sign_ins.choose_plan`. */
+  plans?: string[];
   expires_at: string;
   /** While `phase` is `failed`. */
   problem?: Problem;
@@ -6656,6 +6661,8 @@ export interface Methods {
   "sandbox.sign_ins.start": [{ agent: ProviderKind }, SandboxSignInFlow];
   "sandbox.sign_ins.get": [{ id: string }, SandboxSignInFlow];
   "sandbox.sign_ins.submit_code": [{ id: string; code: string }, SandboxSignInFlow];
+  /** `plan`: its place in `SandboxSignInFlow.plans`, from 0. */
+  "sandbox.sign_ins.choose_plan": [{ id: string; plan: number }, SandboxSignInFlow];
   "sandbox.sign_ins.cancel": [{ id: string }, SandboxSignInFlow];
   /** `variable` is one of the agent's `key_variables`; left out, the first. The key is checked where its provider has a cheap way. */
   "sandbox.sign_ins.set_key": [{ agent: ProviderKind; variable?: string | null; key: string }, SandboxSignIn];
@@ -6778,6 +6785,10 @@ export interface Methods {
   "projects.instructions.create": [{ project_id: ProjectId }, ProjectsInstructionsCreateResult];
   "spaces.list": [Empty, SpacesListResult];
   "spaces.place": [SpacesPlaceParams, SpacesListResult];
+  "projects.logos": [Record<string, never>, ProjectsLogosResult];
+  "projects.logos.find": [ProjectsLogosFindParams, ProjectsLogosFindResult];
+  "projects.logos.set": [ProjectsLogosSetParams, ProjectsLogosResult];
+  "peer.project_logos.sync": [PeerSpacesSyncParams, PeerSpacesSyncResult];
   "peer.spaces.sync": [PeerSpacesSyncParams, PeerSpacesSyncResult];
   "peer.harness_updates.run": [PeerHarnessUpdatesRunParams, PeerHarnessUpdatesRunResult];
   "peer.preferences.sync": [PeerSpacesSyncParams, PeerSpacesSyncResult];
@@ -7336,6 +7347,36 @@ export interface SpacePlacement {
   op_id: string;
 }
 export interface SpacesPlaceParams { project: SpaceProject; space_id: SpaceId }
+
+/** Sent without params after a project's logo changed, here or on another machine. */
+export const PROJECTS_LOGOS_CHANGED_NOTIFICATION = "projects.logos_changed";
+/** The logo of one checkout. Checkouts of machines that are offline or older are listed too. */
+export interface ProjectLogo {
+  machine_id: MachineId;
+  project_id: ProjectId;
+  /** A 128 px square PNG at `/assets/{id}`, readable on a light background. An id always means the same picture. */
+  asset_id: string;
+  /** The same logo for a dark background, when it needs another one. */
+  dark_asset_id?: string | null;
+}
+export interface ProjectsLogosResult { logos: ProjectLogo[] }
+export interface ProjectsLogosFindParams { project_id: ProjectId }
+/** A logo in a project's files, drawn by the daemon (base64 PNG). */
+export interface FoundLogo {
+  /** From the project's folder. */
+  path: string;
+  /** The `asset_id` it gets when it is set. */
+  asset_id: string;
+  image: string;
+  dark_image?: string | null;
+}
+export interface ProjectsLogosFindResult { logos: FoundLogo[] }
+export type ProjectLogoSource =
+  | { from: "upload"; asset_id: string }
+  | { from: "found"; image: string; dark_image?: string | null };
+/** `logo: null` takes the logo away. */
+export interface ProjectsLogosSetParams { project: SpaceProject; logo: ProjectLogoSource | null }
+
 export interface SpaceField {
   network_id: string;
   lamport: number;

@@ -12,7 +12,7 @@ use std::time::Instant;
 use kybern_protocol::methods::PeerSecretsPut;
 use kybern_protocol::*;
 
-use super::{NAME_PREFIX, Record, lock, read, secret_name, write};
+use super::{Credential, NAME_PREFIX, Record, lock, read, secret_name, write};
 use crate::network::peers::PeerLink;
 use crate::secret_store::{SealedSecret, SecretSource, store_of};
 use crate::state::AppState;
@@ -50,13 +50,13 @@ pub(super) fn send_soon(state: &AppState) {
 pub async fn sync(state: &AppState, link: &Arc<PeerLink>) {
     let Some(membership) = state.network.membership() else { return };
     let Some(hub) = state.orchestrator.remote_hub() else { return };
-    let understands = hub
-        .members()
-        .iter()
-        .any(|member| member.id == link.machine_id && member.features.iter().any(|feature| feature == features::SANDBOX_SIGN_INS_V1));
-    if !understands {
+    let has =
+        |feature: &str| hub.members().iter().any(|member| member.id == link.machine_id && member.features.iter().any(|f| f == feature));
+    if !has(features::SANDBOX_SIGN_INS_V1) {
         return;
     }
+    // One without it keeps the record it has, and gets this one in the first session after its update.
+    let google = has(features::SANDBOX_GOOGLE_SIGN_IN_V1);
     let Some(sealing_key) = membership
         .projection()
         .entry(&link.machine_id)
@@ -68,7 +68,8 @@ pub async fn sync(state: &AppState, link: &Arc<PeerLink>) {
     let Ok(store) = store_of(state) else { return };
     for agent in SANDBOX_AGENTS {
         let Ok(record) = read(&store, agent) else { continue };
-        if record.version == 0 || state.sandbox_sign_ins.sent.has(link, agent, record.version) {
+        let too_new = matches!(record.credential, Some(Credential::Google { .. })) && !google;
+        if record.version == 0 || too_new || state.sandbox_sign_ins.sent.has(link, agent, record.version) {
             continue;
         }
         let Ok(sealed) = store.seal_for_machine(&secret_name(agent), &sealing_key, &membership.machine_id(), &link.machine_id) else {

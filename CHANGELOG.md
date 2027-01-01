@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.36.0-dev.8
+
+<!-- kybern-release-title: Drop files anywhere, and logos for your projects -->
+<!-- kybern-release-summary: Drop a file anywhere on a thread, give each project its logo, find projects by typing, and sign in to Antigravity with Google in sandboxes. -->
+
+- **Drop files anywhere.** Drag files, images or folders onto a thread or a new chat and they land in its message box, also when the thread runs on another machine. Big files show their progress. If the machine is offline, the files stay in your draft and go when it's back.
+- **Project logos.** Right-click a project and choose **Add a logo**. Kybern finds the logos in the project's files, or you upload one. It replaces the folder icon everywhere, on all your machines. In one list, right-click a thread and point at its project.
+- **New chats start where you work.** A new chat picks the project you last used instead of a free chat.
+- **A project picker with search.** Click the project's name on a new chat and type to find another one. The ones you used last come first.
+- **Antigravity in sandboxes signs in with Google.** Use your own account and plan instead of an API key, in Settings → Sandboxes. Agents in your sandboxes can read this sign-in.
+- **Agents stand out in the sidebar.** Their titles are as bright as any thread's, and each one shows when it's working.
+- **Sandboxes start reliably after an update.** One that slept through an update switches to the new version once nothing works in it. If an agent can't start, trying again keeps its instructions.
+- **Sandboxes get more disk** when they run low, where the service allows it.
+- **Run on** also lists the sandboxes where only agents work.
+- **Fixed:** accented file names and screenshots from a Mac attach under their own name, SVG, HEIC and TIFF files reach the agent, and a refused sign-in code says so at once.
+
 ## 0.36.0-dev.7
 
 <!-- kybern-release-title: Put threads away when they're done -->

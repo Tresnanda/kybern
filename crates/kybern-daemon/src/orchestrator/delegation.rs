@@ -1673,8 +1673,8 @@ impl Orchestrator {
         if !next_turn_running && (delegated.is_some() || self.inner.home_line.is_some()) {
             self.watch_for_servers(&thread);
         }
-        // A child in a sandbox is finished when its work is saved here (`sandbox_agents.rs`).
-        if !next_turn_running && delegated.is_some_and(|info| info.workspace != DelegationWorkspace::Sandbox) {
+        // A child in a sandbox is finished when its work is saved here (`sandbox_agents.rs`). One that left it isn't in one.
+        if !next_turn_running && delegated.is_some() && thread.sandbox.is_none() {
             self.delegation_settle_child(&thread, turn_id, outcome).await?;
         }
         // A finished parent turn is when merged child branches get cleaned up.
@@ -1817,7 +1817,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    fn in_a_turn(&self, thread_id: ThreadId) -> bool {
+    pub(super) fn in_a_turn(&self, thread_id: ThreadId) -> bool {
         self.last_turn(thread_id).is_ok_and(|last| last.is_some_and(|(_, _, outcome)| outcome.is_none()))
     }
 

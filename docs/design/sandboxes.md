@@ -88,7 +88,7 @@ client ──ws──> home daemon ───────────────
   machine keeps ("The Sandboxes page"). `sandboxes.changed` says that the answer is another one now, at most every 300 ms.
 - `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
 - `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
-  agent is.
+  agent is, `updating` while the thread waits for the box daemon to be replaced ("An older box daemon").
 - `box.open`, `box.asset.put`, `box.answer`, `box.commits`, `box.save`, `box.restore`, `box.leave`, `box.activity` and the
   notification `box.request`: only between the home machine and a daemon in box mode. Every
   other daemon answers `METHOD_NOT_FOUND`. A `BoxRequest` names its thread.
@@ -313,6 +313,10 @@ box vanished ──> nothing lost: the waiting messages go on in a new box
 - Only messages that this machine queued go on elsewhere. One that the box queued (`Given::Theirs`) is shown in the
   conversation as not sent when the thread leaves the box (`recover::put_aside`), and `drain_queues` never sends one.
 - A turn that ran in a box can't be rewound here: its snapshot is only text the box sent. Snapshots made here have a ref.
+- **An agent that couldn't start** keeps its brief in the queue, held back (`place::held`): its parent was told that it failed
+  and may have found another way, so a box that comes back doesn't start it. Trying again, a new message or running it here
+  gives the messages back under their ids, so the box answers each once, also one it had before the failure, and the
+  delegation is open again until its result reaches the parent. Only a sandbox that vanished drops them.
 - The box that a thread left stops its work when it next connects (`data.left`), and is deleted with its last thread.
 - A failed thread always offers Try again and Run on this computer. `sandboxFixes` in `problems.ts` lists them after the
   fix of the problem, `mainSandboxProblem` picks one of several problems, and `describeSandboxProblem` words it. The
@@ -555,6 +559,40 @@ wherever the connection ends. `place::Given` says who has a waiting message, and
 
 What did fit is used: a box daemon is an ordinary daemon with ordinary methods and `events.subscribe`, attachments go
 with `asset_push`, previews keep their ticket routes, and events go through the store's one append path.
+
+**A lane of the box is never full of this machine's calls.** The box daemon takes 16 calls in a lane, 8 in the slow one
+(`ws_lanes.rs`). `Link` sends 12 and 6 at most, and 2 at a time of the ones that tell a choice (`threads.update`), so an
+answer to the box (`box.answer`, which waits for nobody) always finds room. A box daemon that asks its home machine for
+something in the middle of a call would otherwise wait for an answer that its own calls keep out; so there it is a control
+call. A call that is refused with `CAPACITY_EXCEEDED` never started: `Link` makes it again for up to a minute, and then it
+counts as a lost connection, which every thread gets over by itself.
+
+A thread's model, effort and permission mode go with its next message. A box that wakes hears them at once only for a
+thread that works, or whose choice is another one than it was told last (`data.told` of the place).
+
+### An older box daemon
+
+A box sleeps with its memory, so its daemon outlives sleeps and updates of Kybern: `install` exchanges the program on the
+disk, and the one that runs stays as old as the last start of the box. `renew.rs` replaces it.
+
+```text
+--box-start (the installed program) ── the daemon that runs is another file? ── nothing works there? ──> stop it, start this one
+                                                                             └─ something does ──> it stays, BoxStarted.older
+```
+
+- **The installed program decides,** in the box, at every connection. That is new code also where the daemon is of a version
+  that knows nothing of this. It compares the files, not versions, so a build that isn't released is replaced too.
+- **Work** is an agent in a turn, one that waits for the user included, a terminal in use, an open preview, a background job
+  or a save. It is looked for twice, a second apart, with no event in between. A daemon that doesn't say counts as working.
+- **While something works,** the box goes on with the older daemon. A new thread is tried there, and most start: changes
+  between the two are additive. One that fails in a way nobody can do anything about (`renew::may_be_its_age`) doesn't fail but
+  waits, with the step `updating`, and is tried again on the new daemon. A failure that names something a person can do is
+  shown as ever. So a change that an older daemon can't follow needs no case of its own, as long as the home machine
+  notices that it wasn't done, as with skills that are still missing.
+- **As soon as nothing works,** the worker connects again, which runs `--box-start`. The keeper looks for that after every
+  save and twice a minute; when the box sees work that it doesn't, the next try waits longer, up to an hour.
+- Idle threads go on as after a wake that lost its programs. The daemon is asked to end (SIGINT), so nothing it had written
+  is lost, and events follow the same rules as after any other start.
 
 ## The forwarding rule
 
@@ -823,6 +861,8 @@ box mode.
 - `wire(box_id)`: `cut()`, `cut_after(bytes)`, `refuse(true)`, and `tamper(|frame| …)` for a box that lies.
 - `woken_elsewhere(id, since)`: somebody wakes a box at the service. `visited(box_id, seconds_ago)`: what its daemon says of a
   person there, instead of looking at the machine that runs the tests.
+- `is_updated(box_id)`: another program is installed than the daemon that runs, which then ignores what 0.36.0-dev.1 didn't
+  know. With `programs_survive_sleep` it lives on through a sleep.
 - `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
   leaves the box awake. Off until a test sets `activity_probe`.
 - `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
@@ -865,15 +905,15 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
 | Claude Code | `claude setup-token`, made here or pasted, or an API key. Never the normal login: each renewal of that one ends every copy of it. | The token, for Claude Code only |
 | Codex | The ChatGPT account of the home machine, or an OpenAI API key | An access token that ends by itself. What renews it stays at home. A key goes to the app-server over its own connection and is kept in memory (`cli_auth_credentials_store="ephemeral"`), so no command Codex runs has it in its environment. |
 | Grok Build, OpenCode, Pi, Oh My Pi | An API key. Grok Build takes a Cursor, a `grok_` and an `xai-` key. For OpenCode also the one of its own service (`OPENCODE_API_KEY`). | The key |
-| Antigravity | A Gemini API key (AI Studio) | The key, and `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it: `authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`. Its models are the Gemini API's, paid by the key, without the Google account's plan. |
+| Antigravity | A Google sign-in made for sandboxes with `agy login --no-browser`, or a Gemini API key (AI Studio). Never the normal login or an account's. | The Google sign-in as `agy` saved it, in a file and with what renews it (below), so it has the account's own models and plan. A key: `KYBERN_ANTIGRAVITY_KEY_LOGIN=1` so `agy` uses it (`authenticate` with `gemini-api-key` on ACP, `--settings {"modelProvider":"gemini"}` for `-p`), with the Gemini API's models, paid by the key. |
 | GitHub | The home machine's `gh` login, or a pasted token | The token, for the host of the project's origin |
 
 - **At home** they are sealed in the secret store. The agents' are shared between the user's own machines; the newest
   change wins. A `gh` login is read when it is needed and stored nowhere else.
 - **On the way** they go over the private link with `box.sign_in` (one agent) and `box.git` (git identity and GitHub),
-  each time the home machine connects and when one changes. Never as an argument or in a file. A thread whose agent has
+  each time the home machine connects and when one changes. Never as an argument or in a file on the way. A thread whose agent has
   none keeps its messages at home and says so; they go when the user signs in.
-- **In the box** they stay in the box daemon's memory. An agent process gets the sign-in of its own agent and no other;
+- **In the box** they stay in the box daemon's memory, except Antigravity's Google sign-in (below). An agent process gets the sign-in of its own agent and no other;
   terminals get the GitHub login. Events are searched for them, so one that an agent prints isn't stored.
 - **Again:** a box asks with `renew_sign_in`. It is answered only for the agent of a thread that the home machine's own
   records place in that box and that isn't archived, at most six times in ten minutes for each agent. It can't choose
@@ -884,6 +924,32 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
 - **Preparing and saving** never ask for a sign-in, so none is in a prepared box or in what is saved home.
 - **Missing or refused** ones are a problem with a button (`sandbox_agent_signed_out`, `sandbox_github`). Without a
   GitHub login a box starts all the same, and pushes go through the home machine.
+
+### Antigravity with Google
+
+`sign_in/flow.rs`, `sign_in/google.rs`, `kybern-drivers/src/antigravity/google_login.rs`. Feature
+`sandbox.google_sign_in.v1`: without it a client offers the key only.
+
+- **At home** `agy login --no-browser` (1.5.28 or newer) runs in a home folder of its own under `<data dir>/run/`, which is
+  deleted when it ends, however it ends, and at the next start of the daemon. Kybern shows its page, and the person pastes
+  the code or the whole address it ends at. `agy` takes one code per page, so a refused one starts it again with a new
+  page. It then asks for a plan: the only one is taken, several are shown (`choosing`,
+  `sandbox.sign_ins.choose_plan`). What it saved is sealed as one record.
+- **To the user's machines** it goes like the others, but not to one without the feature, which keeps what it had.
+- **In a box** `agy` reads it from `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (and needs the empty
+  `…-session` beside it), with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Both are readable for the box's user only. They are
+  written when an Antigravity session starts and removed when the last Antigravity thread in the box is archived, when it
+  changes to a key, and when the user signs out. `sandbox_boxes.data.google_given` remembers that a box has one, so it is
+  also removed after a sleep. `leave_out.rs` and the check of a prepared box know the names.
+- **Renewal** happens in the box: every `agy` renews the access token for itself, each hour, and saves it to that file.
+  What renews it normally stays the same (Google's documentation; not proved with a real account). If Google hands out
+  another one, `agy` saves that too, so home asks after each Antigravity turn and when it connects (`box.sign_in_now`,
+  which answers only when it is another one).
+- **A box can lie.** One that put its own account in would read what all other boxes do with it. So home takes another
+  sign-in only after its own `agy` renewed it, in a home folder of its own, and Google said that it belongs to the same
+  address. Everything but the token stays as it was at home.
+- **Refused or revoked:** `agy` says the same when Google refuses and when it can't be reached, so the record isn't marked
+  as ended. The turn fails with Sign in again.
 
 ### The service's own
 
@@ -928,7 +994,9 @@ Somebody who is signed in to an agent both at the service and in Kybern can choo
   what the others in that box were given.
 - **What was handed out can't be taken back by Kybern.** Turning a sign-in off, removing it or deleting the box stops new
   use. A running program keeps its environment, and one in the box may have copied a token. The Claude token, an API key
-  and a GitHub token work until they are revoked where they were made.
+  and a GitHub token work until they are revoked where they were made. Antigravity's Google sign-in too, and it renews
+  itself: a program that copied it has the account's Antigravity until the user removes Antigravity's access in their
+  Google account, which can sign out their normal `agy` as well.
 - **An agent that wants to hide a token in its output can.** The search in events is against accidents. The agents'
   programs also keep their own logs in the box, which Kybern doesn't change, and a terminal shows what is typed in it.
 
@@ -940,7 +1008,7 @@ separate commits.
 
 - **2a, service adapters:** `services/` (`mod.rs`, `instabox.rs`, `boat.rs`, `browser.rs`). Implement `SandboxServiceKind`; own the
   connect and disconnect methods, `sandbox_services` and the `sandbox.service.*` secrets.
-- **2b, save, restore, sleep, delete, push:** `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
+- **2b, save, restore, sleep, delete, push:** `renew.rs`, `keep.rs`, `life.rs`, `save.rs`, `leave_out.rs`, `runs_programs.rs`, `box_work.rs`,
   `push.rs`, `box_push.rs`, `probe.rs`, `patrol.rs`, `visitor.rs`, `orchestrator/sandbox_moves.rs`, `crates/kybern-git/src/work_snapshot.rs` and `file_set.rs`.
   Owns the stages `saving` and `deleted`, the idle and deletion timers and `keep_awake`.
 - **2c, prepared boxes, setup, env files, skills:** `prepare.rs`, `fill.rs`, `install.rs`, `setup.rs`, `skills.rs`,

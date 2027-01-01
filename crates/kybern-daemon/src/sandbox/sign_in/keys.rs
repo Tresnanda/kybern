@@ -80,6 +80,14 @@ impl KeyChecks {
         }
     }
 
+    /// Whose Google account `access_token` works for, by Google itself.
+    pub async fn google_email(&self, access_token: &str) -> Option<String> {
+        let url = self.address("https://www.googleapis.com/oauth2/v2/userinfo");
+        let client = reqwest::Client::builder().user_agent("kybern").timeout(LIMIT).redirect(reqwest::redirect::Policy::none()).build();
+        let answer = client.ok()?.get(url).bearer_auth(access_token).send().await.ok()?.error_for_status().ok()?;
+        answer.json::<serde_json::Value>().await.ok()?["email"].as_str().map(str::to_string)
+    }
+
     #[cfg(not(test))]
     fn address(&self, url: &str) -> String {
         url.to_string()

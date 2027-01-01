@@ -4,9 +4,15 @@ use kybern_store::RunningRow;
 
 use super::*;
 
+/// A time zone where it is about noon: the hours a test lets pass never end in another month, where the cost starts again.
+fn midday() -> String {
+    // The names in `Etc` count the other way round: `Etc/GMT-3` is three hours ahead.
+    format!("Etc/GMT{:+}", i64::from(chrono::Timelike::hour(&chrono::Utc::now())) - 12)
+}
+
 impl World {
     pub(super) async fn list(&self) -> Vec<SandboxListItem> {
-        let got = self.call("sandboxes.list", json!({ "time_zone": "Europe/Berlin" })).await;
+        let got = self.call("sandboxes.list", json!({ "time_zone": midday() })).await;
         serde_json::from_value::<SandboxesListResult>(got).unwrap().sandboxes
     }
 

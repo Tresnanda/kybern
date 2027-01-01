@@ -10,7 +10,7 @@ import { toast } from '../shell/toasts.tsx'
 import { inCurrentSpace } from '../spaces/current.ts'
 import { getState, set, type StateThread } from '../state.ts'
 import { updateThread } from './actions.ts'
-import { newThread, openThread } from './history.ts'
+import { newFreeChat, newThread, openThread } from './history.ts'
 import { getNav } from './store.ts'
 
 /** `ready` to be marked, `busy` with work or a question, already `done`, or `null`: not a thread that can be. */
@@ -55,7 +55,7 @@ export async function markDone(thread: Thread) {
   // It leaves at once; the daemon's answer confirms it.
   put({ ...thread, pinned: false, older_at: now, done_at: now })
   if (next) openThread(next.id, next.machineId)
-  else if (reading) newThread(thread.project_id === FREE_CHAT_PROJECT_ID ? undefined : thread.project_id)
+  else if (reading) (thread.project_id === FREE_CHAT_PROJECT_ID ? newFreeChat() : newThread(thread.project_id))
   const back = () => {
     put(thread)
     if (reading) openThread(thread.id, (thread as StateThread).machineId)

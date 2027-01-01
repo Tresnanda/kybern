@@ -24,6 +24,7 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { setNav, useNav } from './store.ts'
+import { useProjectMark } from '../projects/ProjectIcon.tsx'
 
 const KINDS: ProviderKind[] = ['claude-code', 'codex', 'opencode', 'pi', 'omp', 'cursor']
 const sessionKey = (s: SavedSession) => `${s.provider}:${s.id}`
@@ -49,6 +50,7 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
   const projects = useApp((s) => s.projects)
   const spaceId = useCurrentSpaceId()
   const project = projects.find((p) => p.id === initialProject) ?? null
+  const mark = useProjectMark(project)
   const available = providers.filter((p) => p.available).map((p) => p.kind)
   const [query, setQuery] = useState('')
   const [allProjects, setAllProjects] = useState(!project)
@@ -185,7 +187,7 @@ function SessionPicker({ projectId: initialProject }: { projectId: string | null
             testId="sessions-project"
             rootStyle={{ flexGrow: 0, minWidth: 0 }}
             trigger={(open) => (
-              <PickerChip open={open} icon="folder" truncate>
+              <PickerChip open={open} {...(allProjects ? { icon: 'folder' } : mark)} truncate>
                 {allProjects ? 'All projects' : project.name}
               </PickerChip>
             )}

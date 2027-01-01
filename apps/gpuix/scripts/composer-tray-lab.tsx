@@ -60,7 +60,7 @@ function Lab() {
       </div>
       {/* Attachments in a composer card for the lightbox. */}
       <div testId="attachments-card" style={{ position: 'absolute', left: 40, top: 520, width: 736, display: 'flex', flexDirection: 'column', paddingTop: 14, paddingLeft: 16, paddingRight: 16, paddingBottom: 40, borderRadius: 19.2, borderWidth: 1, borderColor: border, backgroundColor: t.variant === 'dark' ? t.composer : '#ffffff' }}>
-        <Attachments items={attachments} uploading={0} onRemove={a => setAttachments(list => list.filter(item => item.id !== a.id))} />
+        <Attachments items={attachments} onRemove={a => setAttachments(list => list.filter(item => item.id !== a.id))} />
         <div style={{ height: 1, backgroundColor: ink(t, 0) }} />
       </div>
     </div>

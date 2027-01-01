@@ -22,6 +22,7 @@
 pub mod account;
 mod acp;
 mod edit_location;
+pub mod google_login;
 mod login;
 mod profile_mcp;
 mod stream;
@@ -212,17 +213,22 @@ fn forced_print(value: Option<&String>) -> bool {
     value.is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
-/// Whose model list: the `agy` that read it and the named account's home (`None` for the
-/// machine's own login).
+/// Whose model list: the `agy` that read it, the named account's home (`None` for the machine's own
+/// login), and whether a Gemini API key signed it in, whose models are the Gemini API's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ModelsKey {
     binary: PathBuf,
     account: Option<PathBuf>,
+    key_login: bool,
 }
 
 impl ModelsKey {
     fn new(binary: &Path, env: &BTreeMap<String, String>) -> Self {
-        Self { binary: binary.to_path_buf(), account: account::account_home(env) }
+        Self { binary: binary.to_path_buf(), account: account::account_home(env), key_login: key_login(env) }
+    }
+
+    fn is_machines_own(&self) -> bool {
+        self.account.is_none() && !self.key_login
     }
 }
 
@@ -291,7 +297,7 @@ impl AntigravityDriver {
         }
         self.catalog_file
             .as_ref()
-            .filter(|_| key.account.is_none())
+            .filter(|_| key.is_machines_own())
             .and_then(|file| std::fs::read(file).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
@@ -318,7 +324,7 @@ impl AntigravityDriver {
         if models.is_empty() {
             return self.last_good(&key);
         }
-        if let Some(file) = self.catalog_file.as_ref().filter(|_| key.account.is_none())
+        if let Some(file) = self.catalog_file.as_ref().filter(|_| key.is_machines_own())
             && let Ok(bytes) = serde_json::to_vec(&models)
         {
             let _ = std::fs::write(file, bytes);

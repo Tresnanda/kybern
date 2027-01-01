@@ -116,6 +116,11 @@ fn a_box_is_cleaned_and_what_must_not_be_in_a_prepared_one_is_found() {
         ("home/.claude/.credentials.json", "{}", "login .claude/.credentials.json"),
         ("home/.claude.json", r#"{"oauthAccount":{}}"#, "login .claude.json"),
         ("home/.config/gh/hosts.yml", "github.com:", "login .config/gh/hosts.yml"),
+        (
+            "home/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+            "{}",
+            "login .gemini/antigravity-cli/antigravity-oauth-token-unified",
+        ),
         ("home/.git-credentials", "https://t:made-up@github.com", "login .git-credentials"),
         ("home/.gitconfig", "[credential]\n\thelper = \"!f() { echo password=made-up; }; f\"\n", "login .gitconfig"),
         ("home/.gitconfig", "[url \"https://t:made-up@github.com/\"]\n\tinsteadOf = https://github.com/\n", "login .gitconfig"),

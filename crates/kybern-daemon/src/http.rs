@@ -181,7 +181,7 @@ async fn upload_asset_inner(state: &AppState, headers: &HeaderMap, body: Bytes) 
     if body.len() > MAX_ASSET_BYTES {
         return (StatusCode::PAYLOAD_TOO_LARGE, "attachments are limited to 50 MB").into_response();
     }
-    let mut name = headers.get("x-kybern-filename").and_then(|v| v.to_str().ok()).unwrap_or("attachment").to_string();
+    let mut name = upload_name(headers);
     let mut media_type = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
     // TIFF (what macOS puts on the clipboard for an image copied from most apps)
     // and BMP are stored as PNG: transcripts and providers take PNG, not these.
@@ -208,6 +208,22 @@ async fn upload_asset_inner(state: &AppState, headers: &HeaderMap, body: Bytes) 
     Json(info).into_response()
 }
 
+/// The file's own name. A header carries ASCII only, so clients send it percent-encoded in `x-kybern-filename-encoded`,
+/// beside a plain ASCII `x-kybern-filename` for a daemon that doesn't know that header. The phone percent-encodes the plain
+/// one: it is decoded when it holds nothing `encodeURIComponent` would have left out.
+fn upload_name(headers: &HeaderMap) -> String {
+    let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let decoded = |value: &str| crate::thread_image::percent_decode(value).unwrap_or_else(|| value.into());
+    let component = |value: &str| value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.!~*'()%".contains(&b));
+    let name = text("x-kybern-filename-encoded")
+        .map(decoded)
+        .or_else(|| text("x-kybern-filename").map(|plain| if component(plain) { decoded(plain) } else { plain.into() }))
+        .unwrap_or_default();
+    // It is shown, sent to agents and written into a response header: one line, and never a path.
+    let name: String = name.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\') { '_' } else { c }).collect();
+    if name.trim().is_empty() { "attachment".into() } else { name }
+}
+
 /// `name.tiff` → `name.png`; a name without an extension gains one.
 fn png_name(name: &str) -> String {
     let stem = std::path::Path::new(name).file_stem().and_then(|stem| stem.to_str()).filter(|stem| !stem.is_empty()).unwrap_or("image");
@@ -227,9 +243,10 @@ async fn asset_preflight(headers: HeaderMap) -> Response {
     let response = StatusCode::NO_CONTENT.into_response();
     let mut response = with_asset_cors(response, origin);
     response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, OPTIONS"));
-    response
-        .headers_mut()
-        .insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("authorization, content-type, x-kybern-filename"));
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type, x-kybern-filename, x-kybern-filename-encoded"),
+    );
     response.headers_mut().insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
     response
 }
@@ -310,13 +327,32 @@ async fn get_media(state: &AppState, hash: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::allowed_asset_origin;
+    use super::{allowed_asset_origin, upload_name};
     use axum::http::{HeaderMap, HeaderValue, header};
 
     fn headers(origin: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
         headers
+    }
+
+    #[test]
+    fn an_upload_keeps_its_own_name() {
+        let name = |sent: &[(&'static str, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (header, value) in sent {
+                headers.insert(*header, HeaderValue::from_bytes(value.as_bytes()).unwrap());
+            }
+            upload_name(&headers)
+        };
+        // A Mac names screenshots with a narrow no-break space before AM and PM.
+        let mac = [("x-kybern-filename", "Shot 3.44 PM.png"), ("x-kybern-filename-encoded", "Shot%203.44%E2%80%AFPM.png")];
+        assert_eq!(name(&mac), "Shot 3.44\u{202f}PM.png");
+        // The phone encodes the plain header.
+        assert_eq!(name(&[("x-kybern-filename", "Caf%C3%A9%20menu.pdf")]), "Café menu.pdf");
+        assert_eq!(name(&[("x-kybern-filename", "100% done.pdf")]), "100% done.pdf");
+        assert_eq!(name(&[("x-kybern-filename-encoded", "..%2Fa%0Ab.txt")]), ".._a_b.txt");
+        assert_eq!(name(&[]), "attachment");
     }
 
     #[test]

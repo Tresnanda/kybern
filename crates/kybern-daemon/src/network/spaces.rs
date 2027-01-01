@@ -23,7 +23,10 @@ const LOGO_MAX: usize = 2 * 1024 * 1024;
 
 type FieldEntry = (OpEnvelope, SpaceField);
 type Fields = Vec<FieldEntry>;
-type Placement = (SpaceProject, SpaceId, (u64, String, String));
+type Stamp = (u64, String, String);
+/// Something said about a project, and when: a Space it is in, a logo it has (`project_logos.rs`).
+pub(super) type About<T> = (SpaceProject, T, Stamp);
+type Placement = About<SpaceId>;
 pub(crate) fn input(body: &str) -> Vec<u8> {
     [DOMAIN.as_bytes(), body.as_bytes()].concat()
 }
@@ -44,7 +47,7 @@ fn parsed(state: &AppState) -> Result<Fields> {
     }
     Ok(fields)
 }
-fn active(state: &AppState) -> Option<&Membership> {
+pub(super) fn active(state: &AppState) -> Option<&Membership> {
     state.network.membership().map(Arc::as_ref).filter(|m| m.self_is_member() && !m.key_mismatch())
 }
 pub(super) fn seal(m: &Membership, lamport: u64, entity: String, field: &str, value: Value) -> Result<OpEnvelope> {
@@ -72,7 +75,34 @@ fn reference(machine: &str, p: &Project) -> SpaceProject {
         repos: p.repos.clone(),
     }
 }
-fn project_entity(p: &SpaceProject) -> String {
+/// Every checkout this machine knows of, on any member, as its owner last described it; its own as they are now.
+pub(super) fn checkouts(state: &AppState) -> Result<Vec<SpaceProject>> {
+    let me = active(state).map(Membership::machine_id).unwrap_or_else(|| state.environment_id.clone());
+    let fields = parsed(state)?;
+    let mut latest: BTreeMap<&str, (&FieldEntry, SpaceProject)> = BTreeMap::new();
+    for pair @ (e, f) in &fields {
+        // An identity says who the project is now; a placement only who it was when it was moved.
+        let project = match f.field.as_str() {
+            "identity" => serde_json::from_value(f.value.clone()),
+            "placement" => serde_json::from_value(f.value["project"].clone()),
+            _ => continue,
+        };
+        let Ok(project) = project else { continue };
+        let newer = latest
+            .get(f.entity.as_str())
+            .is_none_or(|((oe, of), _)| (f.field == "identity", stamp(e, f)) > (of.field == "identity", stamp(oe, of)));
+        if newer {
+            latest.insert(&f.entity, (pair, project));
+        }
+    }
+    let mut out: Vec<_> = latest.into_values().map(|(_, project)| project).filter(|p| p.machine_id != me).collect();
+    let previous = super::membership::previous_machine_ids(&state.store)?;
+    for project in state.store.projects_list()?.iter().filter(|p| !is_free_chat_project(p.id)) {
+        out.push(SpaceProject { previous_machine_ids: previous.clone(), ..reference(&me, project) });
+    }
+    Ok(out)
+}
+pub(super) fn project_entity(p: &SpaceProject) -> String {
     format!("project:{}:{}", p.machine_id, p.project_id)
 }
 fn space_entity(id: SpaceId) -> String {
@@ -174,15 +204,9 @@ fn logo_hash(state: &AppState, logo: &SpaceLogo) -> Result<Option<String>> {
         return Ok(None);
     };
     let bytes = std::fs::read(state.paths.assets.join(asset_id.to_string()))?;
-    if bytes.len() > LOGO_MAX {
-        bail!("space logo exceeds 2 MB");
-    }
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
-    state.store.space_logo_put(&hash, &bytes)?;
-    Ok(Some(hash))
+    Ok(Some(keep_image(state, &bytes)?))
 }
-fn logo_id(hash: &str) -> Result<Uuid> {
+pub(crate) fn logo_id(hash: &str) -> Result<Uuid> {
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         bail!("invalid logo hash");
     }
@@ -193,27 +217,41 @@ fn logo_id(hash: &str) -> Result<Uuid> {
     Ok(Uuid::from_bytes(bytes))
 }
 fn install_logo(state: &AppState, hash: &str) -> Result<SpaceLogo> {
+    // Clients cache failed asset requests. Announce an image id only once the local bytes exist.
+    Ok(install_image(state, hash, "space-logo.png")?.map_or(SpaceLogo::Initials, |asset_id| SpaceLogo::Image { asset_id }))
+}
+/// Make a picture kept by content hash an asset clients can fetch; `None` while this machine doesn't have it.
+pub(super) fn install_image(state: &AppState, hash: &str, name: &str) -> Result<Option<Uuid>> {
     let id = logo_id(hash)?;
-    if let Some(bytes) = state.store.space_logo_get(hash)? {
-        std::fs::create_dir_all(&state.paths.assets)?;
-        let path = state.paths.assets.join(id.to_string());
-        if !path.exists() {
-            std::fs::write(path, &bytes)?;
-        }
-        if state.store.asset_get(id)?.is_none() {
-            state.store.asset_insert(&AssetInfo {
-                id,
-                name: "space-logo.png".into(),
-                media_type: "image/png".into(),
-                size: bytes.len() as u64,
-                created_at: Utc::now(),
-            })?;
-        }
-    } else {
-        // Clients cache failed asset requests. Announce an image id only once the local bytes exist.
-        return Ok(SpaceLogo::Initials);
+    let Some(bytes) = state.store.space_logo_get(hash)? else { return Ok(None) };
+    std::fs::create_dir_all(&state.paths.assets)?;
+    let path = state.paths.assets.join(id.to_string());
+    if !path.exists() {
+        std::fs::write(path, &bytes)?;
     }
-    Ok(SpaceLogo::Image { asset_id: id })
+    if state.store.asset_get(id)?.is_none() {
+        state.store.asset_insert(&AssetInfo {
+            id,
+            name: name.into(),
+            media_type: "image/png".into(),
+            size: bytes.len() as u64,
+            created_at: Utc::now(),
+        })?;
+    }
+    Ok(Some(id))
+}
+/// Keep a picture under its content hash, which is what machines name it by.
+pub(super) fn keep_image(state: &AppState, bytes: &[u8]) -> Result<String> {
+    if bytes.len() > LOGO_MAX {
+        bail!("logo exceeds 2 MB");
+    }
+    let hash = image_hash(bytes);
+    state.store.space_logo_put(&hash, bytes)?;
+    Ok(hash)
+}
+pub(crate) fn image_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Default)]
@@ -390,7 +428,7 @@ fn group_keys(p: &SpaceProject) -> BTreeSet<String> {
         .collect()
 }
 /// Match root sets transitively, and attach remote-only identities only when the root group is unambiguous.
-fn matches_for<'a>(p: &SpaceProject, placements: &'a [Placement]) -> Vec<&'a Placement> {
+pub(super) fn matches_for<'a, T>(p: &SpaceProject, placements: &'a [About<T>]) -> Vec<&'a About<T>> {
     if p.kind == ProjectKind::Group {
         let keys = group_keys(p);
         return placements
@@ -459,7 +497,7 @@ fn matches_for<'a>(p: &SpaceProject, placements: &'a [Placement]) -> Vec<&'a Pla
         })
         .collect()
 }
-fn expand_roots(roots: &mut BTreeSet<String>, singles: &[&Placement]) {
+fn expand_roots<T>(roots: &mut BTreeSet<String>, singles: &[&About<T>]) {
     loop {
         let before = roots.len();
         for (q, _, _) in singles {
@@ -815,28 +853,33 @@ async fn fetch_logos(state: &AppState) {
     };
     let hashes: BTreeSet<_> = fields.iter().filter_map(|(_, f)| f.value.get("hash").and_then(Value::as_str).map(str::to_string)).collect();
     for hash in hashes {
-        if state.store.space_logo_get(&hash).ok().flatten().is_some() {
-            continue;
-        }
-        for link in state.network.peers.links() {
-            if !effective_scopes(&state.network, &link).contains(&Scope::MachinePeer) {
-                continue;
-            }
-            if let Ok(answer) = link.call::<PeerSpaceLogo>(PeerSpaceLogoParams { hash: hash.clone() }).await
-                && let Ok(bytes) = B64.decode(answer.data)
-                && bytes.len() <= LOGO_MAX
-            {
-                use sha2::{Digest, Sha256};
-                let actual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-                if actual == hash && crate::thumbnail::square_logo(&bytes).is_ok() {
-                    let _ = state.store.space_logo_put(&hash, &bytes);
-                    let _guard = state.network.spaces_lock.lock().await;
-                    let _ = materialize(state);
-                    break;
-                }
-            }
+        if fetch_image(state, &hash, features::SPACES_SYNC_V1).await {
+            let _guard = state.network.spaces_lock.lock().await;
+            let _ = materialize(state);
         }
     }
+}
+/// Ask the other machines for a picture this one lacks. True when it came. `feature`: what a machine that may have
+/// it lists; an unknown list (a machine that just connected) is asked too.
+pub(super) async fn fetch_image(state: &AppState, hash: &str, feature: &str) -> bool {
+    if state.store.space_logo_get(hash).ok().flatten().is_some() {
+        return false;
+    }
+    for link in state.network.peers.links() {
+        let lacks = state.network.peers.status(&link.machine_id).presence.is_some_and(|p| !p.features.iter().any(|f| f == feature));
+        if lacks || !effective_scopes(&state.network, &link).contains(&Scope::MachinePeer) {
+            continue;
+        }
+        if let Ok(answer) = link.call::<PeerSpaceLogo>(PeerSpaceLogoParams { hash: hash.to_string() }).await
+            && let Ok(bytes) = B64.decode(answer.data)
+            && bytes.len() <= LOGO_MAX
+            && image_hash(&bytes) == hash
+            && crate::thumbnail::square_logo(&bytes).is_ok()
+        {
+            return state.store.space_logo_put(hash, &bytes).is_ok();
+        }
+    }
+    false
 }
 /// Refresh identity projections and import new local projects without undoing established placements.
 pub async fn reconcile(state: &AppState) {

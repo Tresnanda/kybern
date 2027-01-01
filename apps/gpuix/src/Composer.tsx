@@ -6,6 +6,7 @@ import { CHIP_FONT_SIZE, type TokenReference } from './composer/token-text.ts'
 import { type InputSelection } from './native/api.ts'
 export { useComposerOverlayHeight, useMeasureComposerOverlay } from './composer/height.ts'
 import { useMeasureComposerOverlay } from './composer/height.ts'
+import { isShownImage } from '../../../packages/kybern-client/src/responseImages.ts'
 import { coordinatorOpenParams, openingMessageText } from '../../../packages/kybern-client/src/coordinator.ts'
 import { createdThreadId, optimisticThread, uuidv7, type NewChatCreate } from '../../../packages/kybern-client/src/newChat.ts'
 import { newChats, optimisticCreates, useNewChat } from './composer/newChats.ts'
@@ -27,8 +28,8 @@ import { load as loadEnvironmentPreference, save as saveEnvironmentPreference } 
 //
 // `ThreadComposer` and `DraftComposer` wire it the way `views/Thread.tsx` and
 // `views/Draft.tsx` do; the pickers and data live in `src/composer/`.
-import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useGpuixRequired, type EventPayload, type PublicInstance } from '@gpuix/react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepsAccount } from '@/lib/accountUi'
 import { formatEffort, PROVIDER_LABEL } from '@/lib/format'
 import { createComposerMentionReference, nextAttachmentLabel, type AttachmentReference } from '../../../packages/kybern-client/src/composerTokens.ts'
@@ -57,8 +58,9 @@ import { MatrixLoader } from './MatrixLoader.tsx'
 import { Spinner } from './kit/Spinner.tsx'
 import { upsert as upsertTask } from './tasks/store.ts'
 import { localClient, requireThreadClient, ownProjectId, type StateThread, getState, refreshLists, setThreadOpen, usePaneCompact, focusPane, getFocusedPaneId, usePaneAccess, getPane, selectPaneThread, setPane, set, useApp, machineOfThreadId } from './state.ts'
-import { useCurrentSpaceId } from './spaces/current.ts'
+import { newChatProject } from './nav/recentProjects.ts'
 import { FONT_UI } from './theme.ts'
+import { Para } from './transcript/kit.tsx'
 import { ink, Label, REDUCED_MOTION, useTheme } from './ui.tsx'
 import { GlassEdge } from './kit/GlassEdge.tsx'
 import { frostBackdrop, frostFill, raisedFill, useGlass } from './platform/glass.ts'
@@ -141,11 +143,16 @@ import {
   sendToThread,
   setThreadMode,
   setThreadModel,
-  uploadPath,
-  uploadBytes,
+  sendUpload,
   uploadAgain,
   useComposer,
 } from './composer/store.ts'
+import { fileName } from './composer/uploadSource.ts'
+import { wakePointer } from './native/fileDrag.ts'
+import { createUploads, uploadFailure, useUploads, type Landed, type Upload, type UploadTarget } from './composer/uploads.ts'
+import { useTakesDrops } from './composer/dropZone.ts'
+import { MeterFill } from './motion/Meter.tsx'
+import { toast } from './shell/toasts.tsx'
 import { alreadyAttachedText, attachmentView, contentHash, newFiles } from './composer/attached.ts'
 import { isGroupProject } from '../../../packages/kybern-client/src/groups.ts'
 import { canSteer } from '../../../packages/kybern-client/src/steering.ts'
@@ -300,16 +307,11 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
 export function useDraftTarget(stayLocal = false) {
   const draft = useComposer((d) => d.draft)
   const projects = useApp((s) => s.projects)
-  // The most recently active thread's project, or the first project.
-  const spaceId = useCurrentSpaceId()
-  const recentProject = useApp((s) => {
-    // Runs on every store update (streaming included): one pass over each list.
-    const here = s.projects.filter((p) => !isFreeChatProject(p.id) && (spaceId === null || p.space_id === spaceId))
-    const ids = new Set(here.map((p) => p.id))
-    return s.threads.find((th) => ids.has(th.project_id))?.project_id ?? here[0]?.id
-  })
   const entry = useApp(s => s.draft)
-  const projectId = entry.projectId ? entry.projectId : draft.projectId === undefined ? recentProject ?? null : draft.projectId
+  // Until a draft names its project (the first frames of a launch) it is the one a new chat starts in.
+  const unnamed = !entry.projectId && draft.projectId === undefined
+  const fallback = useApp(() => (unnamed ? newChatProject() : undefined))
+  const projectId = entry.projectId || (unnamed ? fallback ?? null : draft.projectId ?? null)
   const listed = projectId ? projects.find((p) => p.id === projectId) : undefined
   // Where the chat runs (`composer/machineTarget.ts`): with one machine this is the machine you are at, at no cost. A project that
   // only another machine has runs there. A Coordinator or a task's run stays on the machine you are at.
@@ -659,6 +661,8 @@ interface Attachment {
   machine?: string
   /** The asset on `machine` once a machine switch uploaded it again; `id` stays the tile's identity. */
   asset?: string
+  /** The upload's tile, which this one continues in place. */
+  tile?: string
 }
 
 /**
@@ -677,6 +681,9 @@ const threadDraftKey = (paneId: string, threadId: string) => `${paneId}:thread:$
 /** What was typed goes with a thread that moved to another machine; its files upload again there (`uploadAgain`). */
 export function carryDraft(paneId: string, from: string, to: string) {
   const [old, next] = [threadDraftKey(paneId, from), threadDraftKey(paneId, to)]
+  // What is still on its way goes to the other machine from the start.
+  const owner = machineOfThreadId(to)
+  uploads.move(old, next, { threadId: to, ...(owner ? { machine: machineName(owner) } : {}) })
   const draft = drafts.get(old)
   if (!draft || drafts.get(next)) return
   carryReferences(old, next)
@@ -686,6 +693,22 @@ export function carryDraft(paneId: string, from: string, to: string) {
 
 /** Text and attachments kept per thread or project while the composer is away (`composer/drafts.ts`). */
 const drafts = createDraftStore<Attachment>(() => loadEnvironmentPreference<[string, { text: string; attachments: Attachment[] }][]>('kybern.composer.drafts', []), (entries) => saveEnvironmentPreference('kybern.composer.drafts', entries))
+
+const landed = (list: Attachment[], file: Landed): Attachment[] =>
+  list.some((a) => (file.hash && a.hash === file.hash)) || !newFiles(list, [file.path]).fresh.length ? list : [...list, { ...file, label: nextAttachmentLabel(file.media_type, list.map((a) => a.label)) }]
+
+/** The composers on screen, by draft: a file that arrives while its composer is away goes into the kept draft instead. */
+const landings = new Map<string, { land: (file: Landed) => void; refuse: (message: string) => void }>()
+const uploads = createUploads({
+  send: sendUpload,
+  land: (key, file) => {
+    const composer = landings.get(key)
+    if (composer) return composer.land(file)
+    const draft = drafts.get(key)
+    drafts.keep(key, draft?.text ?? '', landed(draft?.attachments ?? [], file))
+  },
+  refuse: (key, message) => { const composer = landings.get(key); if (composer) composer.refuse(message); else toast.warning(message) },
+})
 
 /** Pasted keys the person chose to keep as text (this session, in memory only): they are not flagged again. */
 const keptSecrets = new Set<string>()
@@ -793,25 +816,40 @@ export function ComposerView(input: ComposerViewProps) {
   const saved = drafts.get(props.draftKey)
   const [text, setText] = useState(saved?.text ?? '')
   const [attachments, setAttachments] = useState<Attachment[]>(saved?.attachments ?? [])
-  const [uploading, setUploading] = useState(0)
+  const sendingFiles = useUploads(uploads, props.draftKey)
+  const machines = useMachines()
   // What the composer holds or is uploading, read by the add paths so a repeat is skipped even mid-upload.
   const attachmentsNow = useRef(attachments)
   attachmentsNow.current = attachments
-  const pendingPaths = useRef(new Set<string>())
-  const pendingHashes = useRef(new Set<string>())
   // Attachments uploading again to the machine a new chat moved to (#432): each tile dims until its copy is there. While that
   // machine is away they stay on (or move to) the machine the user is at, which keeps them for a queued send (#446).
   const uploadMachine = props.uploadWaits ? undefined : props.uploadMachine
   const uploadTo = uploadMachine ?? ''
-  const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set())
+  const [moving, setMoving] = useState<ReadonlyMap<string, number>>(() => new Map())
   const movingNow = useRef(new Set<string>())
-  // A Finder drag over the card (`dragOver` in the desktop composer), eased by `DropHighlight`.
+  const uploadOn = uploadMachine ?? (props.uploadWaits ? undefined : (props.thread as StateThread | undefined)?.machineId)
+  const uploadTarget: UploadTarget = {
+    ...(props.currentThreadId ? { threadId: props.currentThreadId } : {}),
+    ...(uploadMachine ? { machineId: uploadMachine } : {}),
+    ...(uploadOn ? { machine: machineName(uploadOn) } : {}),
+  }
+  const uploading = moving.size + sendingFiles.filter((u) => !u.error).length
+  const stopped = sendingFiles.find((u) => u.error)
+  const reachable = uploadOn ? machines.some((m) => m.machineId === uploadOn && !m.offline) : connected
+  useEffect(() => { if (reachable) void uploads.resume(props.draftKey, uploadTarget) }, [reachable, props.draftKey])
+  useLayoutEffect(() => {
+    const composer = { land: (file: Landed) => setAttachments((list) => landed(list, file)), refuse: setError }
+    landings.set(props.draftKey, composer)
+    return () => { if (landings.get(props.draftKey) === composer) landings.delete(props.draftKey) }
+  }, [props.draftKey])
+  // On a thread's page or the new chat the whole pane takes files (`composer/DropPane.tsx`); a composer elsewhere takes its own,
+  // and its card shows the drag, eased by `DropHighlight`.
+  const paneTakesDrops = useTakesDrops(!props.readOnly, (paths) => void addFiles(paths))
   const [dragOver, setDragOver] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
   const pastePending = useRef(false)
-  const machines = useMachines()
   // The pasted-secret catcher (`composer/SecretCatch.tsx`): while it holds a key, nothing is saved as a draft or sent.
   const [secretCatch, setSecretCatch] = useState<{ match: SecretMatch; phase: 'detected' | 'name' } | null>(null)
   const secretCatchRef = useRef(secretCatch)
@@ -915,7 +953,7 @@ export function ComposerView(input: ComposerViewProps) {
   const sessionModes = sessionPermissionModes(provider?.kind, props.thread?.provider.kind === provider?.kind ? props.thread?.provider_session_id : null)
   const allowedModes = sessionModes ?? providers.find((p) => p.kind === provider?.kind)?.supported_permission_modes
   const permissionUnsupported = !!allowedModes && !allowedModes.includes(mode)
-  const disabledReason = secretCatch ? 'Choose what to do with the key first.' : !connected ? 'Reconnect to send a message.' : props.readOnly ? 'This conversation is read-only.' : props.sendDisabled ? props.sendDisabledReason ?? 'Sending is unavailable.' : permissionUnsupported ? 'Choose a permission mode supported by this agent.' : sending ? 'Sending…' : uploading > 0 ? 'Wait for attachments to finish uploading.' : empty && !props.allowEmptySend ? 'Write a message or attach a file.' : null
+  const disabledReason = secretCatch ? 'Choose what to do with the key first.' : !connected ? 'Reconnect to send a message.' : props.readOnly ? 'This conversation is read-only.' : props.sendDisabled ? props.sendDisabledReason ?? 'Sending is unavailable.' : permissionUnsupported ? 'Choose a permission mode supported by this agent.' : sending ? 'Sending…' : uploading > 0 ? 'Wait for attachments to finish uploading.' : stopped ? 'Try the file that didn’t upload again, or remove it.' : empty && !props.allowEmptySend ? 'Write a message or attach a file.' : null
   const canSend = !disabledReason
 
   const focusEditor = () => {
@@ -1069,7 +1107,7 @@ export function ComposerView(input: ComposerViewProps) {
       lines,
       scrolled: lines >= maxRows && shown > lines,
       images: attachments.flatMap((a) => {
-        if (!a.media_type.startsWith('image/')) return []
+        if (!isShownImage(a.media_type)) return []
         const rect = bounds(tileNodes.current.get(a.id))
         // The image paints inside the tile's 1 px border.
         return rect ? [{ id: a.id, src: a.path, rect: { x: rect.x + 1, y: rect.y + 1, width: rect.width - 2, height: rect.height - 2 } }] : []
@@ -1124,59 +1162,38 @@ export function ComposerView(input: ComposerViewProps) {
       if ((a.machine ?? '') === uploadTo || movingNow.current.has(a.id)) continue
       const target = uploadTo
       movingNow.current.add(a.id)
-      setMoving((ids) => new Set(ids).add(a.id))
-      setUploading((n) => n + 1)
-      void uploadAgain(a, props.currentThreadId, uploadMachine)
+      const part = (value: number) => setMoving((ids) => new Map(ids).set(a.id, value))
+      part(0)
+      let shown = 0
+      void uploadAgain(a, props.currentThreadId, uploadMachine, (value) => { if (value - shown >= 0.02) { shown = value; part(value) } })
         .then((info) => setAttachments((list) => list.map((b) => (b.id === a.id ? { ...b, asset: info.id, machine: target } : b))))
-        .catch((e) => setError(problemLine(e, { action: `attach ${a.name} again` })))
+        .catch((e) => setError(uploadFailure(e, a.name, uploadMachine && machineName(uploadMachine))))
         .finally(() => {
           movingNow.current.delete(a.id)
-          setMoving((ids) => { const next = new Set(ids); next.delete(a.id); return next })
-          setUploading((n) => n - 1)
+          setMoving((ids) => { const next = new Map(ids); next.delete(a.id); return next })
         })
     }
   }, [uploadTo, attachments, props.readOnly])
 
   const addClipboardImage = async (image: ClipboardImage) => {
-    const hash = contentHash(image.data)
-    if (attachmentsNow.current.some((a) => a.hash === hash) || pendingHashes.current.has(hash)) { setFeedback(alreadyAttachedText([image.name ?? 'This image'])); focusEditor(); return }
-    pendingHashes.current.add(hash)
-    setUploading((n) => n + 1)
+    focusEditor()
+    const name = image.name ?? 'pasted-image.png', hash = contentHash(image.data)
+    if ([...attachmentsNow.current, ...uploads.of(props.draftKey)].some((a) => a.hash === hash)) { setFeedback(alreadyAttachedText([image.name ?? 'This image'])); return }
     setError(null)
-    const name = image.name ?? 'pasted-image.png'
-    const machine = uploadTo
-    try {
-      const info = await uploadBytes(name, image.mediaType, image.data, props.currentThreadId, uploadMachine)
-      // Native images accept data URIs, so previews need no temporary file.
-      const path = `data:${image.mediaType};base64,${Buffer.from(image.data).toString('base64')}`
-      setAttachments((list) => list.some((a) => a.hash === hash) ? list : [...list, { ...info, path, hash, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }])
-    } catch (e) { setError(problemLine(e, { action: 'attach the image' })) }
-    finally { pendingHashes.current.delete(hash); setUploading((n) => n - 1); focusEditor() }
+    await uploads.addImage(props.draftKey, { name, mediaType: image.mediaType, data: image.data, hash }, uploadTarget)
   }
 
   const addFiles = async (picked?: string[]) => {
     const paths = picked ?? (await renderer.promptForPaths?.({ files: true, multiple: true, prompt: 'Attach' }))
     if (!paths?.length) return
-    // A file already attached (or on its way) is not attached again, however its path is spelled (`fileKey`).
-    const { fresh, duplicates } = newFiles([...attachmentsNow.current, ...[...pendingPaths.current].map((path) => ({ path }))], paths)
-    setFeedback(duplicates.length ? alreadyAttachedText(duplicates.map((path) => path.split('/').pop() || path)) : null)
-    if (!fresh.length) { focusEditor(); return }
-    for (const path of fresh) pendingPaths.current.add(path)
-    setUploading((n) => n + fresh.length)
-    const machine = uploadTo
-    for (const path of fresh) {
-      try {
-        const info = await uploadPath(path, props.currentThreadId, uploadMachine)
-        // Checked again as it lands: another add may have raced it between this upload and the next render.
-        setAttachments((list) => newFiles(list, [path]).fresh.length ? [...list, { ...info, path, machine, label: nextAttachmentLabel(info.media_type, list.map((a) => a.label)) }] : list)
-      } catch (e) {
-        setError(problemLine(e, { action: `attach ${path.split('/').pop()}` }))
-      } finally {
-        pendingPaths.current.delete(path)
-        setUploading((n) => n - 1)
-      }
-    }
+    // At once, not when the files have arrived: by then the person may be typing somewhere else.
     focusEditor()
+    // A file already attached (or on its way) is not attached again, however its path is spelled (`fileKey`).
+    const { fresh, duplicates } = newFiles([...attachmentsNow.current, ...uploads.of(props.draftKey)], paths)
+    setFeedback(duplicates.length ? alreadyAttachedText(duplicates.map(fileName)) : null)
+    if (!fresh.length) return
+    setError(null)
+    await uploads.addFiles(props.draftKey, fresh, uploadTarget)
   }
 
   // ---- model trigger ----
@@ -1221,12 +1238,13 @@ export function ComposerView(input: ComposerViewProps) {
           card.current = el
         }}
         testId="composer-drop-zone"
-        onFileDragChange={(e) => setDragOver(!!e.hovered && !props.readOnly)}
-        onFileDrop={(e) => {
-          setDragOver(false)
-          if (props.readOnly || !e.paths?.length) return
-          void addFiles(e.paths)
-        }}
+        {...(paneTakesDrops ? {} : {
+          onFileDragChange: (e: EventPayload) => { wakePointer(renderer, e); setDragOver(!!e.hovered && !props.readOnly) },
+          onFileDrop: (e: EventPayload) => {
+            setDragOver(false)
+            if (!props.readOnly && e.paths?.length) void addFiles(e.paths)
+          },
+        })}
         // Whole-window glass (`platform/glass.ts`): the frost tint over a scene blur, a hairline rim and a top highlight, no shadow.
         backdrop={frostBackdrop(g, 'composer', compact ? 14 : COMPOSER_RADIUS)}
         style={{
@@ -1247,8 +1265,10 @@ export function ComposerView(input: ComposerViewProps) {
         <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 14, paddingBottom: 8, paddingLeft: 16, paddingRight: 16 }}>
           <Attachments
             items={attachments}
-            uploading={uploading}
+            uploads={sendingFiles}
             moving={moving}
+            onCancel={(upload) => uploads.cancel(props.draftKey, upload.id)}
+            onRetry={(upload) => uploads.retry(props.draftKey, upload.id, uploadTarget)}
             onRemove={(a) => setAttachments((list) => list.filter((item) => item.id !== a.id))}
             onPreviewClose={focusEditor}
             tileNodes={tileNodes.current}
@@ -1361,12 +1381,12 @@ export function ComposerView(input: ComposerViewProps) {
               style={{ width: '100%', fontSize: CHIP_FONT_SIZE, lineHeight: LINE_HEIGHT, color: t.text, fontFamily: FONT_UI, opacity: connected ? 1 : 0.6 }}
             />
           </div>
-          {feedback && !error && <div testId="composer-feedback"><Label color={muted(t, 0.6)} size={12}>{feedback}</Label></div>}
-          {error && (
-            <div style={{ display: 'flex', paddingTop: 6 }}>
-              <Label color={t.red} size={12} lineHeight={16}>
-                {error}
-              </Label>
+          {feedback && !error && !stopped && <div testId="composer-feedback"><Label color={muted(t, 0.6)} size={12}>{feedback}</Label></div>}
+          {(error ?? stopped?.error) && (
+            <div testId="composer-error" style={{ display: 'flex', paddingTop: 6 }}>
+              <Para color={t.red} size={12} lineHeight={16}>
+                {(error ?? stopped?.error)!}
+              </Para>
             </div>
           )}
         </div>
@@ -1614,7 +1634,10 @@ function RunningControls({
 }
 
 /** Image tiles and file cards above the editor (`Composer.tsx:1143-1171`). */
-export function Attachments({ items, uploading, moving, onRemove, onPreviewClose, tileNodes }: { items: Attachment[]; uploading: number; moving?: ReadonlySet<string>; onRemove: (a: Attachment) => void; onPreviewClose?: () => void; tileNodes?: Map<string, PublicInstance> }) {
+/** What the tray shows: an attached file, or one on its way there (`upload`). It keeps its `id` as it arrives, so the tile stays put. */
+type Tile = { id: string; name: string; media_type: string; path: string; attachment?: Attachment; upload?: Upload }
+
+export function Attachments({ items, uploads = NO_UPLOADS, moving, onRemove, onCancel, onRetry, onPreviewClose, tileNodes }: { items: Attachment[]; uploads?: readonly Upload[]; moving?: ReadonlyMap<string, number>; onRemove: (a: Attachment) => void; onCancel?: (upload: Upload) => void; onRetry?: (upload: Upload) => void; onPreviewClose?: () => void; tileNodes?: Map<string, PublicInstance> }) {
   const t = useTheme()
   const g = useGlass()
   const renderer = useGpuixRequired()
@@ -1643,37 +1666,56 @@ export function Attachments({ items, uploading, moving, onRemove, onPreviewClose
   const openPreview = (id: string, from: MorphSource | null) => setExpanded({ id, from })
   const away = expanded?.from && PATCHED_NATIVE && !REDUCED_MOTION ? expanded.id : null
   const elevated = t.v('--color-background-elevated-secondary')
+  const shown = useMemo<Tile[]>(() => [
+    ...items.map((a) => ({ id: a.tile ?? a.id, name: a.name, media_type: a.media_type, path: a.path, attachment: a })),
+    ...uploads.map((u) => ({ id: u.id, name: u.name, media_type: u.mediaType, path: u.path, upload: u })),
+  ], [items, uploads])
   // Only the ✕ removal leaves with an exit; sending clears the tray at once.
   const removed = useRef(new Set<string>())
-  const [entries, gone] = useLeavingList(items, (id) => removed.current.delete(id))
-  const remove = (a: Attachment) => { removed.current.add(a.id); onRemove(a) }
-  if (!entries.length && uploading <= 0) return null
+  const [entries, gone] = useLeavingList(shown, (id) => removed.current.delete(id))
+  const remove = (tile: Tile) => { removed.current.add(tile.id); if (tile.attachment) onRemove(tile.attachment); else if (tile.upload) onCancel?.(tile.upload) }
+  if (!entries.length) return null
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 6, marginLeft: -6, marginRight: -6, marginTop: -4, marginBottom: 8 }}>
-      {entries.map(({ item: a, leaving }) => (
+      {entries.map(({ item: tile, leaving }) => {
+        const { attachment: a, upload } = tile
+        // Sent again to the machine the chat moved to, or on its way for the first time: dimmed until it is there.
+        const going = a ? moving?.has(a.id) : !upload?.error
+        const progress = a ? moving?.get(a.id) : upload?.progress
+        const name = a?.label ?? `upload-${tile.name}`
+        const removeLabel = upload && !upload.error ? `Cancel ${tile.name}` : `Remove ${tile.name}`
+        return (
         // `t-pop` on each tile (`Composer.tsx:1147`); removing one shrinks and fades it out (the neighbours close up after).
-        <Presence key={a.id} show={!leaving} exit={{ to: { opacity: 0, scale: 0.85 }, duration: 0.15 }} onGone={() => gone(a.id)} style={{ flexShrink: 0 }}>
+        <Presence key={tile.id} show={!leaving} exit={{ to: { opacity: 0, scale: 0.85 }, duration: 0.15 }} onGone={() => gone(tile.id)} style={{ flexShrink: 0 }}>
         <Pop>
-          {a.media_type.startsWith('image/') ? (
+          {isShownImage(tile.media_type) && !upload?.error ? (
             <div
-              ref={(node) => { if (node) { tiles.current.set(a.id, node); tileNodes?.set(a.id, node) } else { tiles.current.delete(a.id); tileNodes?.delete(a.id) } }}
-              testId={`attachment-${a.label}`}
-              role="button"
-              tabIndex={0}
-              aria-label={`Preview ${a.name}`}
-              onClick={(e: { x?: number; y?: number }) => { if (!onRemoveButton(a.id, e)) openPreview(a.id, tileSource(a.id)) }}
-              onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') openPreview(a.id, null) }}
-              style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 12, borderWidth: 1, borderColor: t.borderLight, backgroundColor: elevated, overflow: 'hidden', cursor: 'pointer', opacity: moving?.has(a.id) ? 0.5 : 1 }}
+              ref={(node) => { if (!a) return; if (node) { tiles.current.set(a.id, node); tileNodes?.set(a.id, node) } else { tiles.current.delete(a.id); tileNodes?.delete(a.id) } }}
+              testId={`attachment-${name}`}
+              {...(a ? {
+                role: 'button',
+                tabIndex: 0,
+                'aria-label': `Preview ${a.name}`,
+                onClick: (e: { x?: number; y?: number }) => { if (!onRemoveButton(tile.id, e)) openPreview(a.id, tileSource(a.id)) },
+                onKeyDown: (e: EventPayload) => { if (e.key === 'enter' || e.key === 'space') openPreview(a.id, null) },
+              } : {})}
+              style={{ position: 'relative', width: 64, height: 64, flexShrink: 0, borderRadius: 12, borderWidth: 1, borderColor: t.borderLight, backgroundColor: elevated, overflow: 'hidden', ...(a ? { cursor: 'pointer' } : {}) }}
             >
-              <img src={a.path} objectFit="cover" style={{ width: 62, height: 62, borderRadius: 11, pointerEvents: 'none', opacity: away === a.id ? 0 : 1 }} />
-              <div style={{ position: 'absolute', left: 4, bottom: 4, paddingLeft: 4, paddingRight: 4, borderRadius: 6, backgroundColor: 'rgba(0, 0, 0, 0.55)' }}>
-                <Label color="#ffffff" size={10} lineHeight={16} weight={500}>{`@${a.label}`}</Label>
-              </div>
-              <RemoveButton testId={`remove-attachment-${a.label}`} nodeRef={(node) => { if (node) removes.current.set(a.id, node); else removes.current.delete(a.id) }} onClick={() => remove(a)} />
+              <img src={tile.path} objectFit="cover" style={{ width: 62, height: 62, borderRadius: 11, pointerEvents: 'none', opacity: a && away === a.id ? 0 : going ? 0.5 : 1 }} />
+              {progress !== undefined ? (
+                <div style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 2, backgroundColor: 'rgba(0, 0, 0, 0.55)' }}>
+                  <MeterFill testId={`progress-${name}`} value={progress} length={50} thickness={4} radius={2} color="#ffffff" />
+                </div>
+              ) : a && (
+                <div style={{ position: 'absolute', left: 4, bottom: 4, paddingLeft: 4, paddingRight: 4, borderRadius: 6, backgroundColor: 'rgba(0, 0, 0, 0.55)' }}>
+                  <Label color="#ffffff" size={10} lineHeight={16} weight={500}>{`@${a.label}`}</Label>
+                </div>
+              )}
+              <RemoveButton label={removeLabel} testId={`remove-attachment-${name}`} nodeRef={(node) => { if (node) removes.current.set(tile.id, node); else removes.current.delete(tile.id) }} onClick={() => remove(tile)} />
             </div>
           ) : (
             <div
-              testId={`attachment-${a.label}`}
+              testId={`attachment-${name}`}
               style={{
                 position: 'relative',
                 display: 'flex',
@@ -1689,50 +1731,58 @@ export function Attachments({ items, uploading, moving, onRemove, onPreviewClose
                 borderWidth: 1,
                 borderColor: t.borderLight,
                 backgroundColor: raisedFill(g, t.variant === 'dark' ? t.composer : '#ffffff'),
-                // Dimmed while it uploads again to the machine the chat moved to, beside "Uploading…".
-                opacity: moving?.has(a.id) ? 0.5 : 1,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, flexShrink: 0, borderRadius: 8, backgroundColor: elevated }}>
-                <Icon name="file" size={16} color={t.textSecondary} />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, flexShrink: 0, borderRadius: 8, backgroundColor: elevated, opacity: going ? 0.5 : 1 }}>
+                <Icon {...(upload?.error ? { source: N.alert } : { name: 'file' })} size={16} color={upload?.error ? t.red : t.textSecondary} />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 2, minWidth: 0, flexGrow: 1 }}>
-                <Label color={t.text} size={13} weight={500} lineHeight={16} truncate>
-                  {a.name}
+                <Label color={going ? t.textSecondary : t.text} size={13} weight={500} lineHeight={16} truncate>
+                  {tile.name}
                 </Label>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <Label color={t.textSecondary} size={11} weight={500} lineHeight={14}>{`@${a.label}`}</Label>
-                  <Label color={t.textSecondary} size={11} weight={500} lineHeight={14}>
-                    {(a.name.split('.').pop() ?? '').toUpperCase()}
-                  </Label>
-                </div>
+                {upload?.error ? (
+                  <div style={{ display: 'flex' }}>
+                    <div testId={`retry-${name}`} role="button" tabIndex={0} aria-label={`Try ${tile.name} again`} onClick={() => onRetry?.(upload)} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onRetry?.(upload) }} style={{ display: 'flex', cursor: 'pointer', borderRadius: 4 }}>
+                      <Label color={t.link} size={11} weight={500} lineHeight={14}>Try again</Label>
+                    </div>
+                  </div>
+                ) : progress !== undefined ? (
+                  <div style={{ display: 'flex', alignItems: 'center', height: 14 }}>
+                    <div style={{ display: 'flex', borderRadius: 2, backgroundColor: ink(t, 0.12) }}>
+                      <MeterFill testId={`progress-${name}`} value={progress} length={148} thickness={4} radius={2} color={t.switchOn} />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {a && <Label color={t.textSecondary} size={11} weight={500} lineHeight={14}>{`@${a.label}`}</Label>}
+                    <Label color={t.textSecondary} size={11} weight={500} lineHeight={14}>
+                      {(tile.name.split('.').pop() ?? '').toUpperCase()}
+                    </Label>
+                  </div>
+                )}
               </div>
-              <RemoveButton testId={`remove-attachment-${a.label}`} onClick={() => remove(a)} />
+              <RemoveButton label={removeLabel} testId={`remove-attachment-${name}`} onClick={() => remove(tile)} />
             </div>
           )}
         </Pop>
         </Presence>
-      ))}
-      {uploading > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 4, height: 24 }}>
-          <MatrixLoader />
-          <Label color={t.textSecondary} size={12}>
-            Uploading…
-          </Label>
-        </div>
-      )}
+        )
+      })}
       {open && expanded && <ImageViewer key={open.id} testId="attachment-lightbox" src={open.path} label={open.name} from={expanded.from} source={() => tileSource(open.id)} onClose={() => { setExpanded(null); onPreviewClose?.() }} />}
     </div>
   )
 }
+const NO_UPLOADS: readonly Upload[] = []
 
 /** A 20px ink disc with a 12px ×, top-right. */
-function RemoveButton({ onClick, nodeRef, testId }: { onClick: () => void; nodeRef?: (node: PublicInstance | null) => void; testId?: string }) {
+function RemoveButton({ onClick, nodeRef, testId, label }: { onClick: () => void; label: string; nodeRef?: (node: PublicInstance | null) => void; testId?: string }) {
   const t = useTheme()
   return (
     <div
       ref={nodeRef}
       testId={testId}
+      role="button"
+      aria-label={label}
       onClick={onClick}
       style={{
         position: 'absolute',

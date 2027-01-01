@@ -763,8 +763,11 @@ impl Orchestrator {
             "Permission change is waiting for the active turn. Stop and apply now, or wait for it to finish."
         );
         validate_permission(&self.inner.drivers, &thread, &thread, mode)?;
+        // The mode it has, said again, must not cost a new process: a home machine says it to the threads of a sandbox. A
+        // process that runs in another one is replaced at its next message (`live_identity`).
+        let same = thread.provider.kind == ProviderKind::ClaudeCode && mode == thread.permission_mode;
         let live = self.inner.sessions.lock().await.get(&thread_id).cloned();
-        if let Some(live) = live {
+        if let Some(live) = live.filter(|_| !same) {
             let mut desired = thread.clone();
             desired.permission_mode = mode;
             // Claude bypassPermissions is a process launch flag. Restart/resume instead of persisting a rejected mode.
@@ -801,6 +804,7 @@ impl Orchestrator {
         // identity is the model and effort the process runs, which a send may have changed on the thread
         // before the process switched to them.
         if thread.provider.kind == ProviderKind::ClaudeCode
+            && !same
             && self.inner.sessions.lock().await.contains_key(&thread_id)
             && let Some(identity) = self.live_identity_for(&thread)?
         {

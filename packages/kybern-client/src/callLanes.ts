@@ -33,6 +33,7 @@ export const CONTROL_METHODS: readonly string[] = [
   "previews.close",
   "ports.stop",
   "ports.keep",
+  "box.answer",
 ];
 
 /** Methods that run a subprocess, probe the network or wait on another machine. */
@@ -56,6 +57,7 @@ export const SLOW_METHODS: readonly string[] = [
   "previews.probe",
   "previews.servers.list",
   "projects.scan_repos",
+  "projects.logos.find",
   "projects.map",
   "machines.info",
   "cursor.status",

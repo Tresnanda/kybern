@@ -26,11 +26,12 @@ impl Store {
             Ok(())
         })
     }
-    /// Retain the visible rail and placements when leaving; discard replication history and tombstones.
+    /// Retain the visible rail, placements and project logos when leaving; discard replication history and tombstones.
     pub fn space_replica_clear(&self) -> Result<()> {
         self.with(|c| {
             c.execute("DELETE FROM network_space_fields", [])?;
             c.execute("DELETE FROM meta WHERE key LIKE 'spaces.replica.%'", [])?;
+            c.execute("DELETE FROM meta WHERE key = 'network.project_logos.v1'", [])?;
             Ok(())
         })
     }

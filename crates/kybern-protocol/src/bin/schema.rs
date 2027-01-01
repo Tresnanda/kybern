@@ -133,12 +133,14 @@ fn main() {
     method::<SandboxSignInStart>(&mut methods);
     method::<SandboxSignInGet>(&mut methods);
     method::<SandboxSignInSubmitCode>(&mut methods);
+    method::<SandboxSignInChoosePlan>(&mut methods);
     method::<SandboxSignInCancel>(&mut methods);
     method::<SandboxSignInSetKey>(&mut methods);
     method::<SandboxSignInUseAccount>(&mut methods);
     method::<SandboxSignInPrefer>(&mut methods);
     method::<SandboxSignInRemove>(&mut methods);
     method::<BoxSignIn>(&mut methods);
+    method::<BoxSignInNow>(&mut methods);
     method::<SandboxGithubGet>(&mut methods);
     method::<SandboxGithubSet>(&mut methods);
     method::<SandboxGithubSetToken>(&mut methods);
@@ -189,6 +191,10 @@ fn main() {
     method::<SpacesPlace>(&mut methods);
     method::<PeerSpacesSync>(&mut methods);
     method::<PeerSpaceLogo>(&mut methods);
+    method::<ProjectsLogos>(&mut methods);
+    method::<ProjectsLogosFind>(&mut methods);
+    method::<ProjectsLogosSet>(&mut methods);
+    method::<PeerProjectLogosSync>(&mut methods);
     method::<ThreadsList>(&mut methods);
     method::<ThreadsSearch>(&mut methods);
     method::<ThreadsRead>(&mut methods);

@@ -56,12 +56,16 @@ if (process.env.SANDBOX_CONNECTED) for (const service of services) service.conne
 if (process.env.SANDBOX_LEFT) Object.assign(services[0]!, { connected: process.env.SANDBOX_LEFT === 'other', problem: leftAt })
 const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'OPENCODE_API_KEY']
 const signedIn = DEMO === 'ready' || used
+// `SANDBOX_AGY`: Antigravity too, `old` by a daemon that takes its key only, `plans` with a Google account that has several,
+// `missing` where agy isn't installed.
+const ANTIGRAVITY: SandboxSignIn = { agent: 'antigravity', status: 'signed_out', methods: process.env.SANDBOX_AGY === 'old' ? ['api_key'] : ['browser', 'api_key'], key_variables: ['GEMINI_API_KEY'] }
 const signIns: SandboxSignIn[] = [
   { agent: 'claude-code', status: signedIn ? 'signed_in' : 'signed_out', methods: ['browser', 'setup_token', 'api_key'], key_variables: ['ANTHROPIC_API_KEY'], ...(signedIn ? { source: { kind: 'browser' }, expires_at: new Date(now + 340 * 86_400_000).toISOString() } : {}) },
   { agent: 'codex', status: used ? 'signed_in' : 'signed_out', methods: ['account', 'api_key'], key_variables: ['OPENAI_API_KEY'], ...(used ? { source: { kind: 'account', account: 'default' } } : {}) },
   { agent: 'cursor', status: 'signed_out', methods: ['api_key'], key_variables: ['CURSOR_API_KEY', 'XAI_API_KEY'] },
   { agent: 'opencode', status: used ? 'signed_in' : 'signed_out', methods: ['api_key'], key_variables: KEYS, ...(used ? { source: { kind: 'api_key', variable: 'OPENROUTER_API_KEY' } } : {}) },
   { agent: 'pi', status: 'signed_out', methods: ['api_key'], key_variables: KEYS },
+  ...(process.env.SANDBOX_AGY ? [ANTIGRAVITY] : []),
 ]
 let github = { enabled: process.env.SANDBOX_GITHUB !== 'off', setting: process.env.SANDBOX_GITHUB !== 'off', host: 'github.com', source: 'gh' as 'gh' | 'token' }
 
@@ -186,13 +190,15 @@ const servicesHere = (): SandboxServiceInfo[] => HERE === 'same' ? services
 const servicesThere = (): SandboxServiceInfo[] => (HERE === 'split' ? services.map((service) => (service.id === 'boat' ? { ...service, connected: false, account: undefined } : service)) : services)
 const signInsHere = (): SandboxSignIn[] => (HERE === 'same' ? signIns : signIns.map((item) => ({ ...item, status: 'signed_out', source: undefined, expires_at: undefined })))
 
+const claudeCode = (code: string, step: (patch: Partial<SandboxSignInFlow>) => void) => { if (code === 'wrong') step({ code_rejected: true }); else { step({ phase: 'checking' }); setTimeout(() => step({ phase: 'signed_in' }), 600) } return flow }
+
 /** The daemon the person is at, or another computer's (`self`), which answers from the same made-up data. `keeps`: it keeps the threads. */
 const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: boolean }) => Bun.serve<object>({ port: 0, hostname: '127.0.0.1', fetch(req, s) { return new URL(req.url).pathname.endsWith('/ws') && s.upgrade(req, { data: {} }) ? undefined : new Response('Sandboxes fixture', { status: 404 }) }, websocket: {
   message(ws, raw) {
     const request = JSON.parse(String(raw)) as { id: number; method: string; params: Record<string, any> }
     const p = request.params
     const notify = (method: string, params: unknown) => ws.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
-    const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
+    const step = (patch: Partial<SandboxSignInFlow>) => { flow = { ...flow!, ...patch }; if (patch.phase === 'signed_in' && flow.agent === 'antigravity') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser', account: 'sam@acme.example' } }); else if (patch.phase === 'signed_in') signIn(flow.agent, { status: 'signed_in', source: { kind: 'browser' }, expires_at: new Date(now + 365 * 86_400_000).toISOString() }); notify('sandbox.sign_ins.changed', flow) }
     const handlers: Record<string, () => unknown> = {
       'daemon.info': () => ({ protocol_version: PROTOCOL_VERSION, environment_id: self.id, machine_id: self.id, hostname: self.id, version: '0.35.1', os: 'linux', arch: 'x86_64', features: self.away || (process.env.SANDBOX_OFF && !(OWNER && self.keeps)) ? ['network.v1'] : ['network.v1', 'sandboxes.v1', 'mcp.gateway.v1', ...(process.env.SANDBOX_OLD ? [] : ['sandbox.sign_in_choice.v1', 'sandboxes.groups.v1', 'sandboxes.ahead.v1']), ...(process.env.SANDBOX_NO_LIST ? [] : ['sandboxes.list.v1'])], data_dir: '/fixture', scopes: [] }),
       'projects.list': () => ({ projects: self.projects }),
@@ -266,12 +272,21 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'sandbox.sign_ins.use_account': () => signIn(p.agent, { status: 'signed_in', source: { kind: 'account', account: p.account ?? 'default' } }),
       'sandbox.sign_ins.remove': () => signIn(p.agent, { status: 'signed_out', source: undefined, expires_at: undefined }),
       'sandbox.sign_ins.start': () => {
+        if (p.agent === 'antigravity' && process.env.SANDBOX_AGY === 'missing') throw problem(-32010, 'Antigravity isn\'t installed', { kind: 'tool_missing', subject: 'agy', title: 'Install Antigravity', hint: 'Antigravity isn\'t installed on this computer, or Kybern can\'t find it.', detail: 'agy was not found on PATH', action: { id: 'install_tool', label: 'Install Antigravity', params: { tool: 'agy' } } })
         flow = { id: 'flow', agent: p.agent, phase: 'starting', expires_at: new Date(now + 600_000).toISOString() }
+        if (p.agent === 'antigravity') { setTimeout(() => step({ phase: 'waiting', page: 'about:blank#google' }), 400); return flow }
         setTimeout(() => step({ phase: 'waiting', page: 'about:blank#code', local_page: 'about:blank#local' }), 400)
         if (process.env.SANDBOX_FLOW === 'fail') setTimeout(() => step({ phase: 'failed', problem: { kind: 'signed_out', subject: 'sandbox_sign_in', title: 'Claude didn’t confirm the sign-in', hint: 'The page may have been open too long.', detail: 'setup-token exited with status 1' } }), 1200)
         return flow
       },
-      'sandbox.sign_ins.submit_code': () => { if (p.code === 'wrong') step({ code_rejected: true }); else { step({ phase: 'checking' }); setTimeout(() => step({ phase: 'signed_in' }), 600) } return flow },
+      'sandbox.sign_ins.choose_plan': () => { step({ phase: 'checking', plans: undefined }); setTimeout(() => step({ phase: 'signed_in' }), 600); return flow },
+      'sandbox.sign_ins.submit_code': () => {
+        if (flow?.agent !== 'antigravity') return claudeCode(p.code, step)
+        step({ phase: 'checking', page: undefined, code_rejected: undefined })
+        const next = p.code === 'wrong' ? { phase: 'waiting' as const, page: 'about:blank#google-again', code_rejected: true } : process.env.SANDBOX_AGY === 'plans' ? { phase: 'choosing' as const, plans: ['Google AI Pro', 'Gemini Enterprise Standard'] } : { phase: 'signed_in' as const }
+        setTimeout(() => step(next), 400)
+        return flow
+      },
       'sandbox.sign_ins.cancel': () => ({ ...flow, phase: 'canceled' }),
       'sandbox.github.get': () => github, 'sandbox.github.set': () => (p.project_id ? { ...github, setting: true, ...(p.enabled == null ? {} : { project_setting: p.enabled, enabled: p.enabled }) } : (github = { ...github, enabled: p.enabled, setting: p.enabled })), 'sandbox.github.set_token': () => (github = { ...github, enabled: true, source: 'token' }), 'sandbox.github.remove_token': () => (github = { ...github, source: 'gh' }),
       'sandbox.get': () => ({ threads: shared(p.thread_id), unsaved: [], ...lostWith(p.thread_id), ...unsavedWith(p.thread_id) }), 'sandboxes.list': () => (self.keeps ? listBoxes() : { sandboxes: [] }), 'sandboxes.prepared.delete': () => { template = false; notify('sandboxes.changed', {}); return {} },

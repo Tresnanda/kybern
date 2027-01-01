@@ -816,6 +816,32 @@ async fn the_relay_carries_the_identity_check_and_large_bodies_with_flow_control
     assert!(a.state.store.asset_get(id.parse().unwrap()).unwrap().is_none());
     assert!(b.state.store.asset_get(id.parse().unwrap()).unwrap().is_some());
 
+    // An upload cancelled half-way stores nothing on b: the part that arrived is not the file.
+    let (cut, pieces) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(1);
+    let sending = tokio::spawn(
+        client
+            .post(format!("{base}/assets"))
+            .header(super::relay::RELAY_AUTH_HEADER, format!("Bearer {token_at_a}"))
+            .header("authorization", format!("Bearer {operator}"))
+            .header("content-type", "application/octet-stream")
+            .body(reqwest::Body::wrap_stream(futures::stream::unfold(pieces, |mut pieces| async { Some((pieces.recv().await?, pieces)) })))
+            .send(),
+    );
+    let assets = || std::fs::read_dir(&b.state.paths.assets).unwrap().count();
+    let before = assets();
+    for _ in 0..8 {
+        cut.send(Ok(vec![7; 64 * 1024])).await.unwrap();
+    }
+    cut.send(Err(std::io::Error::other("cancelled"))).await.unwrap();
+    assert!(sending.await.unwrap().is_err());
+    eventually("the stream of the cancelled upload ends on both machines", Duration::from_secs(20), || {
+        [(&a, b.id()), (&b, a.id())]
+            .iter()
+            .all(|(here, there)| here.state.network.peers.link(there).is_some_and(|link| link.relays.len() == 0))
+    })
+    .await;
+    assert_eq!(assets(), before, "a cut-off upload is not a file");
+
     // A picture in a reply: b, which owns the thread, serves it and keeps the copy that outlives the file.
     let shots = std::env::temp_dir().join(format!("kybern-relayed-shots-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&shots).unwrap();

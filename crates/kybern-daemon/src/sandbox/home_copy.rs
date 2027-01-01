@@ -338,7 +338,11 @@ impl HomeCopy {
             _ => return Ok(()),
         };
         let Some(row) = state.store.sandbox_box(self.box_id)? else { return Ok(()) };
-        super::sign_in::turn_ended(state, &row, thread.provider.kind, failed).await
+        super::sign_in::turn_ended(state, &row, thread.provider.kind, failed).await?;
+        if thread.provider.kind == ProviderKind::Antigravity {
+            super::sign_in::google::bring_home_soon(state, self.box_id);
+        }
+        Ok(())
     }
 
     /// Why the event may not be taken: it would change something in this thread that is this machine's own.

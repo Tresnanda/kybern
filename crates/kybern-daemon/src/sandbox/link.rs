@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use kybern_protocol::methods::{BoxAnswer, EventsSubscribe, EventsUnsubscribe, Method};
+use kybern_protocol::methods::{BoxAnswer, EventsSubscribe, EventsUnsubscribe, Method, ThreadsUpdate};
 use kybern_protocol::*;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 use super::SandboxTiming;
 use super::box_mode::{PAGE_COOKIES_HEADER, TOKEN_HEADER};
 use super::service::PrivateLink;
+use crate::ws_lanes::{self, Lane};
 
 /// The largest message read from a box: a tool result with its text. Pictures travel by HTTP.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -37,6 +38,12 @@ const EVENT_OVERHEAD: usize = 1024;
 /// Requests of the box, or output of a terminal, that wait to be handled.
 const INBOX: usize = 64;
 const OUTBOX: usize = 64;
+/// Calls in flight in one lane of the box ([`ws_lanes`]). Every box daemon so far takes 16, or 8 slow ones; what is left
+/// here is for [`Link::answer`], which waits for nobody and which other calls can wait for.
+const CALLS: usize = 12;
+const SLOW_CALLS: usize = 6;
+/// Choices for threads the box is told at the same time. It takes them one by one, and one can take seconds.
+const CHOICES: usize = 2;
 
 /// Why a call to a box did not give an answer.
 #[derive(Debug, Clone)]
@@ -143,6 +150,15 @@ pub struct Link {
     next_id: AtomicI64,
     closed: CancellationToken,
     timing: SandboxTiming,
+    room: Room,
+}
+
+/// How many more calls this machine makes at once.
+struct Room {
+    control: Semaphore,
+    standard: Semaphore,
+    slow: Semaphore,
+    choices: Semaphore,
 }
 
 impl Drop for Link {
@@ -247,6 +263,12 @@ impl Link {
             next_id: AtomicI64::new(1),
             closed,
             timing: timing.clone(),
+            room: Room {
+                control: Semaphore::new(CALLS),
+                standard: Semaphore::new(CALLS),
+                slow: Semaphore::new(SLOW_CALLS),
+                choices: Semaphore::new(CHOICES),
+            },
         };
         Ok((Arc::new(link), inbox_rx))
     }
@@ -283,15 +305,47 @@ impl Link {
         Ok(EventStream { events, waiting, id, streams: self.streams.clone(), out: self.out.clone() })
     }
 
+    /// Make a call when there is room for it, and again for a while when the box had none after all: a call that was
+    /// refused for that never started.
     async fn call_routed(&self, method: &str, params: Value, route: Option<Route>) -> Result<Value, LinkError> {
-        let lost = || LinkError::Lost("the connection to the box ended".into());
+        let lane = match ws_lanes::lane_for(method, false, false) {
+            Lane::Control => &self.room.control,
+            Lane::Standard => &self.room.standard,
+            Lane::Slow => &self.room.slow,
+        };
+        let permits = async {
+            let choice = if method == ThreadsUpdate::NAME { Some(self.room.choices.acquire().await) } else { None };
+            (choice, lane.acquire().await)
+        };
+        let _permits = tokio::select! {
+            _ = self.closed.cancelled() => return Err(LinkError::Lost("the connection to the box ended".into())),
+            permits = permits => permits,
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let frame = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
+        let frame = Message::Text(frame.into());
+        let give_up = tokio::time::Instant::now() + self.timing.call;
+        loop {
+            match self.call_once(id, frame.clone(), route.clone()).await {
+                Err(LinkError::Refused(error)) if error.code == codes::CAPACITY_EXCEEDED => {
+                    if tokio::time::Instant::now() >= give_up {
+                        // Whoever called tries again later, as after a lost connection.
+                        return Err(LinkError::Lost("the box has too much to do to take a call".into()));
+                    }
+                    tokio::time::sleep(self.timing.no_room).await;
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    async fn call_once(&self, id: i64, frame: Message, route: Option<Route>) -> Result<Value, LinkError> {
+        let lost = || LinkError::Lost("the connection to the box ended".into());
         let (tx, rx) = oneshot::channel();
         lock(&self.waiting).insert(id, Call { answer: tx, route });
         let _forget = Forget { waiting: &self.waiting, id };
-        let frame = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
         let answer = async {
-            self.out.send(Message::Text(frame.into())).await.map_err(|_| lost())?;
+            self.out.send(frame).await.map_err(|_| lost())?;
             rx.await.map_err(|_| lost())?.map_err(LinkError::Refused)
         };
         tokio::select! {
@@ -540,3 +594,7 @@ fn read_frame(text: &str, waiting: &Waiting, streams: &Streams) -> Option<FromBo
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

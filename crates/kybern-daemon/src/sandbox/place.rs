@@ -4,6 +4,7 @@
 //! message that is offered twice is taken once, by its id.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use kybern_protocol::methods::*;
 use kybern_protocol::*;
@@ -13,12 +14,31 @@ use super::chips;
 use super::home_copy::{HomeCopy, their_error};
 use super::life::Event;
 use super::link::{EventStream, FromThread, Link, LinkError};
-use super::sign_in::give::Told;
-use super::{Place, Ready, base_branch, box_project_dir, set_stage, unreachable, work_dir};
+use super::sign_in::give;
+use super::{Place, Ready, base_branch, box_project_dir, renew, set_stage, unreachable, work_dir};
 use crate::state::AppState;
 
 /// What the box was last told about how the thread's agent runs.
 type Choice = (Option<String>, Option<String>, PermissionMode);
+
+/// What this connection knows about that.
+enum Told {
+    /// It said this one.
+    Now(Choice),
+    /// It said nothing: this one goes with the next message.
+    Later(Choice),
+}
+
+/// Whether a box that was just connected to has to hear the choice before the thread's next message: it works, or could go
+/// on by itself with another choice than it had.
+fn must_hear(state: &AppState, place: &Place, thread: &Thread, choice: &Choice) -> anyhow::Result<bool> {
+    let here = state.store.sandbox_box_thread(place.box_id, place.thread_id)?;
+    Ok(match here.map(|here| serde_json::from_value::<Choice>(here.data["told"].clone())) {
+        Some(Ok(told)) => told != *choice,
+        // An older Kybern didn't note it.
+        _ => matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval),
+    })
+}
 
 fn choice(state: &AppState, thread: &Thread) -> anyhow::Result<Choice> {
     Ok((state.orchestrator.sandbox_model(thread)?, thread.effort.clone(), thread.permission_mode))
@@ -57,8 +77,26 @@ pub fn mark(state: &AppState, id: MessageId, given: Given) -> anyhow::Result<()>
     state.store.meta_set(&format!("sandbox_given:{id}"), value)
 }
 
+fn held_key(thread_id: ThreadId) -> String {
+    format!("sandbox_held:{thread_id}")
+}
+
+/// Why the messages of an agent stay here: its start failed, and its parent was told so. They wait for somebody to ask for
+/// them again (`Orchestrator::sandbox_goes_on`), so that nothing starts later that nobody waits for.
+pub fn held(store: &Store, thread_id: ThreadId) -> Option<Problem> {
+    let held = store.meta_get(&held_key(thread_id)).ok().flatten().filter(|held| !held.is_empty())?;
+    Some(serde_json::from_str(&held).unwrap_or_else(|_| super::not_ready("the agent couldn't start")))
+}
+
+pub fn hold(store: &Store, thread_id: ThreadId, why: Option<&Problem>) -> anyhow::Result<()> {
+    store.meta_set(&held_key(thread_id), &why.map(serde_json::to_string).transpose()?.unwrap_or_default())
+}
+
 /// The messages that wait here for the box.
 pub fn waiting(store: &Store, thread_id: ThreadId) -> Vec<MessageId> {
+    if held(store, thread_id).is_some() {
+        return Vec::new();
+    }
     let waits = |id: &MessageId| matches!(given(store, *id), Ok(Given::No | Given::Offered));
     store.queue_list(Some(thread_id)).unwrap_or_default().into_iter().map(|message| message.id).filter(waits).collect()
 }
@@ -69,14 +107,14 @@ pub fn has_waiting(store: &Store, thread_id: ThreadId) -> bool {
 
 /// Keep one thread in step with its box until the connection ends. Nothing here ends the connection: the other threads
 /// of the box use it too.
-pub async fn run(state: AppState, place: Arc<Place>, link: Arc<Link>, signed_in: Arc<Told>) {
+pub async fn run(state: AppState, place: Arc<Place>, link: Arc<Link>, signed_in: Arc<give::Told>) {
     tokio::select! {
         _ = place.left.cancelled() => {}
         _ = stay_in_step(&state, &place, &link, &signed_in) => {}
     }
 }
 
-async fn stay_in_step(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) {
+async fn stay_in_step(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &give::Told) {
     let mut tries = 0;
     while link.is_open() {
         match follow(state, place, link, signed_in).await {
@@ -89,7 +127,11 @@ async fn stay_in_step(state: &AppState, place: &Place, link: &Arc<Link>, signed_
             Err(LinkError::Refused(error)) => {
                 tracing::warn!(target: "kybern::sandbox", thread_id = %place.thread_id, error = error.message, "a box refused its thread");
                 let problem = their_error(error).problem().unwrap_or_else(|| unreachable("the box refused the thread"));
-                place.failed(state, &super::for_thread(&problem));
+                if state.sandboxes.runs_older(place.box_id) && renew::may_be_its_age(&problem) {
+                    place.waits_for_update(state);
+                } else {
+                    place.failed(state, &super::for_thread(&problem));
+                }
                 // Until somebody asks again.
                 place.changed.notified().await;
             }
@@ -98,9 +140,18 @@ async fn stay_in_step(state: &AppState, place: &Place, link: &Arc<Link>, signed_
 }
 
 /// Open the thread in the box, take in what happened, then carry both directions. `Ok`: the box dropped events, start over.
-async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) -> Result<(), LinkError> {
+async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &give::Told) -> Result<(), LinkError> {
     let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
     let thread = state.store.thread_get(place.thread_id).map_err(local)?.ok_or_else(|| local(anyhow::anyhow!("the thread is gone")))?;
+    place.updating.store(false, Ordering::SeqCst);
+    if let Some(problem) = held(&state.store, thread.id)
+        && !in_box(state, place).map_err(local)?
+    {
+        // Nobody waits for it, so nothing is made ready for it either.
+        place.shows_failure(state, &problem);
+        place.changed.notified().await;
+        return Ok(());
+    }
     if !super::prepare::before_open(state, place, link).await? {
         // The answer to the question asks for the box again.
         place.changed.notified().await;
@@ -167,7 +218,12 @@ async fn take_events(state: &AppState, link: &Link, stream: &mut EventStream, co
     }
 }
 
-async fn send_messages(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &Told) -> Result<(), LinkError> {
+/// Whether the thread's checkout is in the box.
+fn in_box(state: &AppState, place: &Place) -> anyhow::Result<bool> {
+    Ok(state.store.sandbox_box_thread(place.box_id, place.thread_id)?.is_some_and(|here| here.data["placed"] == true))
+}
+
+async fn send_messages(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &give::Told) -> Result<(), LinkError> {
     // What this connection told the box already.
     let mut told = None;
     let mut sent = std::collections::HashSet::new();
@@ -183,8 +239,8 @@ async fn give_messages(
     state: &AppState,
     place: &Place,
     link: &Arc<Link>,
-    signed_in: &Told,
-    told: &mut Option<Choice>,
+    signed_in: &give::Told,
+    told: &mut Option<Told>,
     sent: &mut std::collections::HashSet<MessageId>,
 ) -> Result<(), LinkError> {
     let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
@@ -196,7 +252,16 @@ async fn give_messages(
         return Ok(());
     }
     let choice = choice(state, &thread).map_err(local)?;
-    if told.as_ref() != Some(&choice) {
+    if told.is_none() && !waiting && !must_hear(state, place, &thread, &choice).map_err(local)? {
+        // It comes with the next message: a box that wakes has many threads, and most of them have nothing to do.
+        *told = Some(Told::Later(choice.clone()));
+    }
+    let known = match told {
+        Some(Told::Now(told)) => *told == choice,
+        Some(Told::Later(seen)) => *seen == choice && !waiting,
+        None => false,
+    };
+    if !known {
         let (model, effort, permission_mode) = choice.clone();
         let update = ThreadsUpdateParams {
             thread_id: place.thread_id,
@@ -214,7 +279,12 @@ async fn give_messages(
             Err(LinkError::Refused(error)) => notice(state, place, "The sandbox didn't take the new model or permissions", error),
             other => drop(other?),
         }
-        *told = Some(choice);
+        let noted = serde_json::to_value(&choice).map_err(|error| local(error.into()))?;
+        state.store.sandbox_box_thread_update(place.box_id, place.thread_id, |here| here.data["told"] = noted).map_err(local)?;
+        *told = Some(Told::Now(choice));
+    }
+    if held(&state.store, thread.id).is_some() {
+        return Ok(());
     }
     for message in state.store.queue_list(Some(place.thread_id)).map_err(local)? {
         let id = message.id;
@@ -293,15 +363,19 @@ async fn open_params(state: &AppState, place: &Place, thread: &Thread) -> anyhow
 
 impl Place {
     fn failed(&self, state: &AppState, problem: &Problem) {
+        self.shows_failure(state, problem);
+        if has_waiting(&state.store, self.thread_id) {
+            state.orchestrator.sandbox_agent_signed_out(self.thread_id, problem);
+            state.orchestrator.sandbox_child_failed(self.thread_id, problem);
+        }
+    }
+
+    fn shows_failure(&self, state: &AppState, problem: &Problem) {
         self.show(state, |sandbox| {
             set_stage(sandbox, SandboxStage::Failed);
             sandbox.problem = Some(problem.clone());
         });
         self.ready.send_replace(Ready::Failed(problem.clone().into()));
-        if has_waiting(&state.store, self.thread_id) {
-            state.orchestrator.sandbox_agent_signed_out(self.thread_id, problem);
-            state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
-        }
     }
 
     /// Show that the thread's messages wait for a sign-in, or that they don't any more. The box itself works, so its
@@ -310,30 +384,38 @@ impl Place {
         let signed_in = missing.is_none();
         if let Some(problem) = &missing {
             state.orchestrator.sandbox_agent_signed_out(self.thread_id, problem);
-            state.orchestrator.sandbox_child_stopped(self.thread_id, super::worker::words(problem), true);
+            state.orchestrator.sandbox_child_failed(self.thread_id, problem);
         }
+        let held = held(&state.store, self.thread_id).is_some();
         self.show(state, |sandbox| match missing {
             Some(problem) => {
                 set_stage(sandbox, SandboxStage::Failed);
                 sandbox.problem = Some(super::for_thread(&problem));
             }
-            None if sandbox.stage == SandboxStage::Failed => set_stage(sandbox, SandboxStage::Idle),
+            None if sandbox.stage == SandboxStage::Failed && !held => set_stage(sandbox, SandboxStage::Idle),
             None => {}
         });
         signed_in
     }
 
     fn up(&self, state: &AppState, link: &Arc<Link>, checkout: String) {
+        let working = |thread: Thread| matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
+        let works = state.store.thread_get(self.thread_id).ok().flatten().is_some_and(working);
+        let held = held(&state.store, self.thread_id).filter(|_| !works);
         self.show(state, |sandbox| {
             sandbox.checkout = Some(checkout);
-            if !matches!(sandbox.stage, SandboxStage::Working | SandboxStage::Idle) {
+            if let Some(problem) = held {
+                // The box works again, and its first message still waits for somebody to try again.
+                set_stage(sandbox, SandboxStage::Failed);
+                sandbox.problem = Some(problem);
+            } else if !matches!(sandbox.stage, SandboxStage::Working | SandboxStage::Idle) {
                 set_stage(sandbox, SandboxStage::Idle);
             }
         });
         self.ready.send_replace(Ready::Up(link.clone()));
     }
 
-    fn show(&self, state: &AppState, change: impl FnOnce(&mut ThreadSandbox)) {
+    pub(super) fn show(&self, state: &AppState, change: impl FnOnce(&mut ThreadSandbox)) {
         let changed = state.orchestrator.update_sandbox(self.thread_id, |thread| {
             let before = thread.sandbox.clone();
             if let Some(sandbox) = thread.sandbox.as_mut() {

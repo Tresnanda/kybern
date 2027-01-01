@@ -29,6 +29,8 @@ pub mod features {
     /// `peer.groups.sync` and `peer.groups.bundle`: group projects keep the same member repositories on every machine,
     /// copied from another machine when this one can't clone them.
     pub const GROUPS_SYNC_V1: &str = "groups.sync.v1";
+    /// `projects.logos*` and `peer.project_logos.sync`: a project's logo, the same on every machine.
+    pub const PROJECT_LOGOS_V1: &str = "projects.logos.v1";
     pub const OFFLINE_LISTS_V1: &str = "network.offline_lists.v1";
     pub const SPACES_SYNC_V1: &str = "spaces.sync.v1";
     pub const NETWORK_V1: &str = "network.v1";
@@ -129,6 +131,9 @@ pub mod features {
     pub const THREADS_DONE_V1: &str = "threads.done.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
     pub const SANDBOX_SIGN_INS_V1: &str = "sandbox.sign_ins.v1";
+    /// Antigravity signs in for sandboxes with Google: `sandbox.sign_ins.start` takes it, `.choose_plan` answers, and a
+    /// `sandbox.sign_in.antigravity` record can hold such a sign-in. An older daemon refuses that record.
+    pub const SANDBOX_GOOGLE_SIGN_IN_V1: &str = "sandbox.google_sign_in.v1";
     /// Keeps the user's sandbox settings in step and says what its sandboxes cost: `peer.sandboxes.sync`.
     pub const SANDBOX_SETTINGS_V1: &str = "sandbox.settings.v1";
     /// Lists its sandboxes themselves: `sandboxes.list`, `sandboxes.prepared.delete` and the `sandboxes.changed`
@@ -186,7 +191,7 @@ pub mod features {
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 43] = [
+    pub const ALL: [&str; 45] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -209,6 +214,7 @@ pub mod features {
         PREFERENCES_SYNC_V1,
         SECRETS_STORE_V1,
         SANDBOX_SIGN_INS_V1,
+        SANDBOX_GOOGLE_SIGN_IN_V1,
         SANDBOX_SETTINGS_V1,
         LOGIN_BROKER_V1,
         UPDATE_V1,
@@ -218,6 +224,7 @@ pub mod features {
         GROUP_V1,
         PROVISION_V1,
         GROUPS_SYNC_V1,
+        PROJECT_LOGOS_V1,
         SKILLS_SYNC_V1,
         PLUGINS_SYNC_V1,
         RELAY_PAGE_V1,

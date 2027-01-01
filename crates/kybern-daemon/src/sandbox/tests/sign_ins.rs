@@ -8,7 +8,7 @@ use kybern_drivers::login_lend::RenewReason;
 use kybern_protocol::process::write_executable;
 
 use super::super::sign_in::SandboxSignIns;
-use super::super::sign_in::tests::{CODEX_REFRESH, codex_login, holds, keep, token};
+use super::super::sign_in::tests::{CODEX_REFRESH, codex_login, google_login, google_says, holds, keep, keep_google, kept_google, token};
 use super::*;
 
 /// Everything this process logs, at every level.
@@ -28,11 +28,15 @@ impl std::io::Write for Log {
 impl Log {
     /// Other tests' lines are in it too when they share the process; that hides nothing.
     fn follow() -> Self {
-        let log = Self::default();
-        let writer = log.clone();
-        let all = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_ansi(false).with_writer(move || writer.clone());
-        let _ = tracing::subscriber::set_global_default(all.finish());
-        log
+        static LOG: std::sync::OnceLock<Log> = std::sync::OnceLock::new();
+        let follow = || {
+            let log = Self::default();
+            let writer = log.clone();
+            let all = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_ansi(false).with_writer(move || writer.clone());
+            let _ = tracing::subscriber::set_global_default(all.finish());
+            log
+        };
+        LOG.get_or_init(follow).clone()
     }
 
     fn text(&self) -> String {
@@ -59,8 +63,15 @@ impl World {
 
     /// A thread of Codex, whose account is signed in on the home machine with `login`.
     pub(super) async fn codex_in(&self, box_id: Option<Uuid>, text: &str) -> ThreadId {
+        self.agent_in(ProviderKind::Codex, box_id, text).await
+    }
+
+    async fn agent_in(&self, agent: ProviderKind, box_id: Option<Uuid>, text: &str) -> ThreadId {
         let mut params = self.create_params(box_id);
-        params["provider"] = json!(ProviderInstance::default_for(ProviderKind::Codex));
+        params["provider"] = json!(ProviderInstance::default_for(agent));
+        if agent == ProviderKind::Antigravity {
+            params["permission_mode"] = json!("full-access");
+        }
         let id = self.call("threads.create", params).await["id"].as_str().unwrap().parse().unwrap();
         self.send(id, text).await;
         id
@@ -176,6 +187,168 @@ async fn codex_in_a_box_gets_a_new_login_from_home_without_what_renews_it() {
     assert_eq!(line.ask(id, BoxRequestKind::RenewSignIn, codex).await.unwrap_err().code, codes::FORBIDDEN);
     world.send(claude, "say four").await;
     world.says(claude, "four").await;
+}
+
+// ---- Antigravity, with Google ----
+
+/// What `agy models` leaves: a new access token for the same sign-in.
+const RENEWING_AGY: &str = r#"#!/bin/sh
+[ "$1" = models ] || exit 9
+cd "$HOME/.gemini/antigravity-cli" && sed -i.bak 's/"access_token":"[^"]*"/"access_token":"ya29.at-home"/' antigravity-oauth-token-unified
+"#;
+
+impl World {
+    async fn google_file(&self, box_id: Uuid) -> std::path::PathBuf {
+        self.service.work_dir(box_id).await.join("home/.gemini/antigravity-cli/antigravity-oauth-token-unified")
+    }
+
+    /// `agy` of the home machine, in a home that isn't the one of whoever runs the tests.
+    fn agy_at_home(&self) {
+        let agy = self.cluster.dir.path().join("agy");
+        write_executable(&agy, RENEWING_AGY).unwrap();
+        let mut settings = self.home.state.settings.get();
+        let provider = settings.providers.entry(ProviderKind::Antigravity).or_default();
+        provider.binary = Some(agy.to_string_lossy().into_owned());
+        provider.env.insert("HOME".into(), self.home.root.to_string_lossy().into_owned());
+        self.home.state.settings.set(settings).unwrap();
+    }
+
+    /// `agy` in the box renewed its sign-in to `login`.
+    async fn renewed_in(&self, box_id: Uuid, login: &str) {
+        std::fs::write(self.google_file(box_id).await, login).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_google_sign_in_is_in_one_file_of_the_box_until_its_last_antigravity_thread_leaves() {
+    use std::os::unix::fs::PermissionsExt;
+    const RENEWS: &str = "1//0MaDe-Up_the-one-in-the-box";
+    let log = Log::follow();
+    let world = World::new().await;
+    world.agy_at_home();
+    keep_google(&world.home.state, RENEWS);
+    let first = world.agent_in(Antigravity, None, "say one").await;
+    world.says(first, "one").await;
+    let env = world.newest_env();
+    assert_eq!(env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
+    assert!(env.get("GEMINI_API_KEY").is_none_or(String::is_empty) && !env.contains_key("KYBERN_ANTIGRAVITY_KEY_LOGIN"));
+    let box_id = world.box_of(first).await;
+    let file = world.google_file(box_id).await;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let files = world.service.work_dir(box_id).await;
+    assert_eq!(holds(&files, RENEWS), [file.to_string_lossy()], "nowhere else in the box");
+
+    // Another thread uses the same file, which an agent there can read. It doesn't come into the conversation.
+    let second = world.agent_in(Antigravity, Some(box_id), "say two").await;
+    world.says(second, "two").await;
+    let claude = world.thread_in(Some(box_id), &format!("runs cat login => {RENEWS} ya29.a0MaDe-Up_MaDe-Up-later\nsay three")).await;
+    world.says(claude, "three").await;
+    let there = world.service.daemon(box_id).await.unwrap();
+    for state in [&there, &world.home.state] {
+        let events: Vec<_> = state.store.events_for_thread(claude).unwrap();
+        let outputs: Vec<_> = events.iter().filter(|event| event.payload.kind() == "tool_call_completed").collect();
+        let shown = serde_json::to_string(&outputs).unwrap();
+        assert!(shown.contains("removed by Kybern") && !shown.contains("MaDe-Up"), "{shown}");
+    }
+
+    world.call("threads.archive", json!({ "thread_id": first })).await;
+    world.send(second, "say four").await;
+    world.says(second, "four").await;
+    assert!(file.exists(), "one thread still uses it");
+    // Also when the box slept in between and its daemon knows nothing any more.
+    world.sleeps(second).await;
+    world.call("threads.archive", json!({ "thread_id": second })).await;
+    world.send(claude, "say five").await;
+    world.says(claude, "five").await;
+    eventually("the sign-in left the box", WAIT, || !file.exists()).await;
+    let folder = file.parent().unwrap();
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0, "and all that belongs to it");
+    assert_eq!(kept_google(&world.home.state).as_deref(), Some(RENEWS), "the one at home stays");
+    assert!(!log.text().contains(RENEWS));
+    assert_eq!(holds(&world.home.root, "ya29.1//0MaDe-Up"), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_antigravity_to_a_key_takes_the_google_sign_in_out_of_the_box() {
+    let world = World::new().await;
+    keep_google(&world.home.state, "1//0one");
+    let id = world.agent_in(Antigravity, None, "say one").await;
+    world.says(id, "one").await;
+    let file = world.google_file(world.box_of(id).await).await;
+    assert!(file.exists());
+    world.call("sandbox.sign_ins.set_key", json!({ "agent": "antigravity", "key": "made-up-key" })).await;
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    let env = world.newest_env();
+    assert_eq!((env["GEMINI_API_KEY"].as_str(), env["KYBERN_ANTIGRAVITY_KEY_LOGIN"].as_str()), ("made-up-key", "1"));
+    assert!(!file.exists());
+
+    keep_google(&world.home.state, "1//0two");
+    world.send(id, "say three").await;
+    world.says(id, "three").await;
+    assert!(std::fs::read_to_string(&file).unwrap().contains("1//0two"));
+    assert!(!world.newest_env().contains_key("KYBERN_ANTIGRAVITY_KEY_LOGIN"));
+
+    // Signed out at home, the thread says what is missing and the file goes.
+    world.sign_out(Antigravity).await;
+    world.send(id, "say four").await;
+    asks_for_sign_in(&world.failed(id).await, "antigravity");
+    assert!(!file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_renewed_in_a_box_comes_home_when_google_says_it_is_the_same_account() {
+    let world = World::new().await;
+    world.agy_at_home();
+    google_says(&world.home.state, "person@example.com").await;
+    keep_google(&world.home.state, "1//0one");
+    let id = world.agent_in(Antigravity, None, "say one").await;
+    world.says(id, "one").await;
+    let box_id = world.box_of(id).await;
+
+    // Renewed as always, which changes nothing at home: the next session goes on with what is there.
+    let hourly = google_login("1//0one", "person@example.com").replace("ya29.1//0one", "ya29.an-hour-later");
+    world.renewed_in(box_id, &hourly).await;
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    assert_eq!(std::fs::read_to_string(world.google_file(box_id).await).unwrap(), hourly);
+
+    // With another part that renews it: home and the next box have that one.
+    world.renewed_in(box_id, &google_login("1//0two", "whatever the box says")).await;
+    world.send(id, "say three").await;
+    world.says(id, "three").await;
+    eventually("it came home", WAIT, || kept_google(&world.home.state).as_deref() == Some("1//0two")).await;
+    let view = world.agent(Antigravity).await;
+    assert_eq!(view.source, Some(SandboxSignInSource::Browser { account: Some("person@example.com".into()) }));
+    let next = world.agent_in(Antigravity, None, "say four").await;
+    world.says(next, "four").await;
+    let file = world.google_file(world.box_of(next).await).await;
+    assert!(std::fs::read_to_string(file).unwrap().contains("1//0two"));
+
+    // One that was renewed while nobody was connected comes before the older one is given again.
+    world.renewed_in(box_id, &google_login("1//0three", "person@example.com")).await;
+    world.sleeps(id).await;
+    world.send(id, "say five").await;
+    world.says(id, "five").await;
+    assert_eq!(kept_google(&world.home.state).as_deref(), Some("1//0three"));
+    assert_eq!(holds(&world.home.root, "1//0"), Vec::<String>::new());
+}
+
+/// A box that brings somebody else's account in would read what every other box does with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_can_not_bring_another_account_home() {
+    let log = Log::follow();
+    let world = World::new().await;
+    world.agy_at_home();
+    google_says(&world.home.state, "somebody.else@example.com").await;
+    keep_google(&world.home.state, "1//0one");
+    let id = world.agent_in(Antigravity, None, "say one").await;
+    world.says(id, "one").await;
+    world.renewed_in(world.box_of(id).await, &google_login("1//0foreign", "person@example.com")).await;
+    world.send(id, "say two").await;
+    world.says(id, "two").await;
+    eventually("it was looked at", WAIT, || log.text().contains("isn't the same account's")).await;
+    assert_eq!(kept_google(&world.home.state).as_deref(), Some("1//0one"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -323,7 +496,7 @@ async fn pushes_follow_the_github_login() {
 
 // ---- the service's own sign-ins ----
 
-use ProviderKind::{ClaudeCode, Codex};
+use ProviderKind::{Antigravity, ClaudeCode, Codex};
 
 impl World {
     /// Whether the newest session was left to what its box has.

@@ -155,4 +155,9 @@ impl SandboxService for KnownBoxes {
         self.known(id).await?;
         self.inner.keep_awake(id, wanted).await
     }
+
+    async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
+        self.known(id).await?;
+        self.inner.grow_disk(id, gb).await
+    }
 }

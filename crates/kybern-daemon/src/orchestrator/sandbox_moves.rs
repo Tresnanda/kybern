@@ -103,6 +103,7 @@ impl Orchestrator {
             self.inner.store.sandbox_thread_home(&thread, sandboxes.now())?;
             self.write_thread_update(thread, true)?
         };
+        self.sandbox_goes_on(thread.id);
         self.sandbox_notice_level(thread.id, NoticeLevel::Info, told, None);
         Ok(self.inner.store.thread_get(thread.id)?.unwrap_or(thread))
     }

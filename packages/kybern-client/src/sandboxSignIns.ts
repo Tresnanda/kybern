@@ -23,6 +23,7 @@ function kyberns(signIn: SandboxSignIn, accountName: string | undefined, now: nu
   const source = signIn.source;
   if (source?.kind === "api_key") return `${your}${(signIn.key_variables?.length ?? 0) > 1 ? `${keyVariableName(source.variable)} ` : ""}API key`;
   if (source?.kind === "account") return accountName ?? `${your}ChatGPT account`;
+  if (signIn.agent === "antigravity") return (source?.kind === "browser" && source.account) || `${your}Google account`;
   const ends = signIn.expires_at ? Date.parse(signIn.expires_at) : NaN;
   const soon = ends - now < ENDS_SOON_DAYS * 86_400_000 ? ` until ${new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric" }).format(ends)}` : "";
   return `${your}Claude subscription${soon}`;

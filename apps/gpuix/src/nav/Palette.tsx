@@ -44,6 +44,7 @@ import { isEmacsCtrl, SHORTCUT, shortcutCaps } from '../platform/keys.ts'
 import { hasMachine } from '../machines/index.ts'
 import { withoutMovedCopies } from '../machines/merged.ts'
 import { getNav, setNav, useNav } from './store.ts'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
 
 interface Item {
   id: string
@@ -259,7 +260,7 @@ function PaletteDialog() {
         label: p.name,
         keywords: `${p.name} ${p.path}`,
         group: 'Projects',
-        icon: <MenuIcon source={N.folderOpen} />,
+        icon: <ProjectIcon menu open projectId={p.id} group={isGroupProject(p)} />,
         meta: (
           <div style={{ display: 'flex', minWidth: 0, flexShrink: 1, justifyContent: 'flex-end' }}>
             <Label color={muted(t, 0.79)} size={12} truncate>

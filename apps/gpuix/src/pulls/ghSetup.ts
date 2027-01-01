@@ -10,7 +10,7 @@ import { createStore } from '../onboarding/store.ts'
 import type { TerminalSheetState } from '../onboarding/TerminalSheet.tsx'
 import { openQuietly } from '../platform/os.ts'
 import { activeEnvironment } from '../shell/environment.ts'
-import { machineOfProjectId } from '../state.ts'
+import { machineOfProjectId, requireThreadClient } from '../state.ts'
 import { prClient } from './client.ts'
 
 export const GH_INSTALL_URL = 'https://cli.github.com'
@@ -32,14 +32,17 @@ let owner: ReturnType<typeof prClient> = null
 const timers = new Set<ReturnType<typeof setTimeout>>()
 const later = (ms: number, fn: () => void) => { const id = setTimeout(() => { timers.delete(id); fn() }, ms); timers.add(id) }
 
-/** The project's machine runs the command; only this computer's own OS and installers are known. */
-export function machineFor(projectId: string) {
+const clientOf = (machineId: string): ReturnType<typeof prClient> => { try { return requireThreadClient(null, machineId) } catch { return null } }
+
+/** The project's machine, or `machineId` when it is named, runs the command; only this computer's own OS and installers are known. */
+export function machineFor(projectId: string, machineId?: string) {
+  if (machineId) return { client: clientOf(machineId), local: false }
   const client = prClient(projectId)
   return { client, local: !!client && machineOfProjectId(projectId) === undefined && activeEnvironment().local }
 }
 
-async function open(projectId: string, title: string, command: string, done: () => void) {
-  const { client, local } = machineFor(projectId)
+async function open(projectId: string, title: string, command: string, done: () => void, machineId?: string) {
+  const { client, local } = machineFor(projectId, machineId)
   if (!client) return
   owner = client
   ghSheet.set({ sheet: { title, info: null, exited: false, error: null, done } })
@@ -56,8 +59,8 @@ async function open(projectId: string, title: string, command: string, done: () 
  * Type `command` into a terminal sheet on the project's machine, for any fix that runs a command (`problems/actions.ts` installs
  * Git, Node.js, Tailscale and the agents this way). The sheet is the one `GhSetupSheet` mounts for the window; `done` runs when it closes.
  */
-export function runInSetupSheet(projectId: string, title: string, command: string, done: () => void): void {
-  void open(projectId, title, command, done)
+export function runInSetupSheet(projectId: string, title: string, command: string, done: () => void, machineId?: string): void {
+  void open(projectId, title, command, done, machineId)
 }
 
 /** "Install GitHub CLI": winget on Windows, Homebrew on a Mac that has it, else the install guide. `done` runs when the sheet closes. */

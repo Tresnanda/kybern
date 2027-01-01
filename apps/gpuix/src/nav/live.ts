@@ -31,6 +31,7 @@ import {
 } from '../../../../packages/kybern-client/src/types.ts'
 import { forgetOriginChild, forgetThreadTranscript, getClient, getState, noteOriginChild, onThreadActivity, refreshListActivity, set, subscribe } from '../state.ts'
 import { DEFAULT_FILTER, getNav, setNav, subscribeNav, type NavState } from './store.ts'
+import { followProjectLogos, loadProjectLogos } from '../projects/logos.ts'
 import { followSpaces, loadSpaces } from '../spaces/store.ts'
 import { followWorkspaceProgress } from '../groups/store.ts'
 import { gpuixConfigDir } from '../platform/os.ts'
@@ -280,6 +281,7 @@ const prefsFile = () => prefsFileFor(environmentKey())
 interface Prefs {
   collapsed?: Record<string, boolean>
   projectOrder?: string[]
+  projectUses?: NavState['projectUses']
   machineFilter?: string | null
   filter?: NavState['filter']
   sidebarOpen?: boolean
@@ -306,6 +308,7 @@ function persistPrefs() {
   const prefs: Prefs = {
     collapsed: getState().collapsed,
     projectOrder: getNav().projectOrder,
+    projectUses: getNav().projectUses,
     machineFilter: getNav().machineFilter,
     filter: getNav().filter,
     sidebarOpen: getState().sidebarOpen,
@@ -356,7 +359,7 @@ export function startLive() {
   const prefs = readPrefs()
   lastPrefs = JSON.stringify(prefs)
   set({ collapsed: prefs.collapsed ?? {}, ...(prefs.sidebarOpen === undefined ? {} : { sidebarOpen: prefs.sidebarOpen }) })
-  setNav({ projectOrder: prefs.projectOrder ?? [], machineFilter: prefs.machineFilter ?? null, filter: prefs.filter ?? DEFAULT_FILTER, unread: prefs.unread ?? {}, attentionDismissals: prefs.attentionDismissals ?? {}, olderOpen: prefs.olderOpen ?? {}, spaceId: prefs.spaceId ?? null, spaceViews: prefs.spaceViews ?? {} })
+  setNav({ projectOrder: prefs.projectOrder ?? [], projectUses: prefs.projectUses ?? {}, machineFilter: prefs.machineFilter ?? null, filter: prefs.filter ?? DEFAULT_FILTER, unread: prefs.unread ?? {}, attentionDismissals: prefs.attentionDismissals ?? {}, olderOpen: prefs.olderOpen ?? {}, spaceId: prefs.spaceId ?? null, spaceViews: prefs.spaceViews ?? {} })
   stops.push(subscribe(persistPrefs), subscribeNav(persistPrefs))
 
   const events = client.subscribeEvents({ include_tool_output: false }, (event) => { if (getClient() === client) onEvent(event) })
@@ -410,6 +413,7 @@ export function startLive() {
     }
   }))
   stops.push(followSpaces())
+  stops.push(followProjectLogos())
   stops.push(followWorkspaceProgress())
   stops.push(client.onNotification(USAGE_LIMITS_CHANGED_NOTIFICATION, (params) => applyLimits(params as UsageLimitsResult)))
   stops.push(onThreadActivity(activity => { if (getClient() === client) applyActivity(activity) }))
@@ -417,6 +421,7 @@ export function startLive() {
     void loadProviders().catch(() => { if (getClient() === client) setNav({ providersLoaded: true }) })
     askLimits()
     void loadSpaces()
+    void loadProjectLogos()
     void client.call('daemon.info', {}).then((info) => { if (getClient() === client) setNav({ version: info.version ?? null }) }, () => {})
     // Records that changed while the daemon was away (or before this app started) are read again.
     const { selectedId, selectedMachineId } = getState()

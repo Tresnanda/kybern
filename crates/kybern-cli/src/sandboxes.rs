@@ -308,6 +308,7 @@ fn step(step: SandboxStep) -> &'static str {
         SandboxStep::CreatingBox => "Creating the sandbox",
         SandboxStep::Waking => "Waking it",
         SandboxStep::PreparingBox => "Installing Kybern's program",
+        SandboxStep::Updating => "Waiting for other work there to end, to update it",
         SandboxStep::Connecting => "Connecting",
         SandboxStep::CopyingProject => "Copying the project",
         SandboxStep::CopyingSkills => "Copying your skills",

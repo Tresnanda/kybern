@@ -7,6 +7,7 @@ import {
 test("one live line says what a sandbox does while it starts", () => {
   const line = (step) => sandboxStartingLine({ step }, "claude-code");
   assert.equal(line("waking"), "Waking the sandbox…");
+  assert.equal(line("updating"), "Updating this sandbox once its other work ends…");
   assert.equal(line("copying_project"), "Copying your project…");
   assert.equal(line("installing_agent"), "Installing Claude Code…");
   assert.equal(line("signing_in"), "Signing in to Claude Code…");

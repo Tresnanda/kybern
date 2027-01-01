@@ -107,6 +107,10 @@ impl PastedCode {
         let text = text.trim();
         (!text.is_empty() && text.len() <= MAX_CODE && text.chars().all(|c| c.is_ascii_graphic())).then(|| Self(text.to_string()))
     }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 impl std::fmt::Debug for PastedCode {
@@ -456,7 +460,7 @@ fn token_in(lines: &[String]) -> Option<SetupToken> {
 }
 
 /// The last lines shown, for Show details. A line with an address or anything like a token in it is left out whole.
-fn diagnostic(lines: &[String]) -> String {
+pub(crate) fn diagnostic(lines: &[String]) -> String {
     let mut kept: Vec<String> = lines
         .iter()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))

@@ -89,9 +89,10 @@ pub fn parse_login(text: &str) -> Option<StoredLogin> {
     Some(StoredLogin { email, expiry, auth_method })
 }
 
-fn token_files(home: &Path) -> [PathBuf; 2] {
+/// `agy login` writes the first since 1.5.28, `agy acp --login` still the second.
+fn token_files(home: &Path) -> [PathBuf; 3] {
     let dir = home.join(".gemini").join("antigravity-cli");
-    [dir.join("antigravity-oauth-token"), dir.join("oauth_creds.json")]
+    [dir.join("antigravity-oauth-token-unified"), dir.join("antigravity-oauth-token"), dir.join("oauth_creds.json")]
 }
 
 /// `agy`'s login on this machine: the keychain item on macOS, then the token files.

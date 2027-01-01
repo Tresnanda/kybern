@@ -23,16 +23,16 @@
 // Escape belongs to the innermost overlay (`useEscapeLayer`): a select inside a sheet closes first.
 import { scrollOffsetOf } from '../native/layout.ts'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { menuShadow, PopupLayer } from '../composer/Menu.tsx'
 
 import { useSettingsModal } from '../settings/controls.tsx'
 import { Label, useTheme } from '../ui.tsx'
 import { useEscapeLayer } from './AlertDialog.tsx'
 import { MENU, MenuGroup, MenuIcon, MenuLine, menuRow } from './menuRow.tsx'
-import { SelectTrigger } from './SelectTrigger.tsx'
+import { SelectTrigger, type LeadPlace } from './SelectTrigger.tsx'
 
-export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string }
+export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string; /** Instead of `icon`: a mark that draws itself, in the popup (`menu`) and on the trigger. */ lead?: (at: LeadPlace) => ReactNode }
 export type SelectEntry = SelectOption | { group: string } | { separator: true }
 const isOption = (e: SelectEntry): e is SelectOption => 'value' in e
 
@@ -206,6 +206,7 @@ export function Select({
         disabled={disabled}
         placeholder={!selected}
         icon={selected?.icon}
+        lead={selected?.lead}
         width="100%"
         input={{
           role: 'combobox', tabIndex: disabled ? -1 : 0,
@@ -301,7 +302,7 @@ export function Select({
                   onClick={() => { if (!e.disabled) pick(e.value) }}
                   style={menuRow(t, { active: on, selected: e.value === value, disabled: e.disabled })}
                 >
-                  {e.icon && <MenuIcon source={e.icon} />}
+                  {e.lead ? e.lead({ menu: true }) : e.icon && <MenuIcon source={e.icon} />}
                   <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{e.label}</Label>
                 </div>
               )

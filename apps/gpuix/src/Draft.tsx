@@ -19,6 +19,7 @@ import { LandingTray, landingTrayShown } from './composer/Tray.tsx'
 import { Rise } from './motion/kit.tsx'
 import { addWindowKeyHandler } from './nav/keys.ts'
 import { openThread } from './nav/history.ts'
+import { addRepository } from './groups/add.ts'
 import { observeElementBounds, type LayoutRect } from './native/layout.ts'
 import { useTasks } from './tasks/store.ts'
 import { Headline } from './draft/Headline.tsx'
@@ -56,7 +57,6 @@ export function Draft() {
   const attachedId = useAttachedTaskId(pane.id)
   // A Coordinator and a task's run stay on this computer, never in a sandbox.
   const { projectId, project, useWorktree, machine, sandbox } = useDraftTarget(coordinator || !!attachedId)
-  const list = useMemo(() => [...projects].sort((a, b) => a.name.localeCompare(b.name)), [projects])
   const [enter] = useState(shouldEnter)
 
   // ---- the pick-up's data ----
@@ -91,7 +91,13 @@ export function Draft() {
     patchDraft({ projectId: id, worktree: null, baseBranch: null })
     if (coordinator && id) selectDraft(id, 'coordinator')
   }
-  const headline = (frozen: boolean) => <Headline projects={list} projectId={projectId} name={project?.name ?? null} coordinator={coordinator} onPick={pick} frozen={frozen} />
+  const add = () => void addRepository(renderer).then(() => {
+    // Adding a project opens its draft; one for a Coordinator stays one.
+    const added = pane.get().draft
+    if (coordinator && added.projectId && added.projectId !== projectId && !added.purpose) selectDraft(added.projectId, 'coordinator')
+  })
+  const room = rects.root && rects.block ? rects.root.y + rects.root.height - (rects.block.y - HEAD_GAP) : undefined
+  const headline = (frozen: boolean) => <Headline projects={projects} projectId={projectId} name={project?.name ?? null} coordinator={coordinator} onPick={pick} onAdd={add} room={room} frozen={frozen} />
   const pickupView = (frozen: boolean, data: { recent: Thread[]; upNext: TaskItem[] } = { recent, upNext }) => (
     <PickUp
       threads={data.recent}

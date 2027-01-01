@@ -30,6 +30,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
+use super::renew::{self, AtWork};
 use super::service::{BoxCommand, CommandOutput};
 use super::sign_in::in_box::BoxLogins;
 use crate::config::Paths;
@@ -68,6 +69,10 @@ pub struct BoxStarted {
     pub port: u16,
     pub token: String,
     pub identity: String,
+    /// The daemon that runs is another program than the installed one, and stays because of this ([`super::renew`]).
+    /// Absent: it is the installed one, or an installed one from before this can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older: Option<AtWork>,
 }
 
 /// The command that starts the box daemon, or finds it running, and prints a [`BoxStarted`].
@@ -112,7 +117,7 @@ pub async fn start(work_dir: &Path, id: Uuid, port: u16, bind: &str, probe: Opti
     Ok(())
 }
 
-/// What the running daemon wrote about itself.
+/// What the running daemon wrote about itself. One that isn't this program is replaced first, unless something works there.
 async fn start_daemon(work_dir: &Path, id: Uuid, port: u16, bind: &str) -> Result<String> {
     let data = data_dir(work_dir, id);
     let started = data.join(STARTED_FILE);
@@ -122,7 +127,12 @@ async fn start_daemon(work_dir: &Path, id: Uuid, port: u16, bind: &str) -> Resul
         crate::login_service::answers_health(port).then_some(text)
     };
     if let Some(text) = running(&started) {
-        return Ok(text);
+        let Some(process) = renew::older(id) else { return Ok(text) };
+        let there: BoxStarted = serde_json::from_str(&text)?;
+        if let Some(work) = renew::at_work(&data, &there).await {
+            return Ok(serde_json::to_string(&BoxStarted { older: Some(work), ..there })?);
+        }
+        renew::stop(process).await?;
     }
     std::fs::create_dir_all(&data)?;
     remove_other_boxes(work_dir, id)?;
@@ -227,7 +237,8 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
         queue.abort();
         storage.abort();
     });
-    let started = BoxStarted { port: addr.port(), token: state.bootstrap_token.clone(), identity: state.environment_id.clone() };
+    let started =
+        BoxStarted { port: addr.port(), token: state.bootstrap_token.clone(), identity: state.environment_id.clone(), older: None };
     write_private(&state.paths.root.join(STARTED_FILE), &serde_json::to_vec(&started)?)?;
     Ok((started, server))
 }
@@ -312,6 +323,7 @@ pub fn allows(method: &str) -> bool {
                 | BoxAssetPut::NAME
                 | BoxAnswer::NAME
                 | BoxSignIn::NAME
+                | BoxSignInNow::NAME
                 | BoxGit::NAME
                 | BoxPrepare::NAME
                 | BoxCommits::NAME

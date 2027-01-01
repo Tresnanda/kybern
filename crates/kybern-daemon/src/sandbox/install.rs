@@ -173,7 +173,8 @@ for home in "$HOME" "$work"; do
   for file in .claude/.credentials.json .codex/auth.json .config/gh/hosts.yml .git-credentials .config/git/credentials .netrc \
     .aws/credentials .config/gcloud/credentials.db .config/gcloud/application_default_credentials.json .azure/accessTokens.json \
     .kube/config .local/share/opencode/auth.json .local/share/cursor-agent/auth.json .config/cursor/auth.json .cursor/auth.json .cursor/sdk/auth.json .grok/auth.json \
-    .pi/agent/auth.json .omp/agent/auth.json .config/op/config .vault-token .pypirc .pgpass; do
+    .pi/agent/auth.json .omp/agent/auth.json .config/op/config .gemini/antigravity-cli/antigravity-oauth-token \
+    .gemini/antigravity-cli/antigravity-oauth-token-unified .gemini/antigravity-cli/oauth_creds.json .vault-token .pypirc .pgpass; do
     [ -s "$home/$file" ] && found "login $file"
   done
   for file in "$home"/.ssh/id_*; do

@@ -129,6 +129,8 @@ const CONTROL: &[&str] = &[
     "previews.close",
     "ports.stop",
     "ports.keep",
+    // What the home machine of a sandbox was asked. Calls that hold the other lanes can be what waits for it.
+    "box.answer",
 ];
 
 /// Methods that run a subprocess, probe the network or wait on another machine.
@@ -152,6 +154,8 @@ const SLOW: &[&str] = &[
     "previews.probe",
     "previews.servers.list",
     "projects.scan_repos",
+    // Looks through a project's files.
+    "projects.logos.find",
     "projects.map",
     "machines.info",
     "cursor.status",

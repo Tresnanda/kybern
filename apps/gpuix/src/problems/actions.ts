@@ -12,6 +12,8 @@ import { agentPlan, installPlan, providerOf } from './install.ts'
 export interface ActionContext {
   /** The project whose machine the fix runs on; absent means this computer. */
   projectId?: string
+  /** The machine the fix runs on, where neither a project nor a thread says it. */
+  machineId?: string
   /** The thread it is about, for a fix on the machine that thread belongs to. */
   threadId?: string
   /** Does the thing again (a refresh, a resend). Without it `retry` renders no button. */
@@ -56,12 +58,12 @@ const installTool: ProblemActionHandler = {
     const projectId = context.projectId ?? ''
     void (async () => {
       const setup = await import('../pulls/ghSetup.ts')
-      const machine = setup.machineFor(projectId)
+      const machine = setup.machineFor(projectId, context.machineId)
       const plan = installPlan(tool, machine.local)
       if (!plan) return
       if (plan.kind === 'command' && !machine.client) return unreachable()
       if (plan.kind === 'page') return void (await import('../settings/external.ts')).openExternal(plan.url).catch(() => {})
-      setup.runInSetupSheet(projectId, plan.title, plan.command, done(context))
+      setup.runInSetupSheet(projectId, plan.title, plan.command, done(context), context.machineId)
     })().catch(() => {})
   },
 }
@@ -101,11 +103,11 @@ const useAnotherAccount: ProblemActionHandler = {
 export async function setUpAgent(kind: ProviderKind, mode: 'install' | 'update', context: ActionContext): Promise<void> {
   const setup = await import('../pulls/ghSetup.ts')
   const projectId = context.projectId ?? ''
-  const machine = setup.machineFor(projectId)
+  const machine = setup.machineFor(projectId, context.machineId)
   const plan = agentPlan(kind, mode, machine.local)
   if (!plan) return
   if (!machine.client) return unreachable()
-  setup.runInSetupSheet(projectId, plan.title, plan.command, done(context))
+  setup.runInSetupSheet(projectId, plan.title, plan.command, done(context), context.machineId)
 }
 
 /** An agent older than Kybern needs: its update command in the window's terminal sheet. */

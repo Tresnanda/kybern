@@ -8,6 +8,8 @@ type Dialog =
   | { kind: 'group'; path: string }
   /** The members of a group project (sidebar menu, palette, badge card). */
   | { kind: 'repositories'; projectId: string }
+  /** Give a project a logo, change it or take it away (`projects/LogoPopover.tsx`), beside its row. */
+  | { kind: 'logo'; projectId: string; at: { x: number; y: number } }
   | { kind: 'worktree'; threadId: string; machineId?: string }
   /** Fork a thread to another machine (`fork/ForkSheet.tsx`); `machineId` names the thread's machine when it is not this one. */
   | { kind: 'fork'; threadId: string; machineId?: string }

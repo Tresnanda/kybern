@@ -23,6 +23,7 @@ import { Button, type ButtonVariant as ControlVariant } from './Button.tsx'
 import { SCALE } from '../motion/tokens.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { WebCover } from '../native/WebCover.tsx'
+import { useCoversPage } from '../shell/pageCover.ts'
 import type { BackdropFilter } from '../native/backdrop.ts'
 import { frostBackdrop, frostFill, scrim, useGlass } from '../platform/glass.ts'
 import { GlassEdge } from './GlassEdge.tsx'
@@ -153,6 +154,7 @@ export function ModalLayer({
   style?: StyleDesc
   children?: ReactNode
 }) {
+  useCoversPage(phase === 'enter')
   const away = { opacity: 0, translateX: REDUCED_MOTION ? 0 : (offset?.left ?? 0), translateY: REDUCED_MOTION ? 0 : (offset?.top ?? 0), scale: REDUCED_MOTION ? 1 : (scale ?? 1) }
   const here = { opacity: 1, translateX: 0, translateY: 0, scale: 1 }
   // `initial` belongs to the mount: re-opening during an exit retargets from what is on screen instead of restarting.

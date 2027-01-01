@@ -41,6 +41,7 @@ import { osLabels } from '../platform/os.ts'
 import { OpenIn } from './OpenIn.tsx'
 import { ThreadAccount } from './Account.tsx'
 import { ThreadAgents } from './Agents.tsx'
+import { ProjectIcon, useProjectLogo } from '../projects/ProjectIcon.tsx'
 
 // Changes is the plain pencil the dock's Changes view uses (`N.pencil`, Edit03): Edit02's underline put its ink 2.25 px below the
 // label's baseline at 15 px tall, larger than every other glyph in the panel (12–13.7 px).
@@ -108,6 +109,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
   const t = useTheme()
   const thread = useApp((s) => s.open.thread ?? s.threads.find((th) => th.id === threadId)) as Thread | undefined
   const project = useApp((s) => s.projects.find((p) => p.id === thread?.project_id))
+  const logo = useProjectLogo(project?.id)
   const [hidden, setHidden] = useState(() => load<Partial<Record<Section, boolean>>>('kybern.env.hidden', {}))
   const [notesOpen, setNotesOpen] = useState(() => load('kybern.env.notes', true))
   const [git, setGit] = useState<GitStatus | null>(null)
@@ -175,7 +177,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, paddingRight: 2 }}>
       <div testId="environment-repository" role={openRepository ? 'button' : undefined} aria-label={repository ? `Open ${repository} on the web` : undefined} tabIndex={openRepository ? 0 : -1} onClick={openRepository} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') openRepository?.() }}
         style={{ ...menuRow(t), flexGrow: 1, flexShrink: 1, minWidth: 0, ...(openRepository ? { cursor: 'pointer', hover: menuFill(t, { active: true }) } : {}) }}>
-        <MenuIcon source={repository ? G.github : group ? N.folders : N.folder} color={t.text} /><MenuText weight={500}>{repository ?? project?.name ?? 'Environment'}</MenuText>
+        {repository && !logo ? <MenuIcon source={G.github} color={t.text} /> : <ProjectIcon menu projectId={project?.id} group={group} color={t.text} />}<MenuText weight={500}>{repository ?? project?.name ?? 'Environment'}</MenuText>
       </div>
       <OpenIn folder={cwd} here={here && !!cwd} machineId={place.kind === 'machine' ? place.machineId : undefined} />
       <Menu testId="environment-sections" align="end" width={192} trigger={() => <IconButton label="Choose what to show" icon={N.settings} size="sm" glyph={14} quiet />}>{SECTIONS.filter(([key]) => key !== 'repository' || group).map(([key, label]) => <MenuItem key={key} id={key} testId={`environment-section-${key}`} label={label} on={!hidden[key]} keepOpen onSelect={() => { const next = { ...hidden, [key]: !hidden[key] }; setHidden(next); save('kybern.env.hidden', next) }} />)}</Menu>

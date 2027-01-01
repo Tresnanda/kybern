@@ -48,6 +48,7 @@ pub mod project_files;
 pub mod pull_request;
 pub mod push;
 pub mod recover;
+pub mod renew;
 mod runs_programs;
 pub mod save;
 #[allow(dead_code)]
@@ -81,6 +82,7 @@ use link::Link;
 use service::{SandboxService, ServiceError, ServiceErrorKind};
 
 use crate::state::AppState;
+use crate::ws_lanes;
 
 /// Every wait of the connection, so tests can run on short ones.
 #[derive(Debug, Clone)]
@@ -89,6 +91,8 @@ pub struct SandboxTiming {
     pub connect: Duration,
     /// One call to a box daemon.
     pub call: Duration,
+    /// The wait before a call is made again that a box had no room for. It is given up after `call`.
+    pub no_room: Duration,
     pub ping_every: Duration,
     /// Nothing arrived for this long: the connection is dead.
     pub dead_after: Duration,
@@ -108,6 +112,7 @@ impl Default for SandboxTiming {
         Self {
             connect: Duration::from_secs(15),
             call: Duration::from_secs(60),
+            no_room: Duration::from_millis(ws_lanes::RETRY_AFTER_MS),
             ping_every: Duration::from_secs(20),
             dead_after: Duration::from_secs(60),
             first_retry: Duration::from_secs(1),
@@ -140,6 +145,8 @@ pub struct Place {
     pub delivery: tokio::sync::Mutex<()>,
     /// The thread left the box, which goes on without it.
     left: CancellationToken,
+    /// It waits until the box's daemon is the installed one ([`renew`]).
+    updating: AtomicBool,
 }
 
 type Slept = Result<(), Box<Problem>>;
@@ -161,6 +168,10 @@ pub struct BoxHandle {
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
     /// The connection to it, while there is one. A place has it only once its thread is open in the box.
     link: Mutex<Option<Arc<Link>>>,
+    /// Its daemon is older than the program installed in it.
+    older: Mutex<Option<renew::Older>>,
+    /// Connect to it again, so that such a daemon gives way.
+    renew: AtomicBool,
 }
 
 impl BoxHandle {
@@ -275,6 +286,9 @@ pub struct Sandboxes {
     /// In a box: how many seconds ago a person did something there, as tests want it.
     #[cfg(test)]
     pub visitor: Mutex<Option<u64>>,
+    /// In a box: it takes no notice of a part of a request that came after it.
+    #[cfg(test)]
+    pub knows_no_bundles: AtomicBool,
 }
 
 impl Default for Sandboxes {
@@ -316,6 +330,8 @@ impl Default for Sandboxes {
             box_disk: Mutex::default(),
             #[cfg(test)]
             visitor: Mutex::default(),
+            #[cfg(test)]
+            knows_no_bundles: AtomicBool::new(false),
         }
     }
 }
@@ -474,6 +490,7 @@ impl Sandboxes {
             changed: Notify::new(),
             delivery: tokio::sync::Mutex::default(),
             left: CancellationToken::new(),
+            updating: AtomicBool::new(false),
         });
         let mut boxes = lock(&self.boxes);
         let handle = self.handle(&mut boxes, box_id);
@@ -503,6 +520,8 @@ impl Sandboxes {
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
                 link: Mutex::default(),
+                older: Mutex::default(),
+                renew: AtomicBool::new(false),
             });
             let _ = self.born.send(handle.clone());
             handle
@@ -613,6 +632,11 @@ impl Sandboxes {
             }
         }
         ids.iter().filter_map(|id| self.service(id).ok()).collect()
+    }
+
+    /// The connection to a box, if there is one now.
+    pub fn open_link(&self, box_id: Uuid) -> Option<Arc<Link>> {
+        lock(&self.boxes).get(&box_id)?.link()
     }
 
     /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that

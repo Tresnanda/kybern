@@ -552,6 +552,7 @@ export function MenuSub({
   id,
   label,
   icon,
+  iconNode,
   hint,
   trailing,
   children,
@@ -563,6 +564,8 @@ export function MenuSub({
   id: string
   label: string
   icon?: string
+  /** Any other mark in its place. */
+  iconNode?: ReactNode
   /** Muted text right after the label ("primary"). */
   hint?: string
   /** Before the chevron (a repository's branch in the composer's branch menu). */
@@ -675,7 +678,7 @@ export function MenuSub({
         }}
         style={menuRow(t, { active: lit && !disabled, disabled })}
       >
-        {icon && <MenuIcon source={icon} />}
+        {iconNode ? <MenuLead>{iconNode}</MenuLead> : icon && <MenuIcon source={icon} />}
         <Label color={t.text} truncate style={{ flexGrow: hint ? 0 : 1, flexShrink: 1, pointerEvents: 'none' }}>
           {label}
         </Label>

@@ -37,6 +37,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { REDUCED_MOTION } from '../ui.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import { WebLayer, useWebOcclusion } from '../native/web-occlusion.ts'
+import { useCoversPage } from '../shell/pageCover.ts'
 
 export const PICKER_RADIUS = MENU.radius
 export const OPTION_RADIUS = MENU.rowRadius
@@ -144,6 +145,8 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
    * 0.97 scale. Paint-only like every materializing popup; the scrim's fill goes in `style` (a `backing` would not fade).
    */
   appear?: 'dialog' | 'sheet' | 'scrim'
+  /** False for a popup that belongs to what is under it (the @ list): files can still be dropped on the page. */
+  coversPage?: boolean
 }>(function PopupLayer(
   {
     side = 'bottom',
@@ -164,6 +167,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     leaving = false,
     onLeft,
     appear,
+    coversPage = kind !== 'tooltip',
     material = 'popup',
     backdrop: explicitBackdrop,
     style,
@@ -182,6 +186,7 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
   const radiusPx = typeof (style as StyleDesc | undefined)?.borderRadius === 'number' ? (style as StyleDesc).borderRadius as number : 16
   const menuBackdrop = kind === 'tooltip' ? undefined : frostBackdrop(g, 'menus', radiusPx)
   const blurred = glass && !!menuBackdrop
+  useCoversPage(coversPage && !leaving)
   const webLayer = useWebOcclusion(undefined, typeof style?.borderRadius === 'number' ? style.borderRadius : 0, backing?.startsWith('rgba(0, 0, 0, ') ? Number(backing.slice(14, -1)) : 0)
   // Decided on mount: a later change must not restart or drop the tween.
   // 'arrive' = paint-only materialize; 'layout' = the `fade` layers' <anchored motion>; 'none' = no motion (`still`, stock addon).
@@ -247,8 +252,9 @@ export const PopupLayer = forwardRef<PublicInstance, Omit<Props, 'ref'> & {
     : style
   return (
     <anchored
-      // A dialog's layers never take GPUI's opaque backing: without motion (opened by a shortcut) the scrim would black out the app.
-      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass || appear ? { blur: 0 } : undefined)}
+      // Without motion (a dialog opened by a shortcut, a `still` menu) a layer would keep GPUI's opaque dark backing: the scrim would
+      // black out the app, and a light menu would get dark corners.
+      backdrop={transform ? { blur: 0 } : glassBackdrop ?? (glass || appear || stillProp ? { blur: 0 } : undefined)}
       {...((mode === 'layout' ? { motion } : {}) as object)}
       style={{ ...(radius !== undefined ? { borderRadius: radius } : {}), ...(fade?.opacity !== undefined ? { opacity } : {}), ...(backing ? { backgroundColor: backing } : {}) }}
       {...placement}
@@ -295,9 +301,12 @@ interface MenuContextValue {
   setActive: (key: string | null) => void
   register: (entry: Entry) => () => void
   pick: (key: string) => void
+  close: () => void
 }
 
 const MenuContext = createContext<MenuContextValue | null>(null)
+/** Closes the `PickerMenu` around a body that handles its own rows and keys, and gives focus back to the trigger. */
+export const useClosePicker = () => useContext(MenuContext)!.close
 
 /** Esc belongs to a picker menu while one is open, and for the press that closed it (a window shortcut must not take the same one). */
 let openPickers = 0
@@ -332,6 +341,8 @@ export interface PickerMenuProps {
   gap?: number
   disabled?: boolean
   testId?: string
+  /** Opens at once, for a menu opened many times a day. */
+  still?: boolean
   /** Style of the wrapper that holds the trigger (shrink and truncation). */
   rootStyle?: StyleDesc
 }
@@ -351,6 +362,7 @@ export function PickerMenu({
   gap = 0,
   disabled,
   testId,
+  still,
   rootStyle,
 }: PickerMenuProps) {
   const t = useTheme()
@@ -400,7 +412,7 @@ export function PickerMenu({
     setActive(enabled[next]!.key)
   }
 
-  const context = useMemo<MenuContextValue>(() => ({ active, setActive, register, pick }), [active, register, pick])
+  const context = useMemo<MenuContextValue>(() => ({ active, setActive, register, pick, close: () => setOpen(false) }), [active, register, pick, setOpen])
 
   return (
     <div style={{ display: 'flex', position: 'relative', minWidth: 0, ...rootStyle }}>
@@ -441,6 +453,7 @@ export function PickerMenu({
           sideOffset={sideOffset}
           alignOffset={alignOffset}
           collisionPadding={8}
+          still={still}
           tabIndex={0}
           autoFocus
           testId={testId ? `${testId}-menu` : undefined}

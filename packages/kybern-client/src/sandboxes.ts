@@ -98,6 +98,8 @@ export function sandboxStartingLine(sandbox: Pick<ThreadSandbox, "step" | "slow_
       return "Waking the sandbox…";
     case "preparing_box":
       return "Preparing the sandbox…";
+    case "updating":
+      return "Updating this sandbox once its other work ends…";
     case "connecting":
       return "Connecting to the sandbox…";
     case "copying_project":

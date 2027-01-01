@@ -91,7 +91,9 @@ const settle = (f: Fixture, ms = 700) => f.app.clock.fastForward(ms)
 const shot = async (f: Fixture, name: string) => { await settle(f, 32); await f.app.screenshot({ path: `${out}/${name}.png` }) }
 const pickProject = async (f: Fixture, id: string) => {
   await f.app.getByTestId('heading-project').click()
-  await f.app.getByTestId(`heading-project-${id}`).waitFor()
+  await f.app.getByTestId('heading-project-search').waitFor()
+  // The current project isn't listed.
+  if (!(await f.app.getByTestId(`heading-project-${id}`).count())) { await f.app.getByTestId('heading-project-search').press('escape'); return settle(f) }
   await f.app.getByTestId(`heading-project-${id}`).click()
   await settle(f)
 }

@@ -61,6 +61,7 @@ import {
   SearchAddIcon,
   SearchMinusIcon,
   SearchFocusIcon,
+  Image01Icon,
 } from '@hugeicons/core-free-icons'
 import { filled, glyph } from '../icons.tsx'
 
@@ -108,6 +109,8 @@ export const N = {
   archive: glyph(Archive02Icon),
   /** `Trash2Icon` = Delete02 (Delete space). */
   trash: glyph(Delete02Icon),
+  /** A project's logo. */
+  image: glyph(Image01Icon),
   /** The space editor's image well. */
   imageUpload: glyph(ImageUploadIcon),
   pin: glyph(PinIcon),

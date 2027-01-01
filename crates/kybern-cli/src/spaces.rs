@@ -80,6 +80,14 @@ pub fn resolve_space(spaces: &[Space], key: &str) -> Result<SpaceId> {
     }
 }
 
+/// How the daemon's machine names one of its own projects to the others.
+pub async fn own_project(client: &Client, project_id: ProjectId) -> Result<SpaceProject> {
+    let machine_id = client.call::<DaemonInfoMethod>(Empty {}).await?.machine_id;
+    let projects = client.call::<ProjectsList>(ProjectsListParams { refresh_git: Some(false) }).await?.projects;
+    let local = projects.into_iter().find(|p| p.id == project_id).ok_or_else(|| anyhow!("Project not found"))?;
+    Ok(SpaceProject { machine_id, project_id, previous_machine_ids: vec![], kind: local.kind, repo: local.repo, repos: local.repos })
+}
+
 pub async fn list(client: &Client) -> Result<Vec<Space>> {
     Ok(client.call::<SpacesList>(Empty {}).await?.spaces)
 }
@@ -135,21 +143,7 @@ pub async fn run(client: &Client, cmd: SpacesCmd, json: bool) -> Result<()> {
                 None => me.clone(),
             };
             let reference = if owner == me {
-                let local = client
-                    .call::<ProjectsList>(ProjectsListParams { refresh_git: Some(false) })
-                    .await?
-                    .projects
-                    .into_iter()
-                    .find(|p| p.id == project)
-                    .ok_or_else(|| anyhow!("Project not found"))?;
-                SpaceProject {
-                    machine_id: owner,
-                    project_id: project,
-                    previous_machine_ids: vec![],
-                    kind: local.kind,
-                    repo: local.repo,
-                    repos: local.repos,
-                }
+                own_project(client, project).await?
             } else {
                 all.placements
                     .into_iter()

@@ -34,12 +34,14 @@ expression: names
 - sandbox.sign_ins.start
 - sandbox.sign_ins.get
 - sandbox.sign_ins.submit_code
+- sandbox.sign_ins.choose_plan
 - sandbox.sign_ins.cancel
 - sandbox.sign_ins.set_key
 - sandbox.sign_ins.use_account
 - sandbox.sign_ins.prefer
 - sandbox.sign_ins.remove
 - box.sign_in
+- box.sign_in_now
 - sandbox.github.get
 - sandbox.github.set
 - sandbox.github.set_token
@@ -89,6 +91,10 @@ expression: names
 - spaces.place
 - peer.spaces.sync
 - peer.spaces.logo
+- projects.logos
+- projects.logos.find
+- projects.logos.set
+- peer.project_logos.sync
 - threads.list
 - threads.search
 - threads.read

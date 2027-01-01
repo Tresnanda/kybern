@@ -1,0 +1,54 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ProjectsLogosFindResult)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProjectsLogosFindResult",
+  "description": "Best first, and no two that look the same.",
+  "type": "object",
+  "properties": {
+    "logos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FoundLogo"
+      }
+    }
+  },
+  "required": [
+    "logos"
+  ],
+  "$defs": {
+    "FoundLogo": {
+      "description": "A logo found in a project's files, drawn by the daemon: the file itself never reaches a client.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Where it is, from the project's folder.",
+          "type": "string"
+        },
+        "asset_id": {
+          "description": "The [`ProjectLogo::asset_id`] it gets when it is set.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "image": {
+          "description": "Base64 PNG for a light background.",
+          "type": "string"
+        },
+        "dark_image": {
+          "description": "Base64 PNG for a dark background, when it needs another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "asset_id",
+        "image"
+      ]
+    }
+  }
+}

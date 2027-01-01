@@ -958,6 +958,9 @@ impl std::fmt::Display for MissingAttachment {
 
 impl std::error::Error for MissingAttachment {}
 
+/// The largest image sent inside a message: 10 MB once it is base64, which is where the Claude API stops.
+const MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024 / 4 * 3;
+
 /// The file extension for an uploaded asset: its name's own (short and alphanumeric), else one for its media type.
 fn asset_extension(name: &str, media_type: &str) -> Option<String> {
     let own = std::path::Path::new(name).extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
@@ -2794,6 +2797,8 @@ impl Orchestrator {
         if thread.status == ThreadStatus::Archived {
             return Err(anyhow!("This chat is archived. Start a new chat to keep working."));
         }
+        // What waited for somebody to ask again goes before the new message.
+        self.sandbox_goes_on(thread.id);
         if let Some(receipt) = self.inner.store.queue_receipt(message.id)? {
             let shaped = methods::QueuedMessage { message: self.stored_shape(&message.message)?, ..message.clone() };
             if serde_json::to_value(receipt)? != serde_json::to_value(&shaped)? {
@@ -4786,7 +4791,9 @@ impl Orchestrator {
     }
 
     /// Make a message ready for a provider: uploaded images and images stored
-    /// outside the event log are inlined as base64.
+    /// outside the event log are inlined as base64. An image no model takes
+    /// (SVG, HEIC, or one over the size limit) stays an attachment, so the agent
+    /// gets its path and opens it with its own tools.
     fn resolve_attachments(&self, message: &mut UserMessage) {
         use base64::Engine;
         if message.parts.iter().any(|part| matches!(part, ContentPart::Media { .. }))
@@ -4795,8 +4802,9 @@ impl Orchestrator {
             tracing::warn!(%error, "a stored image could not be read back for the agent");
         }
         for part in message.parts.iter_mut() {
-            if let ContentPart::Attachment { asset_id, media_type, .. } = part
-                && media_type.starts_with("image/")
+            if let ContentPart::Attachment { asset_id, media_type, size, .. } = part
+                && matches!(media_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp")
+                && *size <= MAX_INLINE_IMAGE_BYTES
                 && let Ok(bytes) = std::fs::read(self.inner.paths.assets.join(asset_id.to_string()))
             {
                 *part =

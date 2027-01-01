@@ -40,7 +40,7 @@ import { doneStep, markDone, moveBack } from '../nav/done.ts'
 import { archiveThread, removeProject, removeProjectCopy, renameProject, updateThread } from '../nav/actions.ts'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
-import { ContextMenu, Menu, MenuItem, MenuLabel, MenuSeparator, muted, Tip } from '../nav/overlay.tsx'
+import { ContextMenu, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub, muted, Tip } from '../nav/overlay.tsx'
 import { DEFAULT_FILTER, getNav, setNav, useNav } from '../nav/store.ts'
 import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
@@ -68,6 +68,8 @@ import { accent, accentActive, INSET, markX, PLACED, PLACED_GAP, PLACED_ROW, STE
 import { relativeTime } from '@/lib/format'
 import { useMinute } from './minute.ts'
 import { FadeBack, Leave, markDisclosure, MarqueeLabel, PadTween, Reveal, TitleSwap } from './motion.tsx'
+import { LogoMenuItem } from '../projects/LogoMenuItem.tsx'
+import { ProjectIcon } from '../projects/ProjectIcon.tsx'
 
 /** `DisclosureChevron`: a chevron that turns down with its content (220 ms, `motion/Chevron.tsx`). Rows re-export it for their callers. */
 export { Chevron }
@@ -446,7 +448,7 @@ export const ProjectHeader = memo(function ProjectHeader({
             {/* The folder fades back in as the disclosure control leaves. */}
             {!hover && (
               <FadeBack play={wasHovered}>
-                <Icon source={group ? N.folders : open ? N.folderOpen : N.folder} size={16} color={restingIcon(t)} />
+                <ProjectIcon projectId={project.id} group={group} open={open} color={restingIcon(t)} />
               </FadeBack>
             )}
           </div>
@@ -500,6 +502,7 @@ export const ProjectHeader = memo(function ProjectHeader({
           <MenuItem id="new" icon={N.newThread} label="New thread" onSelect={() => newThread(project.id)} />
           <MenuItem id="resume" icon={N.clock} label="Resume session" onSelect={() => setNav({ sessions: { projectId: project.id } })} />
           <MenuItem id="rename" testId="project-menu-rename" icon={N.pencil} label={PROJECT_RENAME_COPY.menu} onSelect={() => startProjectRename(project.id)} />
+          <LogoMenuItem projectId={project.id} row={headerRef} at={menu.at} />
           {group && <MenuItem id="repositories" testId="project-menu-repositories" icon={N.folders} label={GROUP_COPY.repositoriesMenuItem} onSelect={() => showDialog({ kind: 'repositories', projectId: project.id })} />}
           {(canMoveUp || canMoveDown) && (
             <>
@@ -636,7 +639,7 @@ export const ThreadRow = memo(function ThreadRow({
           <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} place={tall && (
             <>
               {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
-              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <Icon source={thread.members?.length ? N.folders : N.folder} size={12} color={t.textTertiary} />}</div>}
+              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <ProjectIcon projectId={thread.project_id} group={!!thread.members?.length} size={12} color={t.textTertiary} />}</div>}
               {project !== undefined && <Label color={done ? t.textTertiary : t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
@@ -738,8 +741,11 @@ export const ThreadRow = memo(function ThreadRow({
           {/* What the project's folder offers in the other sidebar. */}
           {project !== undefined && thread.project_id !== FREE_CHAT_PROJECT_ID && (
             <>
-              <MenuItem id="new-in-project" icon={N.newThread} label={`New thread in ${project}`} onSelect={() => newThread(thread.project_id)} />
-              <MenuItem id="project-archived" icon={N.archive} label={`Archived in ${project}`} onSelect={() => setNav({ archived: { projectId: thread.project_id } })} />
+              <MenuSub id="project" testId="thread-menu-project" iconNode={<ProjectIcon menu projectId={thread.project_id} group={!!thread.members?.length} />} label={project}>
+                <MenuItem id="new-in-project" testId="thread-menu-new" icon={N.newThread} label="New thread" onSelect={() => newThread(thread.project_id)} />
+                <MenuItem id="project-archived" testId="thread-menu-archived" icon={N.archive} label="Archived threads" onSelect={() => setNav({ archived: { projectId: thread.project_id } })} />
+                <LogoMenuItem projectId={thread.project_id} row={rowRef} at={menu.at} />
+              </MenuSub>
               <MenuSeparator />
             </>
           )}
@@ -873,8 +879,8 @@ export const ChildRow = memo(function ChildRow({
           }}
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText lead bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
-            {/* A little quieter than its parent, so the parent stays dominant. */}
-            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : tone(t, 0.68)} />
+            {/* As strong as any thread: the indent says whose it is, and a dimmed row reads as one whose machine is offline. */}
+            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : resting(t)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
             {badge && (
               <Label color={amberText(t)} size={10} weight={500} truncate style={{ flexShrink: 8, minWidth: 0 }} paintAnimation={pendingPop ? popAnimation() : undefined}>
@@ -893,7 +899,11 @@ export const ChildRow = memo(function ChildRow({
             label={`${childrenOpen ? 'Collapse' : 'Expand'} ${childCount} nested ${delegated ? 'agent' : 'subagent'}${childCount === 1 ? '' : 's'}`}
           />
         )}
-        {/* No glyph while it works: its presence says so, and the parent shows the loader. */}
+        {working && (
+          <div testId={`child-working-${thread.id}`} style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
+            <StatusGlyph status={badge ? 'awaiting-approval' : 'running'} />
+          </div>
+        )}
         {!reveal && !working && (
           <div style={{ position: 'absolute', top: 0, height: ROW.height, right: 8, display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
             <FadeBack play={wasRevealed} style={{ width: 15 }} testId={`child-result-${thread.id}`}>

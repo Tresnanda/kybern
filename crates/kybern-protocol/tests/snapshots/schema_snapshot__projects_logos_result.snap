@@ -1,0 +1,54 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ProjectsLogosResult)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProjectsLogosResult",
+  "description": "`projects.logos` and `projects.logos.set`: every project that has a logo.",
+  "type": "object",
+  "properties": {
+    "logos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProjectLogo"
+      }
+    }
+  },
+  "required": [
+    "logos"
+  ],
+  "$defs": {
+    "ProjectLogo": {
+      "description": "The logo of one checkout. Every checkout of the same repository is listed with the same logo, those of machines\nthat are offline or run an older Kybern included.",
+      "type": "object",
+      "properties": {
+        "machine_id": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "asset_id": {
+          "description": "A 128 px square PNG at `/assets/{id}`, readable on a light background. The id follows from the content, so it\nis the same on every machine and never changes meaning.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "dark_asset_id": {
+          "description": "The same logo for a dark background, when it needs another one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "machine_id",
+        "project_id",
+        "asset_id"
+      ]
+    }
+  }
+}

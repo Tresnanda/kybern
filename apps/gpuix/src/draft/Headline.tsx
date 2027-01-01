@@ -1,29 +1,33 @@
 // The new chat's headline (ADE-62 round 2, variant "Title"): the project as the hero, which is the project picker.
 // Long names step down 34 → 28 → 24 pt by length, then truncate with
-// the full name in a tooltip. Free chat reads "Free chat"; its menu switches to a project.
-import { MenuIcon } from '../kit/menuRow.tsx'
+// the full name in a tooltip. Free chat reads "Free chat". Its menu is the project picker (`ProjectList.tsx`).
 import { useState } from 'react'
 import { COORDINATOR_DRAFT_HINT } from '../../../../packages/kybern-client/src/coordinator.ts'
 import type { Project } from '../../../../packages/kybern-client/src/types.ts'
-import { G } from '../composer/glyphs.ts'
-import { PickerItem, PickerMenu, PickerSeparator } from '../composer/Menu.tsx'
+import { PickerMenu } from '../composer/Menu.tsx'
 import { RADIUS } from '../kit/controls.ts'
 import { Swap } from '../motion/kit.tsx'
 import { Tip } from '../nav/overlay.tsx'
 import { COLUMN } from '../Transcript.tsx'
 import { ink, Label, useTheme, tone } from '../ui.tsx'
 import { heroChevron, heroType } from './model.ts'
+import { ProjectList } from './ProjectList.tsx'
 
 /** The hero's height: 46 at every type size, so a project change never moves the composer. */
 export const HERO_HEIGHT = 46
+/** Headline to its menu. */
+const MENU_GAP = 6
 
-export function Headline({ projects, projectId, name, coordinator, onPick, frozen = false }: {
+export function Headline({ projects, projectId, name, coordinator, onPick, onAdd, room, frozen = false }: {
   projects: Project[]
   projectId: string | null
   /** The project's name, or null for a free chat. */
   name: string | null
   coordinator: boolean
   onPick: (id: string | null) => void
+  onAdd: () => void
+  /** The height between the headline and the bottom of the page. */
+  room?: number
   /** A frozen copy (the send transition's exit layer): no menu. */
   frozen?: boolean
 }) {
@@ -40,27 +44,24 @@ export function Headline({ projects, projectId, name, coordinator, onPick, froze
             align="center"
             // GPUIX puts a centred layer's far edge on the trigger's centre (`Tip`): half the width brings it back.
             alignOffset={170}
-            sideOffset={6}
+            sideOffset={MENU_GAP}
             width={340}
+            still
             rootStyle={{ maxWidth: COLUMN - 48 }}
             trigger={(open) => [...label].length > 40
               ? <Tip label={label} side="bottom" size={Math.min(COLUMN - 48, [...label].length * 13)}><div style={{ display: 'flex', minWidth: 0 }}>{hero(open)}</div></Tip>
               : hero(open)}
           >
-            {projects.map((p) => (
-              <PickerItem selected={p.id === projectId} key={p.id} id={p.id} testId={`heading-project-${p.id}`} onSelect={() => onPick(p.id)}>
-                <MenuIcon source={G.folder} />
-                <Label color={t.text} truncate style={{ flexGrow: 1 }}>{p.name}</Label>
-              </PickerItem>
-            ))}
-            {/* A Coordinator always has a project. */}
-            {!coordinator && <PickerSeparator />}
-            {!coordinator && (
-              <PickerItem selected={!projectId} id="free" testId="heading-project-free" onSelect={() => onPick(null)}>
-                <MenuIcon source={G.message} />
-                <Label color={t.text} truncate style={{ flexGrow: 1 }}>Free chat</Label>
-              </PickerItem>
-            )}
+            <ProjectList
+              testId="heading-project"
+              projects={projects}
+              current={projectId}
+              onPick={onPick}
+              // A Coordinator always has a project.
+              onFree={coordinator ? undefined : () => onPick(null)}
+              onAdd={onAdd}
+              room={room === undefined ? undefined : room - MENU_GAP - 8}
+            />
           </PickerMenu>
         )}
       </div>

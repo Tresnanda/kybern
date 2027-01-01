@@ -26,7 +26,9 @@ import { G } from './glyphs.ts'
 import { muted, PickerItem, PickerLabel, PickerMenu, PickerSeparator } from './Menu.tsx'
 import { loadBranches, patchDraft, useComposer } from './store.ts'
 import { GroupBranchChip, ReposChip } from './GroupTray.tsx'
+import { ProjectList } from '../draft/ProjectList.tsx'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
+import { useProjectMark } from '../projects/ProjectIcon.tsx'
 
 export const COMPOSER_RADIUS = 19.2
 
@@ -304,26 +306,19 @@ export function BranchTrayChip({
 
 /** `ProjectTrayChip` for a task that belongs to no project: choose the one the run starts in. */
 export function ProjectPickChip({ projectId, projects, onPick }: { projectId: ProjectId | null; projects: Project[]; onPick: (id: ProjectId) => void }) {
-  const t = useTheme()
   const current = projects.find((p) => p.id === projectId)
+  const mark = useProjectMark(current)
   return (
     <PickerMenu
       testId="tray-project"
       side="top"
       align="start"
       sideOffset={8}
-      minWidth={224}
-      trigger={(open) => <PickerChip bare icon={G.folder} open={open} truncate maxWidth={256}>{current?.name ?? 'Choose a project'}</PickerChip>}
+      width={288}
+      still
+      trigger={(open) => <PickerChip bare {...mark} open={open} truncate maxWidth={256}>{current?.name ?? 'Choose a project'}</PickerChip>}
     >
-      <PickerLabel>Run in</PickerLabel>
-      {projects.map((p) => (
-        <PickerItem selected={p.id === projectId} key={p.id} id={p.id} onSelect={() => onPick(p.id)}>
-          <MenuIcon source={G.folder} />
-          <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-            {p.name}
-          </Label>
-        </PickerItem>
-      ))}
+      <ProjectList testId="tray-project" projects={projects} current={projectId} onPick={onPick} />
     </PickerMenu>
   )
 }

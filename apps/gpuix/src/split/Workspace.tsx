@@ -1,5 +1,3 @@
-import { BACKDROP } from '../native/backdrop.ts'
-import { BACKDROP_ALLOWED } from '../native/backdrop-material.ts'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { ThreadHeader } from '../nav/TitleBar.tsx'
@@ -21,6 +19,7 @@ import { createVelocityTracker } from '../drag/velocity.ts'
 import { watchPointerRelease } from './release.ts'
 import { cls, getObjc, nsApp, sel } from '../native/objc.ts'
 import { EASE } from '../motion/tokens.ts'
+import { DropSurface } from '../motion/DropSurface.tsx'
 import { Presence } from '../motion/Presence.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { getNav } from '../nav/store.ts'
@@ -297,19 +296,15 @@ export function DropOverlay({ rect, zone, whole }: { rect: Box; zone: DropZone; 
     height: rect.height / (stack ? 2 : 1) - (stack ? 12 : 16),
   }
   const line = !whole && <div style={{ position: 'absolute', ...(side ? { left: rect.width / 2, top: 8, bottom: 8, width: 1 } : { top: rect.height / 2, left: 8, right: 8, height: 1 }), backgroundColor: alpha(t.v('--color-border-focus'), .58), pointerEvents: 'none' }} />
-  const body = <>
-    {/* GPUIX chooses backgroundColor over background; paint the gradient separately. */}
-    <div style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', borderRadius: 10, pointerEvents: 'none', background: { type: 'linear-gradient', angle: 180, stops: [{ color: alpha(t.v('--color-background-accent'), .18), position: 0 }, { color: alpha(t.v('--color-background-accent'), .08), position: 1 }] } }} />
-    <div backdrop={BACKDROP_ALLOWED ? BACKDROP.dropLabel : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8, borderRadius: 8, borderWidth: 1, borderColor: alpha(t.v('--color-border-focus'), .42), backgroundColor: alpha(t.popover, .88), pointerEvents: 'none' }}><Icon source={whole || side ? N.splitRight : N.splitDown} size={16} color={t.text} /><Label color={t.text} size={12} weight={500}>{whole ? 'Open here' : ({ left: 'Split left', right: 'Split right', top: 'Split above', bottom: 'Split below' })[zone]}</Label></div>
-  </>
-  const box = { position: 'absolute' as const, borderRadius: 10, borderWidth: 1, borderColor: alpha(t.v('--color-border-focus'), .64), backgroundColor: alpha(t.surface, .38), boxShadow: { offsetX: 0, offsetY: 12, blurRadius: 36, spreadRadius: 0, color: 'rgba(0,0,0,.12)' }, display: 'flex' as const, alignItems: 'center' as const, justifyContent: 'center' as const, pointerEvents: 'none' as const }
+  const icon = whole || side ? N.splitRight : N.splitDown
+  const label = whole ? 'Open here' : ({ left: 'Split left', right: 'Split right', top: 'Split above', bottom: 'Split below' })[zone]
   const frame = { position: 'absolute' as const, left: rect.x, top: rect.y, width: rect.width, height: rect.height, pointerEvents: 'none' as const, backgroundColor: alpha(t.surface, .22) }
-  if (REDUCED_MOTION) return <div style={frame}>{line}<div backdrop={BACKDROP_ALLOWED ? BACKDROP.drop : undefined} testId="pane-drop-highlight" style={{ ...box, ...hl }}>{body}</div></div>
+  if (REDUCED_MOTION) return <div style={frame}>{line}<DropSurface testId="pane-drop-highlight" icon={icon} label={label} style={hl} /></div>
   const spring = { type: 'spring' as const, duration: 0.3, bounce: 0.05 }
   return <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .15, ease: [.22, 1, .36, 1] }} style={frame}>
     {line}
     <motion.div initial={{ opacity: 0, left: hl.left + 6, top: hl.top + 6, width: hl.width - 12, height: hl.height - 12 }} animate={{ opacity: 1, ...hl }} transition={spring} style={{ position: 'absolute', pointerEvents: 'none' }}>
-      <div backdrop={BACKDROP_ALLOWED ? BACKDROP.drop : undefined} testId="pane-drop-highlight" style={{ ...box, left: 0, top: 0, width: '100%', height: '100%' }}>{body}</div>
+      <DropSurface testId="pane-drop-highlight" icon={icon} label={label} style={{ left: 0, top: 0, width: '100%', height: '100%' }} />
     </motion.div>
   </motion.div>
 }

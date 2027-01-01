@@ -26,7 +26,7 @@ import { N } from '../nav/glyphs.ts'
 import { raisedFill, useGlass } from '../platform/glass.ts'
 import { T } from './glyphs.ts'
 import { ResponseImage } from './images.tsx'
-import { mediaSource } from '../../../../packages/kybern-client/src/responseImages.ts'
+import { isShownImage, mediaSource } from '../../../../packages/kybern-client/src/responseImages.ts'
 import { AttachmentImage } from '../composer/AttachmentImage.tsx'
 import { cachedMarkdownTheme, CODE, fg, META, muted, TEXT } from './kit.tsx'
 import { FONT_MONO, FONT_UI, type GlassTokens, type Theme } from '../theme.ts'
@@ -174,15 +174,15 @@ export const UserBubble = memo(function UserBubble({ parts: sent, at, id, pendin
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, maxWidth: 240, marginBottom: 4 }}>
                 {files.map((p, i) => flight ? (
                   // Only on the flight's row: a box per file, so its rect can be reported (the structure never changes after mount).
-                  <div key={p.type === 'attachment' ? p.asset_id : i} ref={p.type !== 'attachment' || p.media_type.startsWith('image/') ? (node) => { fileNodes.current[i] = node } : undefined} style={{ display: 'flex' }}>
+                  <div key={p.type === 'attachment' ? p.asset_id : i} ref={p.type !== 'attachment' || isShownImage(p.media_type) ? (node) => { fileNodes.current[i] = node } : undefined} style={{ display: 'flex' }}>
                     {p.type !== 'attachment' ? <ResponseImage source={partImageSource(p)} label={`Attached image ${i + 1}`} thumbnail at={at} />
-                      : p.media_type.startsWith('image/') ? <AttachmentImage assetId={p.asset_id} name={p.name} />
+                      : isShownImage(p.media_type) ? <AttachmentImage assetId={p.asset_id} name={p.name} />
                       : <FileChip name={p.name} />}
                   </div>
                 ) :
                   p.type !== 'attachment' ? (
                     <ResponseImage key={i} source={partImageSource(p)} label={`Attached image ${i + 1}`} thumbnail at={at} />
-                  ) : p.media_type.startsWith('image/') ? (
+                  ) : isShownImage(p.media_type) ? (
                     <AttachmentImage key={p.asset_id} assetId={p.asset_id} name={p.name} />
                   ) : (
                     <FileChip key={i} name={p.name} />

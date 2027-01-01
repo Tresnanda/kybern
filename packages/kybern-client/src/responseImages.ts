@@ -2,6 +2,8 @@ import type { MediaRef } from "./types.ts"
 
 export interface ResponseImage { source: string; label: string }
 const MIME = /^image\/(png|jpe?g|gif|webp|avif)$/i
+/** Whether the apps draw this type. Other images (SVG, HEIC, TIFF) show as files. */
+export const isShownImage = (mediaType: string) => MIME.test(mediaType.split(";")[0]!.trim())
 const decodePath = (path: string) => { try { return decodeURIComponent(path) } catch { return path } }
 
 /** The key of the object that stands where a stored tool result's base64 was (#298). */

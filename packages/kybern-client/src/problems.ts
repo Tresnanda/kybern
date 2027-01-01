@@ -287,7 +287,7 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
       const why = TOOL_WHY[subject] ?? `${label} isn't installed on ${where}, or Kybern can't find it.`
       return {
         title: `Install ${label} to ${goal}`,
-        body: context.machine ? `${label} isn't installed on ${context.machine}. ${why}` : why,
+        body: context.machine && TOOL_WHY[subject] ? `${label} isn't installed on ${context.machine}. ${why}` : why,
         action: { id: "install_tool", label: `Install ${label}`, params: { tool: subject } },
         secondary: retry("Check again"),
         retryable: true,

@@ -82,6 +82,8 @@ export interface NavState {
   attentionDismissals: Record<ThreadId, number>
   /** The reader's project order; projects it does not name follow alphabetically. */
   projectOrder: string[]
+  /** When the reader last opened or wrote in a thread of each project (`recentProjects.ts`). */
+  projectUses: Record<string, number>
   /** The sidebar lists one machine's threads when set (the "All machines" filter); null lists them all. Per window. */
   machineFilter: string | null
   /** Composer drafts by desktop key: `thread:<id>`, `project:<id>:…`, `free:main`. */
@@ -119,6 +121,7 @@ const initialNav: NavState = {
   attentionFilter: false,
   attentionDismissals: {},
   projectOrder: [],
+  projectUses: {},
   machineFilter: null,
   composerDrafts: {},
   version: null,
