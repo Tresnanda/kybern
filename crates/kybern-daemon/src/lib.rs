@@ -44,6 +44,7 @@ mod native_tools_mcp;
 mod network;
 mod one_grok_build;
 mod orchestrator;
+mod phones;
 mod pi_sessions;
 mod pick;
 mod power;
