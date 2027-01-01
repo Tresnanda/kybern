@@ -292,8 +292,8 @@ async function scenes(c: Ctx) {
     await click('settings-tab-general'); await settleAll(400)
     await run('settings-select', { x: 700, y: 120, w: 580, h: 300 }, () => click('settings-default-agent'), [0, 60, 125, 190, 250, 400], { cols: 3, settle: 400 })
     await press('escape'); await settleAll(300)
-    await run('settings-tab-pill', { x: 0, y: 150, w: 300, h: 300 }, () => click('settings-tab-notifications'), [0, 60, 125, 190, 250, 400], { cols: 3, settle: 400 })
-    await click('settings-tab-background'); await settleAll(500)
+    await run('settings-tab-pill', { x: 0, y: 150, w: 300, h: 300 }, () => click('settings-tab-appearance'), [0, 60, 125, 190, 250, 400], { cols: 3, settle: 400 })
+    await click('settings-tab-storage'); await settleAll(500)
     await click('settings-back'); await settleAll(500)
   })
 }

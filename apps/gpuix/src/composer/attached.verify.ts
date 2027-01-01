@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { launchFixture } from '../requests/harness.ts'
 const out = process.env.KYBERN_VERIFY_OUTPUT ?? '/Users/mymac/projects/ade/.kybern-artifacts/ade-54-58/L6'
-const image = '/Users/mymac/projects/ade/.kybern-artifacts/ade-approval-design/family-dark.png'
+const image = process.env.ATTACHED_IMAGE ?? '/Users/mymac/projects/ade/.kybern-artifacts/ade-approval-design/family-dark.png'
 mkdirSync(out, { recursive: true })
 const until = async (check: () => Promise<boolean>, label: string) => { for (let i = 0; i < 100; i++) { try { if (await check()) return } catch {} await Bun.sleep(40) } throw Error(`Timed out: ${label}`) }
 let failures = 0
@@ -50,11 +50,12 @@ for (const theme of (process.env.ATTACHED_THEMES ?? 'dark,light').split(',')) {
     await app.screenshot({ path: `${out}/picker-skill-attached-${theme}.png` })
     console.log(theme, 'marked rows after $:', await attachedRows())
     await dismiss()
-    // Picking each again removes it.
+    assert.equal(await attachedRows(), 0, 'a skill already in the draft should leave the $ list')
+    // Picking each again in the @ list removes it.
     await composer.press('backspace')
     const draft = async () => (await painted()).split('claude-code model')[0]!
     console.log(theme, 'start')
-    for (const [trigger, row, chip] of [['@', 'Release notes', 'Release notes'], ['@', 'Composer.tsx', 'src/Composer.tsx'], ['$', 'Review UI', 'review-ui']] as const) {
+    for (const [trigger, row, chip] of [['@', 'Release notes', 'Release notes'], ['@', 'Composer.tsx', 'src/Composer.tsx']] as const) {
       await open(trigger)
       await pickText(row)
       const after = await draft()

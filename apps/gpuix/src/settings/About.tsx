@@ -2,7 +2,7 @@
 // `CommandLineRow`): the app version with its update action, the update track,
 // the connected daemon, and the bundled `kybern` command (`platform/cli.ts`).
 import { useEffect, useState } from 'react'
-import { useTheme } from '../ui.tsx'
+import { Label, useTheme } from '../ui.tsx'
 import { toast } from '../shell/toasts.tsx'
 import { canCheckForUpdates, checkForAppUpdate, installAppUpdate, manualUpdateText, updateTrackChanged, useAppUpdate, type UpdateTrack } from '../platform/update.ts'
 import { CopyUpdateCommand } from '../platform/UpdateSurface.tsx'
@@ -14,6 +14,9 @@ import { toastProblem } from '../problems/toast.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { cliActionPhrase, cliRefusedCopy } from './cliProblem.ts'
 import { Button } from '../kit/Button.tsx'
+import { Switch } from '../kit/Switch.tsx'
+import { getClient } from '../state.ts'
+import { problemSentence } from '../problems/sentence.ts'
 import { Segmented } from '../kit/Segmented.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
 import { useResource } from './resource.ts'
@@ -93,20 +96,36 @@ function Fact({ title, children }: { title: string; children: string }) {
 
 export function About() {
   const info = useResource('daemon.info', {})
+  const { settings } = useSettings()
+  const remote = !activeEnvironment().local
   const appVersion = useAppUpdate(s => s.appVersion)
   // The daemon is worth a row only when it isn't this app's own: another version, or another machine's.
-  const other = info.data && (info.data.version !== appVersion || !activeEnvironment().local) ? info.data : null
+  const other = info.data && info.data.version !== appVersion ? info.data : null
   return <>
     <Section>
       <AppUpdateRow />
       <UpdateTrackRow />
       {info.error && <div style={{ padding: 16 }}><ProblemLine error={info.error} action="read this machine's details" retry={info.refresh} testId="about-problem" /></div>}
-      {other && <Fact key="daemon" title="Daemon">{`${other.version} · ${other.hostname}`}</Fact>}
+      {remote && <DaemonUpdateRow key="daemon-update" />}
+      {remote && settings && <Row key="daemon-auto" title="Update the daemon automatically" shared="auto_update_daemon"><Switch aria-label="Update the daemon automatically" checked={settings.auto_update_daemon} onCheckedChange={(auto_update_daemon) => void updateSettings({ auto_update_daemon })} /></Row>}
+      {!remote && other && <Fact key="daemon" title="Daemon">{`${other.version} · ${other.hostname}`}</Fact>}
       {info.data && <Fact key="data" title="Data folder">{info.data.data_dir}</Fact>}
       <CommandLineRow key="cli" />
     </Section>
     <PageBlock><Notice /></PageBlock>
   </>
+}
+
+/** A daemon on another machine: its version, and its own update. */
+function DaemonUpdateRow() {
+ const t = useTheme()
+ const info = useResource('daemon.info', {})
+ const update = useResource('daemon_update.status', {}, !activeEnvironment().local)
+ const [busy, setBusy] = useState(false)
+ const [error, setError] = useState('')
+ const status = update.data
+ const act = async () => {setBusy(true);setError('');try {await getClient()!.call(status?.status === 'available' ? 'daemon_update.run' : 'daemon_update.check', {});update.refresh()} catch(e) {setError(problemSentence(e, { action: 'update the daemon' }))} finally {setBusy(false)}}
+ return <Row title="Daemon" description={info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}><div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}><div style={{display:'flex',alignItems:'center',gap:12}}><RowValue>{info.data?.version??'…'}</RowValue><Button testId="settings-daemon-check" disabled={busy} onClick={()=>void act()}>{busy?'Checking…':status?.status==='available'&&status.latest_version?`Update to ${status.latest_version}`:'Check for updates'}</Button></div>{error&&<Label color={t.red} size={12}>{error}</Label>}</div></Row>
 }
 
 /** Under the last section: the brand marks Settings → Tools draws (`mcp/brands.ts`). */

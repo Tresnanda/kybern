@@ -1,34 +1,23 @@
-import { Icon } from '../icons.tsx'
 import { problemSentence } from '../problems/sentence.ts'
-import { N } from '../nav/glyphs.ts'
-import { setNav } from '../nav/store.ts'
-import { chooseTab, setDock } from '../dock/store.ts'
-import { useEffect, useState } from 'react'
-import { notifications, type NotificationStatus } from '../native/notifications.ts'
-import type { BackgroundSettings, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, useApp } from '../state.ts'
-import { useNav } from '../nav/store.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { notifications } from '../native/notifications.ts'
+import type { BackgroundSettings } from '../../../../packages/kybern-client/src/types.ts'
+import { useTheme } from '../ui.tsx'
 import { CountPop } from '../tasks/CountPop.tsx'
-import { PageBlock, Row, Section, Select } from './controls.tsx'
+import { More, Row, Section } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { NumberField } from '../kit/NumberField.tsx'
-import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 import { useResource } from './resource.ts'
-import { RowDetail } from './type.tsx'
 
-function Pages({ page, count, onChange }: { page: number; count: number; onChange: (page: number) => void }) {
-  return count > 8 ? <Row title={`Page ${page + 1} of ${Math.ceil(count / 8)}`}><Button disabled={page === 0} onClick={() => onChange(page - 1)}>Previous</Button><Button disabled={(page + 1) * 8 >= count} onClick={() => onChange(page + 1)}>Next</Button></Row> : null
-}
-
-const FIELDS: { key: keyof Omit<BackgroundSettings, 'save_power_on_battery'>; title: string; description: string; unit: string; step: number }[] = [
-  { key: 'session_idle_minutes', title: 'Release idle agents after', description: "Closes a quiet thread's agent. The next message starts it again.", unit: 'min', step: 5 },
-  { key: 'max_idle_sessions', title: 'Keep idle agents warm', description: 'Past this many, the least recently used one is released first.', unit: '', step: 1 },
-  { key: 'terminal_idle_minutes', title: 'Close unattended shells after', description: 'Only shells with no tab open and nothing running.', unit: 'min', step: 5 },
-  { key: 'daemon_idle_exit_minutes', title: 'Exit the daemon after', description: 'Once nothing needs it. Keep this off if you use the CLI or remote access.', unit: 'min', step: 5 },
+const FIELDS: { key: keyof Omit<BackgroundSettings, 'save_power_on_battery'>; title: string; description?: string; unit: string; step: number }[] = [
+  { key: 'session_idle_minutes', title: 'Stop idle agents after', description: 'The next message starts them again.', unit: 'min', step: 5 },
+  { key: 'max_idle_sessions', title: 'Most idle agents kept ready', unit: '', step: 1 },
+  { key: 'terminal_idle_minutes', title: 'Close idle terminals after', description: 'Only ones with no tab open and nothing running.', unit: 'min', step: 5 },
+  { key: 'daemon_idle_exit_minutes', title: 'Stop Kybern’s background service after', description: 'Keep this off if you use the CLI or other devices.', unit: 'min', step: 5 },
 ]
+
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export function Background() {
   const t = useTheme()
@@ -36,12 +25,16 @@ export function Background() {
   const activity = useResource('daemon.activity', {})
   if (!settings) return null
   const update = (patch: Partial<BackgroundSettings>) => void updateSettings({ background: { ...latestSettings()!.background, ...patch } })
-  return <Section><div style={{ display: 'flex', flexDirection:'column', paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}><div style={{display:'flex'}}>{[
-    ['Agents running', activity.data?.live_sessions], ['Idle, kept warm', activity.data?.idle_sessions], ['Shells open', activity.data?.terminals], ['Clients connected', activity.data?.connections],
-  ].map(([label, count], index) => <div key={label} style={{ display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, flexBasis:0, paddingLeft:index?16:0,borderLeftWidth:index?1:0,borderColor:t.border }}><CountPop value={count === undefined ? '…' : String(count)} color={t.text} size={20} lineHeight={24} weight={600} /><RowDetail>{label}</RowDetail></div>)}</div>{activity.error && <RowDetail>{problemSentence(activity.error, { action: 'read what is running' })}</RowDetail>}</div>{FIELDS.map((field) => <Row key={field.key} title={field.title} description={field.description}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Stops idle agents after a minute and waits with updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
+  const row = (field: typeof FIELDS[number]) => <Row key={field.key} title={field.title} {...(field.description ? { description: field.description } : {})}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>
+  const now = activity.data
+  const running = now ? `${counted(now.live_sessions, 'agent', 'agents')} open, ${now.idle_sessions} idle · ${counted(now.terminals, 'terminal', 'terminals')}` : undefined
+  return <Section title="Background" note={activity.error ? problemSentence(activity.error, { action: 'read what is running' }) : running}>
+    {row(FIELDS[0]!)}
+    <Row title="Save power on battery" description="Stops idle agents after a minute and holds updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row>
+    <More title="Advanced" testId="settings-background-advanced" holds={FIELDS.slice(1).map((field) => field.title)}>{FIELDS.slice(1).map(row)}</More>
+  </Section>
 }
 
 export { Accounts } from './Accounts.tsx'
 
-export { Integrations } from './Integrations.tsx'
 export { ComputerUse as Computer } from './Computer.tsx'

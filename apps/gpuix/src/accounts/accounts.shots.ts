@@ -69,6 +69,9 @@ try {
       }
       // Personal: signed in here, signed out on fedora, not signed in on kdi-vps, studio offline, pi-box too old.
       await click(`account-row-${PERSONAL}`)
+      await a.getByTestId(`account-others-${PERSONAL}`).waitFor({ timeoutMs: 20_000 })
+      await shot('account-closed')
+      await click(`account-others-${PERSONAL}`)
       await a.getByTestId(`machine-status-${PERSONAL}-old`).waitFor({ timeoutMs: 20_000 })
       assert.match(await text(`account-summary-${PERSONAL}`), /Signed out on fedora/)
       assert.match(await text(`machine-status-${PERSONAL}-mac`), /Signed in/)

@@ -37,8 +37,8 @@ export function TaskFilterMenu() {
     <MenuItem key={value} id={value} testId={`task-filter-${value}`} iconNode={slot(glyph)} label={name(value)} detail={count ? String(count) : undefined} checked={filter === value} onSelect={() => chooseFilter(value)} />
   )
   return (
-    <Menu open={open} onOpenChange={setOpen} minWidth={232} testId="task-filter-menu" trigger={() => (
-      <Button variant="ghost" chevron label="Choose which tasks to show" style={{ marginLeft: -10 }}>
+    <Menu open={open} onOpenChange={setOpen} minWidth={232} testId="task-filter-menu" rootStyle={{ marginLeft: -10 }} trigger={() => (
+      <Button variant="ghost" chevron label="Choose which tasks to show">
         <Label color={t.text} size={14} lineHeight={20} weight={600} truncate style={{ pointerEvents: 'none' }}>{query.trim() ? 'Search' : name(filter)}</Label>
       </Button>
     )}>

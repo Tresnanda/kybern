@@ -65,7 +65,7 @@ try {
   await idle('usage group', () => click('usage-group-model'))
   await idle('settings', () => click('rail-settings'))
   await idle('settings appearance', () => click('settings-tab-appearance'))
-  await idle('settings background', () => click('settings-tab-background'))
+  await idle('settings background', () => click('settings-tab-storage'))
   console.log(JSON.stringify(out, null, 1))
   if (Object.keys(late).length) console.log('late frames', JSON.stringify(late))
   if (process.env.IDLE_SHOT) await a.screenshot({ path: process.env.IDLE_SHOT })

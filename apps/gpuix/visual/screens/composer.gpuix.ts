@@ -10,6 +10,7 @@ export async function pointer(app: Parameters<Step>[0], id: string) {
 const environment = (kind: string, ready: string): Step => async app => {
   await pointer(app, 'rail-settings')
   await pointer(app, 'settings-tab-machines')
+  if (kind === 'add') await pointer(app, 'machines-add-open')
   await pointer(app, kind === 'add' ? 'machines-add-ssh' : `paired-devices-open`)
   await app.getByTestId(ready).waitFor({ timeoutMs: 15000 })
   await park(app)

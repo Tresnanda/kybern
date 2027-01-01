@@ -1,4 +1,4 @@
-// Registry agents' logos for Settings › Agent providers. The daemon fetches each one once (`acp.registry.icons`: HTTPS,
+// Registry agents' logos for Settings › Agents. The daemon fetches each one once (`acp.registry.icons`: HTTPS,
 // 64 KiB, SVG only, checked and kept in its cache) and answers with monochrome SVG text, painted here as a tinted glyph.
 // Asked for in one batch per frame and kept for the session; a row shows its letter tile until its logo arrives, and keeps
 // it when there is none (a local command, an older daemon, a registry entry without an icon).

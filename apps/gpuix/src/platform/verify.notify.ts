@@ -20,7 +20,7 @@ const { app, pid, diagnostics, close } = await launchFixture('', { GPUIX_BACKGRO
 const shot = (name: string) => execFileSync('screencapture', ['-x', '-o', '-l', String(windowId(pid)), path.join(out, `${name}-${theme}.png`)])
 try {
   await app.getByTestId('rail-settings').click()
-  await app.getByTestId('settings-tab-notifications').click()
+  await app.getByTestId('settings-tab-general').click()
   await app.getByText('System alerts appear when Kybern is in the background.').waitFor({ timeoutMs: 15_000 })
   await Bun.sleep(600)
   shot('settings-notifications-granted')

@@ -1,18 +1,17 @@
-// Settings → Agent providers → Compaction (issue #295): "Compact idle threads" with a count of the accounts that
-// choose for themselves (their detail pane in Settings › Accounts, `AccountIdleCompactionSelect`), and "Auto-compact at", one compact select per agent
-// that has its own limit, like "Default models". Words are shared (`packages/kybern-client/src/compaction.ts`).
+// Compaction (issue #295): "Compact idle threads" for every agent in Settings › Agents, with a count of the accounts that choose
+// for themselves (their pane in Settings › Accounts, `AccountIdleCompactionSelect`), and each agent's own limit in its settings there.
+// Words are shared (`packages/kybern-client/src/compaction.ts`).
 import {
   AUTO_COMPACT_CHOICES,
-  AUTO_COMPACT_HARNESSES,
   IDLE_COMPACTION_HARNESSES,
   IDLE_COMPACTION_OPTIONS,
   autoCompactLabel,
   idleCompactionLabel,
 } from '../../../../packages/kybern-client/src/compaction.ts'
-import type { CompactionSettings, IdleCompaction, ProviderKind, Settings } from '../../../../packages/kybern-client/src/types.ts'
+import type { CompactionSettings, IdleCompaction, ProviderKind, ProviderStatus, Settings } from '../../../../packages/kybern-client/src/types.ts'
 import { MenuItem, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
-import { useNav } from '../nav/store.ts'
-import { Row, Section, Select } from './controls.tsx'
+import { AGENT_INSET } from './InstalledAgents.tsx'
+import { Row, Select, SubRow } from './controls.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 
 const DEFAULT_COMPACTION: CompactionSettings = { idle: 'when_you_return' }
@@ -42,44 +41,36 @@ export function setAccountIdleCompaction(kind: ProviderKind, instance: string, m
   void updateSettings({ providers: { ...settings.providers, [kind]: { ...provider, idle_compaction } } })
 }
 
-export function CompactionSection() {
+const change = (patch: Partial<CompactionSettings>) => void updateSettings({ compaction: { ...compaction(latestSettings()), ...patch } })
+
+/** Settings › Agents: what happens to a long thread nobody has written in for a while, for every agent that can. */
+export function IdleCompactionRow() {
   const { settings: s } = useSettings()
-  const providers = useNav((state) => state.providers)
   if (!s) return null
   const current = compaction(s)
   const option = IDLE_COMPACTION_OPTIONS.find((item) => item.value === current.idle) ?? IDLE_COMPACTION_OPTIONS[0]!
-  const change = (patch: Partial<CompactionSettings>) => void updateSettings({ compaction: { ...compaction(latestSettings()), ...patch } })
-  const setThreshold = (kind: ProviderKind, tokens: number | null) => {
+  return <Row title="Compact idle threads" description={option.description} status={overridesStatus(accountOverrides(s))} shared="compaction">
+    <Select label="Compact idle threads" testId="settings-idle-compaction" value={current.idle} options={IDLE_COMPACTION_OPTIONS.map(({ value, label }) => ({ value, label }))} onChange={(value) => change({ idle: value as IdleCompaction })} />
+  </Row>
+}
+
+/** One agent's own limit, in its settings. */
+export function AutoCompactRow({ provider }: { provider: ProviderStatus }) {
+  const { settings: s } = useSettings()
+  if (!s) return null
+  const tokens = compaction(s).auto_compact_tokens?.[provider.kind] ?? null
+  // A limit set somewhere else (the CLI, the settings file) keeps its place in the list.
+  const choices = tokens === null || AUTO_COMPACT_CHOICES.includes(tokens) ? AUTO_COMPACT_CHOICES : [...AUTO_COMPACT_CHOICES, tokens].sort((a, b) => (a ?? 0) - (b ?? 0))
+  const choose = (value: string) => {
     const thresholds = { ...compaction(latestSettings()).auto_compact_tokens }
-    if (tokens) thresholds[kind] = tokens
-    else delete thresholds[kind]
+    if (value) thresholds[provider.kind] = Number(value)
+    else delete thresholds[provider.kind]
     change({ auto_compact_tokens: thresholds })
   }
-  const agents = providers.filter((provider) => provider.available && AUTO_COMPACT_HARNESSES.includes(provider.kind))
-  return (
-    <Section id="compaction" title="Compaction">
-      <Row title="Compact idle threads" description={option.description} status={overridesStatus(accountOverrides(s))} shared="compaction">
-        <Select label="Compact idle threads" testId="settings-idle-compaction" value={current.idle} options={IDLE_COMPACTION_OPTIONS.map(({ value, label }) => ({ value, label }))} onChange={(value) => change({ idle: value as IdleCompaction })} />
-      </Row>
-      {agents.length > 0 && <Row title="Auto-compact at" description="Agents summarize a thread once its context passes this size." />}
-      {agents.map((provider) => {
-        const tokens = current.auto_compact_tokens?.[provider.kind] ?? null
-        return (
-          <Row key={provider.kind} title={provider.display_name} mark={provider.kind}>
-            <Select
-              label={`${provider.display_name} auto-compact threshold`}
-              testId={`settings-auto-compact-${provider.kind}`}
-              compact
-              value={tokens ? String(tokens) : ''}
-             
-              options={AUTO_COMPACT_CHOICES.map((choice) => ({ value: choice ? String(choice) : '', label: autoCompactLabel(choice) }))}
-              onChange={(value) => setThreshold(provider.kind, value ? Number(value) : null)}
-            />
-          </Row>
-        )
-      })}
-    </Section>
-  )
+  return <SubRow inset={AGENT_INSET}><Row title="Compact a thread at">
+    <Select label={`${provider.display_name} auto-compact threshold`} testId={`settings-auto-compact-${provider.kind}`} compact value={tokens ? String(tokens) : ''}
+      options={choices.map((choice) => ({ value: choice ? String(choice) : '', label: autoCompactLabel(choice) }))} onChange={choose} />
+  </Row></SubRow>
 }
 
 /** The account ⋯ menu's "Compact idle threads": follow the global choice, or the account's own. */

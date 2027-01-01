@@ -1,13 +1,13 @@
 // Settings → Projects (#297): what happens when a project's threads are done, and its worktrees' disk use with
 // "Clean build output". Sizes load row by row after the list, so a large worktree never holds up the page.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_BUILD_OUTPUT_FOLDERS, type CleanupWorktree, type CleanupWorktreeCleanResult, type CleanupWorktreeUsage, type ThreadCleanupSettings } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { getClient, useApp } from '../state.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { Row, Section, Select } from './controls.tsx'
 import { formatBytes } from './Storage.tsx'
 import { ProjectSandboxes } from './ProjectSandboxes.tsx'
@@ -28,29 +28,42 @@ function folderText(cleanup: ThreadCleanupSettings): string {
   return (cleanup.build_output_folders?.length ? cleanup.build_output_folders : DEFAULT_BUILD_OUTPUT_FOLDERS).join(', ')
 }
 
-export function Projects() {
+let chosen = ''
+const listeners = new Set<() => void>()
+/** The project the page is about: the one last chosen here, else the first. */
+function useChosenProject() {
   const projects = useApp((s) => s.projects)
+  const id = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => chosen)
+  return projects.find((p) => p.id === id) ?? projects[0]
+}
+
+/** Beside the page's title: everything below is this project's. */
+export function ProjectsHeaderAction() {
+  const projects = useApp((s) => s.projects)
+  const project = useChosenProject()
+  if (!project || projects.length < 2) return null
+  return <Select label="Project" testId="projects-select" value={project.id} onChange={(id) => { chosen = id; for (const listener of listeners) listener() }} options={projects.map((p) => ({ value: p.id, label: p.name }))} />
+}
+
+export function Projects() {
   const { settings } = useSettings()
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? '')
-  const project = projects.find((p) => p.id === projectId) ?? projects[0]
+  const project = useChosenProject()
   if (!settings) return null
-  if (!project) return <Section title="Projects"><Row title="No projects yet" description="Add a project from the sidebar, then choose what happens when its threads are done." /></Section>
+  if (!project) return <Section><Row title="No projects yet" description="Add a project from the sidebar, then choose what happens when its threads are done." /></Section>
   const cleanup = settings.thread_cleanup?.[project.id] ?? {}
   const change = (patch: Partial<ThreadCleanupSettings>) => {
     const current = latestSettings()?.thread_cleanup ?? {}
     void updateSettings({ thread_cleanup: { ...current, [project.id]: { ...current[project.id], ...patch } } })
   }
   return <>
-    {/* Everything below is this project's. */}
-    {projects.length > 1 && <Section><Row title="Project"><Select label="Project" testId="projects-select" value={project.id} onChange={setProjectId} options={projects.map((p) => ({ value: p.id, label: p.name }))} /></Row></Section>}
     <Section title="Finished threads">
-      <Row title="Stop what done and archived threads left running" description="Dev servers and other processes their agents or terminals started.">
-        <Switch aria-label="Stop what done and archived threads left running" testId="projects-stop-on-settle" checked={!!cleanup.stop_on_settle} onCheckedChange={(stop_on_settle) => change({ stop_on_settle })} />
+      <Row title="Stop what finished threads left running" description="Such as dev servers.">
+        <Switch aria-label="Stop what finished threads left running" testId="projects-stop-on-settle" checked={!!cleanup.stop_on_settle} onCheckedChange={(stop_on_settle) => change({ stop_on_settle })} />
       </Row>
       <Row title="Clean build output when archiving" description="Source, tracked files and files in use stay.">
         <Switch aria-label="Clean build output when archiving" testId="projects-clean-on-archive" checked={!!cleanup.clean_on_archive} onCheckedChange={(clean_on_archive) => change({ clean_on_archive })} />
       </Row>
-      <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />
+      {(cleanup.clean_on_archive || !!cleanup.build_output_folders?.length) && <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />}
     </Section>
     <ProjectTools key={`tools:${project.id}`} projectId={project.id} />
     <ProjectSandboxes key={`sandboxes:${project.id}`} projectId={project.id} />
@@ -78,8 +91,7 @@ function Worktrees({ projectId }: { projectId: string }) {
   const list = useResource('cleanup.worktrees', { project_id: projectId })
   const worktrees = list.data?.worktrees ?? []
   if (list.error) return <Section title="Worktrees"><Row title="Kybern couldn’t list this project’s worktrees" description="Reopen this page to try again." /></Section>
-  if (!list.data) return <Section title="Worktrees"><Row title="Reading worktrees…" /></Section>
-  if (worktrees.length === 0) return <Section title="Worktrees"><Row title="No worktrees" description="Threads that use a worktree show here with the space they take." /></Section>
+  if (worktrees.length === 0) return null
   return <Section title="Worktrees">{worktrees.map((worktree) => <WorktreeRow key={worktree.path} worktree={worktree} />)}</Section>
 }
 

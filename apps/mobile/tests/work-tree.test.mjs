@@ -58,6 +58,13 @@ test("opened, it lists runs between narration with the shared summary words", ()
   assert.equal(tree.at(-1).end, true);
 });
 
+test("reasoning alone is one Thought row, not a run around one", () => {
+  const expanded = new Set(["turn-1"]);
+  const rows = createWorkTree()(createTurnRows("thread")([user, thought, answer, end], expanded), expanded);
+  const tree = rows.filter((row) => row.kind === "run" || row.kind === "member");
+  assert.deepEqual(tree.map((row) => [row.kind, row.block?.id, row.depth, row.last]), [["member", "thought", 1, true]]);
+});
+
 test("an opened run shows each step on its stem; the parent stem continues past a run that is not last", () => {
   const first = runKey("turn-1", blocks[1]);
   const rows = rowsFor(new Set(["turn-1", first]));

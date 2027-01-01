@@ -288,6 +288,7 @@ export function Menu({
   width?: number
   minWidth?: number
   testId?: string
+  /** The place the menu's button takes in its row. A negative margin goes here, never on `trigger`: there it collapses the area that takes the click to 0. */
   rootStyle?: StyleDesc
   /** `'switch'` flips to the other side of the trigger when the popup does not fit, like Base UI's collision handling. */
   fit?: 'snap' | 'switch'

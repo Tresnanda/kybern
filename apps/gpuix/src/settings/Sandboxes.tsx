@@ -20,6 +20,7 @@ import { GITHUB_NOTE, githubTitle, GithubTile } from '../sandboxes/Setup.tsx'
 import { preferSignIn, refreshSandboxes, removeAgentSignIn, removeGithubToken, setGithub, showSandboxSheet, useSandboxes } from '../sandboxes/store.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import { useAccounts, useAccountsFeed } from '../usage/accounts.ts'
+import { ProviderMark } from '../ui.tsx'
 import { PageBlock, Row, Section } from './controls.tsx'
 import { SandboxLimits } from './SandboxAgentLimits.tsx'
 
@@ -37,16 +38,25 @@ export function Sandboxes() {
   if (error && !loaded) return <PageBlock><ProblemLine error={error} action="load the sandboxes" retry={() => void refreshSandboxes()} testId="settings-sandboxes-problem" /></PageBlock>
   if (!loaded) return null
   const others = bringsOthersNote(services, signIns, github)
+  // The agents that work somewhere, or did; the rest are under Add agent. With none yet, all of them show what there is.
+  const used = signIns.filter((agent) => agent.status !== 'signed_out' || !needsSignIn(agent) || agent.services?.some((entry) => entry.through === 'service'))
+  const listed = used.length ? used : signIns
   return <>
     <Section title="Services">
       {services.map((service) => <ServiceRow key={service.id} service={service} />)}
     </Section>
-    <Section title="Agents" note={others ?? undefined} noteTestId="sandbox-agents-note">
-      {signIns.map((agent) => <AgentRow key={agent.agent} agent={agent} />)}
+    <Section title="Agents" note={others ?? undefined} noteTestId="sandbox-agents-note" accessory={listed.length < signIns.length && <AddAgent agents={signIns.filter((agent) => !listed.includes(agent))} />}>
+      {listed.map((agent) => <AgentRow key={agent.agent} agent={agent} />)}
     </Section>
     <GithubSection />
     <SandboxLimits />
   </>
+}
+
+function AddAgent({ agents }: { agents: SandboxSignIn[] }) {
+  return <Menu align="end" minWidth={200} testId="sandbox-agents-add" trigger={() => <Button size="sm" icon={N.plus}>Add agent</Button>}>
+    {agents.map(({ agent }) => <MenuItem key={agent} id={agent} testId={`sandbox-agent-${agent}-add`} iconNode={<ProviderMark kind={agent} size={14} />} label={PROVIDER_LABEL[agent] ?? agent} onSelect={() => showSandboxSheet({ kind: 'sign_in', agent, row: true })} />)}
+  </Menu>
 }
 
 function ServiceRow({ service }: { service: SandboxServiceInfo }) {

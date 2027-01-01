@@ -311,7 +311,7 @@ impl AccountLogins {
         let host = host_name();
         let (binary, args) = {
             let binary = kybern_drivers::binary::resolve(kind, provider.binary.clone().map(PathBuf::from).as_ref())
-                .map_err(|_| anyhow!("{} isn't installed on {host}. Install it in Settings › Agent providers.", kind.display_name()))?;
+                .map_err(|_| anyhow!("{} isn't installed on {host}. Install it in Settings › Agents.", kind.display_name()))?;
             let args = if antigravity && !machine_login {
                 // `agy acp --gemini-dir <profile> --login`, pasted here or typed in a terminal.
                 let profile = kybern_drivers::antigravity::account::acp_args(&env);

@@ -13,6 +13,8 @@ const client=new KybernClient({url:`ws://127.0.0.1:${readFileSync(path.join(data
 client.connect();for(let i=0;client.status!=='open'&&i<100;i++)await Bun.sleep(50)
 let settings=await client.call('settings.get',{});client.close()
 const scratch=mkdtempSync(path.join(tmpdir(),'gpuix-scratch-settings-'))
+// The Global notes choice only shows for who keeps them apart.
+writeFileSync(path.join(scratch,'notes-preferences.json'),JSON.stringify({globalHome:'separate'}))
 const bundled=path.join(scratch,'kybern'),target=path.join(scratch,'bin/kybern');writeFileSync(bundled,'fixture')
 const now=new Date().toISOString()
 const project={id:'fixture',name:'Fixture',path:scratch,is_git:true,created_at:now,updated_at:now}
@@ -62,13 +64,13 @@ const click=async(id:string)=>{
 const scroll=async(y:number)=>{await a.call('scrollTo',{elementId:(await a.getByTestId('settings-content').element()).id,x:0,y});await Bun.sleep(150)}
 try{
  await a.getByTestId('app-ready').waitFor({timeoutMs:60000});await click('rail-settings');await click('settings-worktrees')
- await click('settings-global-notes');await click('settings-global-notes-separate')
- assert.equal(JSON.parse(readFileSync(path.join(scratch,'notes-preferences.json'),'utf8')).globalHome,'separate')
+ await click('settings-global-notes');await click('settings-global-notes-shared')
+ assert.equal(JSON.parse(readFileSync(path.join(scratch,'notes-preferences.json'),'utf8')).globalHome,'shared')
  // The Notes header and other windows publish through this same watched preference.
- writeFileSync(path.join(scratch,'notes-preferences.json'),JSON.stringify({globalHome:'shared'}))
- for(let i=0;i<100;i++){if((await a.getByTestId('settings-global-notes').textContent()).includes('Shared across environments'))break;await Bun.sleep(30)}
- assert.match(await a.getByTestId('settings-global-notes').textContent(),/Shared across environments/)
- await click('settings-tab-notifications');assert.match(await a.getByTestId('page-settings').textContent(), /OS notifications require the packaged Kybern GPUIX.app/);assert.equal(await a.getByTestId('settings-notification-access').count(),1)
+ writeFileSync(path.join(scratch,'notes-preferences.json'),JSON.stringify({globalHome:'separate'}))
+ for(let i=0;i<100;i++){if((await a.getByTestId('settings-global-notes').textContent()).includes('Separate per environment'))break;await Bun.sleep(30)}
+ assert.match(await a.getByTestId('settings-global-notes').textContent(),/Separate per environment/)
+ await click('settings-tab-general');assert.match(await a.getByTestId('page-settings').textContent(), /Not available on this system/);assert.equal(await a.getByTestId('settings-notification-access').count(),1)
 // Accounts, Computer use, Integrations and the Add account sheet are checked against a real scratch daemon by `verify9a.ts`.
  if(!process.argv.includes('--about-only')) {
  await click('settings-tab-agents');await scroll(5000);await a.getByTestId('agent-setup-cursor').waitFor({timeoutMs:10000})

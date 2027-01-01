@@ -17,7 +17,7 @@ export function RowTitle(props: Props) {
 }
 export function RowDetail({ style, ...props }: Props) {
   const t = useTheme()
-  return <Label color={t.textTertiary} {...props} size={12} lineHeight={16} style={{ maxWidth: DETAIL_WIDTH, ...style }} />
+  return <Label color={t.textTertiary} {...props} size={13} lineHeight={18} style={{ maxWidth: DETAIL_WIDTH, ...style }} />
 }
 export function RowValue(props: Props) {
   const t = useTheme()

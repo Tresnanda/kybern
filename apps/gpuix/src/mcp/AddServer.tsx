@@ -1,6 +1,7 @@
-// "Add a server" in Settings → Tools: one box to paste into. Kybern reads the link, command or JSON (`paste.ts`), shows the server
-// it found and asks only for what a guide can't know: a key, a folder. Details holds the rest, and "Fill it in yourself" the whole
-// form for a server nobody wrote a guide for. A guide with several servers adds them together.
+// "Add a server" in Settings → Tools: one box to search the services Kybern knows or to paste into. A service is added with one
+// press. Of a link, command or JSON (`paste.ts`) Kybern shows the server it read and asks only for what a guide can't know: a
+// key, a folder. Details holds the rest, and "Fill it in yourself" the whole form for a server nobody wrote a guide for. A guide
+// with several servers adds them together.
 import { useEffect, useState } from 'react'
 import type { McpServersListResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
@@ -15,8 +16,9 @@ import { failure, ProblemLine, type Failure } from '../problems/Line.tsx'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { pickFolder } from '../settings/external.ts'
 import { joinCommand } from '../shared/commandLine.ts'
-import { Label, useTheme } from '../ui.tsx'
-import { shownName } from './catalog.ts'
+import { useTheme } from '../ui.tsx'
+import { matchesSearch, shownName, type CatalogEntry } from './catalog.ts'
+import { ServiceRow } from './ServiceRow.tsx'
 import { toolsClient, useToolsMachine } from './machine.ts'
 import { draftErrors, emptyDraft, hasErrors, serverFromDraft, type ServerDraft } from './model.ts'
 import { fillBlanks, readPasted, type Blank, type PastedServer } from './paste.ts'
@@ -27,7 +29,11 @@ import { RowDetail, RowTitle } from '../settings/type.tsx'
 /** Someone typing is not told what is wrong with every letter. */
 const SAY_AFTER = 700
 
-export function AddServer({ taken, onClose, onAdded }: { taken: readonly string[]; onClose: () => void; onAdded: (list: McpServersListResult, names: string[]) => void }) {
+/** Two columns of names, which hold the whole catalog without scrolling. The sheet keeps its size while someone types. */
+const SERVICE_ROW = 44
+const SERVICES_HEIGHT = 10 * SERVICE_ROW
+
+export function AddServer({ taken, services, onService, onClose, onAdded }: { taken: readonly string[]; services: readonly CatalogEntry[]; onService: (entry: CatalogEntry) => void; onClose: () => void; onAdded: (list: McpServersListResult, names: string[]) => void }) {
   const machine = useToolsMachine()
   useSettingsModal(true)
   const [text, setText] = useState('')
@@ -46,11 +52,15 @@ export function AddServer({ taken, onClose, onAdded }: { taken: readonly string[
     return () => clearTimeout(timer)
   }, [problem])
   const read = (next: string) => {
-    const pasted = readPasted(next, taken)
+    // A name is being searched: a word alone would also read as a command to run.
+    const named = isName(next)
+    const pasted = named ? { servers: [], problem: `No service here is called “${next.trim()}”. Paste its link, its command, or the JSON from its setup guide.` } : readPasted(next, taken)
     setText(next); setServers(pasted.servers); setProblem(pasted.problem ?? ''); setValues({}); setTried(false); setError(null)
   }
   const change = (at: number, patch: Partial<ServerDraft>) => { setServers((all) => all.map((server, i) => (i === at ? { ...server, draft: { ...server.draft, ...patch } } : server))); setError(null) }
   const others = (at: number) => [...taken, ...servers.filter((_, i) => i !== at).map((server) => server.draft.name)]
+  const matches = services.filter((entry) => matchesSearch(text, entry.name, entry.description))
+  const choosing = !byHand && !servers.length && (!text.trim() || matches.length > 0)
   const only = servers.length === 1 ? servers[0]! : null
   const complete = servers.length > 0 && servers.every((server) => server.blanks.every((blank) => values[blank.text]?.trim()) && neededRows(server.draft).every((row) => row.value.trim()))
   const add = async () => {
@@ -75,8 +85,13 @@ export function AddServer({ taken, onClose, onAdded }: { taken: readonly string[
   return <Dialog onClose={onClose} width={560} testId="mcp-add-dialog">
     <DialogHeader title="Add a server" onClose={onClose} />
     <DialogBody footer scroll>
-      {!byHand && <TextArea testId="mcp-paste" label="Link, command or JSON" autoFocus placeholder="Paste its link, its command, or the JSON from its setup guide" value={text} onChange={read} width="100%" minRows={3} maxRows={6} {...{ spellcheck: false }} />}
-      {!byHand && said && <Hint>{said}</Hint>}
+      {!byHand && <TextArea testId="mcp-paste" label="Search services, or paste a link, command or JSON" autoFocus placeholder="Search, or paste a link, command or JSON" value={text} onChange={read} width="100%" minRows={1} maxRows={6} shell={{ minHeight: 36 }} {...{ spellcheck: false }} />}
+      {choosing && matches.length > 0 && <div testId="mcp-services" style={{ display: 'flex', flexDirection: 'column', height: Math.min(SERVICES_HEIGHT, Math.ceil(services.length / 2) * SERVICE_ROW), overflowY: 'scroll', marginLeft: -8, marginRight: -8 }}>
+        {pairs(matches).map((pair) => <div key={pair[0]!.id} style={{ display: 'flex', flexShrink: 0 }}>
+          {pair.map((entry) => <div key={entry.id} style={{ display: 'flex', width: '50%', minWidth: 0 }}><ServiceRow entry={entry} onAdd={() => onService(entry)} /></div>)}
+        </div>)}
+      </div>}
+      {!byHand && !choosing && said && <Hint>{said}</Hint>}
       {!byHand && servers.map((server, i) => <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <FoundServer draft={fillBlanks({ ...server, blanks: server.blanks.filter((blank) => blank.kind !== 'secret') }, values)} onRemove={servers.length > 1 ? () => setServers((all) => all.filter((_, at) => at !== i)) : undefined} />
         {server.blanks.map((blank) => <BlankField key={blank.text} blank={blank} here={!machine} value={values[blank.text] ?? ''} onChange={(value) => setValues((all) => ({ ...all, [blank.text]: value }))} onSubmit={() => void add()} />)}
@@ -93,6 +108,11 @@ export function AddServer({ taken, onClose, onAdded }: { taken: readonly string[
     </DialogFooter>
   </Dialog>
 }
+
+/** Plain words, not a command (`npx …`), a link or JSON. */
+const isName = (text: string) => /^[\p{L}\d ]+$/u.test(text.trim()) && !/^(?:npx|bunx|uvx|uv|npm|pnpm|yarn|node|bun|deno|python3?|docker|go)\b/.test(text.trim())
+
+const pairs = <T,>(list: readonly T[]) => list.flatMap((_, i) => (i % 2 ? [] : [list.slice(i, i + 2)]))
 
 /** The server Kybern read: its mark, its name, and where it is or what it runs. */
 function FoundServer({ draft, onRemove }: { draft: ServerDraft; onRemove?: () => void }) {
