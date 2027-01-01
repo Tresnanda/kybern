@@ -11598,13 +11598,15 @@ mod tests {
         let last_activity = live.last_activity();
         let paths = Paths::resolve(Some(fixture.root.clone())).unwrap();
         let mut state = crate::state::AppState::initialize(&paths).unwrap();
-        let inner = Arc::get_mut(&mut state.inner).unwrap();
+        // Not `get_mut`: the phones hold a weak link to it.
+        let mut inner = Arc::into_inner(state.inner).unwrap();
         inner.store = fixture.store.clone();
         inner.orchestrator = fixture.orchestrator.clone();
         // Authentication uses the same in-memory store as the fixture.
         let bootstrap = crate::auth::ensure_bootstrap(&inner.store, &paths.token_file).unwrap();
         inner.bootstrap_token = bootstrap.token;
         inner.bootstrap_token_id = bootstrap.id;
+        state.inner = Arc::new(inner);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Endpoint { url: format!("ws://{}/ws", listener.local_addr().unwrap()), token: state.bootstrap_token.clone() };
         let app = Router::new().route("/ws", get(crate::ws::upgrade)).with_state(state);
