@@ -24,10 +24,11 @@ async function run(phase: number | null) {
     await app.mouse.move({ x: 150, y: 220 }); await sleep(400)
     if (!(await app.getByTestId('sidebar-filter').count())) { await app.getByTestId('app-ready').press('cmd-b'); await sleep(1000); await app.mouse.move({ x: 150, y: 224 }); await sleep(400) }
     await app.getByTestId('sidebar-filter').click(); await sleep(300)
-    // The "Pinned" row of the filter menu (the sidebar's menu items carry no test id).
-    await app.mouse.move({ x: 113, y: 307 }); await sleep(250)
+    const row = await app.getByTestId('filter-show-pinned').bounds()
+    const pinned = { x: row.x + row.width / 2, y: row.y + row.height / 2 }
+    await app.mouse.move(pinned); await sleep(250)
     const mark = app.frameTimes().at(-1) ?? 0
-    await app.mouse.down({ x: 113, y: 307 }); await app.mouse.up({ x: 113, y: 307 })
+    await app.mouse.down(pinned); await app.mouse.up(pinned)
     const seen = new Set<number>()
     const note = () => { for (const t of app.frameTimes()) if (t > mark) seen.add(t) }
     const end = Date.now() + (phase == null ? 700 : 900)

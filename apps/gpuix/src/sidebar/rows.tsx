@@ -312,6 +312,7 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
                 <MenuItem
                   key={value}
                   id={`show-${value}`}
+                  testId={`filter-show-${value}`}
                   label={value === 'all' ? 'All threads' : value === 'pinned' ? 'Pinned' : 'Working'}
                   checked={filter.threads === value}
                   onSelect={() => setNav({ filter: { ...getNav().filter, threads: value } })}
