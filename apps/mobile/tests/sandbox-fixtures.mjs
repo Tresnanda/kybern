@@ -54,7 +54,7 @@ export const limitCard = approval("a-limit", "s-starting", "kybern_sandbox_limit
   service: "boat",
   service_name: "Boat",
   status: { limit: { micros: 20_000_000, currency: "USD" }, spent_micros: 20_310_000, held_micros: 0, left_micros: 0, at_least: false, reached: true, month_start: AT, month_end: AT },
-  price_micros_per_hour: 34_000,
+  price_micros_per_hour: 36_000,
   currency: "USD",
 });
 
@@ -90,11 +90,11 @@ export const agentThreads = (now = Date.parse(AT)) => {
 export const agentsSummary = {
   thread_id: "lead",
   running: 5,
-  price_micros_per_hour: 248_000,
+  price_micros_per_hour: 70_000,
   currency: "USD",
   sandboxes: [
-    { box_id: "box-heavy", service: "boat", name: "acme-web-6", label: "heavy", state: "awake", agents: ["a-audit", "a-cart", "a-pay", "a-coupons"], price_micros_per_hour: 200_000, currency: "USD" },
-    { box_id: "box-tests", service: "instabox", name: "acme-web-7", label: "browser tests", state: "awake", agents: ["a-browser", "a-speed"], price_micros_per_hour: 48_000, currency: "USD" },
+    { box_id: "box-heavy", service: "boat", name: "acme-web-6", label: "heavy", state: "awake", agents: ["a-audit", "a-cart", "a-pay", "a-coupons"], price_micros_per_hour: 36_000, currency: "USD" },
+    { box_id: "box-tests", service: "instabox", name: "acme-web-7", label: "browser tests", state: "awake", agents: ["a-browser", "a-speed"], price_micros_per_hour: 34_000, currency: "USD" },
   ],
 };
 export const agentsCard = approval("a-agents", "lead", "kybern_sandbox_agents", {

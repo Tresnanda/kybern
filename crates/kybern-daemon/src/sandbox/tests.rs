@@ -23,6 +23,9 @@ use crate::network::harness::{Cluster, Node, eventually};
 #[cfg(unix)]
 mod sign_ins;
 
+#[cfg(target_os = "linux")]
+mod screen_lab;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 #[path = "agents_tests.rs"]
@@ -38,6 +41,9 @@ mod crashes;
 #[cfg(unix)]
 #[path = "group_tests.rs"]
 mod groups;
+#[cfg(unix)]
+#[path = "phone_host_tests.rs"]
+mod iphones;
 #[path = "keep_tests.rs"]
 mod kept;
 #[path = "left_tests.rs"]
@@ -45,6 +51,12 @@ mod left_behind;
 #[cfg(unix)]
 #[path = "list_tests.rs"]
 mod listed;
+#[cfg(unix)]
+#[path = "new_phone_tests.rs"]
+mod new_phones;
+#[cfg(unix)]
+#[path = "systems_tests.rs"]
+mod other_systems;
 #[cfg(unix)]
 #[path = "patrol_tests.rs"]
 mod patrolled;
@@ -772,8 +784,11 @@ async fn a_box_that_the_service_puts_to_sleep_shows_as_asleep() {
     world.service.script.reached("never").await;
     let box_id = world.box_of(id).await;
     world.service.falls_asleep(box_id).await;
-    let got = world.until("it shows", id, |got| got.thread.sandbox.as_ref().unwrap().stage == SandboxStage::Asleep).await;
-    assert_eq!(got.thread.status, ThreadStatus::Idle, "nothing runs in a box that sleeps");
+    // Nothing runs in a box that sleeps.
+    let rests = |got: &ThreadsGetResult| {
+        (got.thread.sandbox.as_ref().unwrap().stage, got.thread.status) == (SandboxStage::Asleep, ThreadStatus::Idle)
+    };
+    world.until("it shows", id, rests).await;
     assert_eq!(world.service.calls(Op::Wake), 1, "only the new box was waited for");
     world.send(id, "say two").await;
     world.says(id, "two").await;
@@ -1059,6 +1074,7 @@ async fn copies_of_a_prepared_box_have_identities_of_their_own() {
         name: name.into(),
         labels: Default::default(),
         size: None,
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     };
@@ -1152,6 +1168,88 @@ async fn a_page_and_an_app_in_the_box_can_be_previewed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_screen_of_a_box_opens_with_its_ticket_and_never_wakes_it() {
+    use tokio_tungstenite::connect_async;
+    let world = World::new().await;
+    let id = world.thread("say ready").await;
+    world.says(id, "ready").await;
+    let there = world.service.daemon(world.box_of(id).await).await.unwrap();
+    // One connection for both, as an app has: a ticket is its own.
+    let client = world.client().await;
+    let screen = client.call_raw("sandbox.screen.open", json!({ "thread_id": id })).await.unwrap();
+    let (ticket, path) = (screen["ticket"].as_str().unwrap().to_owned(), screen["path"].as_str().unwrap().to_owned());
+    assert_eq!(path, format!("/screen/{ticket}"));
+    let stream = |path: &str| format!("{}{path}/stream", world.home.http_url().replace("http", "ws"));
+    let (mut open, _) = connect_async(stream(&path)).await.unwrap();
+    let said = tokio::time::timeout(WAIT, open.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(said.to_text().unwrap()).unwrap()["type"], "state");
+    assert!(connect_async(stream(&format!("/screen/{}", Uuid::new_v4()))).await.is_err(), "no ticket, no picture");
+    // Its ticket is for the screen alone.
+    let other = reqwest::Client::new().get(format!("{}/preview-proxy/{ticket}/", world.home.http_url())).send().await.unwrap();
+    assert_eq!(other.status(), 404);
+
+    let drop = |name: &str| {
+        let url = format!("{}{path}/file?name={name}", world.home.http_url());
+        reqwest::Client::new().post(url).body("hello").send()
+    };
+    assert_eq!(drop("a.txt").await.unwrap().status(), 403, "looking isn't using");
+    client.call_raw("sandbox.screen.control", json!({ "thread_id": id, "ticket": ticket })).await.unwrap();
+    assert_eq!(drop("a.txt").await.unwrap().json::<Value>().await.unwrap(), json!({ "name": "a.txt" }));
+    assert_eq!(std::fs::read_to_string(there.paths.root.join("downloads/a.txt")).unwrap(), "hello");
+
+    assert_eq!((there.previews.live_of_thread(id), world.home.state.previews.live_of_thread(id)), (0, 0), "it keeps no box awake");
+    world.home.state.previews.revoke_thread(id);
+    let ended = async { while let Some(Ok(_)) = open.next().await {} };
+    tokio::time::timeout(WAIT, ended).await.expect("a ticket that was taken away ends the picture");
+
+    world.sleeps(id).await;
+    client.call_raw("sandbox.screen.open", json!({ "thread_id": id })).await.expect_err("a sleeping box isn't looked at");
+    assert_eq!(world.service.calls(Op::Wake), 1, "only the new box was waited for");
+    client.call_raw("sandbox.wake", json!({ "thread_id": id })).await.unwrap();
+    assert_eq!(world.service.calls(Op::Wake), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_phone_of_an_android_box_is_shown_and_used_through_its_home_and_never_wakes_it() {
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let world = World::new().await;
+    let id = world.thread("say ready").await;
+    world.says(id, "ready").await;
+    let box_id = world.box_of(id).await;
+    let there = world.service.daemon(box_id).await.unwrap();
+    // Any phone does for what passes through here, so the box gets the pretended one.
+    let _phone = crate::phones::pretend::Mac::for_daemon(&there.phones).await;
+    world.home.state.store.sandbox_box_update(box_id, |row| systems::set(row, Some(SandboxSystem::Android))).unwrap();
+    let client = world.client().await;
+    let phone_id = format!("box:{box_id}");
+    let list = async || {
+        let list = client.call_raw("phones.list", json!({ "open": true })).await.unwrap();
+        list["phones"].as_array().unwrap().iter().find(|phone| phone["id"] == phone_id.as_str()).cloned().expect("the box's phone")
+    };
+    let on = async {
+        while list().await["state"] != "on" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, on).await.expect("the phone of an awake box is on");
+
+    let screen = client.call_raw("phones.screen.open", json!({ "phone": phone_id })).await.unwrap();
+    let (ticket, path) = (screen["ticket"].as_str().unwrap(), screen["path"].as_str().unwrap());
+    client.call_raw("phones.screen.control", json!({ "ticket": ticket })).await.unwrap();
+    let url = format!("{}{path}/stream?high=1", world.home.http_url().replace("http", "ws"));
+    let (mut open, _) = connect_async(url).await.unwrap();
+    let picture = async { while !matches!(open.next().await.unwrap().unwrap(), Message::Binary(bytes) if bytes[5] == 1) {} };
+    tokio::time::timeout(WAIT, picture).await.expect("its picture comes through the home machine");
+
+    world.sleeps(id).await;
+    assert_eq!(list().await["state"], "off");
+    assert_eq!(list().await["sandbox"]["asleep"], true);
+    client.call_raw("phones.screen.open", json!({ "phone": phone_id })).await.expect_err("a sleeping box isn't looked at");
+    assert_eq!(world.service.calls(Op::Wake), 1, "only the new box was waited for");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_attachment_goes_along_to_the_box() {
     let world = World::new().await;
     let id = world.thread("say one").await;
@@ -1211,7 +1309,7 @@ async fn an_agent_in_a_box_reads_what_a_chip_names() {
     let got = world.says(id, "two").await;
     let heard = world.service.script.asked().pop().unwrap();
     assert!(heard.contains("Ship on Friday."), "{heard}");
-    assert!(heard.contains("sandbox can't do") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
+    assert!(heard.contains("no tools for the screen") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
     let kept = got.transcript.iter().rev().find_map(|entry| match entry {
         TranscriptEntry::User { message, .. } => Some(serde_json::to_value(message).unwrap()),
         _ => None,

@@ -93,6 +93,13 @@ pub mod features {
     /// pass `machine` to use apps here. Listed in presence only while that is true, so it is not part
     /// of [`ALL`].
     pub const COMPUTER_USE_V1: &str = "computer.use.v1";
+    /// Agents may use the phones of this machine, and it can have some, so another machine's agents may too. Listed in presence
+    /// only while that is true, so it is not part of [`ALL`].
+    pub const PHONES_AGENTS_V1: &str = "phones.agents.v1";
+    /// This machine can have phones, and nobody has said yet whether agents may use them. Another machine's agent can have its own
+    /// machine ask, and the answer comes here as a shared setting. Until then agents use none here. Listed in presence only while that
+    /// is true, so it is not part of [`ALL`].
+    pub const PHONES_ASK_V1: &str = "phones.ask.v1";
     /// A machine that asks for a session after it was removed is answered with the signed operations that
     /// removed it (a 403 with a `RemovalNotice` body), so one that was offline at its removal learns of it.
     /// A session request lists it in its `features` to ask for that answer.
@@ -129,6 +136,9 @@ pub mod features {
     pub const SANDBOX_GROUPS_V1: &str = "sandboxes.groups.v1";
     /// Makes sandboxes ahead of time and renames them: `sandboxes.create`, `.ahead`, `.retry`, `.delete` and `.rename`.
     pub const SANDBOX_AHEAD_V1: &str = "sandboxes.ahead.v1";
+    /// A new sandbox can run another system than the service's usual one: `SandboxServiceInfo.systems`, and `system` of
+    /// `SandboxRequest` and `sandboxes.create`. A daemon without it would make a standard one instead.
+    pub const SANDBOX_SYSTEMS_V1: &str = "sandbox.systems.v1";
     /// "Mark as done": `threads.update` takes `done`, and threads carry `done_at`.
     pub const THREADS_DONE_V1: &str = "threads.done.v1";
     /// Keeps the user's agent sign-ins for sandboxes: `peer.secrets.put` of a `sandbox.sign_in.*` record.
@@ -141,6 +151,12 @@ pub mod features {
     /// Lists its sandboxes themselves: `sandboxes.list`, `sandboxes.prepared.delete` and the `sandboxes.changed`
     /// notification. A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const SANDBOXES_LIST_V1: &str = "sandboxes.list.v1";
+    /// Shows the screen of a thread's sandbox: `ThreadSandbox.screen`, `sandbox.screen.open`, `sandbox.screen.control` and
+    /// `sandbox.wake`. A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const SANDBOX_SCREEN_V1: &str = "sandbox.screen.v1";
+    /// Phones beside the chat: `phones.list` and the other `phones.*` methods, and `Settings.phones`. A daemon feature, not a
+    /// network one, so it is not part of [`ALL`].
+    pub const PHONES_V1: &str = "phones.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

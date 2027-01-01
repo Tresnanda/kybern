@@ -181,6 +181,8 @@ pub struct Alone {
     pub since: DateTime<Utc>,
     /// It is being filled, so it neither sleeps nor goes by itself.
     pub making: bool,
+    /// It has a rule of its own for how long it runs, and that says now ([`super::phone_host`]).
+    pub over: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -424,7 +426,8 @@ impl BoxLife {
 
     fn decide(&mut self, now: DateTime<Utc>, looked: bool) -> Option<Action> {
         let unused = match self.alone {
-            Some(alone) => !alone.making && now - alone.since >= UNUSED,
+            // Its phone may be used every day.
+            Some(alone) => !alone.making && now - self.visited_at.map_or(alone.since, |at| at.max(alone.since)) >= UNUSED,
             None => self.threads.values().all(|member| !member.turn && now - member.last_used >= UNUSED),
         };
         if !self.ending && unused {
@@ -457,7 +460,8 @@ impl BoxLife {
             |member: &Member| !member.turn && (self.sleep_asked || (looked && !member.activity.any() && now - member.quiet_since >= IDLE));
         let safe = |member: &Member| !member.unsaved || member.save.failures >= SLEEP_ANYWAY;
         let left = self.visited_at.is_none_or(|at| now - at >= VISITOR_IDLE);
-        if !(self.sleep_asked || (left && now - self.awake_since >= IDLE))
+        let over = self.alone.is_some_and(|alone| alone.over);
+        if !(self.sleep_asked || over || (left && now - self.awake_since >= IDLE))
             || !self.threads.values().all(|member| quiet(member) && safe(member))
         {
             return None;

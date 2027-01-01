@@ -16,6 +16,7 @@ use crate::rpc::{Problem, RpcError};
 use crate::sandbox_agents::SandboxAgentSettings;
 use crate::sandbox_cost::{SandboxLost, SandboxMonthlyLimit};
 use crate::sandbox_sign_in::SandboxSignInFrom;
+use crate::sandbox_systems::SandboxSystem;
 use crate::{PermissionMode, ProjectId, ProviderKind, ThreadId, ThreadStatus};
 
 /// `Problem.subject` of sandbox failures, so clients can word them (`packages/kybern-client/src/problems.ts`).
@@ -36,6 +37,8 @@ pub mod sandbox_subjects {
     pub const PLAN_LIMIT: &str = "sandbox_plan_limit";
     /// The service has no machine free right now.
     pub const NO_CAPACITY: &str = "sandbox_no_capacity";
+    /// The account has nothing saved that a Mac with Xcode can start from.
+    pub const NO_MAC: &str = "sandbox_no_mac";
     /// Too many requests or starts just now.
     pub const RATE_LIMITED: &str = "sandbox_rate_limited";
     /// The box no longer exists at the service.
@@ -174,6 +177,9 @@ pub struct ThreadSandbox {
     /// How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for, so it is the service's usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// What the box runs, when it isn't the standard system. The thread's next box has it too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox_systems::known_system")]
+    pub system: Option<SandboxSystem>,
     /// What the service last said about the box.
     pub state: SandboxBoxState,
     pub stage: SandboxStage,
@@ -186,10 +192,14 @@ pub struct ThreadSandbox {
     /// While `stage` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
+    /// Its box has a screen that `sandbox.screen.open` shows. It stays while the box sleeps. Absent: it has none, the box was
+    /// never reached, or its daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_screen")]
+    pub screen: Option<SandboxScreen>,
     /// When `stage` began.
     pub since: DateTime<Utc>,
-    /// Its box was made from nothing because of the service's own agent sign-ins, which no copy has. So starting it takes
-    /// longer: the project's setup steps run in it.
+    /// Its box was made from nothing, because of the service's own agent sign-ins, which no copy has, or because of its
+    /// system. So starting it takes longer: the project's setup steps run in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slow_start: bool,
     /// The sign-in the user chose for the agent when the sandbox was made ([`SandboxRequest::sign_in`]). It stays with the
@@ -207,11 +217,13 @@ impl ThreadSandbox {
             name: None,
             checkout: None,
             size: None,
+            system: None,
             state: SandboxBoxState::Starting,
             stage: SandboxStage::Starting,
             step: Some(SandboxStep::CreatingBox),
             progress: None,
             problem: None,
+            screen: None,
             since: now,
             slow_start: false,
             sign_in: None,
@@ -231,6 +243,11 @@ pub struct SandboxRequest {
     /// How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// What the new box runs, one of `SandboxServiceInfo.systems`. Absent: the standard system, and then one made ahead of
+    /// time with another system is passed over. Not together with `box_id`: a box keeps what it has. Needs
+    /// `sandbox.systems.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SandboxSystem>,
     /// Which of the agent's two sign-ins the new box uses, whatever the settings say; the other one never takes over by
     /// itself. Absent: the one the settings say. Not together with `box_id`: a box keeps what it has. Needs
     /// `sandbox.sign_in_choice.v1`.
@@ -330,6 +347,9 @@ pub struct BoxOpenResult {
     /// The daemon's last starts, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<BoxDaemonStart>,
+    /// The box has a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_screen")]
+    pub screen: Option<SandboxScreen>,
 }
 
 /// One start of a box daemon. A box that lost power can come back without its last events, and numbers new ones the same.
@@ -441,6 +461,51 @@ pub struct SandboxLeftOut {
     pub path: String,
     /// `secret`, `too_large`, `unsafe_path`, `nested_repository`, `unreadable`, `unfinished_merge` or `stash`.
     pub reason: String,
+}
+
+/// Whose screen a thread sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxScreen {
+    /// The threads of the box share one.
+    Shared,
+    /// Each agent session has its own (t3os).
+    Own,
+}
+
+/// A kind of screen that a newer daemon names reads as none.
+fn known_screen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxScreen>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// `sandbox.screen.open`: watch the screen of a thread's sandbox. It never wakes one. What is shown, and what goes wrong, comes on
+/// the stream itself, because the first time the sandbox has to get the program that sends its picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenOpenParams {
+    pub thread_id: crate::ThreadId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenOpenResult {
+    /// Lets one client watch. `sandbox.screen.control` lets it use the mouse and keyboard too, `previews.close` ends it.
+    pub ticket: String,
+    /// The ticket's address on this daemon, `/screen/<ticket>`. The picture is the WebSocket `stream` below it, a dropped file
+    /// is a `POST` to `file`.
+    pub path: String,
+}
+
+/// `sandbox.screen.control`: this ticket may use the mouse, the keyboard, the clipboard and drop files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenControlParams {
+    pub thread_id: crate::ThreadId,
+    pub ticket: String,
+}
+
+/// `sandbox.wake`: wake a sleeping sandbox because somebody wants to look at it. It answers once the sandbox can be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxWakeParams {
+    pub thread_id: crate::ThreadId,
 }
 
 /// `sandbox.sleep`: save what is unsaved, then put the sandbox to sleep.

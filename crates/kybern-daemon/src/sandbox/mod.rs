@@ -39,6 +39,8 @@ pub mod list;
 pub mod models;
 pub mod names;
 mod patrol;
+mod paused;
+pub mod phone_host;
 pub mod place;
 mod power_loss;
 pub mod prepare;
@@ -60,6 +62,7 @@ pub mod sign_in;
 pub mod sizes;
 pub mod skills;
 mod stages;
+pub mod systems;
 #[cfg(test)]
 mod tests;
 #[cfg_attr(any(test, not(target_os = "linux")), allow(dead_code))]
@@ -168,6 +171,8 @@ pub struct BoxHandle {
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
     /// The connection to it, while there is one. A place has it only once its thread is open in the box.
     link: Mutex<Option<Arc<Link>>>,
+    /// The last look at the box got no answer. Its connection can stay open after the box stopped.
+    silent: AtomicBool,
     /// Its daemon is older than the program installed in it.
     older: Mutex<Option<renew::Older>>,
     /// Connect to it again, so that such a daemon gives way.
@@ -240,6 +245,8 @@ pub struct Sandboxes {
     pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
     pub calls: calls::Calls,
+    /// What the Macs that run are used for.
+    pub macs: phone_host::Macs,
     timing: RwLock<SandboxTiming>,
     /// Opens the account connected at a service, with the key this machine has now.
     open: OnceLock<OpenService>,
@@ -305,6 +312,7 @@ impl Default for Sandboxes {
             patrol: Default::default(),
             shared: Default::default(),
             calls: Default::default(),
+            macs: Default::default(),
             timing: RwLock::default(),
             open: OnceLock::new(),
             has_sign_ins: OnceLock::new(),
@@ -484,6 +492,16 @@ impl Sandboxes {
         Ok(sizes::offered(&facts))
     }
 
+    /// The same for a new one with this system: an iPhone's Mac is none of the usual ones.
+    pub async fn sizes_for(&self, service: &str, system: Option<SandboxSystem>) -> Result<Vec<SandboxSizeInfo>, Problem> {
+        if system != Some(SandboxSystem::Iphone) {
+            return self.sizes(service).await;
+        }
+        let told = |error: ServiceError| error.about(SandboxSystem::Iphone).problem(services::name(service));
+        let mac = self.service(service).map_err(told)?.mac().await.map_err(told)?;
+        Ok(vec![sizes::info(&mac, true)])
+    }
+
     /// An account was connected: boxes that waited for it carry on.
     pub fn look_again(&self) {
         for handle in lock(&self.boxes).values() {
@@ -531,6 +549,7 @@ impl Sandboxes {
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
                 link: Mutex::default(),
+                silent: AtomicBool::new(false),
                 older: Mutex::default(),
                 renew: AtomicBool::new(false),
             });
@@ -650,6 +669,25 @@ impl Sandboxes {
         lock(&self.boxes).get(&box_id)?.link()
     }
 
+    /// The connection to a box whose phone somebody needs, which is woken for it, also when no thread is in it. `None`: it isn't
+    /// there yet.
+    pub async fn wake_box(&self, box_id: Uuid) -> Option<Arc<Link>> {
+        let handle = lock(&self.boxes).get(&box_id).cloned()?;
+        let _waits = Waiter::new(&handle.waiting);
+        if handle.link().is_none() {
+            handle.want();
+        }
+        let there = async {
+            loop {
+                if let Some(link) = handle.link() {
+                    return link;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(self.timing().wake, there).await.ok()
+    }
+
     /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that
     /// isn't awake is an answer, given at once.
     pub async fn link(&self, store: &Store, thread_id: ThreadId, wake: bool) -> Result<Arc<Link>, Box<Problem>> {
@@ -713,6 +751,7 @@ pub async fn run(state: AppState) {
             for row in boxes {
                 names::fill_in(&state, &row);
                 if ahead::is_ahead(&row) {
+                    phone_host::forget_start(&state, &row);
                     state.sandboxes.add_alone(row.id, ahead::is_making(&state.store, row.id));
                 }
                 for place in state.store.sandbox_box_threads(row.id).unwrap_or_default() {

@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 /// Bumped with every wording change so a changed guide is a deliberate act.
-pub(crate) const GUIDE_VERSION: u32 = 39;
+pub(crate) const GUIDE_VERSION: u32 = 40;
 
 /// Hard ceiling for the rendered guide (about 3.5k tokens at 4 bytes a token, 1.3k of them the Kybern UI section).
 #[cfg(test)]
@@ -397,6 +397,13 @@ pub(crate) fn render(tools: &GuideTools) -> String {
              - Nothing is pushed to a shared remote to move work between machines.\n",
         );
     }
+    if tools.has("kybern_computer_act") && tools.place == Place::Sandbox {
+        out.push_str(
+            "\n## The screen\n\
+             Your sandbox has a screen with a browser, and the user can watch it. To use or try out an app as a person would, use the `kybern_computer_*` tools (start with `kybern_computer_apps`), not xdotool or scrot. \
+             Agents here share the screen and take turns; end your turn when you are done with it.\n",
+        );
+    }
     if tools.has("kybern_request_secret") {
         out.push_str(
             "\n## Secrets\n\
@@ -425,7 +432,7 @@ pub(crate) fn render(tools: &GuideTools) -> String {
             out.push_str("- A low-risk choice the user may be away for: `kybern_ask_user` with a default and `deadline_seconds`.\n");
         }
     }
-    if tools.has("kybern_computer_act") {
+    if tools.has("kybern_computer_act") && tools.place != Place::Sandbox {
         out.push_str(
             "\n## The user's computer\n\
              Use and open apps with the `kybern_computer_*` tools (start with `kybern_computer_apps`), not shell commands. Kybern asks the user to approve each app.\n",
@@ -481,7 +488,7 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent_guide_full.golden.txt"),
             include_str!("agent_guide_full.golden.txt"),
         );
-        assert_eq!(GUIDE_VERSION, 39);
+        assert_eq!(GUIDE_VERSION, 40);
     }
 
     #[test]
@@ -579,6 +586,8 @@ mod tests {
         assert!(mcp.contains("the card asks the user for them"), "keys are typed on the card, not set by hand");
         assert!(!none.contains("## MCP servers"), "only while the gateway is on");
 
+        let in_sandbox = render(&GuideTools::from_names(["kybern_computer_act"]).at(Place::Sandbox));
+        assert!(in_sandbox.contains("## The screen") && !in_sandbox.contains("The user's computer"));
         let computer = guide_for(&["kybern_computer_act"]);
         assert!(computer.contains("kybern_computer_apps") && !computer.contains("## Notes and tasks"));
         assert!(computer.contains("## The user's computer") && !computer.contains("pass `machine`"), "no machines, no forwarding advice");

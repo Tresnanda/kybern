@@ -230,6 +230,7 @@ fn spec() -> BoxSpec {
         name: "acme-web-1".into(),
         labels: Default::default(),
         size: Some("small".into()),
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     }
@@ -443,4 +444,24 @@ async fn a_box_that_is_up_says_since_when() {
     assert_eq!(service.state(ID).await.unwrap().running_since, None);
     assert_eq!(service.state(ID).await.unwrap().running_since, None);
     assert_eq!(fake.seen(&format!("GET /sandboxes/{ID}"))[0].query, "include=awakeSince");
+}
+
+#[tokio::test]
+async fn only_a_stop_by_its_timer_is_known_to_be_boats_own() {
+    let fake = Fake::start().await;
+    let service = BoatKind::at(&fake.base).connect(KEY);
+    let stops = |state: &str, at: &str| {
+        let (status, mut answer) = labelled(state);
+        answer["sandbox"]["archiveAfter"] = json!(at);
+        (status, answer)
+    };
+    let (past, coming) = ("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z");
+    fake.on(
+        &format!("GET /sandboxes/{ID}"),
+        [stops("archived", past), stops("archived", coming), stops("ready", past), labelled("archived")],
+    );
+    assert_eq!(service.paused(ID).await.unwrap().map(|why| why.kind), Some(ServiceErrorKind::Paused));
+    for _ in 0..3 {
+        assert_eq!(service.paused(ID).await.unwrap(), None);
+    }
 }

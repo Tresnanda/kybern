@@ -58,7 +58,7 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
   const thoughts = blocks.every(isThought) ? blocks : null
   const [, setThoughtOpen] = useRowState(`thinking:${first.id}`, false)
   const toggle = () => { if (!open && !thoughts) markTreeOpen(); if (thoughts) setThoughtOpen(!open); setOpen(!open) }
-  const summary = useMemo(() => runSummary(blocks, liveThinkingId, waiting), [blocks, liveThinkingId, waiting])
+  const summary = useMemo(() => runSummary(blocks, liveThinkingId, waiting, ctx.sandbox), [blocks, liveThinkingId, waiting, ctx.sandbox])
   const tree = useTreeSlot()
   // Its own entrance only outside an opening group (whose stagger it then follows), and only when it just arrived.
   const fresh = useFresh(first.at)
@@ -140,7 +140,7 @@ const ToolChipRow = memo(function ToolChipRow({ block, ctx }: { block: ToolBlock
   const [open, setOpen] = useRowState(`tool:${block.id}`, false)
   const task = ctx.tasksByToolCall.get(block.call.id)
   const active = !!task && isTaskActive(task)
-  const view = useMemo(() => toolView(block, active), [block, active])
+  const view = useMemo(() => toolView(block, active, ctx.sandbox), [block, active, ctx.sandbox])
   const target = useMemo(() => (view.surface || view.item ? null : toolTarget(block.call, view.activity)), [block.call, view])
   const counts = useMemo(() => (view.activity.kind === 'edit' || view.activity.kind === 'write' ? toolLineCounts(block.call) : null), [block.call, view.activity.kind])
   const children = ctx.childrenByParent.get(block.call.id) ?? []

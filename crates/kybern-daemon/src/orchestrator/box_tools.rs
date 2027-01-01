@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::sandbox_tools::{PULL_REQUEST_TOOL, ToolCall};
 use super::*;
+use crate::computer::ComputerUse;
 use crate::sandbox::allow::TOOLS;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
@@ -95,6 +96,9 @@ pub(crate) fn definitions(blocks: bool) -> Vec<NativeToolDefinition> {
             properties.retain(|name, _| !without.contains(&name.as_str()));
         }
     }
+    if crate::screen::display::driver().is_some() {
+        tools.extend(ComputerUse::sandbox_tool_definitions());
+    }
     tools.push(NativeToolDefinition {
         name: PULL_REQUEST_TOOL.into(),
         description: concat!(
@@ -134,6 +138,18 @@ impl Orchestrator {
     ) -> Result<Value> {
         let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("native tool caller thread no longer exists"))?;
         let session = live.session_instance_id;
+        if ComputerUse::is_tool(name) {
+            let does = ComputerUse::does(name, &arguments);
+            let turn = self
+                .inner
+                .screens
+                .computer_call(&self.inner.store, thread_id, thread.provider_session_id.as_deref(), call_id, does)
+                .await?;
+            return self.computer_call(&thread, turn_id, live, session, name, arguments, Some(turn)).await;
+        }
+        if crate::phones::agent::is_tool(name) {
+            return self.phone_from_box(home, &thread, turn_id, live, name, arguments).await;
+        }
         if HERE.contains(&name) {
             return self.dispatch_native_tool(&thread, turn_id, live, session, name, arguments).await;
         }
@@ -218,10 +234,12 @@ mod tests {
     fn a_box_gets_only_what_its_home_machine_runs_for_it() {
         let tools = definitions(true);
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-        for (name, _) in TOOLS {
+        let phone_tools = crate::phones::agent::definitions();
+        let phones: Vec<&str> = phone_tools.iter().map(|tool| tool.name.as_str()).collect();
+        for (name, _) in TOOLS.iter().filter(|(name, _)| !phones.contains(name)) {
             assert!(names.contains(name), "{name} is allowed but not offered");
         }
-        assert_eq!(names.len(), TOOLS.len() + HERE.len(), "{names:?}");
+        assert_eq!(names.len(), TOOLS.len() - phones.len() + HERE.len(), "{names:?}");
         for tool in &tools {
             for gone in ["machine", "scope", "project_id", "mcp_server", "workspace", "account", "service"] {
                 assert!(tool.input_schema["properties"].get(gone).is_none(), "{} takes {gone}", tool.name);

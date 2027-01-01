@@ -64,7 +64,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_CONTROL, VK_MENU, VK_SHIFT,
+    TrackMouseEvent, VK_CONTROL, VK_MENU, VK_RMENU, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1726,7 +1726,8 @@ impl Doc {
             let mut key = 0u32;
             unsafe { args.VirtualKey(&mut key)? };
             let held = |vk: u16| unsafe { GetKeyState(vk as i32) } < 0;
-            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !held(VK_CONTROL.0) {
+            // AltGr is Ctrl and the right Alt, and types a character: AltGr+P is ö on US-International.
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !held(VK_CONTROL.0) || held(VK_RMENU.0) {
                 return Ok(());
             }
             let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();

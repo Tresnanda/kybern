@@ -1,4 +1,5 @@
-//! The CuaDriver backend: `CuaDriver.app` over `cua-driver mcp` on macOS.
+//! The CuaDriver backend: `CuaDriver.app` over `cua-driver mcp` on macOS,
+//! and the CuaDriver that a sandbox came with ([`sandbox`]).
 //!
 //! Kybern never bundles the driver. It owns CuaDriver's own daemon when it
 //! started it (so it can stop it when idle and apply the cursor setting) and
@@ -8,6 +9,7 @@
 pub(crate) mod driver;
 pub(crate) mod macos;
 mod parse;
+mod sandbox;
 
 use std::process::Stdio;
 use std::sync::Arc;
@@ -42,6 +44,8 @@ pub(crate) struct CuaDriverBackend {
 
 struct Inner {
     settings: SettingsStore,
+    /// In a sandbox: its own CuaDriver, on its screen.
+    sandbox: bool,
     client: Mutex<Option<Arc<DriverClient>>>,
     /// Whether Kybern launched CuaDriver's daemon, so it stops it on release.
     /// A daemon that was already running belongs to someone else.
@@ -53,9 +57,14 @@ struct Inner {
 
 impl CuaDriverBackend {
     pub(crate) fn new(settings: SettingsStore) -> Self {
+        Self::over(settings, false)
+    }
+
+    fn over(settings: SettingsStore, sandbox: bool) -> Self {
         Self {
             inner: Arc::new(Inner {
                 settings,
+                sandbox,
                 client: Mutex::new(None),
                 owns_daemon: AtomicBool::new(false),
                 daemon_cursor: AtomicBool::new(false),
@@ -82,6 +91,11 @@ impl CuaDriverBackend {
             return Ok(client.clone());
         }
         *slot = None;
+        if self.inner.sandbox {
+            let client = Arc::new(sandbox::start().await?);
+            *slot = Some(client.clone());
+            return Ok(client);
+        }
         let installation = Installation::find()
             .ok_or_else(|| anyhow!("CuaDriver is not installed. Ask the user to install it in Kybern Settings → Computer use."))?;
         ensure!(
@@ -137,7 +151,10 @@ impl CuaDriverBackend {
             None => json!({}),
         };
         let result = client.call_ok("list_windows", arguments).await?;
-        Ok(parse_windows(result.structured.get("windows")))
+        let mut windows = parse_windows(result.structured.get("windows"));
+        // The window manager of instabox's desktop has one that nobody sees.
+        windows.retain(|window| !self.inner.sandbox || window.app != "Xfwm4");
+        Ok(windows)
     }
 }
 
@@ -161,6 +178,9 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
     }
 
     fn installed(&self) -> bool {
+        if self.inner.sandbox {
+            return crate::screen::display::driver().is_some();
+        }
         Installation::find().is_some_and(|installation| installation.version_supported())
     }
 
@@ -404,6 +424,10 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
     }
 
     async fn apps(&self) -> Result<Vec<AppInfo>> {
+        if self.inner.sandbox {
+            // Ids are for consent and notes, which a sandbox doesn't have.
+            return Ok(Vec::new());
+        }
         let client = self.client().await?;
         let result = client.call_ok("list_apps", json!({})).await?;
         Ok(result
@@ -426,15 +450,24 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
     }
 
     async fn app_id_of(&self, pid: i64) -> Option<String> {
+        if self.inner.sandbox {
+            return None;
+        }
         macos::regular_app_bundle(pid).await
     }
 
     async fn find_app(&self, requested: &str) -> Option<(String, String)> {
+        if self.inner.sandbox {
+            return None;
+        }
         macos::spotlight_app(requested).await
     }
 
     async fn launch(&self, app: &str, app_id: Option<&str>) -> Result<Launched> {
         let client = self.client().await?;
+        if self.inner.sandbox {
+            return self.open_in_sandbox(&client, app).await;
+        }
         let arguments = match app_id {
             Some(bundle) => json!({ "bundle_id": bundle }),
             None => json!({ "name": app }),
@@ -465,6 +498,11 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
         if let Some(query) = options.query {
             request["query"] = json!(query);
         }
+        if self.inner.sandbox {
+            sandbox::read_all(&mut request);
+            let result = client.call_ok("get_window_state", request).await?;
+            return Ok(WindowRead { snapshot: parse::parse_linux(result.structured.clone()), image: image_of(&result) });
+        }
         let result = client.call_ok("get_window_state", request).await?;
         Ok(WindowRead { snapshot: parse::parse_snapshot(&result.structured), image: image_of(&result) })
     }
@@ -486,7 +524,7 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
         let (pid, window_id) = (target.pid, target.window_id);
         let delivery = mode.as_str();
         let window = json!({ "kind": "window", "pid": pid, "window_id": window_id });
-        let (tool, arguments) = match act {
+        let (tool, mut arguments) = match act {
             Act::Press { token, button, count } => match (*count, button) {
                 (2, _) => ("double_click", json!({ "pid": pid, "window_id": window_id, "element_token": token, "session": session })),
                 (_, Button::Right) => {
@@ -548,8 +586,13 @@ impl super::backend::ComputerBackend for CuaDriverBackend {
             }
             Act::Menu { path } => ("invoke_menu", json!({ "pid": pid, "window_id": window_id, "path": path, "session": session })),
         };
+        if self.inner.sandbox && tool != "invoke_menu" {
+            // On a Mac the tools without it choose for themselves.
+            arguments["delivery_mode"] = json!(delivery);
+        }
         let result = client.call(tool, arguments).await?;
-        Ok(outcome_of(&result))
+        let outcome = outcome_of(&result);
+        Ok(if self.inner.sandbox { sandbox::outcome(&result, outcome) } else { outcome })
     }
 }
 

@@ -50,11 +50,49 @@ pub enum Op {
     GrowDisk,
     List,
     KeepAwake,
+    KeepMac,
+}
+
+const MACS: [SandboxSystemInfo; 2] = [
+    SandboxSystemInfo {
+        system: SandboxSystem::Standard,
+        in_chats: true,
+        min_cpus: None,
+        min_memory_mb: None,
+        without_service_sign_ins: false,
+    },
+    SandboxSystemInfo {
+        system: SandboxSystem::Iphone,
+        in_chats: false,
+        min_cpus: None,
+        min_memory_mb: None,
+        without_service_sign_ins: true,
+    },
+];
+
+fn mac_size() -> SizeFacts {
+    SizeFacts {
+        id: "mac-small".into(),
+        cpus: 6,
+        memory_mb: 12_288,
+        disk_gb: None,
+        price_micros_per_hour: Some(1_200_000),
+        currency: Some("USD".into()),
+        default: false,
+        mac: true,
+    }
+}
+
+/// When the run of a new Mac ends.
+fn guard(spec: &BoxSpec) -> Option<chrono::DateTime<chrono::Utc>> {
+    (spec.system == SandboxSystem::Iphone).then(|| chrono::Utc::now() + MAC_GUARD)
 }
 
 pub struct FakeService {
     dir: TempDir,
     pub script: Script,
+    /// The boxes run the agents of this machine instead of [`Script`], with the home folder of whoever runs it.
+    pub real_agents: std::sync::atomic::AtomicBool,
     boxes: tokio::sync::Mutex<BTreeMap<String, FakeBox>>,
     wires: Mutex<HashMap<Uuid, Arc<Wire>>>,
     failures: Mutex<HashMap<Op, VecDeque<Option<ServiceErrorKind>>>>,
@@ -67,6 +105,10 @@ pub struct FakeService {
     missed: AtomicUsize,
     capabilities: Mutex<Capabilities>,
     account: Mutex<FakeAccount>,
+    /// The saved Mac that new ones start from. Without one none is made.
+    saved_mac: AtomicBool,
+    /// Its Xcode came without iOS.
+    pub mac_without_ios: AtomicBool,
 }
 
 /// What the account is signed in to at the service itself.
@@ -106,8 +148,14 @@ struct FakeBox {
     wire: Arc<Wire>,
     /// All that its disk has after the next kill ([`FakeService::has_written`]).
     written: Option<PathBuf>,
+    /// Why the service put it to sleep by itself ([`FakeService::pauses`]).
+    paused: Option<ServiceErrorKind>,
     /// Until when the home machine asked the service to leave it awake.
     lease: Option<chrono::DateTime<chrono::Utc>>,
+    /// How often it was given what its system lacks.
+    tools: usize,
+    /// For a Mac that runs: when its run ends by itself, whatever anybody does but [`SandboxService::keep_mac`].
+    ends: Option<chrono::DateTime<chrono::Utc>>,
     /// Since when it runs, if the service is to say it.
     running_since: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -120,6 +168,8 @@ struct Daemon {
     /// The program in the box is a newer one ([`FakeService::is_updated`]).
     older: bool,
     runtime: Option<tokio::runtime::Runtime>,
+    #[cfg(unix)]
+    _mac: Option<crate::phones::pretend::Mac>,
 }
 
 impl Daemon {
@@ -147,6 +197,7 @@ impl FakeService {
         Arc::new(Self {
             dir,
             script: Script::default(),
+            real_agents: Default::default(),
             boxes: Default::default(),
             wires: Default::default(),
             failures: Default::default(),
@@ -166,8 +217,11 @@ impl FakeService {
                 sign_ins_bring_others: false,
                 activity_probe: None,
                 grow_disk: None,
+                systems: &[],
             }),
             account: Mutex::default(),
+            saved_mac: AtomicBool::new(false),
+            mac_without_ios: AtomicBool::new(false),
         })
     }
 
@@ -204,6 +258,24 @@ impl FakeService {
     pub async fn sign_ins(&self, box_id: Uuid) -> BTreeSet<ProviderKind> {
         let boxes = self.boxes.lock().await;
         boxes.values().find(|one| one.spec.id == box_id).expect("a box").sign_ins.clone()
+    }
+
+    /// The account has a saved Mac with Xcode, or has it no more.
+    pub fn saves_mac(&self, yes: bool) {
+        self.set_capabilities(|can| can.systems = &MACS);
+        self.saved_mac.store(yes, Ordering::SeqCst);
+    }
+
+    /// Whether this one runs, and costs money.
+    #[cfg(unix)]
+    pub async fn runs(&self, box_id: Uuid) -> bool {
+        self.boxes.lock().await.values().any(|one| one.spec.id == box_id && one.state == SandboxBoxState::Awake)
+    }
+
+    /// How many boxes run now.
+    #[cfg(unix)]
+    pub async fn running(&self) -> usize {
+        self.boxes.lock().await.values().filter(|one| one.state == SandboxBoxState::Awake).count()
     }
 
     /// The next call of `op` fails this way. More calls queue up.
@@ -262,6 +334,7 @@ impl FakeService {
             name: "a copy".into(),
             labels: Default::default(),
             size: None,
+            system: Default::default(),
             service_sign_ins: Default::default(),
             needed_sign_ins: Default::default(),
         };
@@ -277,7 +350,10 @@ impl FakeService {
             links: HashMap::new(),
             wire: Default::default(),
             written: None,
+            paused: None,
+            tools: 0,
             lease: None,
+            ends: None,
             running_since: None,
         };
         self.boxes.lock().await.insert(id.clone(), one);
@@ -329,6 +405,13 @@ impl FakeService {
         boxes.values().find(|one| one.spec.id == box_id).expect("a box").spec.clone()
     }
 
+    /// How often the box was given what its system lacks ([`super::systems::tools_command`]).
+    #[cfg(unix)]
+    pub async fn tools(&self, box_id: Uuid) -> usize {
+        let boxes = self.boxes.lock().await;
+        boxes.values().find(|one| one.spec.id == box_id).expect("a box").tools
+    }
+
     /// The box's `work_dir`.
     pub async fn work_dir(&self, box_id: Uuid) -> PathBuf {
         let boxes = self.boxes.lock().await;
@@ -370,6 +453,21 @@ impl FakeService {
         let mut boxes = self.boxes.lock().await;
         let one = boxes.values_mut().find(|one| one.spec.id == box_id).expect("a box");
         self.rest(one).await;
+    }
+
+    /// The service puts the box to sleep by itself, and says why. Unlike after [`Self::falls_asleep`], it is known that
+    /// nobody asked for it.
+    pub async fn pauses(&self, box_id: Uuid, why: ServiceErrorKind) {
+        self.falls_asleep(box_id).await;
+        self.boxes.lock().await.values_mut().find(|one| one.spec.id == box_id).expect("a box").paused = Some(why);
+    }
+
+    /// The same behind a gateway that keeps the connection open: nothing ends, and nothing is answered.
+    pub async fn pauses_in_silence(&self, box_id: Uuid, why: ServiceErrorKind) {
+        let mut boxes = self.boxes.lock().await;
+        let one = boxes.values_mut().find(|one| one.spec.id == box_id).expect("a box");
+        one.wire.tamper(|_| Vec::new());
+        (one.state, one.paused) = (SandboxBoxState::Asleep, Some(why));
     }
 
     /// Somebody wakes the box at the service itself. `since`: when, as the service says it.
@@ -449,9 +547,9 @@ impl FakeService {
     }
 
     async fn rest(&self, one: &mut FakeBox) {
-        one.state = SandboxBoxState::Asleep;
+        (one.state, one.paused) = (SandboxBoxState::Asleep, None);
         // As a service does with what it was asked for before.
-        (one.lease, one.running_since) = (None, None);
+        (one.lease, one.running_since, one.ends) = (None, None, None);
         for (_, (_, open)) in one.links.drain() {
             open.cancel();
         }
@@ -504,7 +602,10 @@ impl FakeService {
             links: HashMap::new(),
             wire: self.wire(spec.id),
             written: None,
+            paused: None,
+            tools: 0,
             lease: None,
+            ends: guard(spec),
             running_since: None,
         };
         let info = self.info(&id, &one);
@@ -537,16 +638,19 @@ impl FakeService {
             }
             self.kill(one).await;
         }
-        let (dir, script) = (one.dir.clone(), self.script.clone());
+        let (is_mac, without_ios) = (one.spec.system == SandboxSystem::Iphone, self.mac_without_ios.load(Ordering::SeqCst));
+        let (dir, script, real) = (one.dir.clone(), self.script.clone(), self.real_agents.load(Ordering::SeqCst));
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let running = runtime.spawn(async move {
             let data = box_mode::data_dir(&dir, id);
             std::fs::create_dir_all(&data)?;
             box_mode::remove_other_boxes(&dir, id)?;
-            let mut drivers = DriverRegistry::default();
-            drivers.register(Arc::new(script.clone()));
-            for agent in [ProviderKind::Codex, ProviderKind::Antigravity] {
-                drivers.register(Arc::new(Other(agent, script.clone())));
+            let mut drivers = if real { DriverRegistry::with_cache_dir(&data.join("cache")) } else { DriverRegistry::default() };
+            if !real {
+                drivers.register(Arc::new(script.clone()));
+                for agent in [ProviderKind::Codex, ProviderKind::Antigravity] {
+                    drivers.register(Arc::new(Other(agent, script.clone())));
+                }
             }
             let state = AppState::initialize_box(&Paths::resolve(Some(data))?, drivers)?;
             state.skill_homes.set(Default::default(), dir.clone());
@@ -554,6 +658,9 @@ impl FakeService {
             // The agent keeps its conversations in the box's own home folder.
             let agent_home = dir.join(".claude").to_string_lossy().into_owned();
             state.settings.update(|settings| {
+                if real {
+                    return None;
+                }
                 let mut settings = settings.clone();
                 settings.providers.entry(ProviderKind::ClaudeCode).or_default().env.insert("CLAUDE_CONFIG_DIR".into(), agent_home);
                 // Antigravity's sign-in is a file in the box's home, never in the home of whoever runs the tests.
@@ -568,12 +675,29 @@ impl FakeService {
                 }
                 Some((settings, ()))
             })?;
+            // Before anything looks for the phones of the computer that runs the tests.
+            #[cfg(unix)]
+            let mac = if is_mac { Some(crate::phones::pretend::Mac::for_daemon(&state.phones).await) } else { None };
+            #[cfg(unix)]
+            if let Some(mac) = &mac {
+                if without_ios { mac.has_no_ios() } else { mac.is_off() }
+            }
+            #[cfg(not(unix))]
+            let (mac, _) = ((), (is_mac, without_ios));
             let (started, _) = box_mode::serve(&state, TcpListener::bind("127.0.0.1:0").await?).await?;
-            anyhow::Ok((state, started))
+            anyhow::Ok((state, started, mac))
         });
         match running.await? {
-            Ok((state, started)) => {
-                one.daemon = Some(Daemon { id, state, started: started.clone(), older: false, runtime: Some(runtime) });
+            Ok((state, started, _mac)) => {
+                one.daemon = Some(Daemon {
+                    id,
+                    state,
+                    started: started.clone(),
+                    older: false,
+                    runtime: Some(runtime),
+                    #[cfg(unix)]
+                    _mac,
+                });
                 Ok(started)
             }
             Err(error) => {
@@ -635,8 +759,16 @@ impl SandboxService for FakeService {
             price_micros_per_hour: Some(price),
             currency: Some("USD".into()),
             default,
+            mac: false,
         };
-        Ok(vec![size("small", 2, 50_000, true), size("large", 8, 200_000, false)])
+        Ok(vec![size("small", 2, 50_000, true), size("large", 8, 200_000, false), mac_size()])
+    }
+
+    async fn mac(&self) -> Result<SizeFacts> {
+        if !self.saved_mac.load(Ordering::SeqCst) {
+            return Err(ServiceError::new(ServiceErrorKind::NoMac, "no saved Mac"));
+        }
+        Ok(SizeFacts { default: true, ..mac_size() })
     }
 
     async fn agent_sign_ins(&self) -> Result<Option<BTreeSet<ProviderKind>>> {
@@ -646,7 +778,15 @@ impl SandboxService for FakeService {
 
     async fn create(&self, spec: &BoxSpec) -> Result<BoxInfo> {
         self.begin(Op::Create)?;
-        let made = self.make(&self.image(), spec, &mut *self.boxes.lock().await).await?;
+        let is_mac = spec.system == SandboxSystem::Iphone;
+        if is_mac {
+            let size = self.mac().await?.id;
+            assert_eq!(spec.size.as_deref(), Some(size.as_str()), "the size whose price the person saw");
+            assert!(spec.service_sign_ins.is_empty(), "nobody is signed in on a Mac");
+        }
+        let from = if is_mac { self.dir.path().join("mac") } else { self.image() };
+        std::fs::create_dir_all(&from).unwrap();
+        let made = self.make(&from, spec, &mut *self.boxes.lock().await).await?;
         self.end(Op::Create).await.map(|()| made)
     }
 
@@ -681,6 +821,12 @@ impl SandboxService for FakeService {
         })
     }
 
+    async fn paused(&self, id: &str) -> Result<Option<ServiceError>> {
+        let boxes = self.boxes.lock().await;
+        let why = boxes.get(id).filter(|one| one.state == SandboxBoxState::Asleep).and_then(|one| one.paused);
+        Ok(why.map(|kind| ServiceError::new(kind, "the test paused it")))
+    }
+
     async fn list(&self) -> Result<Vec<BoxInfo>> {
         self.begin(Op::List)?;
         Ok(self.boxes.lock().await.iter().map(|(id, one)| self.info(id, one)).collect())
@@ -690,6 +836,7 @@ impl SandboxService for FakeService {
         self.begin(Op::Wake)?;
         let mut boxes = self.boxes.lock().await;
         let one = boxes.get_mut(id).ok_or_else(gone)?;
+        one.ends = one.ends.or_else(|| guard(&one.spec));
         one.state = SandboxBoxState::Awake;
         Ok(self.info(id, one))
     }
@@ -736,6 +883,11 @@ impl SandboxService for FakeService {
                 Err(error) => CommandOutput { status: 1, stdout: Vec::new(), stderr: format!("{error:#}").into_bytes(), cut: false },
             });
         }
+        if super::systems::brings_tools(command) {
+            // It would change the machine that runs the tests, or load from the internet.
+            one.tools += 1;
+            return Ok(CommandOutput { status: 0, stdout: b"ready\n".to_vec(), stderr: Vec::new(), cut: false });
+        }
         let dir = one.dir.clone();
         drop(boxes);
         let mut run = tokio::process::Command::new(&command.argv[0]).no_window();
@@ -771,14 +923,25 @@ impl SandboxService for FakeService {
 
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<chrono::DateTime<chrono::Utc>> {
         self.begin(Op::KeepAwake)?;
+        let system = self.boxes.lock().await.get(id).map(|one| one.spec.system);
+        assert_ne!(system, Some(SandboxSystem::Iphone), "a lease doesn't keep a Mac on, and nothing else should");
         let longest = self.capabilities().keep_awake.ok_or_else(|| ServiceError::new(ServiceErrorKind::Unsupported, "no"))?;
         let until = chrono::Utc::now() + wanted.min(longest);
         self.boxes.lock().await.get_mut(id).ok_or_else(gone)?.lease = Some(until);
         Ok(until)
     }
 
+    async fn keep_mac(&self, id: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.begin(Op::KeepMac)?;
+        let mut boxes = self.boxes.lock().await;
+        let one = awake(boxes.get_mut(id))?;
+        one.ends = guard(&one.spec);
+        one.ends.ok_or_else(|| ServiceError::new(ServiceErrorKind::Unsupported, "no Mac"))
+    }
+
     async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {
         self.begin(Op::GrowDisk)?;
+        assert_ne!(self.boxes.lock().await.get(id).map(|one| one.spec.system), Some(SandboxSystem::Iphone), "a Mac's disk stays as it is");
         {
             let mut boxes = self.boxes.lock().await;
             let one = awake(boxes.get_mut(id))?;
@@ -1141,6 +1304,13 @@ impl Script {
 
     /// Use one of Kybern's tools as the newest session of `thread` does. `Err`: the tool says what is wrong.
     pub async fn tool(&self, thread: ThreadId, name: &str, arguments: Value) -> Result<Value, String> {
+        let content = self.content(thread, name, arguments).await?;
+        let text = content[0]["text"].as_str().unwrap_or_default();
+        Ok(serde_json::from_str(text).unwrap_or_else(|_| text.into()))
+    }
+
+    /// The same, with everything that the tool gives: texts and pictures.
+    pub async fn content(&self, thread: ThreadId, name: &str, arguments: Value) -> Result<Vec<Value>, String> {
         let bridge = self.session(thread).native_tool_bridge.expect("a session with tools");
         let call =
             json!({ "jsonrpc": "2.0", "id": Uuid::now_v7(), "method": "tools/call", "params": { "name": name, "arguments": arguments } });
@@ -1148,10 +1318,10 @@ impl Script {
         let request = request.header("accept", "application/json, text/event-stream");
         let answer = request.bearer_auth(bridge.authorization.unwrap()).send().await.unwrap().text().await.unwrap();
         let answer: Value = serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{name}: {answer}"));
-        let Some(text) = answer["result"]["content"][0]["text"].as_str() else { return Err(answer["error"]["message"].to_string()) };
+        let Some(content) = answer["result"]["content"].as_array() else { return Err(answer["error"]["message"].to_string()) };
         match answer["result"]["isError"] == true {
-            true => Err(text.into()),
-            false => Ok(serde_json::from_str(text).unwrap_or_else(|_| text.into())),
+            true => Err(content[0]["text"].as_str().unwrap_or_default().into()),
+            false => Ok(content.clone()),
         }
     }
 
@@ -1343,6 +1513,8 @@ impl Turn {
                     let id = self.tool("Bash", json!({ "command": command })).await;
                     self.done(id, printed.into(), false).await;
                 }
+                // A command that goes on until the turn ends.
+                "running" => drop(self.tool("Bash", json!({ "command": rest })).await),
                 "picture" => {
                     let bytes = Script::picture(rest.trim().parse().unwrap_or(0));
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);

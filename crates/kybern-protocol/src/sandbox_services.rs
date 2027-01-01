@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::login_broker::SecretsPushMachine;
 use crate::model::ThreadId;
 use crate::rpc::Problem;
+use crate::sandbox_systems::SandboxSystemInfo;
 
 /// A service Kybern can rent boxes from, and the account connected at it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -42,6 +43,10 @@ pub struct SandboxServiceInfo {
     /// How a new sandbox starts there. Absent: not connected, or it isn't known yet whether the service has agent sign-ins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<SandboxStart>,
+    /// What a new sandbox can run there, the standard system first. Empty where there is nothing to choose. Needs
+    /// `sandbox.systems.v1`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sandbox_systems::known_systems")]
+    pub systems: Vec<SandboxSystemInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

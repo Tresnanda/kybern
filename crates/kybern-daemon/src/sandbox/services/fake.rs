@@ -73,6 +73,9 @@ impl Fake {
 
 async fn answer(State(script): State<Arc<Mutex<Script>>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let call = format!("{method} {}", uri.path());
+    // As instabox does for every change of a machine.
+    let needs_key = method == Method::PATCH && uri.path().starts_with("/v1/machines/");
+    let keyless = needs_key && !headers.contains_key("idempotency-key");
     let mut script = script.lock().unwrap();
     script.seen.push(Seen {
         call: call.clone(),
@@ -80,6 +83,10 @@ async fn answer(State(script): State<Arc<Mutex<Script>>>, method: Method, uri: U
         headers,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     });
+    if keyless {
+        let error = serde_json::json!({ "code": "bad_request", "message": "Idempotency-Key header is required" });
+        return (StatusCode::BAD_REQUEST, serde_json::json!({ "error": error }).to_string()).into_response();
+    }
     let Some(answers) = script.answers.get_mut(&call) else {
         // No service says this, so a call a test didn't expect can't pass for one of its refusals.
         return (StatusCode::IM_A_TEAPOT, format!("no recorded answer for {call}")).into_response();

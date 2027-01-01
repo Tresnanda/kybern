@@ -19,11 +19,13 @@ use super::*;
 use crate::sandbox::fill::Start;
 use crate::sandbox::life::Event;
 use crate::sandbox::shared::heard;
-use crate::sandbox::{ahead, cost, names, place, project, save, services, worker};
+use crate::sandbox::{ahead, cost, names, place, project, save, services, systems, worker};
 
 /// The sandbox an agent gets for its children when it names none.
 const USUAL: &str = "main";
 const MAX_LABEL: usize = 32;
+/// The same when its sandbox would cost too much.
+const USE_ANOTHER: &str = "Use a sandbox that is awake (kybern_agent_capabilities lists them) or workspace \"worktree\", or ask the user";
 
 /// What `kybern_agent_delegate` said about the sandbox.
 pub(super) struct SandboxAsk {
@@ -31,11 +33,12 @@ pub(super) struct SandboxAsk {
     pub sandbox: Option<String>,
     pub service: Option<String>,
     pub size: Option<String>,
+    pub system: Option<String>,
 }
 
 pub(super) enum Choice {
     Join(Box<SandboxBoxRow>),
-    New { service: String, label: String, size: SandboxSizeInfo },
+    New { service: String, label: String, size: SandboxSizeInfo, system: Option<SandboxSystem> },
 }
 
 /// The place of a new thread that an agent asked for.
@@ -96,6 +99,11 @@ pub(super) fn settled_key(thread_id: ThreadId) -> String {
     format!("sandbox_settled:{thread_id}")
 }
 
+/// The turn that had not ended when the parent was told that its agent stopped.
+fn cut_key(thread_id: ThreadId) -> String {
+    format!("sandbox_cut:{thread_id}")
+}
+
 fn in_sandbox(thread: &Thread) -> bool {
     thread.delegation.as_ref().is_some_and(|info| info.workspace == DelegationWorkspace::Sandbox)
 }
@@ -138,7 +146,7 @@ impl Orchestrator {
     // ---- may an agent use sandboxes ----
 
     /// Why agents of this project can't use sandboxes at all, in words for an agent.
-    fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
+    pub(super) fn sandboxes_unusable(&self, project: &Project) -> Result<Option<String>> {
         let settings = self.inner.settings.get();
         if !settings.sandboxes.enabled {
             return Ok(Some("Sandboxes are turned off. The user can turn them on in Settings → Sandboxes.".into()));
@@ -211,9 +219,9 @@ impl Orchestrator {
             }
             DaemonAnswer::Decided(_) => bail!("The user declined sandboxes for agents. Don't ask again. {instead}"),
             DaemonAnswer::TurnEnded => bail!("The turn ended before the user answered. Nothing was started."),
-            DaemonAnswer::Pending => bail!(
-                "Waiting for the user to allow sandboxes for agents. The question is still open; call this tool again with the same arguments after the user answers."
-            ),
+            DaemonAnswer::Pending => {
+                bail!("The user hasn't answered yet whether agents may use sandboxes. {}", crate::phones::agent::CALL_AGAIN)
+            }
         }
     }
 
@@ -234,12 +242,46 @@ impl Orchestrator {
 
     /// At the user's monthly limit an agent neither makes a sandbox nor wakes one. A person is asked about a new one
     /// (`sandbox::cost::may_create`), and may always wake one.
-    fn sandbox_may_spend(&self, what: &str) -> Result<()> {
+    pub(super) fn sandbox_may_spend(&self, what: &str) -> Result<()> {
+        self.sandbox_may_spend_or(what, USE_ANOTHER)
+    }
+
+    /// `instead`: what the agent can do, and last that it can ask the user.
+    pub(super) fn sandbox_may_spend_or(&self, what: &str, instead: &str) -> Result<()> {
         let Some(status) = cost::status_now(self)?.filter(|status| status.reached) else { return Ok(()) };
         bail!(
-            "Sandboxes reached the user's limit of {} for this month, so agents can't {what}. Use a sandbox that is awake (kybern_agent_capabilities lists them) or workspace \"worktree\", or ask the user to raise the limit in Settings → Sandboxes.",
+            "Sandboxes reached the user's limit of {} for this month, so agents can't {what}. {instead} to raise the limit in Settings → Sandboxes.",
             cost::shown(&status.limit)
         )
+    }
+
+    /// Agents may have one more sandbox: of how many there are, and of what they cost.
+    fn ensure_room_for_one_more(&self, instead: &str, instead_of_paying: &str) -> Result<()> {
+        let (made, most) = (self.agent_sandboxes()?, self.inner.settings.get().sandboxes.agents.max_sandboxes);
+        ensure!(
+            made < most,
+            "Agents already have {made} sandboxes, the most they may have at once (max {most}; sleeping ones count). {instead} to delete one or to raise the limit in Settings → Sandboxes."
+        );
+        self.sandbox_may_spend_or("make another one", instead_of_paying)
+    }
+
+    /// The size of a sandbox that an agent wants for the phone in it, under the limits for all sandboxes of agents.
+    pub(super) async fn phone_sandbox_size(&self, service: &str, system: &SandboxSystemInfo) -> Result<SandboxSizeInfo> {
+        self.ensure_room_for_one_more("Ask the user", "Ask the user")?;
+        let max_cpus = self.inner.settings.get().sandboxes.agents.max_cpus;
+        let sizes = self.inner.sandboxes.sizes_for(service, Some(system.system)).await.map_err(sandbox::SandboxRefusal)?;
+        let enough = |size: &&SandboxSizeInfo| {
+            system.min_cpus.is_none_or(|least| size.cpus >= least) && system.min_memory_mb.is_none_or(|least| size.memory_mb >= least)
+        };
+        let fits = sizes.iter().filter(enough).filter(|size| may_choose(size, max_cpus));
+        fits.min_by_key(|size| (!size.default, size.price_micros_per_hour.unwrap_or(i64::MAX), size.cpus)).cloned().ok_or_else(|| {
+            anyhow!(
+                "{} sandboxes need {} CPUs or more at {}, and agents may make sandboxes with at most {max_cpus}. Ask the user to raise the limit on CPUs in Settings → Sandboxes.",
+                system.system.name(),
+                system.min_cpus.or_else(|| sizes.iter().map(|size| size.cpus).min()).unwrap_or(1),
+                services::name(service)
+            )
+        })
     }
 
     /// Whether an agent that works in a sandbox has a parent which waits for its result.
@@ -280,13 +322,20 @@ impl Orchestrator {
     pub(super) async fn choose_sandbox(&self, caller: &Thread, project: &Project, agent: ProviderKind, ask: &SandboxAsk) -> Result<Choice> {
         let given = |value: &Option<String>| value.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
         let (wanted, service, size) = (given(&ask.sandbox), given(&ask.service), given(&ask.size));
+        let system = given(&ask.system)
+            .map(|id| {
+                let all = systems::for_threads().map(SandboxSystem::id).collect::<Vec<_>>().join(", ");
+                let named = SandboxSystem::parse(&id.to_lowercase()).filter(|system| system.holds_threads());
+                named.ok_or_else(|| anyhow!("There is no system {id:?}. Pass one of: {all}."))
+            })
+            .transpose()?;
         self.ensure_room_in_sandboxes(caller)?;
         if caller.sandbox.is_some() {
             let (own, _) = self.inner.store.sandbox_box_of(caller.id)?.ok_or_else(|| anyhow!("Your sandbox is gone. End your turn."))?;
             let is_own = |wanted: String| wanted == own.id.to_string() || is_called(&own, &wanted);
             ensure!(
-                service.is_none() && size.is_none() && wanted.is_none_or(is_own),
-                "You work in a sandbox yourself, so the agents you start work in the same one. Leave sandbox, service and size out."
+                service.is_none() && size.is_none() && system.is_none() && wanted.is_none_or(is_own),
+                "You work in a sandbox yourself, so the agents you start work in the same one. Leave sandbox, service, size and system out."
             );
             ensure!(own.closing_at.is_none(), "This sandbox is being deleted. End your turn.");
             return Ok(Choice::Join(own.into()));
@@ -297,7 +346,9 @@ impl Orchestrator {
         // The usual one is always the caller's own, also when the user has a sandbox that is called so.
         let by_name = wanted.is_some();
         let wanted = wanted.unwrap_or_else(|| USUAL.into());
-        let open = |row: &SandboxBoxRow| row.deleted_at.is_none() && row.closing_at.is_none() && row.project_id == project.id;
+        let open = |row: &SandboxBoxRow| {
+            row.deleted_at.is_none() && row.closing_at.is_none() && row.project_id == project.id && systems::of(row).holds_threads()
+        };
         let there = match wanted.parse::<Uuid>() {
             Ok(id) => {
                 Some(self.inner.store.sandbox_box(id)?.filter(open).ok_or_else(|| {
@@ -341,13 +392,18 @@ impl Orchestrator {
                 size.is_none_or(|size| row.size.as_deref() == Some(&size)),
                 "Sandbox {wanted} exists already, and its size can't change. Leave size out, or use another name for a new sandbox."
             );
+            ensure!(
+                system.is_none_or(|system| systems::is(&row, system)),
+                "Sandbox {wanted} exists already and runs {}, which can't change. Leave system out, or use another name for a new sandbox.",
+                systems::of(&row).name()
+            );
             if row.state == SandboxBoxState::Asleep {
                 self.sandbox_may_spend(&format!("wake sandbox {wanted}"))?;
             }
             return Ok(Choice::Join(row.into()));
         }
         // One that was made for the project ahead of time, when nothing speaks for another one.
-        if !by_name && let Some(row) = ahead::to_join(self, project.id, agent, service.as_deref(), size.as_deref()).await? {
+        if !by_name && let Some(row) = ahead::to_join(self, project.id, agent, service.as_deref(), size.as_deref(), system).await? {
             if row.state == SandboxBoxState::Asleep {
                 self.sandbox_may_spend("wake a sandbox")?;
             }
@@ -383,25 +439,30 @@ impl Orchestrator {
                 size.id
             );
         }
-        let made = self.agent_sandboxes()?;
-        ensure!(
-            made < limits.max_sandboxes,
-            "Agents already have {made} sandboxes, the most they may have at once (max {}; sleeping ones count). Put this agent into one of them (kybern_agent_capabilities lists those of this project), or ask the user to delete one or to raise the limit in Settings → Sandboxes.",
-            limits.max_sandboxes
-        );
-        self.sandbox_may_spend("make another one")?;
-        Ok(Choice::New { service, label: wanted, size: size.clone() })
+        let request = SandboxRequest { service, box_id: None, new: true, size: Some(size.id.clone()), system, sign_in: None };
+        self.sandbox_system(Some(&request), Some(size))?;
+        let service = request.service;
+        self.ensure_room_for_one_more(
+            "Put this agent into one of them (kybern_agent_capabilities lists those of this project), or ask the user",
+            USE_ANOTHER,
+        )?;
+        Ok(Choice::New { service, label: wanted, size: size.clone(), system })
     }
 
     /// Put a new thread into the sandbox that was chosen for it.
     pub(super) fn attach_agent(&self, thread: &mut Thread, project: &Project, place: &AgentPlace) -> Result<()> {
         let request = match &place.choice {
             Choice::Join(row) => {
-                SandboxRequest { service: row.service.clone(), box_id: Some(row.id), new: false, size: None, sign_in: None }
+                SandboxRequest { service: row.service.clone(), box_id: Some(row.id), new: false, size: None, system: None, sign_in: None }
             }
-            Choice::New { service, size, .. } => {
-                SandboxRequest { service: service.clone(), box_id: None, new: true, size: Some(size.id.clone()), sign_in: None }
-            }
+            Choice::New { service, size, system, .. } => SandboxRequest {
+                service: service.clone(),
+                box_id: None,
+                new: true,
+                size: Some(size.id.clone()),
+                system: *system,
+                sign_in: None,
+            },
         };
         let starts: BTreeMap<&String, Start> = place.bases.iter().map(|(path, base)| (path, Start::Commit(base.clone()))).collect();
         let (key, start) = match place.bases.get("") {
@@ -477,7 +538,11 @@ impl Orchestrator {
         );
         let row = match choice {
             Choice::Join(row) => (**row).clone(),
-            Choice::New { service, .. } => SandboxBoxRow::new(service, project.id, "", Utc::now()),
+            Choice::New { service, system, .. } => {
+                let mut row = SandboxBoxRow::new(service, project.id, "", Utc::now());
+                systems::set(&mut row, *system);
+                row
+            }
         };
         self.inner.sandboxes.has_sign_in(agent, row).await.map_err(|problem| {
             self.say_sign_in_missing(caller, agent, &problem);
@@ -598,11 +663,17 @@ impl Orchestrator {
                 Ok(Ok(sizes)) => sizes.iter().map(|size| size_view(size, limits.agents.max_cpus)).collect(),
                 _ => json!("not known right now"),
             };
-            offered.push(json!({ "service": id, "sizes": sizes }));
+            let mut one = json!({ "service": id, "sizes": sizes });
+            let systems = self.inner.sandboxes.service(&id).map(|service| service.capabilities().systems).unwrap_or_default();
+            if !systems.is_empty() {
+                let for_threads = systems.iter().filter(|one| one.system.holds_threads());
+                one["systems"] = json!(for_threads.map(system_view).collect::<Vec<_>>());
+            }
+            offered.push(one);
         }
         let mut there = Vec::new();
         for row in self.inner.store.sandbox_boxes()? {
-            if row.project_id != project.id || row.deleted_at.is_some() || row.closing_at.is_some() {
+            if row.project_id != project.id || row.deleted_at.is_some() || row.closing_at.is_some() || !systems::of(&row).holds_threads() {
                 continue;
             }
             let yours = row.data["caller"] == caller.id.to_string().as_str();
@@ -612,6 +683,7 @@ impl Orchestrator {
                 "your_name": label_of(&row).filter(|_| yours),
                 "service": row.service,
                 "size": row.size,
+                "system": systems::of(&row).unusual(),
                 "state": row.state,
                 "agents": self.agents_in(row.id)?,
             }));
@@ -990,13 +1062,45 @@ impl Orchestrator {
         self.fail_sandbox_child(thread_id, why).await
     }
 
+    /// The box runs again, and the turn in it that the parent was told is over goes on, or got to its end: its parent gets the result after all.
+    pub(crate) fn sandbox_works_again(&self, thread_id: ThreadId) {
+        let cut = move |this: &Self| this.inner.store.meta_get(&cut_key(thread_id)).ok().flatten().filter(|cut| !cut.is_empty());
+        if cut(self).is_none() {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let reopened = async {
+                {
+                    // After its end was told, if that is still under way.
+                    let _one = this.inner.sandboxes.settling.lock().await;
+                    let (Some(cut), Some((turn_id, _, outcome))) = (cut(&this), this.last_turn(thread_id)?) else { return Ok(()) };
+                    if cut != turn_id.to_string() || outcome.is_some_and(|outcome| !still_working::ended_well(&outcome)) {
+                        return Ok(());
+                    }
+                    this.inner.store.meta_set(&cut_key(thread_id), "")?;
+                    this.delegation_reopen_from(thread_id, DelegationStatus::Failed)?;
+                }
+                // Its work can have been saved meanwhile.
+                this.settle_sandbox_child(thread_id, true).await
+            };
+            if let Err(error) = reopened.await {
+                tracing::warn!(%thread_id, error = format!("{error:#}"), "could not take an agent up again whose sandbox slept");
+            }
+        });
+    }
+
     /// Tell the parent that its agent failed. The caller holds `settling`.
     async fn fail_sandbox_child(&self, thread_id: ThreadId, why: String) -> Result<()> {
         let Some(child) = self.inner.store.thread_get(thread_id)?.filter(|child| in_sandbox(child) && is_running(child)) else {
             return Ok(());
         };
-        let turn_id = self.last_turn(thread_id)?.map_or_else(Uuid::nil, |(turn_id, ..)| turn_id);
+        let last = self.last_turn(thread_id)?;
+        let turn_id = last.as_ref().map_or_else(Uuid::nil, |(turn_id, ..)| *turn_id);
         self.inner.store.meta_set(&settled_key(thread_id), &turn_id.to_string())?;
+        if matches!(last, Some((.., None))) {
+            self.inner.store.meta_set(&cut_key(thread_id), &turn_id.to_string())?;
+        }
         self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None, Finished::default()).await
     }
 
@@ -1027,6 +1131,21 @@ fn size_view(size: &SandboxSizeInfo, max_cpus: u32) -> Value {
     view
 }
 
+fn system_view(one: &SandboxSystemInfo) -> Value {
+    let what = match one.system {
+        SandboxSystem::Standard => "the usual one, with every tool; starts fastest",
+        SandboxSystem::Omarchy => "Arch Linux with the Omarchy desktop",
+        SandboxSystem::T3os => "Ubuntu set up for agents",
+        SandboxSystem::Android => "the usual one with an Android 14 phone, to test apps with adb",
+        SandboxSystem::Iphone => "no place to work in",
+    };
+    let mut view = json!({ "system": one.system, "what": what });
+    if let Some(cpus) = one.min_cpus {
+        view["min_cpus"] = cpus.into();
+    }
+    view
+}
+
 /// Tell a session that its agents can work in sandboxes: `kybern_agent_delegate` gets what is needed for it. Sessions
 /// that can't use sandboxes don't pay for the text.
 pub(super) fn offer_sandboxes(tools: &mut [kybern_drivers::NativeToolDefinition]) {
@@ -1040,6 +1159,7 @@ pub(super) fn offer_sandboxes(tools: &mut [kybern_drivers::NativeToolDefinition]
     properties["sandbox"] = json!({"type":["string","null"],"description":"Sandbox workspace only: a name of your own for a sandbox, such as heavy; the first use makes it and later calls with the same name share it. Or the name or id of a sandbox of this project. Omit for the one all your agents share."});
     properties["service"] = json!({"type":["string","null"],"description":"A new sandbox's service, when several are connected."});
     properties["size"] = json!({"type":["string","null"],"description":"A new sandbox's size, by its id in kybern_agent_capabilities; defaults to the service's usual one."});
+    properties["system"] = json!({"enum":["standard","omarchy","t3os","android",null],"description":"A new sandbox's system, where kybern_agent_capabilities lists several; defaults to standard. Others start slower, so only for work that needs one, such as android to test an app."});
 }
 
 #[cfg(test)]

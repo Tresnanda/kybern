@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Problem, ProjectId, SandboxBoxState, SandboxProgress, SandboxStep};
+use crate::{Problem, ProjectId, SandboxBoxState, SandboxProgress, SandboxStep, SandboxSystem};
 
 /// Sent with a [`SandboxAhead`] whenever one changes.
 pub const SANDBOX_AHEAD_CHANGED_NOTIFICATION: &str = "sandboxes.ahead.changed";
@@ -34,6 +34,9 @@ pub struct SandboxAhead {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// What it runs, when that isn't the standard system.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox_systems::known_system")]
+    pub system: Option<SandboxSystem>,
     /// What the service last said about the box.
     pub state: SandboxBoxState,
     pub stage: SandboxAheadStage,
@@ -65,6 +68,9 @@ pub struct SandboxesCreateParams {
     /// An id from `sandboxes.sizes`. Absent: the usual size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    /// One of `SandboxServiceInfo.systems`. Absent: the standard system. Needs `sandbox.systems.v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SandboxSystem>,
     /// Absent: the project's name and a number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

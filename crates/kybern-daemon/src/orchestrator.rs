@@ -60,6 +60,9 @@ mod note_tidy;
 mod notes;
 mod older;
 mod omp_recovery;
+mod phone_permission;
+mod phone_sandboxes;
+pub(crate) mod phone_tools;
 mod pick_request;
 mod project_map;
 pub(crate) mod provision;
@@ -294,6 +297,9 @@ impl Orchestrator {
                 .owns_app_tool_turn(thread_id, &live, None)
                 .await
                 .ok_or_else(|| anyhow!("native tool request has no active owning turn"))?;
+            if crate::phones::agent::is_tool(name) {
+                crate::phones::agent::without_own(&mut arguments);
+            }
             if let Some(home) = self.inner.home_line.clone() {
                 return self.tool_from_box(&home, thread_id, &live, turn_id, call_id, name, arguments).await;
             }
@@ -437,17 +443,11 @@ impl Orchestrator {
                 }
                 return Ok(outcome.result);
             }
+            if crate::phones::agent::is_tool(name) {
+                return self.phone_call(thread, turn_id, &live, name, arguments).await;
+            }
             if crate::computer::ComputerUse::is_tool(name) {
-                let consent = ComputerConsent { orchestrator: self, thread_id, turn_id, live: live.clone() };
-                let ctx = crate::computer::CallContext {
-                    thread_id,
-                    permission_mode: thread.permission_mode,
-                    session_instance_id,
-                    turn_id,
-                    consent: &consent,
-                    ready_elsewhere: self.computer_machines(thread),
-                };
-                return self.inner.computer.execute(ctx, name, arguments).await;
+                return self.computer_call(thread, turn_id, &live, session_instance_id, name, arguments, None).await;
             }
             if crate::secrets::is_tool(name) {
                 return self.execute_request_secret(thread, turn_id, &live, arguments).await;
@@ -664,6 +664,9 @@ struct Inner {
     requests: crate::requests::RequestHub,
     /// Preview tickets, revoked when a thread is archived.
     previews: Arc<crate::previews::tickets::PreviewTickets>,
+    /// In a box: its screen, and which agent's turn it is there.
+    screens: Arc<crate::screen::Screens>,
+    phones: Arc<crate::phones::Phones>,
     /// Account plan limits per provider, forwarded as `usage.limits.changed`.
     usage: crate::usage::UsageMonitor,
     /// Serializes task writes, including the run tracker that `emit` calls.
@@ -886,7 +889,7 @@ impl Orchestrator {
         }
         // The tools are in this session but not set up on this machine: they reach another one.
         let remote_only = live.computer_tools && !self.inner.computer.locally_offerable();
-        let computer = crate::computer::ComputerUse::expand_mention(message, live.computer_tools, remote_only);
+        let computer = self.inner.computer.expand_mention(message, live.computer_tools, remote_only);
         let items = match self.expand_item_mentions(computer.as_ref().unwrap_or(message)) {
             Some(expanded) => std::borrow::Cow::Owned(expanded),
             None => match computer {
@@ -986,9 +989,15 @@ struct ComputerConsent<'a> {
     thread_id: ThreadId,
     turn_id: TurnId,
     live: Arc<LiveSession>,
+    /// In a sandbox: its turn on the screen.
+    turn: Option<crate::screen::MyTurn<'a>>,
 }
 
 impl crate::computer::ConsentGate for ComputerConsent<'_> {
+    fn in_the_way(&self) -> futures::future::BoxFuture<'_, Option<String>> {
+        Box::pin(async move { self.turn.as_ref()?.in_the_way().await })
+    }
+
     fn ask(&self, request: crate::computer::ConsentRequest) -> futures::future::BoxFuture<'_, Result<crate::computer::ConsentAnswer>> {
         Box::pin(self.orchestrator.ask_computer_consent(self.thread_id, self.turn_id, &self.live, request))
     }
@@ -1247,6 +1256,7 @@ impl Orchestrator {
             HashSet::new()
         });
         let kept_images = crate::kept_images::KeptImages::new(store.clone());
+        let phones = Arc::new(crate::phones::Phones::new(paths.root.clone(), false, settings.clone(), store.clone()));
         Self {
             inner: Arc::new(Inner {
                 commands: std::sync::Mutex::new(()),
@@ -1288,6 +1298,8 @@ impl Orchestrator {
                 preview_requests: tokio::sync::broadcast::channel(64).0,
                 requests: Default::default(),
                 previews: Arc::default(),
+                screens: Arc::default(),
+                phones,
                 usage,
                 task_writes: std::sync::Mutex::new(()),
                 task_threads: std::sync::Mutex::new(task_threads),
@@ -1324,6 +1336,16 @@ impl Orchestrator {
         self
     }
 
+    pub fn with_phones(mut self, phones: Arc<crate::phones::Phones>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("the phones must be installed before cloning the orchestrator").phones = phones;
+        self
+    }
+
+    pub fn with_screens(mut self, screens: Arc<crate::screen::Screens>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("the screens must be installed before cloning the orchestrator").screens = screens;
+        self
+    }
+
     pub fn with_previews(mut self, previews: Arc<crate::previews::tickets::PreviewTickets>) -> Self {
         Arc::get_mut(&mut self.inner).expect("preview tickets must be installed before cloning the orchestrator").previews = previews;
         self
@@ -1347,7 +1369,9 @@ impl Orchestrator {
 
     /// This daemon is in a box: its agents' tools are `home`'s.
     pub fn with_home_line(mut self, home: Arc<crate::sandbox::box_mode::HomeLine>) -> Self {
-        Arc::get_mut(&mut self.inner).expect("the home line must be installed before cloning the orchestrator").home_line = Some(home);
+        let inner = Arc::get_mut(&mut self.inner).expect("the home line must be installed before cloning the orchestrator");
+        inner.home_line = Some(home);
+        inner.computer = crate::computer::ComputerUse::in_sandbox(inner.settings.clone());
         self
     }
 
@@ -2221,7 +2245,8 @@ impl Orchestrator {
             None => self.ensure_free_chat_project()?,
         };
         self.sandbox_admit(&params, &project)?;
-        self.sandbox_size(params.sandbox.as_ref()).await?;
+        let size = self.sandbox_size(params.sandbox.as_ref()).await?;
+        self.sandbox_system(params.sandbox.as_ref(), size.as_ref())?;
         let in_sandbox = params.sandbox.is_some();
         let settings = self.inner.settings.get();
         let permission_mode = params.permission_mode.unwrap_or(settings.default_permission_mode);
@@ -4200,6 +4225,10 @@ impl Orchestrator {
             match approvals.get(&approval_id) {
                 Some(entry) if entry.decision.borrow().is_some() => return Err(anyhow!("approval already resolved")),
                 Some(entry) => {
+                    if approval.tool_name == PHONES_AGENTS_TOOL {
+                        anyhow::ensure!(answered_by.is_none(), "only the user can answer this");
+                        self.phones_answered(&decision)?;
+                    }
                     entry.decision.send_replace(Some(decision.clone()));
                     true
                 }
@@ -5208,7 +5237,10 @@ impl Orchestrator {
                 restrictions: restrictions.clone(),
             })
         } else if let (Some(gateway), Some(from_home)) = (&self.inner.native_tools, &from_home) {
-            let tools = box_tools::definitions(from_home.guide);
+            let mut tools = box_tools::definitions(from_home.guide);
+            if from_home.phones || self.inner.phones.offers_agents() {
+                tools.extend(crate::phones::agent::definitions());
+            }
             let guide = from_home.guide.then(|| self.guide_text(&tools, &restrictions, crate::agent_guide::Place::Sandbox));
             Some(gateway.register_coordinator(thread.id, session_instance_id, tools, restrictions, coordinator_instructions, guide)?)
         } else {
@@ -5242,6 +5274,9 @@ impl Orchestrator {
                     }
                     if thread.coordinator_project_id.is_some() {
                         tools.extend(lead_proposals::tool_definitions());
+                    }
+                    if self.phone_tools_offered(thread) {
+                        tools.extend(crate::phones::agent::definitions());
                     }
                     self.offer_machine_tools(thread, &mut tools);
                     let place = if sandboxes { crate::agent_guide::Place::HomeWithSandboxes } else { crate::agent_guide::Place::Home };
@@ -5416,13 +5451,19 @@ impl Orchestrator {
         &self,
         thread_id: ThreadId,
         session_instance_id: Uuid,
-        path: Option<&str>,
+        old_path: Option<&str>,
     ) -> Option<std::collections::BTreeMap<String, String>> {
         let gateway = self.inner.native_tools.as_ref()?;
         let cli = crate::askpass::find_cli()?;
         let dir = crate::browser_open::install_openers(&self.inner.paths.root, &cli).ok()?;
         let (url, token) = gateway.register_browser(thread_id, session_instance_id)?;
-        Some(crate::browser_open::session_env(&dir, &url, &token, path))
+        // In a box: its commands wait for their turn on the screen.
+        let in_box = self.inner.home_line.as_ref();
+        let mut env =
+            in_box.and_then(|_| crate::screen::hold::session_env(&self.inner.paths.root, &cli, &url, old_path)).unwrap_or_default();
+        let path = env.remove("PATH");
+        env.extend(crate::browser_open::session_env(&dir, &url, &token, path.as_deref().or(old_path)));
+        Some(env)
     }
 
     /// A machine that is in a network with others can run tools there (design §6.3). A thread another
@@ -5443,6 +5484,30 @@ impl Orchestrator {
         let Some(hub) = self.remote_hub() else { return Vec::new() };
         let may_forward = !fork_machine::second_hop(thread) && thread.inbound.is_none();
         crate::network::forward::computer_ready_machines(&hub.targets(), may_forward)
+    }
+
+    /// Run one of the computer tools for an agent of this machine, or of this sandbox, where it has a `turn`.
+    #[allow(clippy::too_many_arguments)]
+    async fn computer_call(
+        &self,
+        thread: &Thread,
+        turn_id: TurnId,
+        live: &Arc<LiveSession>,
+        session_instance_id: Uuid,
+        name: &str,
+        arguments: serde_json::Value,
+        turn: Option<crate::screen::MyTurn<'_>>,
+    ) -> Result<serde_json::Value> {
+        let consent = ComputerConsent { orchestrator: self, thread_id: thread.id, turn_id, live: live.clone(), turn };
+        let ctx = crate::computer::CallContext {
+            thread_id: thread.id,
+            permission_mode: thread.permission_mode,
+            session_instance_id,
+            turn_id,
+            consent: &consent,
+            ready_elsewhere: self.computer_machines(thread),
+        };
+        self.inner.computer.execute(ctx, name, arguments).await
     }
 
     /// The computer tools belong in this thread's sessions: this machine's are
@@ -11539,13 +11604,15 @@ mod tests {
         let last_activity = live.last_activity();
         let paths = Paths::resolve(Some(fixture.root.clone())).unwrap();
         let mut state = crate::state::AppState::initialize(&paths).unwrap();
-        let inner = Arc::get_mut(&mut state.inner).unwrap();
+        // Not `get_mut`: the phones hold a weak link to it.
+        let mut inner = Arc::into_inner(state.inner).unwrap();
         inner.store = fixture.store.clone();
         inner.orchestrator = fixture.orchestrator.clone();
         // Authentication uses the same in-memory store as the fixture.
         let bootstrap = crate::auth::ensure_bootstrap(&inner.store, &paths.token_file).unwrap();
         inner.bootstrap_token = bootstrap.token;
         inner.bootstrap_token_id = bootstrap.id;
+        state.inner = Arc::new(inner);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Endpoint { url: format!("ws://{}/ws", listener.local_addr().unwrap()), token: state.bootstrap_token.clone() };
         let app = Router::new().route("/ws", get(crate::ws::upgrade)).with_state(state);

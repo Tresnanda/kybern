@@ -67,10 +67,13 @@ client ──ws──> home daemon ───────────────
   same project and service, waking it; without it a new box is made. A box of another project, or one that is being
   deleted, is refused with `sandbox_box_unavailable`. `size` is an id from `sandboxes.sizes` for a new box; without it
   the service's usual one is made. An unknown size, or one together with `box_id`, is refused.
-  `new` asks for a new one even when one was made ahead of time.
+  `new` asks for a new one even when one was made ahead of time. `system` is what a new box runs ("Systems").
 - `sandboxes.create`, `sandboxes.ahead`, `sandboxes.retry`, `sandboxes.delete` and `sandboxes.rename` (`sandbox_ahead.rs`,
   feature `sandboxes.ahead.v1`): see "Made ahead of time" and "Names". `sandboxes.ahead.changed` carries the `SandboxAhead`
   that changed.
+- `SandboxSystem` (`sandbox_systems.rs`, feature `sandbox.systems.v1`): `system` in `SandboxRequest`, `SandboxesCreateParams`,
+  `ThreadSandbox`, `SandboxAhead` and `SandboxListItem`, absent for the standard one, and `SandboxServiceInfo.systems` with what a
+  service offers. A name that a newer daemon sends reads as none.
 - `features::SANDBOX_GROUPS_V1` (`sandboxes.groups.v1`): a group of repositories can run in a sandbox. Clients offer it only then.
 - `SandboxSettings` (`Settings.sandboxes`): `enabled`, and `agents` for what agents may do by themselves. Later tasks add
   fields with serde defaults.
@@ -86,6 +89,8 @@ client ──ws──> home daemon ───────────────
   counted in; a machine that is older sends none, so its part of the total is on no day.
 - `sandboxes.list` and `sandboxes.prepared.delete` (`sandbox_list.rs`, feature `sandboxes.list.v1`): the sandboxes this
   machine keeps ("The Sandboxes page"). `sandboxes.changed` says that the answer is another one now, at most every 300 ms.
+- `sandbox.screen.open`, `sandbox.screen.control` and `sandbox.wake` (feature `sandbox.screen.v1`), and `ThreadSandbox.screen`:
+  see "The screen".
 - `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
 - `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
   agent is, `updating` while the thread waits for the box daemon to be replaced ("An older box daemon").
@@ -239,6 +244,27 @@ on for long:
 - **What they changed** in a thread's checkout is saved before the box sleeps or is deleted (`Event::Touched`), and their
   visit counts as use for the 14 days.
 - **An older box daemon** doesn't tell of people, so such a box sleeps 15 minutes after it was found.
+
+### A box its service paused
+
+A service can pause a box while an agent works in it: the plan ended, the credit is used up, the longest run is reached.
+Nothing in the box can say so. `paused.rs` has the words, `worker.rs` acts.
+
+| What is known | What happens |
+| --- | --- |
+| The service says that the box sleeps, and that it did that by itself (`SandboxService::paused`) | The turn is over here at once. The box is asked for again. When it runs, the turn goes on. When that is refused, its threads are `failed` with "… paused this sandbox" and the service's reason, or none, and the agent's parent hears of it. |
+| It sleeps, and somebody asked for that or nobody tells who | `asleep`, as ever. Kybern on another machine or a person can have done it. |
+| The service refuses to say how the box is (a key, a plan) | The thread says what is wrong. Its turn stays: the agent may be at work. |
+| No answer, or no connection | Nothing is said and no turn ends. It is tried again. |
+
+- **Who did it:** instabox keeps its last operations, each with the reason when it was its own (`trigger`); one without was
+  asked for with its API, as by any Kybern. Boat only tells of its stop timer.
+- **When it is found:** when the connection ends, about a minute after the pause. When the service gave no answer then, or a
+  gateway keeps the connection of a paused box open, `patrol.rs` finds it in its next round: it also asks about boxes that
+  didn't answer the last look (`BoxHandle::silent`), and has the worker look at one that should run and doesn't.
+- **Going on:** by Try again, by a message, when somebody wakes the box at its service, or when one of the keeper's tries to
+  save the work is let through (after 1 minute, doubling up to 12 hours; at the end of a cooldown that the service names).
+- **The parent** gets the result after all when the turn it was told is over goes on (`sandbox_works_again`).
 
 ### A way out
 
@@ -452,7 +478,8 @@ same name.
 - `SandboxService`: one account. `check_account`, `sizes`, `agent_sign_ins`, `create`, `copy`, `state`,
   `list`, `wake`, `sleep`, `delete`, `run`, `open_link`, `keep_awake`.
 - `Capabilities`: what a service can't do or does differently. Callers branch on these, never on a service's id.
-  `activity_probe` names the folder of a service that asks its boxes whether they are busy.
+  `activity_probe` names the folder of a service that asks its boxes whether they are busy. `systems` is what a new box can
+  run; empty where there is one.
 - `ServiceErrorKind`: what a caller may do about a failure (`passes()`: try again soon). `ServiceError::problem` words
   it.
 
@@ -633,6 +660,74 @@ What is refused is offered nowhere. `packages/kybern-client/tests/sandbox-refuse
 files of the apps call it and what keeps a sandbox thread away from it. A test here holds its methods to `REFUSED`, and one
 in the client's tests holds its callers to the apps' code, so a new refusal or a new caller has to be looked at.
 
+## The screen
+
+`crates/kybern-daemon/src/screen/`, `apps/gpuix/src/remote/`. The Desktop tab shows the screen of a thread's box and lets a
+person use it.
+
+```text
+web view ──loopback relay (another machine's page only)──> home daemon ──the box connection──> box daemon ──loopback──> screen-relay
+   pictures, sound, state <──  /screen/<ticket>/stream, one WebSocket  ──> input, acknowledgements
+```
+
+- **`ThreadSandbox.screen`** says that the box has one: `shared` by its threads, or each agent session's `own` (t3os). Without
+  it a client offers no Desktop. `display.rs` has the table of systems.
+  instabox's Xvnc redraws about twice a second while it has no viewer, so `awake.rs` is one, without pictures or input.
+- **Tickets.** `sandbox.screen.open` (read) gives one to watch with; `sandbox.screen.control` (operate) lets that ticket use the
+  mouse, the keyboard, the clipboard and drop files. The home daemon looks at it again every 2 seconds, so a revoked device
+  or a closed thread stops seeing the screen. A ticket reaches the stream and `/file` and no other address or port of the box.
+- **The engine** is [screen-relay](https://github.com/vercel-labs/screen-relay) 0.2.0. It links x264 (GPL), so it is never part of
+  Kybern: the box fetches its source from npm the first time somebody looks, checks it against the SHA-512 in `engine.rs`, builds
+  it (libraries come from the system's packages, never with an upgrade of the whole system; `CHANGES` has the two lines that
+  are different in our build) and runs it as a program of its own, on loopback, with a secret of its own. It ends 60 seconds after the last person left. A new size needs a new engine,
+  which the client only sees as a picture of another size.
+- **Who has control** is `control.rs`, a value without a clock. A person watches while an agent uses the screen; the first
+  click takes it and goes no further. It goes back when they hand it back, when their connection ends, or after a minute
+  without input. Without an agent nothing about control is shown, and a person's input holds the screen just the same. The
+  desktop app shows it in a pill at the bottom of the tab: what the agent does now, and Take over or Hand back (⌘. or Ctrl+.,
+  which never reach the box while an agent uses the screen).
+- **What agents use it with**: Kybern's own `kybern_computer_*` tools, the ones they have on a person's computer (`computer/`), so every
+  harness gets them the way it gets the others, and `@Computer` works. `ComputerUse::in_sandbox` is what differs. It is the agent's own
+  computer, so nobody is asked about an app, no setting turns it off, and it uses the real pointer, which browsers on Linux insist on. Behind the
+  tools is the CuaDriver that the box came with (`computer/cua/sandbox.rs`), one for the box, started by the first call and stopped after
+  ten minutes; in an instabox through instabox's wrapper. Kybern installs none. The set leaves out `help` and `note`, the `mode` and
+  the `menu` step: 4 KB instead of 6, where CuaDriver's own 66 tools are 229 KB. An agent's calls run one after the other, because models send several at once
+  and each tells what changed in the window. On Linux CuaDriver acts where an element was when the window was last read, and it lists the elements
+  of all windows of an app for each of them, so the window is read again before a step that names an element, and the other windows' elements are left out. Where Codex and OpenCode have instabox's `computer-use`, it is switched off for the session, so nobody has two.
+
+  | Box | The tools |
+  | --- | --- |
+  | instabox Standard and Android | yes |
+  | Omarchy | no. instabox has no computer-use program for it, and CuaDriver can't aim at one window under Wayland |
+  | t3os | no. It gives Claude Code and Codex its own `desktop` server, with a screen for each session |
+  | Boat | only if the box daemon has a `DISPLAY` and the box has CuaDriver, which Kybern doesn't install |
+
+- **One agent at a time** (`turns.rs`, a value without a clock). An agent that acts has the screen; the others wait for 45 seconds and
+  are then told who has it. It is free when that agent's turn ends or after a minute without an action, and who waited first is next.
+  A person comes before all of them, also between two steps of one call, and the agent that they interrupted goes on first. Who had to
+  wait does nothing and looks again, because its picture is old; so does an action that it decided on before somebody else used the
+  screen. Looking needs no turn, and opening a page needs no second look. Nothing of this is stored, so after a crash or a
+  restart the screen is free. Claude Code says which call of the conversation a tool call is, so its subagents take turns too;
+  their shell commands can't be told apart and count as the main agent's. They run in the background, and one lets go when its task ends.
+- **Agents wait** (`hold.rs`): commands such as `xdotool` come first on the `PATH` of every session in a box as a script that asks
+  the box daemon (`kybern screen-turn`), and does nothing and says why when it isn't their turn. instabox's own tools are held through
+  its lock, and who takes control in instabox's viewer holds Kybern's agents too. A program that talks to X11 or the compositor itself,
+  one that is called by its path, and a browser driven over its debugging port are **not** held.
+- **The pill** names the agent of another thread by that thread's title. `State.agent.call` is what it does now, in the words of
+  `screenAction` (`workRun.ts`), which never repeat what is typed.
+- **Nothing piles up.** Every hop has one message in hand. The engine takes the next picture only when the client's
+  acknowledgements say that the line is free, and always of what the screen shows then. Pictures have a connection of their own,
+  so they never stand in front of a call in a queue here; they do share the line. Where the line carries much less than the
+  engine expects, another engine starts slower (`Screen::slower`), down to 250 kbit/s.
+- **Sleep.** Opening the tab never wakes a box, and an open tab doesn't keep one awake: only input counts as a sign of a person.
+  `sandbox.wake` is the Wake button.
+- **Never in the log:** what is typed, copied or shown.
+- **The client** (`remote/stream/stream.ts` has the contract) is one page in a web view. It decodes with the web view's own decoder
+  on macOS and Windows, and with `decoder/h264.wasm` on Linux and wherever the other one fails. It knows nothing of sandboxes.
+
+`sandbox/tests/screen_lab.rs` runs a home machine and a box around a real display, for the desktop app to connect to. In a
+sandbox, without `KYBERN_SCREEN_DISPLAY`, that is the sandbox's own.
+
 ## What a box may send
 
 Three things reach the home machine, each through one gate:
@@ -726,6 +821,62 @@ place:  before_open ─> project, skills, the thread's agent if it is missing, p
 - `KYBERN_BOX_DAEMON_URL` names another folder (`https://` or `file://`) with `kybern-<target>.tar.xz` and its
   `.sha256`, for a build that isn't released.
 
+## Systems
+
+A new box can run another system than the service's usual one where the service offers several. instabox does (`SYSTEMS` in
+`services/instabox.rs`, a template each); Boat has one. `sandbox/systems.rs` has the rules.
+
+| System | instabox template | What it needs from Kybern |
+| --- | --- | --- |
+| Standard | none named (`agent-browser`) | Nothing. It is a copy of the prepared box. |
+| Omarchy (Arch) | `omarchy` | `tools.sh`: what is missing of git, curl, jq, unzip, xz and python3 from pacman, and pinned Node.js and gh. The agent's own installer. No agent sign-ins of the account: instabox's logins need the agents in the image. |
+| t3os (Ubuntu) | `t3os` | `tools.sh`, which should find that nothing is missing |
+| Android | `android` | Nothing. 4 CPUs and 8 GB at least ([instabox's guide](https://instabox.sh/docs/use-cases/android.md) says to use the default size or larger). |
+
+| iPhone | none: a Mac the person saved | See "Macs for iPhones" below. |
+
+- **Kept with the box:** `data.system` of its row, absent for the standard one, and `data.tools` once it has the tools. A thread
+  whose box is gone gets one with the same system.
+- **No mixing.** A box is used only for the system its row names (`systems::is`): joining by default, one made ahead, agents that
+  name none. A request without a system is one for the standard system, never "any".
+- **Made from nothing each time.** Only the standard system has a prepared box, since one of each would cost money while it
+  sleeps. A project that only uses another system keeps none. These boxes start with `slow_start`.
+- **Never a full upgrade** on Arch: packages come from the list in the image, and from a new list only when that one is out of date.
+- **Setup steps** are one list for all of a project's boxes, written for Debian. On Omarchy the ones before the first that uses apt
+  run, and the agent is told the rest, in the note that also says what the system is (`systems::told`). Its first agent isn't
+  asked to work steps out, because they would fail in the project's other boxes.
+- **Who can ask.** A chat offers those with `in_chats`; the New sandbox sheet all of them; an agent any of them
+  (`kybern_agent_delegate`, `system`). The CLI has `--system`. The desktop remembers the last one for each project.
+- **Refusals** in words a person can act on: `spec_not_allowed`, `template_not_allowed`, `template_limit` and `no_capacity` are
+  `SizeNotAllowed`, `SystemNotAllowed`, `SystemLimit` and `NoCapacity`; the last is `NoPlace` where instabox says that trying again won't
+  help. A size too small for the system is refused before anything is made.
+- **Not every system holds threads** (`SandboxSystem::holds_threads`). An iPhone's doesn't.
+- **On a real account:** `scripts/check-sandbox-systems.sh` takes each through a chat, sleep, wake and deletion.
+
+### Macs for iPhones
+
+What a person sees, and when a Mac runs, is in `docs/design/phones.md` ("An iPhone in a sandbox"). `sandbox/phone_host.rs` has the
+rules and `services/instabox_macs.rs` the calls. The box is one without threads that keeps its `data.ahead` mark: `making` while its
+Mac starts, `ready` while its phones can be used, `failed` with the reason. `data.price` is what it costs and `data.phones` what it
+listed last.
+
+- **From a snapshot.** instabox's own image has no Xcode, so the person saves a Mac with Xcode once. Of several, Kybern takes one whose
+  name or description says Xcode, then the smaller size, then the newest. Without one, `sandbox_no_mac` says so, with a button to
+  instabox's page. Reading them takes the scope `images:read`; a connection from before has to be made again.
+- **By the minute, always.** `macPerMinute` goes with every create. `acceptMinimumLease`, which bills a day, and `queue`, with which a
+  Mac could start hours later, are never sent.
+- **Two ends.** Home stops it (`Use::is_needed`, looked at twice a minute). The service ends it `MAC_GUARD` (10 minutes,
+  `maxRunMinutes`) after it was last asked for, whatever became of home. Home puts that off only while the Mac is needed, and every
+  start sets it back first, since instabox keeps the last value over a stop.
+- **None is lost at the service.** One whose create got no answer is looked for by its label: by the worker when it tries again, by
+  `find_left` when it doesn't. What is found is stopped, and until then the guard holds.
+- **The limit** counts an hour when one is made, as for any box, and holds while it runs too: once the month is spent, it stops.
+- **Stopped, not paused:** instabox can't pause a Mac. A stop ends the billing and keeps the disk. One that nobody used for 14 days
+  is deleted, as any box without threads.
+- **Left alone** by what is for Linux, a project or a desktop: the screen and computer use, the prepared box, setup steps, skills, env
+  files, sign-ins, git, saves, the activity probe, `tools.sh`, growing the disk, adopting one made elsewhere, the lists of sandboxes to
+  join, `kybern_agent_delegate` and `--system`.
+
 ## Groups of repositories
 
 A group (`ProjectKind::Group`) is one project: a box holds that group and nothing else. In the code every repository goes by its
@@ -776,7 +927,8 @@ the project, the approved setup steps and the agent that new threads use, then s
   project, else on a machine in reach that does (`sandboxes/projects.ts`). The Run on picker lists it under "Already in …" and takes it
   when a chat wants a sandbox and nobody picked one (`sandboxes/ahead.ts`). `sandboxes.list` has it with `ahead` until a thread is in it, and with the
   `problem` of a failed one.
-- **How long.** With its first thread it lives by the rules of any box. One that nobody used for 14 days is deleted.
+- **How long.** With its first thread it lives by the rules of any box. One without threads is deleted 14 days after its last use. Using its
+  phone counts.
 
 ## Agents that use sandboxes
 
@@ -877,6 +1029,8 @@ box mode.
   know. With `programs_survive_sleep` it lives on through a sleep.
 - `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
   leaves the box awake. Off until a test sets `activity_probe`.
+- `saves_mac(true)`: the account has a saved Mac with Xcode, and its boxes run `phones::pretend`. The fake ends one whose guard ran out
+  and fails a test that leases one or grows its disk. `running()` counts the boxes that run; `mac_without_ios` has no simulators.
 - `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
 - Each box has a `work_dir` of its own here, unlike at a real service. Don't put it in anything that is copied.
 
@@ -1040,3 +1194,5 @@ separate commits.
 - **3g, cost, limit, problems:** `cost.rs`, `recover.rs`, and the sandbox subjects in
   `packages/kybern-client/src/problems.ts`.
 - **3h, phone:** `apps/mobile/src/features/`, using the wording from `packages/kybern-client/src/sandboxes.ts`.
+- **The screen:** `crates/kybern-daemon/src/screen/`, `sandbox/tests/screen_lab.rs`, `apps/gpuix/src/remote/desktops.ts` and
+  `apps/gpuix/src/remote/stream/`.

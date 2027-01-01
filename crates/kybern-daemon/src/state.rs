@@ -65,6 +65,12 @@ pub struct Inner {
     pub skill_homes: crate::network::skill_sync::SkillHomes,
     /// Preview file and proxy tickets (ADE-34).
     pub previews: Arc<crate::previews::tickets::PreviewTickets>,
+    /// In a box: its screen, for the people who look at it.
+    pub screens: Arc<crate::screen::Screens>,
+    /// iPhone simulators and Android phones of this machine.
+    pub phones: Arc<crate::phones::Phones>,
+    /// The phones of Android sandboxes that this machine keeps.
+    pub phone_boxes: crate::phones::boxes::Boxes,
     /// Started by the desktop app, whose bundle owns this binary.
     pub desktop_managed: std::sync::atomic::AtomicBool,
     /// This state belongs to a `kybernd` process (`run`), not to a test harness: the process may be
@@ -187,6 +193,8 @@ impl AppState {
         let terminals = TerminalManager::default();
         let native_tools = crate::native_tools_mcp::NativeToolsGateway::default();
         let previews = Arc::new(crate::previews::tickets::PreviewTickets::new());
+        let screens = Arc::<crate::screen::Screens>::default();
+        let phones = Arc::new(crate::phones::Phones::new(paths.root.clone(), in_box, settings.clone(), store.clone()));
         // The network comes first: remote delegation reaches other machines through it.
         let network = Arc::new(crate::network::Network::new(&paths.root, &store, &environment_id, tailscale, timing));
         native_tools.mcp().attach_network(network.clone());
@@ -202,6 +210,8 @@ impl AppState {
         let orchestrator = Orchestrator::new(store.clone(), drivers.clone(), events.clone(), paths.clone(), settings.clone())
             .with_terminal_manager(terminals.clone())
             .with_previews(previews.clone())
+            .with_screens(screens.clone())
+            .with_phones(phones.clone())
             .with_remote_hub(hub)
             .with_login_broker(login_broker.clone());
         let box_home = in_box.then(Arc::<crate::sandbox::box_mode::HomeLine>::default);
@@ -230,7 +240,7 @@ impl AppState {
         network.revoke_revoked_devices();
         // Clients paired before the network existed hold the network scopes too (N4).
         crate::access::upgrade_paired_tokens(&store);
-        Ok(Self {
+        let state = Self {
             inner: Arc::new(Inner {
                 paths: paths.clone(),
                 store,
@@ -260,6 +270,9 @@ impl AppState {
                 skill_homes: Default::default(),
                 plugin_runtime: Default::default(),
                 previews,
+                screens,
+                phones,
+                phone_boxes: Default::default(),
                 desktop_managed: std::sync::atomic::AtomicBool::new(false),
                 process_owned: std::sync::atomic::AtomicBool::new(false),
                 restart_pending: std::sync::atomic::AtomicBool::new(false),
@@ -282,7 +295,10 @@ impl AppState {
                 idle_since: std::sync::RwLock::new(None),
                 on_battery: std::sync::RwLock::new(None),
             }),
-        })
+        };
+        // The agents' tools have only the phones, and the phone of a sandbox needs the rest of the daemon.
+        let _ = state.phones.daemon.set(Arc::downgrade(&state.inner));
+        Ok(state)
     }
 }
 

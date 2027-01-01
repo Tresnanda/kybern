@@ -1,4 +1,4 @@
-import { KYBERN_UI_FEATURE, COORDINATOR_BRIEF_TOOL, COORDINATOR_NOTES_TOOL, COORDINATOR_SETTINGS_TOOL, CURSOR_QUESTION_TOOL, LOGIN_REQUEST_TOOL, NORMALIZED_ANSWERS_KEY, PICK_REQUEST_TOOL, PROJECT_PROVISION_TOOL, PROMPT_REQUEST_TOOL, SANDBOX_ENV_TOOL, SANDBOX_LIMIT_TOOL, SANDBOX_SETUP_TOOL, SECRET_REQUEST_TOOL, VISUAL_ANSWER_TOOL, type ApprovalRequest, type PendingRequestKind, type ContentPart, type UserInputAnswer, type UserInputAttachment } from "./types.ts"
+import { KYBERN_UI_FEATURE, COORDINATOR_BRIEF_TOOL, COORDINATOR_NOTES_TOOL, COORDINATOR_SETTINGS_TOOL, CURSOR_QUESTION_TOOL, LOGIN_REQUEST_TOOL, NORMALIZED_ANSWERS_KEY, PICK_REQUEST_TOOL, PROJECT_PROVISION_TOOL, PROMPT_REQUEST_TOOL, SANDBOX_ENV_TOOL, SANDBOX_LIMIT_TOOL, SANDBOX_SETUP_TOOL, SECRET_REQUEST_TOOL, VISUAL_ANSWER_TOOL, type ApprovalRequest, type PendingRequestKind, type ContentPart, type SkillInfo, type UserInputAnswer, type UserInputAttachment } from "./types.ts"
 
 export const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -148,9 +148,11 @@ export const COMPUTER_MENTION_SKILL = {
   enabled: true,
 } as const
 
-/** The skills a thread can use: a sandbox has no screen of this computer, so `@Computer` isn't one of them there. */
-export const skillsFor = <T extends { path?: string | null }>(skills: readonly T[], sandbox: boolean): readonly T[] =>
-  sandbox ? skills.filter((skill) => skill.path !== COMPUTER_MENTION_PATH) : skills
+/** The skills a thread can use. In a sandbox `@Computer` is its own screen, which is there whatever this computer's setting says. */
+export const skillsFor = (skills: readonly SkillInfo[], sandbox: boolean): readonly SkillInfo[] =>
+  sandbox
+    ? [{ ...COMPUTER_MENTION_SKILL, description: "Use apps on the sandbox's screen for this request" }, ...skills.filter((skill) => skill.path !== COMPUTER_MENTION_PATH)]
+    : skills
 
 /** A `{ type: "mention" }` content part: plugins, `@Computer`, and Kybern notes and tasks. */
 export type MentionPart = Extract<ContentPart, { type: "mention" }>
@@ -390,6 +392,13 @@ export function computerConsent(approval: ApprovalRequest): { app: string; foreg
   if (approval.tool_name !== "kybern_computer_use") return null
   const input = record(approval.input)
   return { app: string(input.app) || "this app", foreground: string(input.mode) === "foreground" }
+}
+
+/** Kybern's own question before an agent uses a phone. `real`: one that somebody holds, with their own data on it. */
+export function phoneConsent(approval: ApprovalRequest): { phone: string; real: boolean } | null {
+  if (approval.tool_name !== "kybern_phone_use_real") return null
+  const input = record(approval.input)
+  return { phone: string(input.phone) || "this phone", real: input.real === true }
 }
 
 /** The accept reply for a connector approval; `persist` asks the harness not to ask again in that scope. */

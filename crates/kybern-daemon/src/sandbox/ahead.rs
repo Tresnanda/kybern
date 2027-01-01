@@ -26,7 +26,7 @@ use super::prepare::{self, Part};
 use super::project_files::{self, Target, failed as local};
 use super::save::Repos;
 use super::stages::logged;
-use super::{agent_apps, box_project_dir, cost, left, names, project, refusal, services, setup};
+use super::{agent_apps, box_project_dir, cost, left, names, phone_host, project, refusal, services, setup, systems};
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
 
@@ -71,6 +71,23 @@ pub fn is_ahead(row: &SandboxBoxRow) -> bool {
     Mark::of(row).is_some()
 }
 
+/// Mark a box without a thread as one that is made from now on.
+pub(super) fn mark(row: &mut SandboxBoxRow, now: DateTime<Utc>) {
+    row.data[AHEAD] = json!(Mark::new(now));
+}
+
+pub(super) fn stage(row: &SandboxBoxRow) -> Option<SandboxAheadStage> {
+    Mark::of(row).map(|mark| mark.stage)
+}
+
+pub(super) fn problem(row: &SandboxBoxRow) -> Option<Problem> {
+    Mark::of(row)?.problem
+}
+
+pub(super) fn making_since(row: &SandboxBoxRow) -> Option<DateTime<Utc>> {
+    Mark::of(row).filter(|mark| mark.stage == SandboxAheadStage::Making).map(|mark| mark.since)
+}
+
 /// Whether it still has to be made or filled.
 pub fn is_making(store: &Store, box_id: Uuid) -> bool {
     let row = store.sandbox_box(box_id).ok().flatten().filter(|row| row.deleted_at.is_none() && row.closing_at.is_none());
@@ -80,7 +97,7 @@ pub fn is_making(store: &Store, box_id: Uuid) -> bool {
 /// What the life of a box has to know while no thread was in it.
 pub fn alone(store: &Store, row: &SandboxBoxRow) -> Result<Option<Alone>> {
     let Some(mark) = Mark::of(row) else { return Ok(None) };
-    let alone = Alone { since: mark.since, making: mark.stage == SandboxAheadStage::Making };
+    let alone = Alone { since: mark.since, making: mark.stage == SandboxAheadStage::Making, over: false };
     Ok((!store.sandbox_box_was_used(row.id)?).then_some(alone))
 }
 
@@ -94,7 +111,7 @@ pub fn unused_at(store: &Store, service: &str) -> Result<u32> {
 }
 
 /// The box as clients see it, if it was made ahead of time.
-pub(super) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
+pub(crate) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
     let Some(mark) = Mark::of(row) else { return Ok(None) };
     let threads = store.sandbox_box_threads(row.id)?.len() as u32;
     let stage = match mark.stage {
@@ -109,6 +126,7 @@ pub(super) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxA
         service: row.service.clone(),
         name: names::shown(&row.name).unwrap_or_default(),
         size: row.size.clone(),
+        system: systems::of(row).unusual(),
         state: row.state,
         stage,
         step: mark.step.filter(|_| stage == SandboxAheadStage::Making),
@@ -176,6 +194,18 @@ pub fn failed(orchestrator: &Orchestrator, box_id: Uuid, problem: &Problem) {
             mark.enter(SandboxAheadStage::Failed, Some(for_person(problem)), now);
         }
     });
+}
+
+/// It is made, or started, again.
+pub(super) fn makes(orchestrator: &Orchestrator, box_id: Uuid) {
+    let now = orchestrator.sandboxes().now();
+    note(orchestrator, box_id, |mark| mark.enter(SandboxAheadStage::Making, None, now));
+}
+
+/// It can't go on, however far it is.
+pub(super) fn stops(orchestrator: &Orchestrator, box_id: Uuid, problem: Problem) {
+    let now = orchestrator.sandboxes().now();
+    note(orchestrator, box_id, |mark| mark.enter(SandboxAheadStage::Failed, Some(problem), now));
 }
 
 /// A problem without what only a thread can do: nobody wrote a message, and nothing can run here instead.
@@ -276,11 +306,14 @@ async fn fill(state: &AppState, box_id: Uuid, link: &Arc<Link>) {
             note(&state.orchestrator, box_id, |mark| mark.enter(SandboxAheadStage::Ready, None, now));
         }
     }
-    if state.store.sandbox_box_threads(box_id).is_ok_and(|there| there.is_empty()) {
+    // One with a phone was made to use that now, and somebody may already: it rests like any other, when nobody does.
+    let has_phone = state.store.sandbox_box(box_id).is_ok_and(|row| row.is_some_and(|row| systems::of(&row).phone().is_some()));
+    if !(has_phone && failure.is_none()) && state.store.sandbox_box_threads(box_id).is_ok_and(|there| there.is_empty()) {
         state.sandboxes.tell(box_id, Event::SleepNow);
     }
     if failure.is_none()
         && let Ok(Some(row)) = state.store.sandbox_box(box_id)
+        && systems::is_standard(&row)
     {
         prepare::refresh(state, row.project_id, &row.service);
     }
@@ -297,8 +330,14 @@ fn show(state: &AppState, box_id: Uuid, now: SandboxStep) {
 /// Each part looks at what is there already, so it can be called again. `Some`: a setup step failed.
 async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<Option<Problem>, LinkError> {
     let row = state.store.sandbox_box(box_id).map_err(local)?.ok_or_else(|| local("the box is gone"))?;
+    if phone_host::is(&row) {
+        return phone_host::fill(state, &row, link).await;
+    }
     let project =
         state.store.project_get(row.project_id).map_err(local)?.ok_or_else(|| local("the project isn't on this machine any more"))?;
+    if !row.data[PHONE_FOR].is_null() {
+        return Ok(None);
+    }
     let project_dir = box_project_dir(&row).ok_or_else(|| local("the box has no project folder"))?;
     let target = Target { link: link.clone(), box_id, thread: None, project_dir: project_dir.clone() };
     let repos = Repos::of_project(&project);
@@ -365,6 +404,7 @@ async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<O
     let decided = setup::of(&state.store, project.id).map_err(local)?;
     let Some(steps) = setup::steps(&decided) else { return Ok(None) };
     let hash = setup::hash(steps);
+    let (steps, left) = systems::runnable(steps, systems::of(&row));
     // A copy of a prepared box that has all this needs ([`fits`]).
     if row.prepared_id.is_some_and(|id| row.data["prepared"]["id"] == id.to_string()) && row.data["prepared"]["setup_hash"] == hash {
         return Ok(None);
@@ -377,6 +417,10 @@ async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<O
         let mut problem = setup::failure(&step, &steps).1;
         problem.hint = Some("Change the project's setup steps, or try again.".into());
         return Ok(Some(problem));
+    }
+    if !left.is_empty() {
+        // The first thread's agent does the rest in the system's own way.
+        return Ok(None);
     }
     // What it was given, as for a copy of a prepared box: a thread that needs the same packages installs nothing.
     let mut given = BTreeMap::new();
@@ -437,19 +481,21 @@ pub(super) async fn fits(state: &AppState, row: &SandboxBoxRow, prepared: &Prepa
 
 /// The sandbox made ahead that a new thread of the project gets when nothing speaks for another one: the one used last of
 /// those that are ready or being made, have room on their disk and a sign-in for `agent`. A size keeps it out of the ones
-/// that have another.
+/// that have another. Only one with this `system` counts, and none named is the standard one.
 pub async fn to_join(
     orchestrator: &Orchestrator,
     project: ProjectId,
     agent: ProviderKind,
     service: Option<&str>,
     size: Option<&str>,
+    system: Option<SandboxSystem>,
 ) -> Result<Option<SandboxBoxRow>> {
     let store = orchestrator.store();
     for row in joinable(store, project)? {
         let mark = Mark::of(&row);
         let its_size = row.size.as_ref().or(mark.as_ref().and_then(|mark| mark.usual_size.as_ref()));
         let fits = service.is_none_or(|service| service == row.service)
+            && systems::is(&row, system.unwrap_or_default())
             && size.is_none_or(|size| its_size.is_none_or(|its| its == size))
             && orchestrator.sandboxes().is_connected(&row.service);
         if fits && orchestrator.sandboxes().has_sign_in(agent, row.clone()).await.is_ok() {
@@ -480,8 +526,9 @@ pub async fn join_by_default(state: &AppState, params: &mut ThreadsCreateParams)
         return Ok(());
     }
     let agent = params.provider.kind;
-    if let Some(row) = to_join(&state.orchestrator, project, agent, Some(&request.service), request.size.as_deref()).await? {
-        (request.box_id, request.size) = (Some(row.id), None);
+    if let Some(row) = to_join(&state.orchestrator, project, agent, Some(&request.service), request.size.as_deref(), request.system).await?
+    {
+        (request.box_id, request.size, request.system) = (Some(row.id), None, None);
     }
     Ok(())
 }
@@ -494,7 +541,7 @@ pub fn no_such_box() -> Problem {
         .with_copy("This sandbox no longer exists", "Choose another one, or make a new sandbox.")
 }
 
-fn limit_reached(status: &SandboxLimitStatus) -> Problem {
+pub(super) fn limit_reached(status: &SandboxLimitStatus) -> Problem {
     let detail = format!("limit {} micros {}, spent {}", status.limit.micros, status.limit.currency, status.spent_micros);
     Problem::new(ProblemKind::Permission, detail)
         .with_subject(sandbox_subjects::MONTHLY_LIMIT)
@@ -511,11 +558,22 @@ fn refused(error: anyhow::Error) -> RpcError {
 
 /// `sandboxes.create`.
 pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<SandboxAhead, RpcError> {
+    if params.system == Some(SandboxSystem::Iphone) {
+        return phone_host::create(state, params).await;
+    }
     let orchestrator = &state.orchestrator;
     let project = state.store.project_get(params.project_id).map_err(RpcError::internal)?.ok_or_else(|| RpcError::not_found("project"))?;
     orchestrator.sandbox_admit_ahead(&params.service, &project).map_err(refused)?;
-    let request = SandboxRequest { service: params.service.clone(), box_id: None, new: true, size: params.size.clone(), sign_in: None };
-    orchestrator.sandbox_size(Some(&request)).await.map_err(refused)?;
+    let request = SandboxRequest {
+        service: params.service.clone(),
+        box_id: None,
+        new: true,
+        size: params.size.clone(),
+        system: params.system,
+        sign_in: None,
+    };
+    let size = orchestrator.sandbox_size(Some(&request)).await.map_err(refused)?;
+    orchestrator.sandbox_system(Some(&request), size.as_ref()).map_err(refused)?;
     let unasked = project::unasked_env_files(&state.store, &project, &params.service).await.map_err(refused)?;
     if !unasked.is_empty() {
         let files = unasked.iter().map(|file| file.path.as_str()).collect::<Vec<_>>().join(", ");
@@ -561,6 +619,7 @@ pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<S
             None => row.name = names::for_new(&state.store, &project.name).map_err(RpcError::internal)?,
         }
         row.size = params.size;
+        systems::set(&mut row, params.system);
         row.data["project_dir"] = super::project_dir(&project).into();
         row.data[AHEAD] = json!(mark);
         let id = row.id;
@@ -574,8 +633,65 @@ pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<S
     one(state, id)
 }
 
+/// In `SandboxBoxRow::data`: the thread whose agent had the box made for the phone in it.
+const PHONE_FOR: &str = "phone_for";
+
+/// A box that an agent of `thread` wants for its phone. The user said yes to it. Nobody works in it, so it gets nothing of the
+/// project; a thread that joins it later brings all that itself. It sleeps by itself once nobody uses it.
+pub fn create_for_phone(
+    orchestrator: &Orchestrator,
+    project: &Project,
+    service: &str,
+    system: SandboxSystem,
+    size: &SandboxSizeInfo,
+    thread: ThreadId,
+) -> Result<cost::Admission> {
+    let store = orchestrator.store();
+    let sandboxes = orchestrator.sandboxes();
+    let now = sandboxes.now();
+    let price = size.price_micros_per_hour.zip(size.currency.clone());
+    let id = {
+        let _naming = sandboxes.naming();
+        let mut row = SandboxBoxRow::new(service, project.id, "", now);
+        // As the person's own ones are called.
+        row.name = names::for_new(store, if system.holds_threads() { &project.name } else { system.name() })?;
+        row.size = Some(size.id.clone());
+        row.agent_created = true;
+        systems::set(&mut row, Some(system));
+        if system.holds_threads() {
+            row.data["project_dir"] = super::project_dir(project).into();
+        }
+        row.data[AHEAD] = json!(Mark::new(now));
+        row.data[PHONE_FOR] = thread.to_string().into();
+        if let Some((micros, currency)) = &price {
+            row.data["price"] = json!({ "micros": micros, "currency": currency });
+        }
+        let price = price.map(|(micros_per_hour, currency)| cost::Price { micros_per_hour, currency });
+        let id = row.id;
+        match cost::admit_ahead(orchestrator, row, price.as_ref())? {
+            cost::Admission::Yes => id,
+            at_limit => return Ok(at_limit),
+        }
+    };
+    sandboxes.add_alone(id, true);
+    changed(orchestrator, id);
+    Ok(cost::Admission::Yes)
+}
+
+/// Whether an agent of `thread` had this box made for its phone.
+pub fn is_phone_of(row: &SandboxBoxRow, thread: ThreadId) -> bool {
+    row.data[PHONE_FOR] == thread.to_string().as_str()
+}
+
+/// The box with this system that the agent of `thread` had made for its phone, if it still has one.
+pub fn made_for_phone(store: &Store, thread: ThreadId, service: &str, system: SandboxSystem) -> Result<Option<SandboxBoxRow>> {
+    let theirs =
+        |row: &SandboxBoxRow| is_phone_of(row, thread) && row.service == service && systems::is(row, system) && row.closing_at.is_none();
+    Ok(store.sandbox_boxes()?.into_iter().find(|row| theirs(row) && row.deleted_at.is_none()))
+}
+
 /// The box as clients see it; a refusal when it wasn't made ahead of time or is gone.
-fn one(state: &AppState, box_id: Uuid) -> Result<SandboxAhead, RpcError> {
+pub(super) fn one(state: &AppState, box_id: Uuid) -> Result<SandboxAhead, RpcError> {
     let row = state.store.sandbox_box(box_id).map_err(RpcError::internal)?.filter(|row| row.deleted_at.is_none());
     let view = row.map(|row| view(&state.store, &row)).transpose().map_err(RpcError::internal)?.flatten();
     view.ok_or_else(|| refusal(&no_such_box()))
@@ -591,7 +707,7 @@ pub fn list(state: &AppState, params: SandboxesAheadParams) -> Result<SandboxesA
 }
 
 /// `sandboxes.retry`.
-pub fn retry(state: &AppState, params: SandboxBoxParams) -> Result<SandboxAhead, RpcError> {
+pub async fn retry(state: &AppState, params: SandboxBoxParams) -> Result<SandboxAhead, RpcError> {
     let there = one(state, params.box_id)?;
     if there.deleting {
         let problem = Problem::new(ProblemKind::Conflict, "the box is being deleted")
@@ -599,12 +715,13 @@ pub fn retry(state: &AppState, params: SandboxBoxParams) -> Result<SandboxAhead,
             .with_copy("This sandbox is being deleted", "Make a new one instead.");
         return Err(refusal(&problem));
     }
-    if there.stage == SandboxAheadStage::Failed {
+    if there.stage == SandboxAheadStage::Failed && there.system == Some(SandboxSystem::Iphone) {
+        phone_host::start(state, params.box_id, None).await?;
+    } else if there.stage == SandboxAheadStage::Failed {
         if !state.settings.get().sandboxes.enabled {
             return Err(refusal(&super::off()));
         }
-        let now = state.sandboxes.now();
-        note(&state.orchestrator, params.box_id, |mark| mark.enter(SandboxAheadStage::Making, None, now));
+        makes(&state.orchestrator, params.box_id);
         state.sandboxes.add_alone(params.box_id, true);
     }
     one(state, params.box_id)

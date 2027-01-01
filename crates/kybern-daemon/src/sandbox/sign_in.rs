@@ -45,6 +45,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::systems;
 use crate::secret_store::{SecretSource, SecretStore};
 use crate::state::AppState;
 
@@ -389,8 +390,9 @@ pub enum GithubSwitch {
 
 fn other_way(state: &AppState, agent: ProviderKind, row: &SandboxBoxRow) -> Option<OtherWay> {
     let service = state.sandboxes.service(&row.service).ok()?;
-    let can =
-        service.capabilities().service_sign_ins.contains(&agent) && prefer_in(state, agent, row) == SandboxSignInPreference::Automatic;
+    let can = systems::takes_service_sign_ins(service.capabilities().systems, row)
+        && service.capabilities().service_sign_ins.contains(&agent)
+        && prefer_in(state, agent, row) == SandboxSignInPreference::Automatic;
     if !can {
         return None;
     }

@@ -3,6 +3,7 @@
 // named: `docs/design/sandboxes.md`.
 import { addSandboxSpend } from "./sandboxCost.ts";
 import { sandboxServiceName, sandboxSpecs } from "./sandboxes.ts";
+import { holdsThreads, unusualSystem } from "./sandboxSystems.ts";
 import { PROVIDER_DISPLAY_NAME } from "./types.ts";
 import type { SandboxBoxCost, SandboxDayCost, SandboxListItem, SandboxListState, SandboxSpend, SandboxUse, Thread, ThreadId } from "./types.ts";
 
@@ -18,7 +19,7 @@ const WORDS: Readonly<Record<SandboxListState, string>> = {
 /** What a sandbox does, in a word. */
 export const sandboxListWord = (state: SandboxListState): string => WORDS[state] ?? "On";
 /** The same for one in the list. Making one ahead of its threads takes minutes: the project is copied and its setup runs. */
-export const listedWord = ({ state, ahead }: Pick<SandboxListItem, "state" | "ahead">): string => (ahead && state === "starting" ? "Setting up" : sandboxListWord(state));
+export const listedWord = ({ state, ahead, system }: Pick<SandboxListItem, "state" | "ahead" | "system">): string => (ahead && state === "starting" && holdsThreads(system) ? "Setting up" : sandboxListWord(state));
 
 /** The person has to act. */
 export const sandboxNeedsYou = (state: SandboxListState): boolean => state === "waiting" || state === "failed";
@@ -36,9 +37,9 @@ export function sandboxesInOrder<T extends Pick<SandboxListItem, "box_id" | "sta
   return [...items].sort((a, b) => part(a) - part(b) || b.created_at.localeCompare(a.created_at) || b.box_id.localeCompare(a.box_id));
 }
 
-/** Under a sandbox's name: "16 CPUs, 32 GB · kybern". */
-export const listedPlace = ({ cpus, memory_mb, project_name }: Pick<SandboxListItem, "project_name" | "cpus" | "memory_mb">): string =>
-  [cpus && memory_mb ? sandboxSpecs({ cpus, memory_mb }) : null, project_name].filter(Boolean).join(" · ");
+/** Under a sandbox's name: "16 CPUs, 32 GB · kybern", "Omarchy · 4 CPUs, 8 GB · kybern". */
+export const listedPlace = ({ system, cpus, memory_mb, project_name }: Pick<SandboxListItem, "project_name" | "system" | "cpus" | "memory_mb">): string =>
+  [unusualSystem(system), cpus && memory_mb ? sandboxSpecs({ cpus, memory_mb }) : null, project_name].filter(Boolean).join(" · ");
 
 export const sandboxAgentCount = (count: number): string => `${count} ${count === 1 ? "agent" : "agents"}`;
 
@@ -70,6 +71,7 @@ export function sandboxesOfThreads(threads: readonly Lister[], known: (id: Threa
       box_id,
       ...(sandbox.name ? { name: sandbox.name } : {}),
       service: sandbox.service,
+      ...(sandbox.system ? { system: sandbox.system } : {}),
       project_id: inOrder[0]!.project_id,
       state: stateOf(there),
       used_by: usedBy(inOrder, find),

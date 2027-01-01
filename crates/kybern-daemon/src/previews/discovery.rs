@@ -365,7 +365,7 @@ fn candidates(listeners: Vec<Listener>, options: ScanOptions) -> Vec<Candidate> 
             || (listener.pid.is_some() && listener.pid == options.own_pid)
             || listener.process_name.as_deref().is_some_and(|n| {
                 let n = n.to_ascii_lowercase();
-                n.contains("cuadriver") || n.contains("cua-driver")
+                n.contains("cuadriver") || n.contains("cua-driver") || n.contains("relay-engine")
             })
         {
             continue;

@@ -368,7 +368,7 @@ fn what_a_person_may_have_changed_is_saved_before_the_box_sleeps_and_not_sooner(
 
 #[test]
 fn a_box_without_a_thread_yet_is_filled_in_peace_then_sleeps_and_goes_when_nobody_uses_it() {
-    let alone = |since: i64, making: bool| Some(Alone { since: at(since), making });
+    let alone = |since: i64, making: bool| Some(Alone { since: at(since), making, over: false });
     let mut life = BoxLife::new(at(0));
     life.members(&[], at(0));
     life.alone(alone(0, true));
@@ -389,4 +389,23 @@ fn a_box_without_a_thread_yet_is_filled_in_peace_then_sleeps_and_goes_when_nobod
     assert_eq!(used.step(Event::Archived(A), at(44 * DAY)), Some(Action::Delete));
 
     assert_eq!(life.step(Event::Tick, at(44 * DAY)), Some(Action::Delete));
+}
+
+#[test]
+fn a_mac_that_is_not_needed_any_more_stops_at_once() {
+    let mut life = BoxLife::new(at(0));
+    life.alone(Some(Alone { since: at(0), making: true, over: false }));
+    assert_eq!(life.step(Event::Awake, at(0)), None);
+    life.step(Event::Visited(at(60)), at(60));
+    life.alone(Some(Alone { since: at(0), making: false, over: true }));
+    assert_eq!(life.step(Event::Tick, at(61)), Some(Action::Sleep), "nobody has to have looked at it");
+}
+
+#[test]
+fn a_box_without_a_thread_whose_phone_is_used_stays() {
+    let mut life = BoxLife::new(at(0));
+    life.alone(Some(Alone { since: at(0), making: false, over: false }));
+    life.step(Event::Visited(at(10 * DAY)), at(10 * DAY));
+    assert_eq!(life.step(Event::Tick, at(20 * DAY)), None, "used ten days ago");
+    assert_eq!(life.step(Event::Tick, at(24 * DAY)), Some(Action::Delete));
 }

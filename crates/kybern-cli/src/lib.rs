@@ -10,6 +10,7 @@ mod machines;
 mod mcp_bridge;
 mod open_url;
 mod outbox;
+mod phones;
 mod plugin_sync;
 mod render;
 mod requests;
@@ -18,6 +19,7 @@ mod sandbox_connect;
 mod sandbox_sign_ins;
 mod sandboxes;
 mod schedules;
+mod screen_turn;
 mod skill_sync;
 mod spaces;
 mod utilities;
@@ -342,6 +344,12 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// How commands that use a sandbox's screen wait for their turn on it.
+    #[command(hide = true)]
+    ScreenTurn {
+        /// The command that waits, such as `xdotool`.
+        name: String,
+    },
     /// The stdio MCP server Antigravity starts to reach Kybern's tools. Inert outside a Kybern session.
     #[command(hide = true)]
     McpBridge,
@@ -542,6 +550,10 @@ enum Cmd {
         /// With --sandbox: how large the new one is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID", requires = "sandbox", conflicts_with = "joined")]
         size: Option<String>,
+        /// With --sandbox: what the new one runs, such as omarchy, t3os or android (`kybern sandboxes services`). Without it:
+        /// the standard system.
+        #[arg(long, value_parser = sandboxes::system, value_name = "SYSTEM", requires = "sandbox", conflicts_with = "joined")]
+        system: Option<SandboxSystem>,
         /// With --sandbox: which sign-in its agent uses, when both exist. Without it: as in the settings.
         #[arg(long, value_enum, value_name = "WHOSE", requires = "sandbox", conflicts_with = "joined")]
         sign_in: Option<sandbox_sign_ins::SignInFrom>,
@@ -799,6 +811,11 @@ enum Cmd {
     Sandbox {
         #[command(subcommand)]
         cmd: sandbox::SandboxCmd,
+    },
+    /// iPhone simulators and Android phones of this machine.
+    Phones {
+        #[command(subcommand)]
+        cmd: phones::PhonesCmd,
     },
     /// Forward ports of your other machines to this one.
     Ports {
@@ -1956,6 +1973,9 @@ pub async fn run() -> Result<()> {
     if let Cmd::OpenUrl { opener, args } = &cli.cmd {
         return open_url::run(opener, args).await;
     }
+    if let Cmd::ScreenTurn { name } = &cli.cmd {
+        return screen_turn::run(name).await;
+    }
     // Speaks MCP on stdio to `agy` and to its own session's gateway.
     if matches!(cli.cmd, Cmd::McpBridge) {
         return mcp_bridge::run().await;
@@ -1983,6 +2003,7 @@ pub async fn run() -> Result<()> {
         Cmd::ImagePreview { .. } => unreachable!("local image helper handled before connecting"),
         Cmd::Askpass { .. } => unreachable!("askpass handled before connecting"),
         Cmd::OpenUrl { .. } => unreachable!("open-url handled before connecting"),
+        Cmd::ScreenTurn { .. } => unreachable!("screen-turn handled before connecting"),
         Cmd::McpBridge => unreachable!("mcp-bridge handled before connecting"),
         Cmd::Credentials { .. } => unreachable!("credentials handled before connecting"),
         Cmd::Requests { cmd } => requests::requests(&client, cmd).await?,
@@ -2456,6 +2477,7 @@ pub async fn run() -> Result<()> {
             joined,
             new_sandbox,
             size,
+            system,
             sign_in,
             detach,
             prompt,
@@ -2465,16 +2487,18 @@ pub async fn run() -> Result<()> {
             if sign_in.is_some() {
                 sandbox_sign_ins::ensure_choice(&client).await?;
             }
+            sandboxes::ensure_system(&client, system).await?;
             let sandbox = match (sandbox, joined) {
                 (Some(service), Some(joined)) => {
                     let box_id = Some(sandbox::find(&client, project_id, &service, &joined).await?);
-                    Some(SandboxRequest { service, box_id, new: false, size, sign_in: None })
+                    Some(SandboxRequest { service, box_id, new: false, size, system: None, sign_in: None })
                 }
                 (sandbox, _) => sandbox.map(|service| SandboxRequest {
                     service,
                     box_id: None,
                     new: new_sandbox,
                     size,
+                    system,
                     sign_in: sign_in.map(Into::into),
                 }),
             };
@@ -3118,6 +3142,7 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Ports { cmd } => utilities::run_ports(&client, cmd, json).await?,
         Cmd::Cleanup { cmd } => cleanup::run(&client, cmd, json).await?,
+        Cmd::Phones { cmd } => phones::run(&client, cmd, json).await?,
         Cmd::Sandbox { cmd } => sandbox::run(&client, cmd, json).await?,
         Cmd::Sandboxes { cmd } => sandboxes::run(&client, cmd, json).await?,
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,

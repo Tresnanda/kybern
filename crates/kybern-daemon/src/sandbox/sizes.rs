@@ -4,22 +4,25 @@ use kybern_protocol::SandboxSizeInfo;
 
 use super::service::SizeFacts;
 
-/// Smallest first, and exactly one of them is the size a box gets when none is asked for: the service's own, or the
+/// Without the Macs. Smallest first, and exactly one of them is the size a box gets when none is asked for: the service's own, or the
 /// smallest when it names none.
 pub fn offered(facts: &[SizeFacts]) -> Vec<SandboxSizeInfo> {
-    let mut sorted: Vec<&SizeFacts> = facts.iter().collect();
+    let mut sorted: Vec<&SizeFacts> = facts.iter().filter(|size| !size.mac).collect();
     sorted.sort_by_key(|size| (size.cpus, size.memory_mb, size.price_micros_per_hour));
     let usual = sorted.iter().position(|size| size.default).unwrap_or(0);
-    let info = |(index, facts): (usize, &SizeFacts)| SandboxSizeInfo {
+    sorted.into_iter().enumerate().map(|(index, facts)| info(facts, index == usual)).collect()
+}
+
+pub fn info(facts: &SizeFacts, default: bool) -> SandboxSizeInfo {
+    SandboxSizeInfo {
         id: facts.id.clone(),
-        default: index == usual,
+        default,
         cpus: facts.cpus,
         memory_mb: facts.memory_mb,
         disk_gb: facts.disk_gb,
         price_micros_per_hour: facts.price_micros_per_hour,
         currency: facts.currency.clone(),
-    };
-    sorted.into_iter().enumerate().map(info).collect()
+    }
 }
 
 #[cfg(test)]
@@ -36,6 +39,7 @@ mod tests {
             price_micros_per_hour: None,
             currency: None,
             default,
+            mac: false,
         };
         let shape = |facts: &[SizeFacts]| offered(facts).into_iter().map(|size| (size.id, size.default)).collect::<Vec<_>>();
         let named = |all: &[(&str, bool)]| all.iter().map(|(id, usual)| (id.to_string(), *usual)).collect::<Vec<_>>();

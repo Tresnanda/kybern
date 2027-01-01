@@ -125,6 +125,11 @@ expression: schema_for!(Settings)
         "show_cursor": false
       }
     },
+    "phones": {
+      "description": "Phones beside the chat.",
+      "$ref": "#/$defs/PhoneSettings",
+      "default": {}
+    },
     "antigravity": {
       "description": "Antigravity's link to Kybern's tools. Per machine: it is one entry in this machine's `agy` MCP servers.",
       "$ref": "#/$defs/AntigravitySettings",
@@ -622,6 +627,19 @@ expression: schema_for!(Settings)
           "const": "agent_desktop"
         }
       ]
+    },
+    "PhoneSettings": {
+      "description": "Phones beside the chat.",
+      "type": "object",
+      "properties": {
+        "agents": {
+          "description": "Agents may use the phones of this machine. Unset until the person was asked, and they may not until then.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "AntigravitySettings": {
       "description": "Antigravity has no per-session MCP configuration, so Kybern keeps one entry,\n`kybern`, in `agy`'s own MCP servers (added and removed with `agy mcp`).",

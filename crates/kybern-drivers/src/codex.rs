@@ -2944,7 +2944,7 @@ impl AgentSession for Handle {
         let response = match result {
             Ok(data) => json!({
                 "success": true,
-                "contentItems": [{ "type": "inputText", "text": serde_json::to_string(&data).unwrap_or_else(|_| "null".into()) }]
+                "contentItems": tool_content(&data)
             }),
             Err(error) => json!({
                 "success": false,
@@ -3038,9 +3038,42 @@ fn parse_rate_limits(value: &Value) -> Option<Vec<kybern_protocol::UsageLimit>> 
     if limits.is_empty() { None } else { Some(limits) }
 }
 
+/// A tool's result as Codex takes it. Text and pictures (`_kybern_content`, MCP's own blocks) go as such: inside JSON a screenshot
+/// would be read as text, which is a hundred times as long.
+fn tool_content(data: &Value) -> Vec<Value> {
+    let blocks = data.get("_kybern_content").and_then(Value::as_array).into_iter().flatten();
+    let items: Vec<Value> = blocks
+        .filter_map(|block| match block["type"].as_str()? {
+            "text" => Some(json!({ "type": "inputText", "text": block["text"].as_str()? })),
+            "image" => {
+                let url = format!("data:{};base64,{}", block["mimeType"].as_str()?, block["data"].as_str()?);
+                Some(json!({ "type": "inputImage", "imageUrl": url }))
+            }
+            _ => None,
+        })
+        .collect();
+    if items.is_empty() {
+        return vec![json!({ "type": "inputText", "text": serde_json::to_string(data).unwrap_or_else(|_| "null".into()) })];
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ensure_requested_codex_model, parse_codex_model};
+
+    #[test]
+    fn a_tools_pictures_reach_codex_as_pictures() {
+        let seen = super::tool_content(&json!({ "_kybern_content": [
+            { "type": "text", "text": "w7 Shop" },
+            { "type": "image", "mimeType": "image/jpeg", "data": "QUJD" },
+        ] }));
+        assert_eq!(
+            json!(seen),
+            json!([{ "type": "inputText", "text": "w7 Shop" }, { "type": "inputImage", "imageUrl": "data:image/jpeg;base64,QUJD" }])
+        );
+        assert_eq!(json!(super::tool_content(&json!({ "messages": [] }))), json!([{ "type": "inputText", "text": "{\"messages\":[]}" }]));
+    }
 
     #[test]
     fn model_catalog_preserves_exact_ids_defaults_and_effort_levels() {

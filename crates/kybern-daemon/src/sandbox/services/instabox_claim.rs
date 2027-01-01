@@ -24,9 +24,10 @@ const SITE: &str = "instabox.sh";
 /// - `machines:write`: create, copy (`fork`), start, suspend, resume, run commands, private ports, activity leases.
 /// - `machines:delete`: delete boxes.
 ///
-/// No `images:*`: a prepared box is copied as it is, and Kybern saves and reads no snapshots.
+/// - [`SNAPSHOTS`]: find the saved Mac that iPhones start from. Everything else works without it.
 pub(super) const RIGHTS: [(&str, &str); 3] =
     [("machines:read", "see machines"), ("machines:write", "create and change machines"), ("machines:delete", "delete machines")];
+const SNAPSHOTS: &str = "images:read";
 
 const LONGEST_NAME: usize = 64;
 const LONGEST_CODE: usize = 24;
@@ -130,7 +131,7 @@ impl BrowserConnect for Claims {
     async fn ask(&self, name: &str) -> ServiceResult<Box<dyn BrowserRequest>> {
         let name: String = name.chars().filter(|c| !c.is_control()).take(LONGEST_NAME).collect();
         let http = Http::new(&self.base, ApiKey::new(""), DIALECT, Duration::ZERO);
-        let scopes = RIGHTS.map(|(scope, _)| scope);
+        let scopes: Vec<_> = RIGHTS.iter().map(|(scope, _)| *scope).chain([SNAPSHOTS]).collect();
         let call = Call::post("/v1/auth/agent", json!({ "name": name, "scopes": scopes })).timeout(TIMEOUT);
         let answer = http.without_key(ApiKey::new("")).send(call).await?;
         let asked: Registered = serde_json::from_value(answer).map_err(|_| unreadable("an answer"))?;

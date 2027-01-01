@@ -68,6 +68,9 @@ impl Request {
 pub struct Session {
     /// Whether agents are told about Kybern.
     pub guide: bool,
+    /// Agents may use phones of the home machine, or of one that it reaches.
+    #[serde(default)]
+    pub phones: bool,
     /// The names of the servers.
     pub servers: Vec<String>,
     #[serde(default)]
@@ -166,7 +169,8 @@ pub async fn answer(state: &AppState, thread_id: ThreadId, request: Request) -> 
                 tracing::warn!(target: "kybern::sandbox", thread_id = %thread.id, %error, "a sandbox session starts without this machine's settings");
                 Default::default()
             });
-            serde_json::to_value(Session { guide, servers, settings })
+            let phones = state.orchestrator.phone_tools_offered(thread);
+            serde_json::to_value(Session { guide, phones, servers, settings })
         }
         Request::Call(call) => {
             let reply = tokio::time::timeout(ANSWER, serve(state, thread, call)).await;

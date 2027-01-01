@@ -790,6 +790,7 @@ impl SandboxService for Boat {
             // A size, disk and all, changes only from stopped to resumed (docs: machines/change-size), and the smallest
             // has 51 GB.
             grow_disk: None,
+            systems: &[],
         }
     }
 
@@ -816,6 +817,7 @@ impl SandboxService for Boat {
                 price_micros_per_hour: Some((hour * size.hours * 1e6).round() as i64),
                 currency: Some("USD".into()),
                 default: size.name == "default",
+                mac: false,
             })
             .collect())
     }
@@ -847,6 +849,15 @@ impl SandboxService for Boat {
             Err(failure) if failure.kind == FailureKind::BoxGone => Ok(super::gone(id, WORK_DIR)),
             Err(failure) => Err(failure.into()),
         }
+    }
+
+    /// Boat names no reason in a form to rely on, and doesn't say who stopped a box. Only its own stop timer is certain
+    /// (https://docs.boat.dev/troubleshooting.md): then `archiveAfter` is in the past.
+    async fn paused(&self, id: &str) -> ServiceResult<Option<ServiceError>> {
+        let sandbox = self.client.get(id).await?;
+        let by_timer =
+            matches!(sandbox.state.as_str(), "archived" | "archiving") && sandbox.archive_after.is_some_and(|at| at <= Utc::now());
+        Ok(by_timer.then(|| ServiceError::new(ServiceErrorKind::Paused, "Boat: the sandbox's stop timer ran out.")))
     }
 
     async fn list(&self) -> ServiceResult<Vec<BoxInfo>> {

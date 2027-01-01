@@ -706,6 +706,26 @@ expression: scopes
   - "orchestration:read"
 - - sandbox.sleep
   - "orchestration:operate"
+- - sandbox.wake
+  - "orchestration:operate"
+- - sandbox.screen.open
+  - "orchestration:read"
+- - sandbox.screen.control
+  - "orchestration:operate"
+- - phones.list
+  - "orchestration:read"
+- - phones.start
+  - "orchestration:operate"
+- - phones.stop
+  - "orchestration:operate"
+- - phones.screen.open
+  - "orchestration:read"
+- - phones.screen.control
+  - "orchestration:operate"
+- - phones.screenshot
+  - "orchestration:read"
+- - phones.fix
+  - "orchestration:operate"
 - - sandbox.delete
   - "orchestration:operate"
 - - sandbox.check_out

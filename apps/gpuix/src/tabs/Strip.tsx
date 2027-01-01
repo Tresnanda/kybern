@@ -26,6 +26,11 @@ import { ink, ProviderMark, useTheme } from '../ui.tsx'
 import { CHAT, tabKey, type CommitRange, type Tab } from './model.ts'
 import { closeTabAction, fileTabBuffer, keepTab, openTab, selectTab } from './open.ts'
 import { useDirtyKeys } from '../dock/fileBuffers.ts'
+import { REMOTE_ICONS } from '../remote/icons.ts'
+import { SoundButton } from '../remote/Screen.tsx'
+import { desktopId, hasDesktop, useRemote } from '../remote/store.ts'
+import { pickedPhone } from '../remote/model.ts'
+import { nextPhoneTab } from '../remote/open.ts'
 import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { PlacePill } from '../machines/ThreadMachine.tsx'
@@ -53,6 +58,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
   const children = useNav((s) => s.children)
   const threads = useApp((s) => s.threads)
   const notes = useNotes((s) => s.notes)
+  const phones = useRemote().phones
   const tasks = useTasks((s) => s.tasks)
   const previewState = usePreview(threadId ?? '')
   const page = previewState.pageTitle || previewState.entries[previewState.index]?.title
@@ -64,7 +70,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
     const common = { key, preview: preview === key, testId: `tab-${key}` }
     switch (tab.kind) {
       // A dot on the chat while an approval waits there (it is hidden behind a document tab).
-      case 'chat': return { ...common, pinned: true, label: thread?.title || 'Untitled', mark: thread?.provider.kind, testId: 'tab-chat', extra: thread ? <PlacePill thread={thread} /> : undefined, dirty: tabs.length > 1 && thread?.status === 'awaiting-approval', tooltip: thread?.status === 'awaiting-approval' ? `${thread.title || 'Untitled'} · waiting for approval` : undefined }
+      case 'chat': return { ...common, pinned: true, label: thread?.title || 'Untitled', mark: thread?.provider.kind, testId: 'tab-chat', [hasDesktop(thread) ? 'action' : 'extra']: thread ? <PlacePill thread={thread} /> : undefined, dirty: tabs.length > 1 && thread?.status === 'awaiting-approval', tooltip: thread?.status === 'awaiting-approval' ? `${thread.title || 'Untitled'} · waiting for approval` : undefined }
       case 'file': { const unsaved = dirty.has(fileTabBuffer(threadId, tab) ?? ''); return { ...common, label: base(tab.path), icon: T.file, dirty: unsaved, tooltip: `${tab.line ? `${tab.path}:${tab.line}` : tab.path}${unsaved ? ' · unsaved' : ''}` } }
       case 'diff': if (tab.range) { const name = rangeName(tab.range); return { ...common, label: tab.path ? base(tab.path) : name, icon: tab.range.base ? DOCK_ICONS.changes : DOCK_ICONS.commit, tooltip: `${tab.path ? `${tab.path} in ` : ''}${tab.range.base ? name : `commit ${name}`}` } }
         return tab.path ? { ...common, label: base(tab.path), icon: DOCK_ICONS.changes, tooltip: `Changes in ${tab.path}` } : { ...common, label: 'Changes', icon: DOCK_ICONS.changes }
@@ -72,6 +78,8 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
         return tab.cli ? { ...common, label: tab.title || 'Terminal', mark: tab.cli } : { ...common, label: terminalTabLabel(tab.title), icon: DOCK_ICONS.terminal }
       case 'preview': return { ...common, label: page || 'Browser', icon: ICONS.browser, tooltip: page ? `Browser · ${page}` : 'Browser' }
       case 'review': return { ...common, label: 'Review', icon: N.pullRequest }
+      case 'desktop': return { ...common, label: 'Desktop', icon: REMOTE_ICONS.desktop, action: <SoundButton id={desktopId(thread) ?? ''} /> }
+      case 'phone': return { ...common, label: pickedPhone(phones, tab.id)?.name ?? 'Phone', icon: REMOTE_ICONS.phone }
       case 'pr': return { ...common, label: `#${tab.number}${tab.title ? ` ${tab.title}` : ''}`, icon: N.pullRequest, tooltip: `${tab.repo ? `${tab.repo} · ` : ''}#${tab.number}${tab.title ? ` ${tab.title}` : ''}` }
       case 'note': return { ...common, label: notes.find((n) => n.id === tab.id)?.title || tab.title || 'Note', icon: N.note }
       case 'task': { const task = tasks[tab.id]; return { ...common, label: task ? `${task.key} ${task.title}` : tab.title || 'Task', icon: N.tasks } }
@@ -157,6 +165,8 @@ function AddMenu({ leafId, threadId, size }: { leafId: string; threadId: string;
       {clis.length > 0 && <MenuSubList>{clis.map((p) => <MenuItem key={p.kind} id={`cli-${p.kind}`} iconNode={<ProviderMark kind={p.kind} size={14} />} label={p.display_name} onSelect={() => void terminal([p.binary_path!], p.kind)} />)}</MenuSubList>}
       <MenuSeparator />
       <MenuItem id="preview" testId="tabs-add-preview" icon={ICONS.browser} label="Browser" shortcut="⌘L" onSelect={() => openTab(threadId, { kind: 'preview' }, { leaf: leafId })} />
+      {hasDesktop(thread) && <MenuItem id="desktop" testId="tabs-add-desktop" icon={REMOTE_ICONS.desktop} label="Desktop" onSelect={() => openTab(threadId, { kind: 'desktop' }, { leaf: leafId })} />}
+      <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, nextPhoneTab(threadId), { leaf: leafId })} />
       <MenuItem id="changes" testId="tabs-add-changes" icon={DOCK_ICONS.changes} label="All changes" onSelect={() => openTab(threadId, { kind: 'diff' }, { leaf: leafId })} />
       <MenuItem id="pull-request" testId="tabs-add-pr" icon={N.pullRequest} label="Open pull request…" onSelect={() => setPullPicker(true)} />
       <MenuItem id="review" testId="tabs-add-review" icon={N.pullRequest} label="Review" onSelect={() => openTab(threadId, { kind: 'review' }, { leaf: leafId })} />

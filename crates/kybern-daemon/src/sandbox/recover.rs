@@ -42,6 +42,9 @@ pub async fn retry(state: &AppState, params: SandboxRetryParams) -> Result<Threa
     if !again {
         return Ok(thread);
     }
+    if let Some(place) = state.sandboxes.place(thread.id) {
+        super::paused::asked(state, place.box_id, true);
+    }
     state.orchestrator.sandbox_goes_on(thread.id);
     for message in queue {
         // The box said no to it, so it doesn't have it.

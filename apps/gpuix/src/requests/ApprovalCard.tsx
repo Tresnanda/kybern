@@ -37,8 +37,8 @@ export function ApprovalCard({ threadId, approval, count }: { threadId: ThreadId
   const last = rows.length - 1
   const sending = ui.sending !== null
   const highlight = Math.min(ui.highlight, last)
-  // A card about a project's sandboxes, or about GitHub, has nothing to do with the folder.
-  const chip = card.chip ?? (!card.service && card.kind !== 'pull' && folderLabel(cwd) ? { label: folderLabel(cwd)! } : undefined)
+  // A card about sandboxes, phones or GitHub has nothing to do with the folder.
+  const chip = card.chip ?? (!card.service && card.kind !== 'pull' && card.kind !== 'phones' && folderLabel(cwd) ? { label: folderLabel(cwd)! } : undefined)
   const toggle = () => patchCardUi(approval.id, { expanded: !ui.expanded })
   const back = () => patchCardUi(approval.id, { note: false })
   return (

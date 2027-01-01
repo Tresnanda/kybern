@@ -25,12 +25,12 @@ test("an amount is read the way people type it, and nothing else is", () => {
 });
 
 const card = (spent, over = {}) => ({
-  project_id: "p", box_id: "b", service: "boat", service_name: "Boat", price_micros_per_hour: 34_000, currency: "USD",
+  project_id: "p", box_id: "b", service: "boat", service_name: "Boat", price_micros_per_hour: 36_000, currency: "USD",
   status: { limit: usd(20), spent_micros: usd(spent).micros, held_micros: 0, left_micros: 0, at_least: false, reached: true, month_start: "", month_end: "" }, ...over,
 });
 
 test("the card says where the month stands, also when only what runs now reaches the limit", () => {
-  assert.equal(sandboxLimitMeta(card(20.31)), "Sandboxes have cost about $20.31 this month. Your limit is $20. This one costs about $0.034 an hour.");
+  assert.equal(sandboxLimitMeta(card(20.31)), "Sandboxes have cost about $20.31 this month. Your limit is $20. This one costs about $0.036 an hour.");
   assert.equal(sandboxLimitMeta(card(19.2, { price_micros_per_hour: undefined })), "Sandboxes have cost about $19.20 this month, and the ones running now can reach your $20 limit.");
   assert.equal(sandboxLimitCardInput({ tool_name: "kybern_sandbox_limit", input: { service_name: "Boat" } }), null, "a card this version can't read stays a plain one");
 });

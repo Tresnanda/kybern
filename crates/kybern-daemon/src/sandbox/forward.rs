@@ -98,6 +98,10 @@ forwarded! {
     TerminalsSubscribe => AwakeBox,
     PreviewOpen => Box,
     PreviewServersList => AwakeBox,
+    // Its screen. Looking at a sleeping one never wakes it: that is what `sandbox.wake` is for.
+    SandboxScreenOpen => AwakeBox,
+    SandboxScreenControl => AwakeBox,
+    SandboxWake => Box,
 }
 
 /// A message in the queue is here until the box was given it, and there afterwards.
@@ -182,6 +186,13 @@ const HOME: &[&str] = &[
     "cleanup.thread.stop",
     "previews.close",
     "terminals.unsubscribe",
+    "phones.list",
+    "phones.start",
+    "phones.stop",
+    "phones.screen.open",
+    "phones.screen.control",
+    "phones.screenshot",
+    "phones.fix",
     "sandboxes.project.get",
     "sandboxes.project.update",
     "sandboxes.sizes",
@@ -628,6 +639,22 @@ fn accept(
             preview.ticket = Some(ticket);
             crate::rpc::ok(preview)
         }
+        SandboxScreenOpen::NAME => {
+            let mut screen: SandboxScreenOpenResult = parse(result)?;
+            let kind = TicketKind::BoxScreen { control: false };
+            if !state.previews.adopt(&screen.ticket, kind, thread_id, Some(ctx.principal.token_id)) {
+                return Err(unreadable());
+            }
+            screen.path = format!("/screen/{}", screen.ticket);
+            crate::rpc::ok(screen)
+        }
+        SandboxScreenControl::NAME => {
+            let SandboxScreenControlParams { ticket, .. } = parse(asked.clone())?;
+            if !state.previews.allow_control(&ticket, thread_id, ctx.principal.token_id) {
+                return Err(RpcError::not_found("the screen's ticket"));
+            }
+            Ok(result)
+        }
         ThreadVideo::NAME => {
             let mut video: ThreadVideoResult = parse(result)?;
             let mime = crate::thread_video::known_mime(&video.mime).ok_or_else(unreadable)?;
@@ -728,7 +755,7 @@ pub(super) fn unreadable() -> RpcError {
 }
 
 /// A failed call to a box, for the client that asked.
-pub(super) fn answer_of(error: LinkError) -> RpcError {
+pub fn answer_of(error: LinkError) -> RpcError {
     match error {
         LinkError::Lost(reason) => refusal(&unreachable(reason)),
         LinkError::Refused(error) => their_error(error),

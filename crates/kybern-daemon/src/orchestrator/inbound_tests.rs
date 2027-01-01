@@ -774,3 +774,212 @@ async fn settings_and_messages_aimed_at_an_inbound_thread_are_refused_with_a_pro
     let after = p.b.state.store.thread_get(inbound).unwrap().unwrap();
     assert_eq!((after.permission_mode, after.model), (before.permission_mode, before.model));
 }
+
+/// Machine b becomes a Mac with a simulator, and its person let agents use phones or not.
+#[cfg(unix)]
+async fn b_has_an_iphone(p: &Pair, agents: Option<bool>) -> crate::phones::pretend::Mac {
+    let mac = crate::phones::pretend::Mac::for_daemon(&p.b.state.phones).await;
+    let mut settings = p.b.state.settings.get();
+    settings.phones.agents = agents;
+    p.b.state.settings.set(settings).unwrap();
+    let offers = p.b.state.phones.offers_agents();
+    p.b.state.network.set_dynamic_feature(kybern_protocol::features::PHONES_AGENTS_V1, offers);
+    mac
+}
+
+#[cfg(unix)]
+fn told(answer: &serde_json::Value) -> String {
+    crate::computer::content_blocks(answer).iter().filter_map(|block| block["text"].as_str().map(str::to_owned)).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_uses_the_phone_of_another_machine_with_what_runs_on_its_own() {
+    let Some(mut p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    let mac = b_has_an_iphone(&p, Some(true)).await;
+    let began = std::time::Instant::now();
+    let phone = loop {
+        let list = p.tool("kybern_phone_list", json!({})).await.unwrap();
+        if let Some(phone) = list["phones"].as_array().and_then(|phones| phones.first()) {
+            break phone["id"].as_str().unwrap().to_owned();
+        }
+        assert!(began.elapsed() < WAIT, "{list} {:?}", p.a.state.network.peers.status(&p.b.id()).presence);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(phone.ends_with(crate::phones::pretend::PHONE) && phone.contains('/'), "it says its machine: {phone}");
+
+    // A page that only a serves, on a's own loopback, and a file that only a has.
+    let page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = page.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(page, axum::Router::new().fallback(|| async { "the shop of a" })).await });
+    std::fs::write(std::path::Path::new(&p.parent.cwd).join("shop.apk"), "an app that was built on a").unwrap();
+
+    let opened = p.tool("kybern_phone_open", json!({ "phone": phone })).await.unwrap();
+    assert_eq!(opened["state"], "on", "{opened}");
+    let commands = json!({ "commands": [format!("open http://localhost:{port}/cart"), "snapshot -i", "press @e4 --settle"] });
+    let said = told(&p.tool("kybern_phone_use", commands).await.unwrap());
+    assert!(said.contains("the shop of a"), "{said}");
+    assert!(!said.contains("didn't run"), "{said}");
+    let installed = told(&p.tool("kybern_phone_use", json!({ "commands": ["install shop.apk"] })).await.unwrap());
+    assert!(installed.contains("an app that was built on a"), "{installed}");
+    assert!(std::fs::read_dir(mac.folder()).is_ok());
+
+    // b goes away in the middle: the agent hears it, and doesn't wait for ever.
+    p.b.stop();
+    let gone = tokio::time::timeout(Duration::from_secs(40), p.tool("kybern_phone_use", json!({ "commands": ["snapshot -i"] }))).await;
+    let gone = gone.expect("it ends").unwrap_err().to_string();
+    assert!(!gone.contains("panicked") && gone.len() > 10, "{gone}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phones_are_kept_from_agents_until_the_person_allows_it() {
+    let Some(p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    for answer in [None, Some(false)] {
+        let _mac = b_has_an_iphone(&p, answer).await;
+        let no = p.on_b("kybern_phone_open", json!({ "phone": crate::phones::pretend::PHONE })).await.unwrap_err().to_string();
+        assert!(no.contains("Agents may not use phones"), "{no}");
+        assert_eq!(p.tool("kybern_phone_list", json!({})).await.unwrap()["phones"], json!([]));
+    }
+}
+
+/// The whole way: an agent on a, a sandbox that b keeps, and its phone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_uses_the_phone_of_a_sandbox_that_another_machine_keeps() {
+    use crate::sandbox::fake::{self, FakeService};
+    use crate::sandbox::{setup, systems};
+    let Some(p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    let (b, service) = (&p.b.state, FakeService::new());
+    service.set_capabilities(|can| can.copy = false);
+    let project = b.store.projects_list().unwrap().into_iter().find(|project| project.name == "repo-b").unwrap();
+    run_git(p.cluster.dir.path(), &["clone", "-q", p.repo_b.to_str().unwrap(), service.image().join(crate::sandbox::project_dir(&project)).to_str().unwrap()]);
+    setup::decide(&b.store, project.id, SandboxSetupState::Declined, Vec::new()).unwrap();
+    crate::sandbox::project::set_agents(&b.store, project.id, SandboxAgentsPermission::Allowed).unwrap();
+    let mut settings = b.settings.get();
+    (settings.sandboxes.enabled, settings.phones.agents) = (true, Some(true));
+    b.settings.set(settings).unwrap();
+    b.sandboxes.connect_service(service.clone());
+    tokio::spawn(crate::sandbox::run(b.clone()));
+    tokio::spawn(crate::sandbox::keep::run(b.clone()));
+    let client = kybern_client::Client::connect(&kybern_client::Endpoint { url: p.b.ws_url(), token: p.b.device_token(&Scope::ALL) }).await.unwrap();
+    let made = client.call_raw("sandboxes.create", json!({ "project_id": project.id, "service": fake::ID, "name": "pocket" })).await.unwrap();
+    let box_id: Uuid = made["box_id"].as_str().unwrap().parse().unwrap();
+    eventually(|| async { (b.store.sandbox_box(box_id).unwrap().unwrap().state == SandboxBoxState::Asleep).then_some(()) }).await;
+    b.store.sandbox_box_update(box_id, |row| systems::set(row, Some(SandboxSystem::Android))).unwrap();
+    b.network.set_dynamic_feature(kybern_protocol::features::PHONES_AGENTS_V1, true);
+
+    let listed = eventually(|| async { p.tool("kybern_phone_list", json!({})).await.unwrap()["phones"].get(0).cloned() }).await;
+    let id = listed["id"].as_str().unwrap();
+    assert!(id.ends_with(&format!("/box:{box_id}")) && listed["machine"] == "pocket" && listed["state"] == "off", "{listed}");
+    let without_project = p.serve_on_b(p.call_params("kybern_phone_list", json!({}), PermissionMode::FullAccess)).await.unwrap();
+    assert_eq!(without_project.result["phones"], json!([]), "a chat of another project");
+
+    let phone = async {
+        let there = eventually(|| async { service.daemon(box_id).await }).await;
+        crate::phones::pretend::Mac::for_daemon(&there.phones).await
+    };
+    let (opened, _phone) = tokio::join!(p.tool("kybern_phone_open", json!({ "phone": id })), phone);
+    assert_eq!(opened.unwrap()["state"], "on");
+    let page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = page.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(page, axum::Router::new().fallback(|| async { "the shop of a" })).await });
+    let commands = json!({ "commands": [format!("open http://localhost:{port}/cart")] });
+    let said = told(&p.tool("kybern_phone_use", commands).await.unwrap());
+    assert!(said.contains("the shop of a"), "{said}");
+    std::fs::write(std::path::Path::new(&p.parent.cwd).join("shop.apk"), "an app that was built on a").unwrap();
+    let installed = told(&p.tool("kybern_phone_use", json!({ "commands": ["install shop.apk"] })).await.unwrap());
+    assert_eq!(installed, "an app that was built on a");
+    p.tool("kybern_phone_close", json!({})).await.unwrap();
+    service.close();
+}
+
+/// The person's card on a, as soon as an agent's call brings it up.
+#[cfg(unix)]
+async fn phones_card(p: &Pair) -> ApprovalRequest {
+    let ours = |card: &ApprovalRequest| card.tool_name == PHONES_AGENTS_TOOL;
+    eventually(|| async { p.a.state.store.approvals_pending(None).unwrap().into_iter().find(ours) }).await
+}
+
+/// Machine b is a Mac with a simulator, nobody said yet whether agents may use phones, and a knows that.
+#[cfg(unix)]
+async fn nobody_said(p: &Pair) -> crate::phones::pretend::Mac {
+    p.set_mode(PermissionMode::FullAccess);
+    let mac = crate::phones::pretend::Mac::for_daemon(&p.b.state.phones).await;
+    for machine in [&p.a, &p.b] {
+        tokio::spawn(crate::phones::run(machine.state.clone()));
+    }
+    let asks = || async { (!p.a.state.orchestrator.machines_that_ask_about_phones().is_empty()).then_some(()) };
+    eventually(asks).await;
+    mac
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_answer_in_a_chat_lets_agents_use_the_phones_of_every_machine() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    assert!(p.a.state.orchestrator.phone_tools_offered(&p.parent), "the agent can ask");
+    let direct = p.on_b("kybern_phone_open", json!({ "phone": crate::phones::pretend::PHONE })).await.unwrap_err().to_string();
+    assert!(direct.contains("Agents may not use phones"), "the phone's machine tells nothing before the answer: {direct}");
+
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        let card = phones_card(&p).await;
+        assert_eq!((card.thread_id, &card.input), (p.parent.id, &json!({})), "nothing about phones is on it");
+        p.a.state.orchestrator.respond_approval(card.id, ApprovalDecision::AllowAlways).await.unwrap();
+    });
+    let list = list.unwrap();
+    assert!(list["phones"][0]["id"].as_str().is_some_and(|id| id.ends_with(crate::phones::pretend::PHONE)), "{list}");
+    for machine in [&p.a, &p.b] {
+        assert_eq!(machine.state.settings.get().phones.agents, Some(true));
+    }
+    assert!(p.pending_on_b().is_empty(), "nobody is asked twice");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_no_in_a_chat_counts_everywhere_and_is_not_asked_again() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        let card = phones_card(&p).await;
+        p.a.state.orchestrator.respond_approval(card.id, ApprovalDecision::Deny { reason: None }).await.unwrap();
+    });
+    assert!(list.unwrap_err().to_string().contains("doesn't let agents"));
+    eventually(|| async { (p.b.state.settings.get().phones.agents == Some(false)).then_some(()) }).await;
+    let again = p.tool("kybern_phone_list", json!({})).await.unwrap_err().to_string();
+    assert!(again.contains("Agents may not use phones"), "{again}");
+    assert!(!p.a.state.orchestrator.phone_tools_offered(&p.parent), "the next session has no such tools");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_given_elsewhere_closes_the_card_in_the_chat() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        phones_card(&p).await;
+        // In the panel, which saves it on its own machine alone. The other one waits for an answer and gets the same.
+        let settings = p.a.state.settings.get();
+        p.a.state.settings.set(Settings { phones: PhoneSettings { agents: Some(true) }, ..settings }).unwrap();
+    });
+    assert_eq!(list.unwrap()["phones"].as_array().map(Vec::len), Some(1));
+    assert!(p.a.state.store.approvals_pending(None).unwrap().is_empty());
+    assert_eq!(p.b.state.settings.get().phones.agents, Some(true));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_that_ends_is_no_answer_about_phones() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        phones_card(&p).await;
+        p.a.state.orchestrator.stop_thread(p.parent.id, "test").await.unwrap();
+    });
+    assert!(list.is_err());
+    assert_eq!(p.a.state.settings.get().phones.agents, None);
+}

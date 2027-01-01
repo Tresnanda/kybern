@@ -100,7 +100,7 @@ pub(crate) struct Identity {
     pub ordinal: usize,
 }
 
-fn with_identities(elements: impl IntoIterator<Item = Element>) -> Vec<(Identity, Element)> {
+pub(crate) fn with_identities(elements: impl IntoIterator<Item = Element>) -> Vec<(Identity, Element)> {
     let mut counts: HashMap<(String, String), usize> = HashMap::new();
     elements
         .into_iter()
@@ -124,6 +124,8 @@ pub(crate) struct Snapshot {
     pub degraded: Option<String>,
     pub title: Option<String>,
     pub app_name: Option<String>,
+    /// How much of a text row is shown.
+    pub text_chars: usize,
 }
 
 impl Snapshot {
@@ -137,7 +139,15 @@ impl Snapshot {
         title: Option<String>,
         app_name: Option<String>,
     ) -> Self {
-        Self { elements: with_identities(elements), texts: with_identities(texts), truncated, degraded, title, app_name }
+        Self {
+            elements: with_identities(elements),
+            texts: with_identities(texts),
+            truncated,
+            degraded,
+            title,
+            app_name,
+            text_chars: LABEL_CHARS,
+        }
     }
 
     /// Where an element sits inside its window, from 0 to 1 on each axis,
@@ -223,7 +233,7 @@ pub(crate) fn render(snapshot: &Snapshot, refs: &mut RefTable, options: &DigestO
         }
         matched += 1;
         if lines.len() < options.limit {
-            lines.push(line(Some(refs.assign(identity)), element, options.include_text));
+            lines.push(line(Some(refs.assign(identity)), element, options.include_text, LABEL_CHARS));
         }
     }
     // Without text:true, a few short text rows still show results and
@@ -236,7 +246,7 @@ pub(crate) fn render(snapshot: &Snapshot, refs: &mut RefTable, options: &DigestO
         }
         matched += 1;
         if shown_text < text_budget && lines.len() < options.limit {
-            lines.push(line(None, element, options.include_text));
+            lines.push(line(None, element, options.include_text, snapshot.text_chars));
             shown_text += 1;
         }
     }
@@ -244,13 +254,13 @@ pub(crate) fn render(snapshot: &Snapshot, refs: &mut RefTable, options: &DigestO
     (lines, matched, omitted)
 }
 
-fn line(reference: Option<u32>, element: &Element, long_values: bool) -> String {
+fn line(reference: Option<u32>, element: &Element, long_values: bool, label_chars: usize) -> String {
     let mut out = match reference {
         Some(reference) => format!("@{reference} {}", element.role),
         None => element.role.clone(),
     };
     if !element.label.is_empty() {
-        out.push_str(&format!(" \"{}\"", clip(&element.label, LABEL_CHARS)));
+        out.push_str(&format!(" \"{}\"", clip(&element.label, label_chars)));
     }
     if let Some(value) = &element.value
         && value != &element.label
@@ -270,8 +280,8 @@ fn line(reference: Option<u32>, element: &Element, long_values: bool) -> String 
 /// Elements that only moved are not reported.
 pub(crate) fn diff(before: &Snapshot, after: &Snapshot, refs: &mut RefTable) -> Vec<String> {
     let mut lines = Vec::new();
-    changes(&before.elements, &after.elements, Some(refs), &mut lines);
-    changes(&before.texts, &after.texts, None, &mut lines);
+    changes(&before.elements, &after.elements, Some(refs), LABEL_CHARS, &mut lines);
+    changes(&before.texts, &after.texts, None, after.text_chars, &mut lines);
     let removed = lines.iter().filter(|line| line.starts_with('-')).count();
     if removed > MAX_REMOVED_LINES {
         lines.retain(|line| !line.starts_with('-'));
@@ -285,7 +295,13 @@ pub(crate) fn diff(before: &Snapshot, after: &Snapshot, refs: &mut RefTable) -> 
     lines
 }
 
-fn changes(before: &[(Identity, Element)], after: &[(Identity, Element)], mut refs: Option<&mut RefTable>, lines: &mut Vec<String>) {
+fn changes(
+    before: &[(Identity, Element)],
+    after: &[(Identity, Element)],
+    mut refs: Option<&mut RefTable>,
+    label_chars: usize,
+    lines: &mut Vec<String>,
+) {
     let texts = refs.is_none();
     let relevant = |element: &Element| texts || element.listed();
     let before_map: HashMap<&Identity, &Element> = before.iter().map(|(identity, element)| (identity, element)).collect();
@@ -305,7 +321,7 @@ fn changes(before: &[(Identity, Element)], after: &[(Identity, Element)], mut re
         };
         if let Some(mark) = changed {
             let reference = refs.as_deref_mut().map(|refs| refs.assign(identity));
-            lines.push(format!("{mark}{}", line(reference, element, false)));
+            lines.push(format!("{mark}{}", line(reference, element, false, label_chars)));
         }
     }
     for (identity, element) in before {

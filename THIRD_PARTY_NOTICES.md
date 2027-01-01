@@ -278,6 +278,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+## h264bsd
+
+Source: https://github.com/udevbe/tinyh264 (commit 524a702b6d98f8b9271238fdda9a064a1e6861e7), from the Android Open Source Project
+Used in: the desktop app, to decode a sandbox's screen where the web view can't (apps/gpuix/src/remote/stream/decoder/h264.wasm).
+
+Copyright (C) 2009 The Android Open Source Project
+
+Licensed under the Apache License, Version 2.0. The full text is in apps/gpuix/src/remote/stream/decoder/LICENSE.
+
 ## Sucrase
 
 Source: https://github.com/alangpierce/sucrase (3.35.1)
@@ -304,3 +313,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Programs fetched to run phones
+
+Kybern doesn't ship these. It downloads them from their publishers the first time somebody uses a phone, at the versions and
+with the checksums in `crates/kybern-daemon/src/phones/helpers.json` and `install.rs`, and runs them as programs of their own:
+
+- **Expo Device Hub**: MIT License, 650 Industries, Inc. (Expo), with serve-sim and serve-emu, both Apache License 2.0. https://github.com/expo/expo-device-hub
+- **agent-device**: MIT License, Callstack. https://github.com/callstack/agent-device
+- **scrcpy** server: Apache License 2.0, Genymobile and Romain Vimont. https://github.com/Genymobile/scrcpy
+- **Node.js**: MIT License and the licenses of its parts. https://nodejs.org
+- The npm packages they need, each with its license in `helpers.json`.

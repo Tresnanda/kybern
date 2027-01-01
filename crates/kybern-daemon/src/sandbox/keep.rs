@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -33,7 +34,9 @@ use super::life::{Action, Activity, BoxLife, Event};
 use super::link::{Link, LinkError};
 use super::save::{AcceptError, Continues, Home, Known, Manifest, Repos};
 use super::service::ServiceError;
-use super::{Place, Sandboxes, ahead, cost, leave_out, left, lock, patrol, prepare, refusal, set_stage, worker, working_or_idle};
+use super::{
+    Place, Sandboxes, ahead, cost, leave_out, left, lock, patrol, phone_host, prepare, refusal, set_stage, worker, working_or_idle,
+};
 use crate::orchestrator::sandbox::SandboxRefusal;
 use crate::state::AppState;
 
@@ -147,7 +150,7 @@ impl Keeper {
         let now = self.state.sandboxes.now();
         let life = self.lives.entry(box_id).or_insert_with(|| read(&row).unwrap_or_else(|| BoxLife::new(now)));
         life.members(&threads, now);
-        life.alone(ahead::alone(&self.state.store, &row)?);
+        life.alone(phone_host::in_use(&self.state, &row, ahead::alone(&self.state.store, &row)?));
         Ok(Some(life))
     }
 
@@ -247,6 +250,9 @@ impl Keeper {
             }
             Finished::Saw(box_id, seen) => {
                 self.looking.remove(&box_id);
+                if let Some(handle) = lock(&self.state.sandboxes.boxes).get(&box_id) {
+                    handle.silent.store(seen.is_none(), Ordering::SeqCst);
+                }
                 if seen.is_some() {
                     cost::seen(&self.state, box_id);
                 }
@@ -681,14 +687,18 @@ async fn upload(link: &Link, from: &Path, to: &str) -> Result<(), LinkError> {
 }
 
 async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
-    let thread = state.store.sandbox_box_threads(box_id).ok()?.first()?.thread_id;
+    if let Some(row) = state.store.sandbox_box(box_id).ok()?.filter(phone_host::is) {
+        return phone_host::look(state, &row).then(|| Seen { threads: Vec::new(), visited: None });
+    }
+    // One without a thread can run for its phone.
+    let thread = state.store.sandbox_box_threads(box_id).ok()?.first().map(|place| place.thread_id);
     let handle = lock(&state.sandboxes.boxes).get(&box_id).cloned()?;
     // A thread that can't be opened doesn't keep the box on. One with a message that waits does.
     // Neither does one that waits for a newer daemon, which needs to hear that the others are done.
     let waits = !state.sandboxes.runs_older(box_id) && worker::is_needed(state, &handle);
     let link = match handle.link().filter(|_| !waits) {
         Some(link) => link,
-        None => link(state, thread).await.ok()?,
+        None => link(state, thread?).await.ok()?,
     };
     let seen = link.call_typed::<methods::BoxActivity>(&Empty {}).await.ok()?;
     if let Some(disk) = seen.disk {
@@ -707,6 +717,9 @@ async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
 /// Something runs in the box: the service must not end it.
 async fn keep_awake(state: &AppState, box_id: Uuid) {
     let Ok(Some(row)) = state.store.sandbox_box(box_id) else { return };
+    if phone_host::is(&row) {
+        return phone_host::keep(state, box_id).await;
+    }
     let (Some(id), Ok(service)) = (&row.service_box_id, state.sandboxes.service(&row.service)) else { return };
     let can = service.capabilities();
     let Some(longest) = can.keep_awake else { return };

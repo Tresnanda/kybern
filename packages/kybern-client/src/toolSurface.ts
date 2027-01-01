@@ -86,9 +86,21 @@ function surfaceFromMeta(output: JsonValue | null): { kind: ToolSurfaceKind; app
   return null
 }
 
-function screenshotsFrom(output: JsonValue | null): string[] {
+/** The blocks of a result. Codex has its own shape for those of Kybern's tools (`contentItems`). */
+function contentOf(output: JsonValue | null): unknown {
   const outer = record(output)
   const content = record(outer.result).content ?? outer.content
+  if (content !== undefined || !Array.isArray(outer.contentItems)) return content
+  return outer.contentItems.map((item) => {
+    const { type, text, imageUrl } = record(item)
+    if (type !== "inputImage") return { type: "text", text }
+    const [, mime, data] = /^data:([^;,]+);base64,(.*)$/s.exec(string(imageUrl)) ?? []
+    return { type: "image", mimeType: mime ?? mediaRef(imageUrl)?.mime, data: data ?? imageUrl }
+  })
+}
+
+function screenshotsFrom(output: JsonValue | null): string[] {
+  const content = contentOf(output)
   if (!Array.isArray(content)) return []
   const out: string[] = []
   for (const item of content) {
@@ -114,8 +126,7 @@ function kybernComputerTool(call: ToolCall): ToolSurface["kybernTool"] {
 /** Kybern's own computer tools name the app in their first line: `w1234 Notes "Title" · …`. */
 function kybernComputerApp(call: ToolCall, output: JsonValue | null): string {
   if (!/kybern_computer_(observe|act|screenshot)/.test(call.name.toLowerCase())) return ""
-  const outer = record(output)
-  const content = record(outer.result).content ?? outer.content
+  const content = contentOf(output)
   const first = Array.isArray(content) ? string(record(content.find((item) => record(item).type === "text")).text) : ""
   return /^w\d+ ([^"·\n]*?)\s*(?:"|·|$)/.exec(first)?.[1]?.trim() ?? ""
 }
@@ -141,7 +152,7 @@ export function toolSurface(call: ToolCall, output: JsonValue | null = null): To
 /** The action's textual result without the inline image payloads or JSON scaffolding. */
 export function surfaceOutputText(output: JsonValue | null): string {
   const outer = record(output)
-  const content = record(outer.result).content ?? outer.content
+  const content = contentOf(output)
   if (Array.isArray(content)) {
     const text = content
       .map((item) => record(item))
@@ -160,7 +171,7 @@ export function surfaceOutputText(output: JsonValue | null): string {
 /** Match the text view without joining potentially large content blocks. */
 export function surfaceHasOutputText(output: JsonValue | null): boolean {
   const outer = record(output)
-  const content = record(outer.result).content ?? outer.content
+  const content = contentOf(output)
   if (Array.isArray(content) && content.some(item => {
     const block = record(item)
     return block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0

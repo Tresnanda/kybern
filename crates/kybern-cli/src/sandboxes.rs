@@ -10,8 +10,8 @@ use kybern_protocol::{
     Problem, SandboxAgentsGetParams, SandboxAgentsPermission, SandboxAgentsStopParams, SandboxAhead, SandboxAheadStage, SandboxBoxParams,
     SandboxListItem, SandboxListState, SandboxMonthlyLimit, SandboxProjectGetParams, SandboxProjectInfo, SandboxProjectUpdateParams,
     SandboxServiceConnectParams, SandboxServiceDisconnectParams, SandboxServiceInfo, SandboxServicesListParams, SandboxSetupState,
-    SandboxSizesParams, SandboxSpend, SandboxStep, SandboxesAheadParams, SandboxesCostParams, SandboxesCostResult, SandboxesCreateParams,
-    SandboxesListParams, SandboxesPreparedDeleteParams, SandboxesRenameParams, SecretsPushState, ThreadId,
+    SandboxSizesParams, SandboxSpend, SandboxStep, SandboxSystem, SandboxesAheadParams, SandboxesCostParams, SandboxesCostResult,
+    SandboxesCreateParams, SandboxesListParams, SandboxesPreparedDeleteParams, SandboxesRenameParams, SecretsPushState, ThreadId, features,
 };
 
 #[derive(Subcommand)]
@@ -70,6 +70,9 @@ pub enum SandboxesCmd {
         /// How large it is, an id from `kybern sandboxes sizes`.
         #[arg(long, value_name = "ID")]
         size: Option<String>,
+        /// What it runs, such as omarchy, t3os or android (`kybern sandboxes services`). Without it: the standard system.
+        #[arg(long, value_parser = system, value_name = "SYSTEM")]
+        system: Option<SandboxSystem>,
         /// What it is called. Without it: the project's name and a number.
         #[arg(long)]
         name: Option<String>,
@@ -188,6 +191,24 @@ fn show_cost(result: &SandboxesCostResult) {
     println!("{}", limit_line(result));
 }
 
+/// A system by its id, for clap.
+pub fn system(id: &str) -> Result<SandboxSystem, String> {
+    let for_threads = SandboxSystem::ALL.into_iter().filter(|system| system.holds_threads());
+    let all = for_threads.map(SandboxSystem::id).collect::<Vec<_>>().join(", ");
+    SandboxSystem::parse(&id.to_lowercase()).filter(|system| system.holds_threads()).ok_or_else(|| format!("use one of: {all}"))
+}
+
+/// A daemon that doesn't know systems would make a standard sandbox and say nothing.
+pub async fn ensure_system(client: &Client, system: Option<SandboxSystem>) -> Result<()> {
+    if system.and_then(SandboxSystem::unusual).is_none() {
+        return Ok(());
+    }
+    let info = client.call::<DaemonInfoMethod>(Empty {}).await?;
+    let knows = info.features.iter().any(|feature| feature == features::SANDBOX_SYSTEMS_V1);
+    anyhow::ensure!(knows, "This Kybern can't choose a sandbox's system yet. Update it, or leave out --system.");
+    Ok(())
+}
+
 fn show_sandbox(one: &SandboxListItem) {
     let state = match one.state {
         SandboxListState::Waiting => "waiting for you",
@@ -200,7 +221,8 @@ fn show_sandbox(one: &SandboxListItem) {
     };
     let has = one.cpus.zip(one.memory_mb).map_or(String::new(), |(cpus, memory)| format!(", {cpus} CPUs, {} GB", memory / 1024));
     let copied = if one.prepared { ", new sandboxes are copies of it" } else { "" };
-    println!("{} ({state}) at {}{has}{copied}", one.name.as_deref().unwrap_or("unnamed"), one.service);
+    let runs = one.system.map_or(String::new(), |system| format!(", {}", system.name()));
+    println!("{} ({state}) at {}{has}{runs}{copied}", one.name.as_deref().unwrap_or("unnamed"), one.service);
     println!("  {}", one.box_id);
     println!("  this month: {}{}", spend(&one.cost), price(one.price_micros_per_hour, one.currency.as_deref()));
     for used in &one.used_by {
@@ -327,7 +349,8 @@ fn ahead_line(one: &SandboxAhead) -> String {
         SandboxAheadStage::Failed => one.problem.as_ref().map_or("failed".into(), words),
         SandboxAheadStage::Deleted => "deleted".into(),
     };
-    format!("{}  {}  {}  {how}", one.box_id, one.name, one.service)
+    let runs = one.system.map_or(String::new(), |system| format!("  {}", system.name()));
+    format!("{}  {}  {}{runs}  {how}", one.box_id, one.name, one.service)
 }
 
 fn words(problem: &Problem) -> String {
@@ -366,7 +389,8 @@ async fn follow(client: &Client, box_id: uuid::Uuid) -> Result<SandboxAhead> {
 
 pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
     match cmd {
-        SandboxesCmd::Create { project, service, size, name, env_files, no_env_files, detach } => {
+        SandboxesCmd::Create { project, service, size, system, name, env_files, no_env_files, detach } => {
+            ensure_system(client, system).await?;
             let project_id = crate::resolve_project(client, &project, false).await?;
             if no_env_files || !env_files.is_empty() {
                 let params = SandboxProjectUpdateParams {
@@ -386,7 +410,7 @@ pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
                     bail!("The project has env files:\n{files}\nAllow some with --env-file PATH, or pass --no-env-files to copy none.");
                 }
             }
-            let mut made = client.call::<SandboxesCreate>(SandboxesCreateParams { project_id, service, size, name }).await?;
+            let mut made = client.call::<SandboxesCreate>(SandboxesCreateParams { project_id, service, size, system, name }).await?;
             if !detach {
                 made = follow(client, made.box_id).await?;
             }
@@ -434,6 +458,10 @@ pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
             }
             for service in &result.services {
                 println!("{}", line(service));
+                if !service.systems.is_empty() {
+                    let systems = service.systems.iter().map(|one| one.system.id()).collect::<Vec<_>>().join(", ");
+                    println!("  systems: {systems}");
+                }
             }
         }
         SandboxesCmd::Connect { service } => {
@@ -522,7 +550,7 @@ pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
             }
         }
         SandboxesCmd::Sizes { service } => {
-            let result = client.call::<SandboxSizes>(SandboxSizesParams { service }).await?;
+            let result = client.call::<SandboxSizes>(SandboxSizesParams { service, system: None }).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
                 return Ok(());

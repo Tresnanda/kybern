@@ -5,7 +5,7 @@ import path from 'node:path'
 import { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { MachineClientProxy } from '../../../../packages/kybern-client/src/machineClient.ts'
 import type { MachineTransport } from '../../../../packages/kybern-client/src/machines.ts'
-import { MachineHub } from './hub.ts'
+import { MachineHub, primaryClientOptions } from './hub.ts'
 
 // ADE-109: an artifact preview or a live visual of a thread on another machine built its address from the proxy's
 // endpoint, which has none. A web view or the browser cannot send the relay member's header either, so the page loads
@@ -70,9 +70,15 @@ test('a Preview server ticket keeps its whole path through the relay', async () 
 })
 
 test('the machine the app runs beside keeps serving its pages at its own address', async () => {
-  const local = new KybernClient({ url: 'ws://127.0.0.1:4190/ws', token: 'tok-local' })
+  const local = new KybernClient({ url: 'ws://127.0.0.1:4190/ws', token: 'tok-local' }, primaryClientOptions('ws://127.0.0.1:4190/ws'))
   const opened = await local.openPage('/visual-frame/V1')
   expect(opened.url).toBe('http://127.0.0.1:4190/visual-frame/V1')
+  opened.close()
+})
+
+test('the daemon the app is at serves its pages over a loopback relay when it runs on another computer', async () => {
+  const url = 'ws://192.0.2.10:4199/ws', opened = await new KybernClient({ url, token: 'tok-far' }, primaryClientOptions(url)).openPage('/screen/T1')
+  expect(opened.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
   opened.close()
 })
 

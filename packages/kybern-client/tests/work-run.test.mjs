@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basename, liveAction, runSummary } from "../src/workRun.ts";
+import { basename, callInFlight, liveAction, runSummary, screenAction } from "../src/workRun.ts";
 
 let n = 0;
 const tool = (name, input, extra = {}) =>
@@ -83,3 +83,26 @@ test("a fetch is Fetched, a web search Searched", () => {
   assert.equal(basename("/a/b/c.ts"), "c.ts");
   assert.equal(basename("C:\\a\\b\\"), "b");
 });
+
+test("the call in flight is the newest one of the turn that runs", () => {
+  const running = { complete: false };
+  assert.equal(callInFlight([tool("Read", { file_path: "/w/a.ts" }, running), tool("Bash", { command: "bun test" }, running)]), "Running bun test");
+  assert.equal(callInFlight([tool("Read", { file_path: "/w/a.ts" }, running), tool("Bash", { command: "bun test" })]), "Reading a.ts");
+  assert.equal(callInFlight([tool("Bash", { command: "bun test" })]), null);
+  assert.equal(callInFlight([tool("Bash", { command: "bun test" }, running), { kind: "user" }, thought()]), null);
+});
+
+test("what an agent does on a sandbox's screen is said without what it types, and not as the reader's computer", () => {
+  const call = (toolName, input, name = `mcp__kybern__kybern_computer_${toolName}`) => ({ id: "1", name, input })
+  const act = (...steps) => screenAction(call("act", { window: "w7", steps }))
+  assert.equal(act({ set: "@2", value: "hunter2" }, { press: "@3" }, { wait_for: "Saved" }), "Clicking")
+  assert.equal(act({ type: "hunter2", into: "@2" }), "Typing")
+  assert.equal(act(null, { nonsense: 1 }), "Using the screen")
+  assert.equal(screenAction(call("apps", { launch: "http://localhost:3000/" })), "Opening localhost:3000")
+  assert.equal(screenAction(call("observe", { window: "w7" })), "Looking at the screen")
+  assert.equal(screenAction(call("act", { steps: [{ press: "@3" }] }), true), "Waiting", "a person has the mouse")
+  assert.equal(screenAction(call("", { command: "ls" }, "Bash")), liveAction(call("", { command: "ls" }, "Bash")))
+  const used = [1, 2].map(() => tool("mcp__kybern__kybern_computer_observe", { window: "w7" }))
+  assert.equal(runSummary(used).label, "Used your computer 2 times")
+  assert.equal(runSummary(used, null, false, true).label, "Used the sandbox's screen 2 times")
+})

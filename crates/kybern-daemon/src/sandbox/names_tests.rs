@@ -121,6 +121,7 @@ async fn a_copy_whose_name_is_taken_is_still_a_copy() {
         name: "kybern-prepared".into(),
         labels: Default::default(),
         size: None,
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     };

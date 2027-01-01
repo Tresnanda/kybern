@@ -886,7 +886,7 @@ fn validate_port(state: &AppState, port: u16) -> Result<(), RpcError> {
 }
 
 /// `127.0.0.1`, else `::1`: a dev server may listen on either.
-async fn connect_loopback(port: u16) -> Result<TcpStream, RpcError> {
+pub async fn connect_loopback(port: u16) -> Result<TcpStream, RpcError> {
     let attempt = |addr: SocketAddr| async move { tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await };
     if let Ok(Ok(socket)) = attempt(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await {
         return Ok(socket);

@@ -4,13 +4,19 @@
 //! a box may do in a browser is decided here, not by what the box answers.
 
 use axum::body::Body;
-use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts as _, Request};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures::stream::{SplitSink, SplitStream};
+use futures::{SinkExt as _, StreamExt as _};
 use kybern_protocol::ThreadId;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message as BoxMessage;
 
 use super::link::Link;
+use super::phone_host::Watching;
 use crate::previews::tickets::TicketKind;
 use crate::previews::{files, proxy};
 use crate::state::AppState;
@@ -52,6 +58,13 @@ pub async fn image(state: &AppState, thread_id: ThreadId, reference: &str) -> Re
         Ok(image)
     });
     read.await.unwrap_or(Err(ImageError::Unreadable))
+}
+
+/// A file of the thread's box, whole.
+pub async fn fetch_file(state: &AppState, thread_id: ThreadId, path: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
+    let link = link(state, thread_id).await.ok_or_else(|| anyhow::anyhow!("the sandbox can't be reached"))?;
+    let fetched = link.fetch(&thread_route(thread_id, "file", path), limit).await.map_err(|error| anyhow::anyhow!("{error}"))?;
+    fetched.ok_or_else(|| anyhow::anyhow!("there is no such file"))
 }
 
 /// `GET /threads/{id}/file` for a sandbox thread: a download, whatever it is.
@@ -135,6 +148,98 @@ async fn websocket(link: std::sync::Arc<Link>, target: String, headers: HeaderMa
         let upstream = link.websocket(&target, &headers, cookies.as_deref(), &protocols).await;
         proxy::pump(client, upstream).await;
     })
+}
+
+/// The screen of the thread's box: its stream as it comes. `path` is the one that the client asked for.
+///
+/// Each way runs on its own and holds one message, so a picture that takes long to leave delays no key, and nothing piles up here.
+pub async fn screen(state: AppState, thread_id: ThreadId, ticket: String, path: String, socket: WebSocketUpgrade) -> Response {
+    // Never wakes it. A client tells a sleeping sandbox from the thread itself.
+    let Some(link) = link(&state, thread_id).await else { return (StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response() };
+    pass_on(state, link, ticket, path, socket, None)
+}
+
+/// A live picture as it comes from a box, for as long as its ticket lasts.
+pub fn pass_on(
+    state: AppState,
+    link: std::sync::Arc<Link>,
+    ticket: String,
+    path: String,
+    socket: WebSocketUpgrade,
+    watching: Option<Watching>,
+) -> Response {
+    socket.on_upgrade(move |client| async move {
+        let Some(upstream) = link.websocket(&path, &HeaderMap::new(), None, &[]).await else { return };
+        let (up_tx, up_rx) = upstream.split();
+        let (down_tx, down_rx) = client.split();
+        // Whoever may no longer look here stops seeing it, also when the box doesn't know yet.
+        let allowed = async {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(2));
+            while state.previews.lookup(&ticket).is_some() {
+                every.tick().await;
+            }
+        };
+        tokio::select! {
+            () = to_box(down_rx, up_tx, watching) => {}
+            () = to_client(up_rx, down_tx) => {}
+            () = allowed => {}
+            () = link.closed() => {}
+        }
+    })
+}
+
+async fn to_box<S: AsyncRead + AsyncWrite + Unpin>(
+    mut from: SplitStream<WebSocket>,
+    mut to: SplitSink<WebSocketStream<S>, BoxMessage>,
+    watching: Option<Watching>,
+) {
+    while let Some(Ok(message)) = from.next().await {
+        if let Some(watching) = watching.as_ref().filter(|_| crate::phones::stream::is_touch(&message)) {
+            watching.touches();
+        }
+        let message = match message {
+            Message::Text(text) => BoxMessage::text(text.as_str()),
+            Message::Binary(bytes) => BoxMessage::Binary(bytes),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => break,
+        };
+        if to.send(message).await.is_err() {
+            break;
+        }
+    }
+    let _ = to.close().await;
+}
+
+async fn to_client<S: AsyncRead + AsyncWrite + Unpin>(mut from: SplitStream<WebSocketStream<S>>, mut to: SplitSink<WebSocket, Message>) {
+    while let Some(Ok(message)) = from.next().await {
+        let message = match message {
+            BoxMessage::Text(text) => Message::text(text.as_str()),
+            BoxMessage::Binary(bytes) => Message::Binary(bytes),
+            BoxMessage::Close(_) => break,
+            _ => continue,
+        };
+        if to.send(message).await.is_err() {
+            break;
+        }
+    }
+    let _ = to.close().await;
+}
+
+/// A file dropped on that screen, as it comes in.
+pub async fn screen_file(state: &AppState, thread_id: ThreadId, path: &str, body: Body) -> Response {
+    let Some(link) = link(state, thread_id).await else { return (StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response() };
+    let Some(request) = link.http(Method::POST, path, None) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Ok(answer) = request.body(reqwest::Body::wrap_stream(body.into_data_stream())).send().await else {
+        return (StatusCode::BAD_GATEWAY, AWAY).into_response();
+    };
+    let status = answer.status();
+    if !status.is_success() {
+        return status.into_response();
+    }
+    match answer.json::<serde_json::Value>().await {
+        Ok(kept) => axum::Json(kept).into_response(),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }
 
 fn pick(headers: &HeaderMap, names: &[HeaderName]) -> HeaderMap {

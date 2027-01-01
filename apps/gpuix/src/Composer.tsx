@@ -128,6 +128,7 @@ import {
   launchNewChat,
   ensureLoaded,
   onComposerRestore,
+  onComposerAttach,
   onComposerInsertChip,
   rememberSentDraft,
   getData,
@@ -160,7 +161,8 @@ import { canSteer } from '../../../packages/kybern-client/src/steering.ts'
 import { choiceFor, groupCreateParams, mappedGroupChoice } from './groups/tray.ts'
 import { sandboxPlaceholder } from '../../../packages/kybern-client/src/sandboxes.ts'
 import { keepNewSandbox, readyToSend, sandboxRequest, startingSandbox, useSandboxChoice } from './sandboxes/choice.ts'
-import { agentBlocker } from './sandboxes/model.ts'
+import { agentBlocker, systemInfo } from './sandboxes/model.ts'
+import { signInsWith } from '../../../packages/kybern-client/src/sandboxSystems.ts'
 import { sandboxHomeOf, useSandboxSource } from './sandboxes/store.ts'
 import { modelStays, SANDBOX_INSTANCE, sandboxAgent, sandboxAgentAfterComputerPick, sandboxModelChoice, sandboxProviders, sandboxSignInRows, sandboxSignInsMissing, signInsWithModels, threadSignInRows, type SandboxSignInRows } from '../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 
@@ -342,9 +344,12 @@ export function useDraftTarget(stayLocal = false) {
   )
   // In a sandbox only the agents it runs are offered, each with its one sign-in: no accounts, nothing about the computer's
   // installs. The computer's own agent, account and models stay in the draft for when a computer is chosen again.
-  const { services, signIns, loaded: sandboxLoaded, error: sandboxError } = useSandboxSource(sandboxHome)
-  const inSandbox = sandbox.wanted && signIns.length > 0
+  const { services, signIns: allSignIns, loaded: sandboxLoaded, error: sandboxError } = useSandboxSource(sandboxHome)
   const service = sandbox.target?.service
+  // Some systems don't get the service's own sign-ins, so an agent needs Kybern's there.
+  const system = systemInfo(sandbox.offers.find((item) => item.service === service), sandbox.target?.system)
+  const signIns = useMemo(() => signInsWith(system, service, allSignIns), [system, service, allSignIns])
+  const inSandbox = sandbox.wanted && signIns.length > 0
   // An agent signed in both at the service and in Kybern can use either in a new sandbox; one that exists has its own.
   const atService = inSandbox && !sandbox.target?.boxId && infoOf(sandboxHome ?? primaryId())?.features?.includes(SANDBOX_SIGN_IN_CHOICE_FEATURE) ? services.find((item) => item.id === service) : undefined
   const sandboxSettings = settings?.sandboxes, chosenSignIns = service ? draft.sandboxSignIns?.[service] : undefined
@@ -1183,6 +1188,10 @@ export function ComposerView(input: ComposerViewProps) {
     setError(null)
     await uploads.addImage(props.draftKey, { name, mediaType: image.mediaType, data: image.data, hash }, uploadTarget)
   }
+
+  const attachLatest = useRef(addClipboardImage)
+  attachLatest.current = addClipboardImage
+  useEffect(() => onComposerAttach(props.draftKey, (image) => void attachLatest.current(image)), [props.draftKey])
 
   const addFiles = async (picked?: string[]) => {
     const paths = picked ?? (await renderer.promptForPaths?.({ files: true, multiple: true, prompt: 'Attach' }))

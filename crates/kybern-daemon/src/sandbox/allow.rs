@@ -41,6 +41,10 @@ pub const TOOLS: &[(&str, Kind)] = &[
     ("kybern_agent_cancel", Kind::Any),
     ("kybern_pending_questions", Kind::Any),
     ("kybern_answer_question", Kind::Any),
+    ("kybern_phone_list", Kind::Any),
+    ("kybern_phone_open", Kind::Any),
+    ("kybern_phone_use", Kind::Any),
+    ("kybern_phone_close", Kind::Any),
 ];
 
 /// A published page has its pictures in it.

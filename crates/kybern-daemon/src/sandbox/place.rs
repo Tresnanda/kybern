@@ -227,6 +227,9 @@ async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &g
     if lost {
         state.orchestrator.sandbox_lost_events(place.thread_id).map_err(local)?;
     }
+    if matches!(opened.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
+        state.orchestrator.sandbox_works_again(place.thread_id);
+    }
     place.show(state, |sandbox| {
         if sandbox.stage == SandboxStage::Starting {
             sandbox.step = Some(SandboxStep::SigningIn);
@@ -234,7 +237,7 @@ async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &g
     });
     // Before anything can start in the box, a terminal included. A sign-in that is missing is said below.
     signed_in.give(state, place.box_id, link, &thread).await?;
-    place.up(state, link, params.checkout_path);
+    place.up(state, link, params.checkout_path, opened.screen);
     // Both at once: a message can wait for a box that is slow to take it while events keep coming.
     tokio::select! {
         ended = take_events(state, link, &mut stream, &mut copy) => ended.map(drop),
@@ -487,12 +490,12 @@ impl Place {
         signed_in
     }
 
-    fn up(&self, state: &AppState, link: &Arc<Link>, checkout: String) {
+    fn up(&self, state: &AppState, link: &Arc<Link>, checkout: String, screen: Option<SandboxScreen>) {
         let working = |thread: Thread| matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
         let works = state.store.thread_get(self.thread_id).ok().flatten().is_some_and(working);
         let held = held(&state.store, self.thread_id).filter(|_| !works);
         self.show(state, |sandbox| {
-            sandbox.checkout = Some(checkout);
+            (sandbox.checkout, sandbox.screen) = (Some(checkout), screen);
             if let Some(problem) = held {
                 // The box works again, and its first message still waits for somebody to try again.
                 set_stage(sandbox, SandboxStage::Failed);

@@ -1,7 +1,7 @@
 // Agents at work in sandboxes, for the sandboxes fixture: a chat ("Rebuild the checkout") whose five agents work in two
 // sandboxes and whose sixth ended, and the two cards such a chat asks with. Made-up data only.
 //
-// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short` puts a card in it.
+// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short|phones|phone-sandbox|iphone-sandbox|phone-wake` puts a card in it.
 import type { SandboxAgentsSummary, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 const now = Date.now()
@@ -26,7 +26,7 @@ let agents = KIND === 'one' ? all.filter((agent) => ['agent-e2e', 'agent-audit']
 
 if (ASKS) agents = agents.map((agent) => ({ ...agent, asks: (asking[ASKS] ?? []).includes(agent.id) }))
 
-const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8', size: agent.box === 'box-heavy' ? (agent.service === 'boat' ? 'l' : '16x32') : agent.service === 'boat' ? 'm' : '4x8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
+const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8', size: agent.service === 'boat' ? 'm' : agent.box === 'box-heavy' ? '16x32' : '4x8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
 const child = (agent: Agent) => ({
   id: agent.id, project_id: 'web', title: agent.title, provider: { kind: agent.provider, instance: 'default' }, model: agent.model, permission_mode: 'supervised', cwd: `/fixture/${agent.id}`, pinned: false,
   status: agent.done ? 'idle' : agent.asks ? 'awaiting-approval' : 'running', created_at: ago(agent.minutes), updated_at: ago(1), last_seq: 4, parent_thread_id: agent.parent ?? LEAD, sandbox: box(agent),
@@ -38,13 +38,12 @@ export const agentThreads = (): Thread[] => agents.map(child)
 export const agentChildren = (parent: string): Thread[] => agentThreads().filter((thread) => thread.parent_thread_id === parent)
 
 const NAME: Record<string, string> = { 'box-heavy': 'acme-web-6', 'box-tests': 'acme-web-7' }
-const PRICE: Record<string, number> = { 'box-heavy': 168_000, 'box-tests': 84_000 }
 export function agentsSummary(thread_id: string): SandboxAgentsSummary {
   if (thread_id !== LEAD) return { thread_id, sandboxes: [], running: 0 }
   const ids = [...new Set(agents.flatMap((agent) => (agent.box ? [agent.box] : [])))]
   const sandboxes = ids.map((box_id) => {
     const inside = agents.filter((agent) => agent.box === box_id)
-    return { box_id, service: inside[0]!.service, name: NAME[box_id] ?? 'acme-web-8', label: { 'box-heavy': 'heavy', 'box-tests': 'browser tests' }[box_id] ?? 'main', state: inside.every((agent) => agent.done) ? 'asleep' as const : 'awake' as const, agents: inside.map((agent) => agent.id), price_micros_per_hour: PRICE[box_id], currency: 'USD' }
+    return { box_id, service: inside[0]!.service, name: NAME[box_id] ?? 'acme-web-8', label: { 'box-heavy': 'heavy', 'box-tests': 'browser tests' }[box_id] ?? 'main', state: inside.every((agent) => agent.done) ? 'asleep' as const : 'awake' as const, agents: inside.map((agent) => agent.id), price_micros_per_hour: inside[0]!.service === 'boat' ? 36_000 : box_id === 'box-heavy' ? 136_000 : 34_000, currency: 'USD' }
   })
   const price = sandboxes.filter((one) => one.state === 'awake').reduce((sum, one) => sum + (one.price_micros_per_hour ?? 0), 0)
   return { thread_id, sandboxes, running: agents.filter((agent) => !agent.done).length, ...(KIND === 'unpriced' || !price ? {} : { price_micros_per_hour: price, currency: 'USD' }) }
@@ -96,6 +95,10 @@ export const leadCards = (): unknown[] => {
   if (CARD === 'agents') return card('kybern_sandbox_agents', 'Let agents use sandboxes for acme-web?', { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', max_sandboxes: 5, max_cpus: 16 })
   if (CARD === 'pull') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Move the checkout to the new cart API', body: BODY, branch: 'kybern/4f2a91c3-77aa-4c1d-9b2e-0123456789ab', base: 'main', draft: false })
   if (CARD === 'pull-short') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Fix the total when a coupon and free shipping meet', body: 'A percentage coupon no longer discounts the shipping fee.', branch: 'fix/coupon-total', base: 'main', draft: true })
+  if (CARD === 'phones') return card('kybern_phones_agents', 'Let agents use phones', {})
+  if (CARD === 'phone-sandbox') return card('kybern_phone_sandbox', 'Start a sandbox with an Android phone', { phone: 'android', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 34_000, currency: 'USD' })
+  if (CARD === 'iphone-sandbox') return card('kybern_phone_sandbox', 'Start a sandbox with an iPhone', { phone: 'ios', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 1_200_000, currency: 'USD' })
+  if (CARD === 'phone-wake') return card('kybern_phone_sandbox', 'Let this chat use phones in sandboxes', { phone: 'android', service: 'instabox', service_name: 'instabox', existing: true, price_micros_per_hour: 34_000, currency: 'USD' })
   return []
 }
 

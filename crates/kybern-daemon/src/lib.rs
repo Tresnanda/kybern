@@ -44,6 +44,7 @@ mod native_tools_mcp;
 mod network;
 mod one_grok_build;
 mod orchestrator;
+mod phones;
 mod pi_sessions;
 mod pick;
 mod power;
@@ -70,6 +71,7 @@ mod accounts_shared;
 mod plugins;
 mod sandbox;
 mod schedules;
+mod screen;
 #[allow(dead_code)]
 mod secret_store;
 mod secrets;
@@ -417,6 +419,7 @@ async fn serve() -> Result<()> {
     let network_worker = tokio::spawn(network::peers::run(state.clone()));
     // The boxes of threads that run in a sandbox.
     let sandbox_worker = tokio::spawn(sandbox::run(state.clone()));
+    let phone_worker = tokio::spawn(phones::run(state.clone()));
     let sandbox_keeper = tokio::spawn(sandbox::keep::run(state.clone()));
     let sandbox_preparer = tokio::spawn(sandbox::prepare::run(state.clone()));
     // Delivery of work queued for machines that were offline, and the followers of agents that run
@@ -483,6 +486,7 @@ async fn serve() -> Result<()> {
     storage_worker.abort();
     let _ = network_worker.await;
     let _ = sandbox_worker.await;
+    let _ = phone_worker.await;
     let _ = sandbox_keeper.await;
     let _ = sandbox_preparer.await;
     outbox_worker.abort();

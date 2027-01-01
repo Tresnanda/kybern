@@ -19,11 +19,22 @@ pub(crate) struct Fake {
     pub paused: Option<String>,
     /// How many times `release` was called.
     pub released: std::sync::atomic::AtomicUsize,
+    /// A token says which read it is from.
+    pub new_tokens: bool,
+    pub reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Fake {
     pub(crate) fn new(caps: Capabilities) -> Arc<Self> {
-        Arc::new(Self { caps, acts: Default::default(), outcomes: Default::default(), paused: None, released: Default::default() })
+        Arc::new(Self {
+            caps,
+            acts: Default::default(),
+            outcomes: Default::default(),
+            paused: None,
+            released: Default::default(),
+            new_tokens: false,
+            reads: Default::default(),
+        })
     }
 
     pub(crate) fn acts(&self) -> Vec<backend::Act> {
@@ -107,10 +118,12 @@ impl ComputerBackend for Fake {
     }
 
     async fn read(&self, _target: Target, _options: ReadOptions<'_>, _session: &str) -> Result<backend::WindowRead> {
+        let read = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let token = |name: &str| Some(if self.new_tokens { format!("{name} of read {read}") } else { name.to_owned() });
         let mut save = digest::tests::el("button", "Save");
-        save.token = Some("t1".into());
+        save.token = token("t1");
         let mut name = digest::tests::el("textfield", "Name");
-        name.token = Some("t2".into());
+        name.token = token("t2");
         Ok(backend::WindowRead {
             snapshot: Snapshot::new(vec![save, name], Vec::new(), false, None, Some("Todo".into()), None),
             image: None,

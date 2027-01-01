@@ -27,6 +27,14 @@ pub enum TicketKind {
     Box { files: bool },
     /// The same ticket for a video in the box of a sandbox thread.
     BoxVideo { mime: &'static str },
+    /// Look at this machine's screen (`crate::screen`), and with `control` use it too.
+    Screen { control: bool },
+    /// The same ticket for the screen of a sandbox thread's box.
+    BoxScreen { control: bool },
+    /// Look at a phone of this machine (`crate::phones`), and with `control` use it too.
+    Phone { phone: String, control: bool },
+    /// The same ticket for the phone of an Android sandbox.
+    BoxPhone { box_id: Uuid, control: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +91,11 @@ impl PreviewTickets {
         self.mint_scoped(TicketKind::Proxy { port }, None, Some(principal), Instant::now())
     }
 
+    /// A phone belongs to no thread. Whoever has it open does.
+    pub fn mint_phone(&self, kind: TicketKind, principal: Uuid) -> String {
+        self.mint_scoped(kind, None, Some(principal), Instant::now())
+    }
+
     pub fn mint_at(&self, kind: TicketKind, thread_id: ThreadId, principal: Option<Uuid>, now: Instant) -> String {
         self.mint_scoped(kind, Some(thread_id), principal, now)
     }
@@ -95,6 +108,14 @@ impl PreviewTickets {
 
     /// Take a ticket another daemon made. `false`: it isn't a ticket, or this machine has it already.
     pub fn adopt(&self, ticket: &str, kind: TicketKind, thread_id: ThreadId, principal: Option<Uuid>) -> bool {
+        self.adopt_scoped(ticket, TicketInfo { kind, thread_id: Some(thread_id), principal })
+    }
+
+    pub fn adopt_phone(&self, ticket: &str, kind: TicketKind, principal: Uuid) -> bool {
+        self.adopt_scoped(ticket, TicketInfo { kind, thread_id: None, principal: Some(principal) })
+    }
+
+    fn adopt_scoped(&self, ticket: &str, info: TicketInfo) -> bool {
         if !ticket.parse::<Uuid>().is_ok_and(|id| id.to_string() == ticket) {
             return false;
         }
@@ -102,7 +123,7 @@ impl PreviewTickets {
         if entries.contains_key(ticket) {
             return false;
         }
-        self.insert(&mut entries, ticket, TicketInfo { kind, thread_id: Some(thread_id), principal }, Instant::now());
+        self.insert(&mut entries, ticket, info, Instant::now());
         true
     }
 
@@ -147,14 +168,51 @@ impl PreviewTickets {
             .filter_map(|entry| match entry.info.kind {
                 TicketKind::Proxy { port } => Some(port),
                 TicketKind::Files { .. } | TicketKind::Video { .. } | TicketKind::Box { .. } | TicketKind::BoxVideo { .. } => None,
+                TicketKind::Screen { .. } | TicketKind::BoxScreen { .. } | TicketKind::Phone { .. } | TicketKind::BoxPhone { .. } => None,
             })
             .collect()
     }
 
-    /// How many live previews of a thread's folder or servers there are, without sliding their expiry.
+    /// How many live previews of a thread's folder or servers there are, without sliding their expiry. An open screen isn't one:
+    /// by itself it keeps no box awake.
     pub fn live_of_thread(&self, thread_id: ThreadId) -> usize {
         let now = Instant::now();
-        self.lock().values().filter(|entry| entry.info.thread_id == Some(thread_id) && self.live(entry, now)).count()
+        let is_preview = |entry: &&Entry| !matches!(entry.info.kind, TicketKind::Screen { .. } | TicketKind::BoxScreen { .. });
+        let of_thread = |entry: &&Entry| entry.info.thread_id == Some(thread_id) && self.live(entry, now);
+        self.lock().values().filter(is_preview).filter(of_thread).count()
+    }
+
+    /// A live ticket, without sliding its expiry.
+    pub fn peek(&self, ticket: &str) -> Option<TicketInfo> {
+        let now = Instant::now();
+        self.lock().get(ticket).filter(|entry| self.live(entry, now)).map(|entry| entry.info.clone())
+    }
+
+    /// Let whoever has this ticket of the thread use its screen, not only look at it. `false`: it isn't one.
+    pub fn allow_control(&self, ticket: &str, thread_id: ThreadId, principal: Uuid) -> bool {
+        let now = Instant::now();
+        let mut entries = self.lock();
+        let Some(entry) = entries.get_mut(ticket).filter(|entry| self.live(entry, now)) else { return false };
+        if entry.info.thread_id != Some(thread_id) || entry.info.principal != Some(principal) {
+            return false;
+        }
+        match &mut entry.info.kind {
+            TicketKind::Screen { control } | TicketKind::BoxScreen { control } => {
+                *control = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Let whoever has this ticket of a phone use it, not only look at it.
+    pub fn allow_phone(&self, ticket: &str, principal: Uuid) -> Option<TicketKind> {
+        let now = Instant::now();
+        let mut entries = self.lock();
+        let entry = entries.get_mut(ticket).filter(|entry| self.live(entry, now) && entry.info.principal == Some(principal))?;
+        let (TicketKind::Phone { control, .. } | TicketKind::BoxPhone { control, .. }) = &mut entry.info.kind else { return None };
+        *control = true;
+        Some(entry.info.kind.clone())
     }
 
     /// Revoke one ticket. Idempotent; returns whether it existed.

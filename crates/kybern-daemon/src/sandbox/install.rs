@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use kybern_protocol::SandboxSystem;
 use uuid::Uuid;
 
 use super::service::{BoxCommand, CommandOutput};
@@ -13,6 +14,8 @@ use super::service::{BoxCommand, CommandOutput};
 /// Where releases are, and with them the daemon for every box.
 const RELEASES: &str = "https://github.com/Tresnanda/kybern/releases/download";
 const TARGETS: [&str; 2] = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"];
+/// Every Mac in the cloud has Apple's own processor.
+const MAC: &str = "aarch64-apple-darwin";
 
 /// The box daemon to install: an address and what must arrive from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,11 +23,16 @@ pub struct DaemonSource {
     base: String,
     /// SHA-256 of the archive for each of [`TARGETS`]; empty when there is none.
     sums: [String; 2],
+    /// The same for [`MAC`].
+    mac: String,
 }
 
 impl DaemonSource {
-    /// What marks a box that has this daemon.
-    pub fn mark(&self) -> String {
+    /// What marks a box of this system that has this daemon.
+    pub fn mark(&self, system: SandboxSystem) -> String {
+        if !system.holds_threads() {
+            return format!("{} {}", env!("CARGO_PKG_VERSION"), self.mac);
+        }
         format!("{} {}", env!("CARGO_PKG_VERSION"), self.sums.join(" "))
     }
 
@@ -32,12 +40,13 @@ impl DaemonSource {
     /// released.
     pub async fn find(base: Option<&str>) -> Result<Self> {
         let base = base.map_or_else(|| format!("{RELEASES}/v{}", env!("CARGO_PKG_VERSION")), |base| base.trim_end_matches('/').to_string());
-        let sums = futures::future::try_join_all(TARGETS.map(|target| published(&base, target))).await?;
+        let linux = futures::future::try_join_all(TARGETS.map(|target| published(&base, target)));
+        let (sums, mac) = futures::future::try_join(linux, published(&base, MAC)).await?;
         let sums: [String; 2] = sums.try_into().unwrap_or_default();
-        if sums.iter().all(String::is_empty) {
-            bail!("there is no Kybern {} for Linux to install in a sandbox", env!("CARGO_PKG_VERSION"));
+        if sums.iter().all(String::is_empty) && mac.is_empty() {
+            bail!("there is no Kybern {} to install in a sandbox", env!("CARGO_PKG_VERSION"));
         }
-        Ok(Self { base, sums })
+        Ok(Self { base, sums, mac })
     }
 }
 
@@ -69,10 +78,14 @@ const INSTALL: &str = r#"
 set -eu
 dir="$1/.kybern/bin"; base="$2"; mark="$3"
 if [ -x "$dir/kybernd" ] && [ "$(cat "$dir/version" 2>/dev/null || true)" = "$mark" ]; then exit 0; fi
-case "$(uname -m)" in
+case "$(uname -s) $(uname -m)" in
+  "Darwin arm64") target=aarch64-apple-darwin; sum="$6" ;;
+  Darwin*) echo "Kybern has no daemon for this Mac" >&2; exit 3 ;;
+  *) case "$(uname -m)" in
   x86_64|amd64) target=x86_64-unknown-linux-musl; sum="$4" ;;
   aarch64|arm64) target=aarch64-unknown-linux-musl; sum="$5" ;;
   *) echo "Kybern has no daemon for $(uname -m) processors" >&2; exit 3 ;;
+  esac ;;
 esac
 [ -n "$sum" ] || { echo "Kybern has no daemon for $target" >&2; exit 3; }
 mkdir -p "$dir"
@@ -81,7 +94,8 @@ trap 'rm -rf "$stage"' EXIT
 if command -v curl >/dev/null 2>&1; then curl --connect-timeout 15 --max-time 480 --retry 2 -fsSL "$base/kybern-$target.tar.xz" -o "$stage/archive"
 elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -O "$stage/archive" "$base/kybern-$target.tar.xz"
 else echo "the sandbox has neither curl nor wget" >&2; exit 5; fi
-found="$(sha256sum "$stage/archive" | cut -d ' ' -f 1)"
+if command -v sha256sum >/dev/null 2>&1; then found="$(sha256sum "$stage/archive" | cut -d ' ' -f 1)"
+else found="$(shasum -a 256 "$stage/archive" | cut -d ' ' -f 1)"; fi
 [ "$found" = "$sum" ] || { echo "the downloaded daemon doesn't match its published checksum" >&2; exit 4; }
 mkdir "$stage/out"
 tar -xf "$stage/archive" -C "$stage/out"
@@ -95,8 +109,9 @@ if [ -n "$cli" ]; then chmod 755 "$cli"; mv -f "$cli" "$dir/kybern"; fi
 printf '%s' "$mark" > "$dir/version"
 "#;
 
-pub fn install_command(work_dir: &str, source: &DaemonSource) -> BoxCommand {
-    script(INSTALL, [work_dir, &source.base, &source.mark(), &source.sums[0], &source.sums[1]], Duration::from_secs(590))
+pub fn install_command(work_dir: &str, source: &DaemonSource, system: SandboxSystem) -> BoxCommand {
+    let args = [work_dir, &source.base, &source.mark(system), &source.sums[0], &source.sums[1], &source.mac];
+    script(INSTALL, args, Duration::from_secs(590))
 }
 
 /// End the daemon of a prepared box and remove its data: its identity, its token, and what it wrote about the setup.

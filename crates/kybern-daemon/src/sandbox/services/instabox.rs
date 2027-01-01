@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kybern_protocol::{ProviderKind, SandboxBoxState};
+use kybern_protocol::{ProviderKind, SandboxBoxState, SandboxSystem, SandboxSystemInfo};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -28,9 +28,12 @@ use super::{
 };
 use crate::sandbox::names;
 use crate::sandbox::service::{
-    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, DiskGrowth, PrivateLink,
+    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, DiskGrowth, MAC_GUARD, PrivateLink,
     Result as ServiceResult, SandboxService, SandboxServiceKind, ServiceError, ServiceErrorKind, SizeFacts,
 };
+
+#[path = "instabox_macs.rs"]
+pub mod macs;
 
 pub const BASE: &str = "https://api.instabox.sh";
 /// Between polls of a box that is changing without naming an operation to wait for.
@@ -70,6 +73,33 @@ fn login_name(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::Codex => Some("codex"),
         ProviderKind::Opencode => Some("opencode"),
         ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::Acp => None,
+    }
+}
+
+/// The systems a new box can have, by its template (https://instabox.sh/docs/machines/templates.md; every plan has them).
+/// Omarchy comes without agents, and instabox signs in only those that a template has
+/// (https://instabox.sh/docs/integrations/coding-agent-accounts.md). Android wants the default size, 4 CPUs and 8 GB, or a
+/// larger one (https://instabox.sh/docs/use-cases/android.md).
+const SYSTEMS: [SandboxSystemInfo; 5] = [
+    system(SandboxSystem::Standard, true),
+    SandboxSystemInfo { without_service_sign_ins: true, ..system(SandboxSystem::Omarchy, true) },
+    system(SandboxSystem::T3os, true),
+    SandboxSystemInfo { min_cpus: Some(4), min_memory_mb: Some(8192), ..system(SandboxSystem::Android, false) },
+    SandboxSystemInfo { without_service_sign_ins: true, ..system(SandboxSystem::Iphone, false) },
+];
+
+const fn system(system: SandboxSystem, in_chats: bool) -> SandboxSystemInfo {
+    SandboxSystemInfo { system, in_chats, min_cpus: None, min_memory_mb: None, without_service_sign_ins: false }
+}
+
+/// `None` where instabox chooses: the usual one.
+fn template(system: SandboxSystem) -> Option<&'static str> {
+    match system {
+        // A Mac starts from a snapshot ([`macs`]).
+        SandboxSystem::Standard | SandboxSystem::Iphone => None,
+        SandboxSystem::Omarchy => Some("omarchy"),
+        SandboxSystem::T3os => Some("t3os"),
+        SandboxSystem::Android => Some("android"),
     }
 }
 
@@ -178,7 +208,20 @@ pub struct Machine {
     pub last_error: Option<Value>,
     /// The start of the run it is in. It can stay after the box went to sleep.
     pub run_started_at: Option<DateTime<Utc>>,
+    /// When instabox paused it by itself, for some of the reasons it has. Its next start clears it.
+    pub auto_suspended_at: Option<DateTime<Utc>>,
     pub metadata: BTreeMap<String, String>,
+    pub template: Template,
+    pub guest_user: Option<String>,
+    /// For a Mac: whether it is billed by the minute, and after how many of them its run ends.
+    pub mac_per_minute: bool,
+    pub max_run_minutes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Template {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -202,7 +245,11 @@ impl Machine {
 pub struct Operation {
     pub id: String,
     pub machine_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
     pub state: String,
+    /// Why instabox did it by itself. Absent: a client asked for it.
+    pub trigger: Option<String>,
     pub error: Option<Value>,
 }
 
@@ -213,6 +260,8 @@ pub struct NewMachine {
     pub metadata: BTreeMap<String, String>,
     /// `None` for the source's size on a copy, the plan's default on a create.
     pub spec: Option<Spec>,
+    /// `None` for the usual one. Only for a create.
+    pub template: Option<&'static str>,
     /// The agents to sign in with the account the person connected at instabox ([`login_name`]). Only for a create.
     pub agent_logins: Vec<&'static str>,
 }
@@ -319,6 +368,12 @@ impl InstaboxClient {
         self.read(self.http.send(Call::get(format!("/v1/machines/{}", segment(id)?))).await?)
     }
 
+    /// The last changes to a box, the oldest first. Reading them never wakes it.
+    async fn operations(&self, id: &str) -> Result<Vec<Operation>, Failure> {
+        let mut answer = self.http.send(Call::get(format!("/v1/machines/{}/logs", segment(id)?)).query("tail", "1")).await?;
+        self.read(answer["operations"].take())
+    }
+
     /// Every box of the workspace, sleeping ones too; only those with the label when one is given.
     pub async fn list(&self, label: Option<(&str, &str)>) -> Result<Vec<Machine>, Failure> {
         let mut found = vec![];
@@ -404,6 +459,9 @@ impl InstaboxClient {
     pub async fn create(&self, new: &NewMachine, repeat_key: &str) -> Result<String, Failure> {
         let mut body = Self::settings(new);
         body["vault"] = json!(false);
+        if let Some(template) = new.template {
+            body["templateId"] = json!(template);
+        }
         if !new.agent_logins.is_empty() {
             body["agentLogins"] = json!(new.agent_logins);
         }
@@ -505,11 +563,22 @@ impl InstaboxClient {
         // Pausing, then paused, then stopped by a restore that failed: three rounds are the longest way.
         for _ in 0..CONFLICT_ATTEMPTS {
             let machine = self.get(id).await?;
-            let verb = match machine.state.as_str() {
-                "suspended" => "resume",
-                "stopped" | "error" => "start",
-                "suspending" | "stopping" => {
-                    match &machine.operation_id {
+            let verb = match (machine.state.as_str(), &machine.operation_id) {
+                // One that was just made says so until it first runs.
+                ("stopped", Some(operation)) => {
+                    _ = self.finish(operation).await;
+                    continue;
+                }
+                // It starts only after a stop. Its next start says so when it fails the same way.
+                ("error", _) => {
+                    tracing::warn!(target: "kybern::sandbox", id, error = ?machine.last_error, "a sandbox broke at instabox, so it starts again");
+                    self.lifecycle(id, "stop").await?;
+                    continue;
+                }
+                ("suspended", _) => "resume",
+                ("stopped", _) => "start",
+                ("suspending" | "stopping", operation) => {
+                    match operation {
                         Some(operation) => _ = self.finish(operation).await,
                         None => tokio::time::sleep(self.http.pause()).await,
                     }
@@ -517,7 +586,11 @@ impl InstaboxClient {
                 }
                 _ => return self.ready(id).await,
             };
-            match self.lifecycle(id, verb).await {
+            let started = match verb {
+                "start" if macs::is_mac(&machine.template) => self.start_mac(id).await,
+                _ => self.lifecycle(id, verb).await,
+            };
+            match started {
                 Ok(()) => return self.ready(id).await,
                 // The paused memory is lost and the files are kept: the box is stopped now, and starts afresh.
                 Err(failure) if failure.code == "restore_failed" => {}
@@ -527,12 +600,13 @@ impl InstaboxClient {
         Err(Failure::new(FailureKind::Conflict, "", "instabox: the sandbox kept going back to sleep."))
     }
 
-    /// Pause a box: its memory and files are kept, and nothing runs.
+    /// Pause a box: its memory and files are kept, and nothing runs. A Mac is stopped.
     pub async fn suspend(&self, id: &str) -> Result<(), Failure> {
         let machine = self.get(id).await?;
         match machine.state.as_str() {
             "suspended" | "stopped" => Ok(()),
             "deleting" | "deleted" => Err(self.gone()),
+            _ if macs::is_mac(&machine.template) => self.stop_mac(&machine).await,
             _ => self.lifecycle(id, "suspend").await,
         }
     }
@@ -605,8 +679,13 @@ impl InstaboxClient {
     /// Make the disk (`/data`) of a box `gb` large; a running one grows without a restart. Paid plans only: a free box's
     /// disk is fixed (`spec_not_allowed`).
     pub async fn grow_disk(&self, id: &str, gb: u32) -> Result<(), Failure> {
-        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(json!({ "persistentDiskGiB": gb }));
-        self.http.send(call.repeatable()).await.map(drop)
+        self.update(id, json!({ "persistentDiskGiB": gb })).await.map(drop)
+    }
+
+    /// Change settings of a box. instabox wants a key for that too, though the same change ends the same twice.
+    async fn update(&self, id: &str, settings: Value) -> Result<Machine, Failure> {
+        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(settings);
+        self.read(self.http.send(call.idempotent(new_key())).await?)
     }
 }
 
@@ -627,13 +706,16 @@ pub(super) fn read_error(status: StatusCode, body: &Value) -> Failure {
         | "card_required" => FailureKind::OutOfCredit,
         // Too many commands at once is over in a moment; too many boxes is not.
         "quota_exceeded" if error["retryable"].as_bool() == Some(true) => FailureKind::RateLimited,
-        "quota_exceeded"
-        | "concurrency_limit"
-        | "early_allowance_ended"
-        | "spec_not_allowed"
-        | "template_not_allowed"
-        | "template_limit" => FailureKind::PlanLimit,
-        "rate_limited" | "machine_cooldown" => FailureKind::RateLimited,
+        "quota_exceeded" | "concurrency_limit" | "early_allowance_ended" => FailureKind::PlanLimit,
+        "spec_not_allowed" => FailureKind::SizeNotAllowed,
+        "template_not_allowed" => FailureKind::SystemNotAllowed,
+        "template_limit" => FailureKind::SystemLimit,
+        "rate_limited" => FailureKind::RateLimited,
+        // With a reason it is a check for abuse that paused the box.
+        "machine_cooldown" if reason.is_empty() => FailureKind::RunLimit,
+        "machine_cooldown" => FailureKind::Paused,
+        // An account that is bound to machines the service doesn't have.
+        "no_capacity" if error["retryable"].as_bool() == Some(false) => FailureKind::NoPlace,
         "no_capacity" | "template_unavailable" | "kernel_unavailable" => FailureKind::NoCapacity,
         "fork_unavailable" if reason.starts_with("source_host_") => FailureKind::NoCapacity,
         "not_found" => FailureKind::BoxGone,
@@ -720,8 +802,12 @@ impl Instabox {
 
     /// The box an earlier call made for `spec`.
     async fn made_before(&self, spec: &BoxSpec) -> ServiceResult<Option<BoxInfo>> {
+        Ok(self.labelled(spec).await?.map(info))
+    }
+
+    async fn labelled(&self, spec: &BoxSpec) -> ServiceResult<Option<Machine>> {
         let found = self.client.list(Some((BOX_LABEL, &spec.id.to_string()))).await?;
-        Ok(found.into_iter().find(|machine| !machine.is_gone() && label_of(&machine.metadata) == Some(spec.id)).map(info))
+        Ok(found.into_iter().find(|machine| !machine.is_gone() && label_of(&machine.metadata) == Some(spec.id)))
     }
 
     fn new_box(spec: &BoxSpec) -> ServiceResult<NewMachine> {
@@ -729,7 +815,13 @@ impl Instabox {
             .size
             .as_deref()
             .map(|size| Spec::parse(size).ok_or_else(|| Failure::new(FailureKind::PlanLimit, "", format!("instabox has no size {size}."))));
-        Ok(NewMachine { name: machine_name(&spec.name), metadata: labels_for(spec), spec: size.transpose()?, agent_logins: vec![] })
+        Ok(NewMachine {
+            name: machine_name(&spec.name),
+            metadata: labels_for(spec),
+            spec: size.transpose()?,
+            template: template(spec.system),
+            agent_logins: vec![],
+        })
     }
 
     /// `spec` was refused. The reason may be its name, for which instabox documents no code of its own: look who has it.
@@ -813,6 +905,18 @@ fn fewer_and_fewer(wanted: &BTreeSet<ProviderKind>, needed: &BTreeSet<ProviderKi
     sets
 }
 
+/// What instabox's reasons for a pause of its own mean (https://instabox.sh/docs/api-reference, `Operation.trigger`), as
+/// [`read_error`] has it for the refusals that follow them.
+fn paused_for(trigger: &str) -> ServiceError {
+    let kind = match trigger {
+        "credit" | "spend_cap" | "subscription_ended" | "payment_method" => ServiceErrorKind::OutOfCredit,
+        "downgrade" | "members" | "early_allowance_ended" => ServiceErrorKind::PlanLimit,
+        "max_run" => ServiceErrorKind::RunLimit,
+        _ => ServiceErrorKind::Paused,
+    };
+    ServiceError::new(kind, format!("instabox paused the sandbox by itself ({trigger})."))
+}
+
 fn info(machine: Machine) -> BoxInfo {
     let state = match machine.state.as_str() {
         _ if machine.is_gone() => SandboxBoxState::Gone,
@@ -820,15 +924,16 @@ fn info(machine: Machine) -> BoxInfo {
         _ if machine.is_up() => SandboxBoxState::Awake,
         _ => SandboxBoxState::Starting,
     };
+    let is_mac = macs::is_mac(&machine.template);
     BoxInfo {
+        work_dir: if is_mac { macs::work_dir(&machine) } else { WORK_DIR.into() },
         kybern_id: label_of(&machine.metadata),
         service_sign_ins: sign_ins_of(&machine.metadata),
         id: machine.id,
         name: machine.name,
         running_since: machine.run_started_at.filter(|_| state == SandboxBoxState::Awake),
         state,
-        size: (machine.spec.vcpus > 0).then(|| machine.spec.id()),
-        work_dir: WORK_DIR.into(),
+        size: (machine.spec.vcpus > 0).then(|| if is_mac { macs::size_id(&machine.spec) } else { machine.spec.id() }),
     }
 }
 
@@ -856,6 +961,7 @@ impl SandboxService for Instabox {
             sign_ins_bring_others: false,
             activity_probe: Some(PROBES),
             grow_disk: Some(DiskGrowth { most_gb: MOST_DISK_GB, micros_per_gb_hour: Some(DISK_MICROS_PER_GB_HOUR) }),
+            systems: &SYSTEMS,
         }
     }
 
@@ -878,8 +984,13 @@ impl SandboxService for Instabox {
             price_micros_per_hour: Some((spec.dollars_per_hour() * 1e6).round() as i64),
             currency: Some("USD".into()),
             default: index == 0,
+            mac: false,
         };
-        Ok(allowed.iter().enumerate().map(fact).collect())
+        Ok(allowed.iter().enumerate().map(fact).chain(macs::sizes()).collect())
+    }
+
+    async fn mac(&self) -> ServiceResult<SizeFacts> {
+        self.mac_facts().await
     }
 
     /// None for a key known to be a shared workspace's. Of any other key instabox can't list them: a create that names
@@ -890,6 +1001,9 @@ impl SandboxService for Instabox {
     }
 
     async fn create(&self, spec: &BoxSpec) -> ServiceResult<BoxInfo> {
+        if spec.system == SandboxSystem::Iphone {
+            return self.new_mac(spec).await;
+        }
         let new = Self::new_box(spec)?;
         if let Some(made) = self.made_before(spec).await? {
             return Ok(made);
@@ -922,6 +1036,26 @@ impl SandboxService for Instabox {
             Err(failure) if failure.kind == FailureKind::BoxGone => Ok(super::gone(id, WORK_DIR)),
             Err(failure) => Err(failure.into()),
         }
+    }
+
+    async fn paused(&self, id: &str) -> ServiceResult<Option<ServiceError>> {
+        let machine = self.client.get(id).await?;
+        if !matches!(machine.state.as_str(), "suspended" | "suspending" | "stopped" | "stopping") {
+            return Ok(None);
+        }
+        let by_itself = machine.auto_suspended_at.is_some();
+        let operations = match self.client.operations(id).await {
+            Err(failure) if !by_itself => return Err(failure.into()),
+            operations => operations.unwrap_or_default(),
+        };
+        let power =
+            |one: &&Operation| one.state != "failed" && matches!(one.kind.as_str(), "create" | "start" | "resume" | "stop" | "suspend");
+        let why = match operations.iter().rev().find(power) {
+            Some(last) if matches!(last.kind.as_str(), "stop" | "suspend") => last.trigger.as_deref().filter(|trigger| !trigger.is_empty()),
+            Some(_) => None,
+            None => by_itself.then_some("idle"),
+        };
+        Ok(why.map(paused_for))
     }
 
     async fn list(&self) -> ServiceResult<Vec<BoxInfo>> {
@@ -971,6 +1105,10 @@ impl SandboxService for Instabox {
         self.known(id).await?;
         let until = self.client.hold(id, LEASE, wanted).await?;
         Ok(until.unwrap_or_else(|| Utc::now() + wanted.min(LONGEST_LEASE)))
+    }
+
+    async fn keep_mac(&self, id: &str) -> ServiceResult<DateTime<Utc>> {
+        Instabox::keep_mac(self, id).await
     }
 
     async fn grow_disk(&self, id: &str, gb: u32) -> ServiceResult<()> {

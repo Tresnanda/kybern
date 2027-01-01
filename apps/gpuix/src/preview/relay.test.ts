@@ -129,8 +129,8 @@ test('a single-page ticket (artifact preview, visual frame) is reachable only at
 })
 
 test('the relay opens single-page tickets on the daemon or through a member, and nothing beside them', async () => {
-  for (const path of ['/visual-frame/V1', '/artifact-preview/A1', '/relay/m-1/http/visual-frame/V1', '/relay/m-1/http/artifact-preview/A1', '/video/T1/media', '/relay/m-1/http/video/T1/media']) (await openRelay(`http://127.0.0.1:9${path}`, 'http://127.0.0.1:9')).close()
-  for (const path of ['/visual-frame/V1/', '/visual-frame/V1/x', '/artifact-preview/', '/assets/a1', '/relay/m-1/http/assets/a1', '/video/T1', '/video/T1/media/x', '/video/T1/other']) await expect(openRelay(`http://127.0.0.1:9${path}`, 'http://127.0.0.1:9')).rejects.toThrow('configured daemon')
+  for (const path of ['/visual-frame/V1', '/artifact-preview/A1', '/relay/m-1/http/visual-frame/V1', '/relay/m-1/http/artifact-preview/A1', '/video/T1/media', '/relay/m-1/http/video/T1/media', '/screen/S1', '/relay/m-1/http/screen/S1/', '/phone/P1', '/relay/m-1/http/phone/P1']) (await openRelay(`http://127.0.0.1:9${path}`, 'http://127.0.0.1:9')).close()
+  for (const path of ['/visual-frame/V1/', '/visual-frame/V1/x', '/artifact-preview/', '/assets/a1', '/relay/m-1/http/assets/a1', '/video/T1', '/video/T1/media/x', '/video/T1/other', '/screen/', '/screen/S1/stream', '/phone/P1/stream']) await expect(openRelay(`http://127.0.0.1:9${path}`, 'http://127.0.0.1:9')).rejects.toThrow('configured daemon')
 })
 
 test('request bodies are framed so the next request on a kept-alive connection starts where the body ends', () => {

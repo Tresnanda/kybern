@@ -2176,6 +2176,17 @@ impl Store {
         })
     }
 
+    /// The requests of a thread that were allowed, the newest first.
+    pub fn approvals_allowed(&self, thread_id: ThreadId) -> Result<Vec<ApprovalRequest>> {
+        self.with(|c| {
+            let sql = "SELECT payload FROM approvals WHERE resolved = 1 AND thread_id = ?1
+                       AND json_extract(decision, '$.decision') IN ('allow_once', 'allow_always') ORDER BY created_at DESC";
+            let mut statement = c.prepare(sql)?;
+            let rows = statement.query_map([thread_id.to_string()], |row| row.get::<_, String>(0))?;
+            rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+        })
+    }
+
     // ---- checkpoints ----
 
     pub fn checkpoint_upsert(&self, c: &Checkpoint) -> Result<()> {

@@ -236,6 +236,8 @@ struct DelegateArgs {
     service: Option<String>,
     #[serde(default)]
     size: Option<String>,
+    #[serde(default)]
+    system: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -842,7 +844,12 @@ impl Orchestrator {
         if let Some(existing) = self.inner.store.delegation_find_by_operation(operation_id)? {
             return self.delegate_response(existing, parent.id, mode, timeout).await;
         }
-        let sandbox = SandboxAsk { sandbox: args.sandbox.clone(), service: args.service.clone(), size: args.size.clone() };
+        let sandbox = SandboxAsk {
+            sandbox: args.sandbox.clone(),
+            service: args.service.clone(),
+            size: args.size.clone(),
+            system: args.system.clone(),
+        };
         if let Some(machine) = args.machine.as_deref().map(str::trim).filter(|machine| !machine.is_empty()) {
             ensure!(args.workspace != Some(DelegationWorkspace::Sandbox), "A sandbox belongs to this machine. Leave machine out.");
             let request = super::remote_delegation::RemoteRequest {
@@ -1596,7 +1603,12 @@ impl Orchestrator {
 
     /// A finished child went on by itself. Its result is taken back if its parent has not been handed it yet.
     pub(super) fn delegation_reopen_resumed(&self, child_id: ThreadId) -> Result<()> {
-        let finished = |info: &&DelegationInfo| info.status == DelegationStatus::Completed;
+        self.delegation_reopen_from(child_id, DelegationStatus::Completed)
+    }
+
+    /// The same for a child whose delegation ended as `ended`.
+    pub(super) fn delegation_reopen_from(&self, child_id: ThreadId, ended: DelegationStatus) -> Result<()> {
+        let finished = |info: &&DelegationInfo| info.status == ended;
         let Some(child) = self.inner.store.thread_get(child_id)? else { return Ok(()) };
         let Some(info) = child.delegation.as_ref().filter(finished) else { return Ok(()) };
         let taken_back = {

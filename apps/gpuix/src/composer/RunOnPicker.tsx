@@ -4,9 +4,9 @@
 //
 // A click on a row picks it and closes. The panel is as tall as what it shows. What the rows are and do is `runOn.ts`.
 import { motion, useGpuix, type PublicInstance } from '@gpuix/react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shortSandboxName } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import type { Project, ProjectId } from '../../../../packages/kybern-client/src/types.ts'
+import type { Project, ProjectId, SandboxSystem } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { PickerChip } from '../kit/PickerChip.tsx'
 import { MenuIcon, MenuLead } from '../kit/menuRow.tsx'
@@ -23,6 +23,7 @@ import { problemLine } from '../problems/describe.ts'
 import { MachineSetupSheet } from '../provision/MachineSetupSheet.tsx'
 import { chooseSandbox, NO_SANDBOX, startInSandbox, type SandboxChoice } from '../sandboxes/choice.ts'
 import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
+import { SystemChoice } from '../sandboxes/SystemChoice.tsx'
 import { loadMissingSizes, openSandboxSetup } from '../sandboxes/store.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { usePaneCompact, usePaneId } from '../state.ts'
@@ -35,7 +36,7 @@ import { muted, PickerSeparator, usePickerEscape } from './Menu.tsx'
 import { listRowStyle, PickerPanel, RailRowContent, railStyle, SectionHeader, useRailRow } from './PickerPanel.tsx'
 import { LIST_PAD, PANE_WIDTH, PANEL_WIDTH, RAIL_GAP, RAIL_ROW_HEIGHT, ROW_HEIGHT } from './pickerSizes.ts'
 import {
-  chosenPlace, digits, itemHeight, onlyRow, paneItems, panelHeight, paneTop, RAIL_INSET, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow,
+  chosenPlace, digits, itemHeight, onlyRow, paneItems, panelHeight, paneTop, RAIL_INSET, railGroups, rowsOf, runOnLabel, runOnPlaces, stepRow, stepSystem,
   type PlaceGlyph, type RunOnAction, type RunOnInput, type RunOnPlace, type RunOnRow, type SizeCells,
 } from './runOn.ts'
 import { getData, loadMachineLists } from './store.ts'
@@ -98,7 +99,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
         // It starts from the computer the person is at when that has the project (`useDraftTarget`).
         const local = choices.find((choice) => choice.isLocal)
         if (local?.selectable && !chosen?.isLocal) chooseMachine(target.key, local.machineId, paneId, chosen?.machineId)
-        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : { fresh: true, ...(action.size ? { size: action.size } : {}) }) }, paneId)
+        if (projectId) chooseSandbox(projectId, { service: action.service, ...(action.do === 'join' ? { boxId: action.boxId } : { fresh: true, ...(action.size ? { size: action.size } : {}), ...(action.system ? { system: action.system } : {}) }) }, paneId)
       }
     }
   }
@@ -194,10 +195,22 @@ function RunOnPanel({ input, act, close }: { input: RunOnInput; act: (action: Ru
   }, [renderer, shown])
 
   const show = (id: string, column: Column, glides = false) => go({ place: id, column, glides })
+  // The system a click on a size takes with it, for each place it was changed in.
+  const [systems, setSystems] = useState<Record<string, SandboxSystem>>({})
+  const systemOf = (place: RunOnPlace | undefined) => place?.systems && (systems[place.id] ?? place.systems.value)
+  const withSystem = (action: RunOnAction, system: SandboxSystem | undefined): RunOnAction => (action.do === 'new' && system ? { ...action, system } : action)
   const pick = (row: RunOnRow | undefined) => {
     if (!row) return
     close()
-    act(row.action)
+    act(withSystem(row.action, systemOf(resolve(now.current).place)))
+  }
+  /** The panel stays: a size may follow. Where a new sandbox is the choice already, it changes at once. */
+  const chooseSystem = (system: SandboxSystem) => {
+    const { place, rows } = resolve(now.current)
+    if (!place) return
+    setSystems((was) => ({ ...was, [place.id]: system }))
+    const current = rows.find((row) => row.checked && row.action.do === 'new')
+    if (current) act(withSystem(current.action, system))
   }
   const enter = (target: RunOnPlace, clicked = false) => {
     const only = onlyRow(target)
@@ -225,8 +238,13 @@ function RunOnPanel({ input, act, close }: { input: RunOnInput; act: (action: Ru
     else if (e.key === 'down' || (e.key === 'n' && isEmacsCtrl(e.modifiers))) move(1)
     else if (e.key === 'up' || (e.key === 'p' && isEmacsCtrl(e.modifiers))) move(-1)
     else if (e.key === 'tab') { e.preventDefault(); column(inRail ? 'pane' : 'rail') }
-    else if (e.key === 'left') column('rail')
-    else if (e.key === 'right') column('pane')
+    else if (e.key === 'left' || e.key === 'right') {
+      // In the pane the systems lie between the rail and the edge.
+      const system = inRail ? undefined : systemOf(place)
+      const next = system && stepSystem(place!.systems!.options, system, e.key === 'left' ? -1 : 1)
+      if (next) chooseSystem(next)
+      else column(e.key === 'left' ? 'rail' : 'pane')
+    }
     else if (e.key === 'enter' || e.key === 'space') { if (inRail && place) enter(place); else pick(rows.find((row) => row.id === active)) }
   }
 
@@ -259,7 +277,7 @@ function RunOnPanel({ input, act, close }: { input: RunOnInput; act: (action: Ru
           <div key="pad:top" style={{ height: paneTop(place, railed), flexShrink: 0 }} />
           {paneItems(place).map((item) => (
             <div key={item.id} style={{ display: 'flex', flexDirection: 'column', width: '100%', paddingLeft: LIST_PAD, paddingRight: LIST_PAD }}>
-              {item.kind === 'header' ? <SectionHeader label={item.label} /> : item.kind === 'line' ? <PickerSeparator /> : <PlaceRow row={item.row} active={item.id === active} cpuDigits={columns.cpus} memoryDigits={columns.memory} onHover={onHover} onPick={onPick} />}
+              {item.kind === 'header' ? item.id === 'header-new' && place.systems ? <SystemsHeader label={item.label}><SystemChoice systems={place.systems.options} value={systemOf(place)!} onChange={chooseSystem} /></SystemsHeader> : <SectionHeader label={item.label} /> : item.kind === 'line' ? <PickerSeparator /> : <PlaceRow row={item.row} active={item.id === active} cpuDigits={columns.cpus} memoryDigits={columns.memory} onHover={onHover} onPick={onPick} />}
             </div>
           ))}
           <div key="pad:bottom" style={{ height: LIST_PAD, flexShrink: 0 }} />
@@ -268,6 +286,14 @@ function RunOnPanel({ input, act, close }: { input: RunOnInput; act: (action: Ru
       </div>
     </motion.div>
   )
+}
+
+/** A section's label with the choice of a system at its end, on the line it has anyway. */
+function SystemsHeader({ label, children }: { label: string; children: ReactNode }) {
+  return <div style={{ display: 'flex', alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexGrow: 1, minWidth: 0 }}><SectionHeader label={label} /></div>
+    <div style={{ display: 'flex', paddingTop: 6, marginRight: 2 }}>{children}</div>
+  </div>
 }
 
 function Rail({ places, shown, focused, onEnter, rowRef }: {

@@ -68,6 +68,15 @@ export function machineClientOptions(args: Parameters<MachineTransport['createCl
   }
 }
 
+/**
+ * The client of the daemon the app is at. When that runs on another computer its pages come over a loopback relay too: macOS lets no
+ * packaged app open `http` or `ws` to another computer in a web view.
+ */
+export function primaryClientOptions(url: string): ClientOptions {
+  const here = /^(127\.|localhost$|\[::1\]$)/.test(new URL(url).hostname)
+  return { createSocket: createGpuixSocket, ...(here ? {} : { pageRelay: (upstream, options) => openRelay(upstream, httpBase(url), options) }) }
+}
+
 export interface MachineHubOptions {
   /** The saved machines, as records. Read once, when the set loads. */
   records: () => MachineRecord[] | Promise<MachineRecord[]>

@@ -7,6 +7,7 @@ import { asSendFailure, sendFailure } from './failure.ts'
 import { newChats } from './newChats.ts'
 import { bytesSource, openSource, type UploadSource } from './uploadSource.ts'
 import { uploadHeaders } from '../../../../packages/kybern-client/src/uploadHeaders.ts'
+import type { ClipboardImage } from './clipboard.ts'
 import { queueSend, reportHeld, watchOutbox } from './outbox.ts'
 import type { NewChatCreate, QueuedCreate } from '../../../../packages/kybern-client/src/newChat.ts'
 import { ATTACHMENT_LIMIT_BYTES, attachmentBytes, queuedCreate, type MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
@@ -47,6 +48,7 @@ import type {
   ThreadTargetState,
   UserMessage,
   ContentPart,
+  SandboxSystem,
 } from '../../../../packages/kybern-client/src/types.ts'
 import type { DraftReferences } from './Completion.tsx'
 import type { FavoriteModel } from '../../../../packages/kybern-client/src/models.ts'
@@ -74,6 +76,8 @@ export interface DraftChoices {
   sandboxLast?: { service: string }
   /** The size that was chosen last at each service: an id from `sandboxes.sizes`. */
   sandboxSizes?: Record<string, string>
+  /** What a project's new sandboxes run: the system that was chosen last for it. */
+  sandboxSystems?: Record<ProjectId, SandboxSystem>
   /** The new chat was opened from the Sandboxes page. */
   sandboxNext?: boolean
   /** The agent a chat in a sandbox gets, apart from the computer's (`packages/kybern-client/src/sandboxAgentChoice.ts`). */
@@ -501,6 +505,24 @@ export function insertChipIntoComposer(draftKey: string, part: MentionPart): boo
     return false
   }
   insert(part)
+  return true
+}
+
+// A picture made outside the composer (a phone's screenshot) is attached to that thread's message, like the chips above.
+const imageTakers = new Map<string, (image: ClipboardImage) => void>()
+const waitingImages = new Map<string, ClipboardImage[]>()
+export function onComposerAttach(draftKey: string, attach: (image: ClipboardImage) => void) {
+  imageTakers.set(draftKey, attach)
+  const bare = draftKey.slice(draftKey.indexOf(':') + 1), waiting = waitingImages.get(bare)
+  if (waiting) { waitingImages.delete(bare); for (const image of waiting) setTimeout(() => attach(image), 0) }
+  return () => { if (imageTakers.get(draftKey) === attach) imageTakers.delete(draftKey) }
+}
+/** False when no composer shows the thread: it gets the picture once one does. */
+export function attachToComposer(draftKey: string, image: ClipboardImage): boolean {
+  const keys = [...imageTakers.keys()].filter((key) => key === draftKey || key.endsWith(`:${draftKey}`)), focused = `${getFocusedPaneId()}:${draftKey}`
+  const attach = imageTakers.get(keys.includes(focused) ? focused : keys[0] ?? '')
+  if (!attach) { waitingImages.set(draftKey, [...(waitingImages.get(draftKey) ?? []).slice(-7), image]); return false }
+  attach(image)
   return true
 }
 

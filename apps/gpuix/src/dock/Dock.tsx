@@ -34,6 +34,9 @@ import { MapPane } from './Map.tsx'
 import { ArtifactsPane } from './Artifacts.tsx'
 import { NotesPane } from './Notes.tsx'
 import { TasksPane } from './Tasks.tsx'
+import { REMOTE_ICONS } from '../remote/icons.ts'
+import { PhonePane } from '../remote/Phone.tsx'
+import { hasDesktop } from '../remote/store.ts'
 import { DockEmpty } from './parts.tsx'
 import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
@@ -59,9 +62,10 @@ const DOCK_EXIT_GUARD_MS = 420
  * The dock keeps navigational lists (ADE-54): what they list opens as a tab beside the chat. The viewers that used to be
  * panels here (terminal, browser, review) are reached from its + menu and the strip's own + menu.
  */
-const VIEWERS: { id: string; label: string; icon: string; open: (threadId: string) => unknown }[] = [
+const VIEWERS: { id: string; label: string; icon: string; shown?: (thread: Thread | null) => boolean; open: (threadId: string) => unknown }[] = [
   { id: 'terminal', label: 'New terminal', icon: DOCK_ICONS.terminal, open: async (threadId) => { const info = await requireThreadClient(threadId).call('terminals.create', { thread_id: threadId, cols: 100, rows: 24 }); openTab(threadId, { kind: 'terminal', id: info.id }) } },
   { id: 'preview', label: 'Browser', icon: DOCK_ICONS.preview, open: (threadId) => openTab(threadId, { kind: 'preview' }) },
+  { id: 'desktop', label: 'Desktop', icon: REMOTE_ICONS.desktop, shown: hasDesktop, open: (threadId) => openTab(threadId, { kind: 'desktop' }) },
   { id: 'review', label: 'Review', icon: N.pullRequest, open: (threadId) => openTab(threadId, { kind: 'review' }) },
 ]
 const PANELS: { id: DockTab; label: string; icon: string; width: number }[] = [
@@ -74,6 +78,7 @@ const PANELS: { id: DockTab; label: string; icon: string; width: number }[] = [
   { id: 'explorer', label: 'Explorer', icon: DOCK_ICONS.explorer, width: 110 },
   { id: 'notes', label: 'Notes', icon: N.note, width: 96 },
   { id: 'tasks', label: 'Tasks', icon: N.tasks, width: 96 },
+  { id: 'phone', label: 'Phone', icon: REMOTE_ICONS.phone, width: 96 },
 ]
 
 /** Panels that exist only on a project's Coordinator thread. */
@@ -186,6 +191,7 @@ function ThreadDock({ thread, width }: { thread: Thread; width: number }) {
         : tab === 'artifacts' ? <ArtifactsPane thread={thread} />
         : tab === 'notes' ? <NotesPane thread={thread} />
         : tab === 'tasks' ? <TasksPane thread={thread} />
+        : tab === 'phone' ? <PhonePane thread={thread} />
         : tab === 'activity' ? <Activity {...tasks} />
         : tab === 'changes' ? <DiffPane thread={thread} onStats={onStats} />
         : tab === 'explorer' ? <ExplorerPane thread={thread} width={width} />
@@ -221,6 +227,7 @@ function PaneEnter({ tab, play, children }: { tab: DockTab; play: boolean; child
 function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: { threadId: string | null; width: number; coordinator: boolean; activeTasks: number; stats: [number, number] }) {
   const t = useTheme()
   const dock = useDock(threadId)
+  const thread = useApp((s) => s.threads.find((one) => one.id === threadId) ?? null)
   const keyboard = useNav((s) => s.keyboardNav)
   const { renderer } = useGpuix()
   const nodes = useRef(new Map<string, PublicInstance>())
@@ -263,7 +270,7 @@ function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: 
       {threadId && <>
         <MenuSeparator />
         <MenuLabel>Open beside the chat</MenuLabel>
-        {VIEWERS.map((viewer) => <Fragment key={viewer.id}><MenuItem id={`tab-${viewer.id}`} icon={viewer.icon} label={viewer.label} testId={`dock-open-${viewer.id}`} onSelect={() => void Promise.resolve().then(() => viewer.open(threadId)).catch((error) => toastProblem(error, { action: viewer.id === 'terminal' ? 'open a terminal' : `open ${viewer.label}` }))} />{viewer.id === 'terminal' && <TerminalOnMenu threadId={threadId} />}</Fragment>)}
+        {VIEWERS.filter((viewer) => viewer.shown?.(thread) ?? true).map((viewer) => <Fragment key={viewer.id}><MenuItem id={`tab-${viewer.id}`} icon={viewer.icon} label={viewer.label} testId={`dock-open-${viewer.id}`} onSelect={() => void Promise.resolve().then(() => viewer.open(threadId)).catch((error) => toastProblem(error, { action: viewer.id === 'terminal' ? 'open a terminal' : `open ${viewer.label}` }))} />{viewer.id === 'terminal' && <TerminalOnMenu threadId={threadId} />}</Fragment>)}
       </>}
     </Menu>
   </div>

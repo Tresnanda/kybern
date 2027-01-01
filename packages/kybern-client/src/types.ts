@@ -462,6 +462,10 @@ export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
 export const SANDBOX_GROUPS_FEATURE = "sandboxes.groups.v1";
 /** `DaemonInfo.features`: `sandboxes.create`, `.ahead`, `.retry`, `.delete`, `.rename` and `SandboxRequest.new`. */
 export const SANDBOX_AHEAD_FEATURE = "sandboxes.ahead.v1";
+/** `DaemonInfo.features`: `SandboxServiceInfo.systems`, and `system` where a sandbox is asked for. */
+export const SANDBOX_SYSTEMS_FEATURE = "sandbox.systems.v1";
+/** What a sandbox runs. It stays as it was made. Absent: `standard`, the service's usual one. */
+export type SandboxSystem = "standard" | "omarchy" | "t3os" | "android" | "iphone";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
 /** `DaemonInfo.features`: `sandboxes.list`, `sandboxes.prepared.delete` and the notification that the list changed. */
@@ -499,6 +503,7 @@ export interface ThreadSandbox {
   checkout?: string | null;
   /** How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for. */
   size?: string | null;
+  system?: SandboxSystem | null;
   state: SandboxBoxState;
   stage: SandboxStage;
   /** While `stage` is `starting`. */
@@ -509,11 +514,84 @@ export interface ThreadSandbox {
   problem?: Problem | null;
   /** When `stage` began. */
   since: DateTime;
-  /** Its box was made from nothing, because no copy has the service's own agent sign-ins. So starting it takes longer. */
+  /** Its box was made from nothing, because no copy has the service's own agent sign-ins or its system. So starting it takes longer. */
   slow_start?: boolean;
   /** The sign-in the person chose for the agent when the sandbox was made. Absent: nobody chose. */
   sign_in?: SandboxSignInFrom;
+  /** Whose screen its box has (`sandbox.screen.open`). Absent: none, or it isn't known yet. */
+  screen?: SandboxScreen;
 }
+/** `shared`: one for all threads of the box. `own`: each agent has its own. */
+export type SandboxScreen = "shared" | "own";
+/** `DaemonInfo.features`: `sandbox.wake`, `sandbox.screen.open` and `sandbox.screen.control`. */
+export const SANDBOX_SCREEN_FEATURE = "sandbox.screen.v1";
+
+// ---- phones (`phones.rs`) ----
+
+/** `DaemonInfo.features`: `phones.*` and `Settings.phones`. */
+export const PHONES_FEATURE = "phones.v1";
+export type PhoneState = "off" | "starting" | "on";
+/** What a machine lacks before it can run phones of a kind. `phones.fix` does something about each. */
+export type PhoneNeed = "xcode" | "xcode_setup" | "ios" | "android" | "emulator";
+export interface Phone {
+  /** Names it on its machine, also while it is off. */
+  id: string;
+  name: string;
+  system: "ios" | "android";
+  /** "iOS 27.1". */
+  version: string;
+  state: PhoneState;
+  /** It was never started, and its first start takes longer. */
+  fresh?: boolean;
+  /** A phone that somebody holds, on a cable. It can't be turned on or off from here. */
+  real?: boolean;
+  /** Its screen's shape, until there is a picture of it. */
+  width: number;
+  height: number;
+  /** With a price it is a Mac that runs only for its phones, and starting one of them while it is off starts it. */
+  sandbox?: { box_id: string; name: string; asleep?: boolean; price_micros_per_hour?: number; currency?: string };
+  /** Why it can't be used, or why its last start failed. */
+  problem?: Problem;
+}
+export interface PhonesListResult {
+  /** `looking`: the first answer isn't there yet. `installing`: the programs that run phones are fetched, once. `failed`: they couldn't be. */
+  state: "ready" | "looking" | "installing" | "failed";
+  phones: Phone[];
+  needs?: PhoneNeed[];
+  /** How far the download of iOS is, "3.1 of 8.4 GB". Set for as long as it runs. */
+  progress?: string;
+  /** Why `state` is `failed`, or why iOS wasn't installed. */
+  problem?: Problem;
+  /** Whether agents may use the phones of this machine. Unset: nobody was asked yet, and they may not. */
+  agents?: boolean;
+}
+/** An agent opened a phone: it can be watched beside the chat. Without `machine_id` it is one of the machine that says so. */
+export const PHONE_OPENED_NOTIFICATION = "phones.opened";
+export interface PhoneOpenedNotification {
+  thread_id: ThreadId;
+  machine_id?: string;
+  phone: string;
+}
+export interface PhoneSettings {
+  agents?: boolean;
+}
+/** `tool_name` of the card that asks whether agents may use phones. Its answer is `Settings.phones.agents`, for every machine. */
+export const PHONES_AGENTS_TOOL = "kybern_phones_agents";
+/** `tool_name` of the card that asks before an agent uses the phone of a sandbox. A yes is for the one that is made for it, or for
+ *  this chat and the sandboxes that exist. */
+export const PHONE_SANDBOX_TOOL = "kybern_phone_sandbox";
+/** The input of a {@link PHONE_SANDBOX_TOOL} card. */
+export interface PhoneSandboxCardInput {
+  phone: "ios" | "android";
+  service: string;
+  service_name: string;
+  /** The sandbox is there already, and opening its phone wakes it. */
+  existing?: boolean;
+  /** What it costs while it is awake. Absent when the service doesn't say. */
+  price_micros_per_hour?: number;
+  currency?: string;
+}
+
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
   service: string;
@@ -522,6 +600,8 @@ export interface SandboxRequest {
   box_id?: string;
   /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
   size?: string;
+  /** One of `SandboxServiceInfo.systems`. Not together with `box_id`. Only for a daemon with `SANDBOX_SYSTEMS_FEATURE`. */
+  system?: SandboxSystem;
   /** Which of the agent's two sign-ins the new box uses, whatever the settings say. Not together with `box_id`. Only for a
    *  daemon with `SANDBOX_SIGN_IN_CHOICE_FEATURE`. */
   sign_in?: SandboxSignInFrom;
@@ -541,6 +621,7 @@ export interface SandboxAhead {
   service: string;
   name: string;
   size?: string;
+  system?: SandboxSystem;
   /** What the service last said about the box. */
   state: SandboxBoxState;
   stage: SandboxAheadStage;
@@ -563,6 +644,8 @@ export interface SandboxesCreateParams {
   service: string;
   /** An id from `sandboxes.sizes`. Absent: the usual size. */
   size?: string;
+  /** One of `SandboxServiceInfo.systems`. Only for a daemon with `SANDBOX_SYSTEMS_FEATURE`. */
+  system?: SandboxSystem;
   /** Absent: the project's name and a number. */
   name?: string;
 }
@@ -618,6 +701,18 @@ export interface SandboxServiceInfo {
   /** How a new sandbox starts there: `fast` as a copy of the project's prepared one, `slow` from nothing, because no copy has
    *  the service's own agent sign-ins. Absent: not connected, or not known yet. */
   start?: "fast" | "slow";
+  /** What a new sandbox can run there, the standard system first. Absent: there is nothing to choose, or an older daemon. */
+  systems?: SandboxSystemInfo[];
+}
+export interface SandboxSystemInfo {
+  system: SandboxSystem;
+  /** A place to work in, which a new chat offers. The others are only made on purpose. */
+  in_chats?: boolean;
+  /** The smallest size it runs on. */
+  min_cpus?: number;
+  min_memory_mb?: number;
+  /** The service's own agent sign-ins don't reach it: its agents use the ones made in Kybern. */
+  without_service_sign_ins?: boolean;
 }
 
 export interface SandboxServicesListParams {
@@ -950,6 +1045,7 @@ export interface SandboxListItem {
   /** Why one that was made ahead failed. `sandboxes.retry` goes on where it stopped. */
   problem?: Problem;
   state: SandboxListState;
+  system?: SandboxSystem;
   /** Absent while the service hasn't said what its sizes have. */
   cpus?: number;
   memory_mb?: number;
@@ -1017,6 +1113,8 @@ export const SANDBOX_SUBJECTS = {
   outOfCredit: "sandbox_out_of_credit",
   planLimit: "sandbox_plan_limit",
   noCapacity: "sandbox_no_capacity",
+  /** The account has no saved Mac with Xcode to start an iPhone from. */
+  noMac: "sandbox_no_mac",
   rateLimited: "sandbox_rate_limited",
   boxGone: "sandbox_box_gone",
   boxUnavailable: "sandbox_box_unavailable",
@@ -4071,6 +4169,8 @@ export interface Settings {
   background: BackgroundSettings;
   access: AccessSettings;
   computer_use: ComputerUseSettings;
+  /** Phones beside the chat. Absent from older daemons. */
+  phones?: PhoneSettings;
   /** Antigravity's link to Kybern's tools. Absent from older daemons (off). */
   antigravity?: AntigravitySettings;
   /** Limits on agents delegating work to other agents. */
@@ -6753,7 +6853,7 @@ export interface Methods {
   "sandboxes.connect.cancel": [{ id: string }, SandboxConnectFlow];
   "sandboxes.project.get": [{ project_id: ProjectId; service: string }, SandboxProjectInfo];
   "sandboxes.project.update": [SandboxProjectUpdateParams, SandboxProjectInfo];
-  "sandboxes.sizes": [{ service: string }, { sizes: SandboxSizeInfo[] }];
+  "sandboxes.sizes": [{ service: string; /** The sizes of this system alone, as an iPhone has its own. */ system?: SandboxSystem }, { sizes: SandboxSizeInfo[] }];
   "sandboxes.cost": [SandboxesCostParams, SandboxesCostResult];
   /** The machine's own sandboxes. `time_zone`: where the month begins. Needs {@link SANDBOXES_LIST_FEATURE}. */
   "sandboxes.list": [{ time_zone?: string }, { sandboxes: SandboxListItem[] }];
@@ -6955,6 +7055,22 @@ export interface Methods {
   "box.activity": [{}, BoxActivityResult];
   "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
   "sandbox.sleep": [{ thread_id: ThreadId }, {}];
+  /** Wake the box without a message. It costs money from then on. Answers when it can be used. */
+  "sandbox.wake": [{ thread_id: ThreadId }, {}];
+  /** A ticket for the screen that this thread sees, to look at. The stream is a WebSocket at `<path>/stream`. Never wakes the box. */
+  "sandbox.screen.open": [{ thread_id: ThreadId }, { ticket: string; path: string }];
+  /** The ticket may also use the mouse, keyboard and clipboard there, and leave files. */
+  "sandbox.screen.control": [{ thread_id: ThreadId; ticket: string }, {}];
+  /** Asked every few seconds while somebody looks. It answers at once with what was last seen. Without `open` nothing is fetched or started. */
+  "phones.list": [{ open?: boolean }, PhonesListResult];
+  "phones.start": [{ phone: string }, {}];
+  "phones.stop": [{ phone: string }, {}];
+  /** The picture is the WebSocket `stream` below `path`. `previews.close` ends it. */
+  "phones.screen.open": [{ phone: string }, { ticket: string; path: string }];
+  "phones.screen.control": [{ ticket: string }, {}];
+  "phones.screenshot": [{ phone: string }, { png: string }];
+  /** Do something about what the machine lacks, there. Without `need`: try its helpers again. */
+  "phones.fix": [{ need?: PhoneNeed }, { url?: string }];
   "sandbox.delete": [SandboxDeleteParams, {}];
   "sandbox.check_out": [{ thread_id: ThreadId }, SandboxCheckOutResult];
   "sandbox.retry": [{ thread_id: ThreadId }, Thread];

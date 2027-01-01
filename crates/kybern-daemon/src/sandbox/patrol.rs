@@ -1,4 +1,4 @@
-//! Boxes that run although Kybern put them to sleep.
+//! Boxes that run although Kybern put them to sleep, and boxes that sleep although they should run.
 //!
 //! People wake a box at its service, a service can fail to pause one, and a prepared box can stay on after it was copied.
 //! Kybern hears of none of that, and such a box costs money until somebody looks. So while this machine has boxes that
@@ -8,6 +8,10 @@
 //! - A thread's box is connected to like any other. From then on [`super::life`] decides, by what the box says.
 //! - One that can't be connected to says nothing, and goes to sleep [`UNHEARD`] after it was found.
 //! - So does a prepared box. To look into one is a command, and to the service that is use.
+//!
+//! The other way round, a service can pause a box while this machine waits for it, or while its connection looks fine. The
+//! worker finds out when a connection ends; this is for when it doesn't, or when the service gave no answer then. The
+//! worker then asks the service about that box, and decides.
 //!
 //! Only what this store has under the same id of Kybern's *and* the service's is ever touched.
 
@@ -91,7 +95,10 @@ pub async fn round(state: &AppState) {
         for (at_service, row) in there.boxes {
             match running(row.id, &at_service) {
                 Some(_) => thread_box(state, &mut rounds, &row, step).await,
-                None => drop(rounds.on.remove(&row.id)),
+                None => {
+                    rounds.on.remove(&row.id);
+                    should_run(state, &row);
+                }
             }
         }
         for (at_service, row) in there.prepared {
@@ -107,13 +114,13 @@ pub async fn round(state: &AppState) {
     }
 }
 
-/// The boxes to ask about, by service: those this machine isn't connected to, and the prepared ones that should sleep.
+/// The boxes to ask about, by service: those this machine isn't connected to or hears nothing from, and the prepared ones that should sleep.
 /// Another account's key would not find what this one doesn't have.
 fn candidates(state: &AppState) -> HashMap<String, There> {
     let mut services: HashMap<String, There> = HashMap::new();
     let handles = lock(&state.sandboxes.boxes).clone();
     for row in state.store.sandbox_boxes().unwrap_or_default() {
-        let connected = handles.get(&row.id).is_none_or(|handle| handle.link().is_some());
+        let connected = handles.get(&row.id).is_none_or(|handle| handle.link().is_some() && !handle.silent.load(Ordering::SeqCst));
         if let Some(id) = row.service_box_id.clone().filter(|_| !connected)
             && left::service_of(state, &row.service, &row.data).is_ok()
         {
@@ -128,6 +135,23 @@ fn candidates(state: &AppState) -> HashMap<String, There> {
         }
     }
     services
+}
+
+/// A thread's box doesn't run at its service. When it was awake as far as is known here, its worker has to look.
+fn should_run(state: &AppState, row: &SandboxBoxRow) {
+    if row.state != SandboxBoxState::Awake {
+        return;
+    }
+    let Some(handle) = lock(&state.sandboxes.boxes).get(&row.id).cloned() else { return };
+    if let Some(link) = handle.link() {
+        if !handle.silent.load(Ordering::SeqCst) {
+            return;
+        }
+        link.close();
+    }
+    if !handle.look.swap(true, Ordering::SeqCst) {
+        handle.nudge.notify_one();
+    }
 }
 
 /// A thread's box runs, and nobody here is connected to it.

@@ -221,6 +221,9 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
     state.orchestrator.recover_after_restart().await?;
     let queue = tokio::spawn(crate::drain_queues(state.clone()));
     let storage = tokio::spawn(crate::storage::run(state.clone()));
+    let agents = tokio::spawn(crate::screen::watch_agents(state.clone()));
+    // Finds the phone of an Android box, without which its agents get no phone tools.
+    let phones = tokio::spawn(crate::phones::run(state.clone()));
     let app = router(state.clone());
     let shutdown = state.shutdown.clone();
     let server = tokio::spawn(async move {
@@ -236,6 +239,8 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
         }
         queue.abort();
         storage.abort();
+        agents.abort();
+        phones.abort();
     });
     let started =
         BoxStarted { port: addr.port(), token: state.bootstrap_token.clone(), identity: state.environment_id.clone(), older: None };
@@ -279,6 +284,7 @@ pub fn router(state: AppState) -> Router {
         .merge(super::box_work::routes())
         .merge(super::fill::routes())
         .merge(super::box_push::routes())
+        .merge(crate::phones::boxes::routes())
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), only_home))
         .route("/health", any(|| async { "ok" }))
@@ -338,6 +344,12 @@ pub fn allows(method: &str) -> bool {
                 | ThreadsUpdate::NAME
                 | EventsSubscribe::NAME
                 | EventsUnsubscribe::NAME
+                | PhonesList::NAME
+                | PhonesStart::NAME
+                | PhonesStop::NAME
+                | PhonesScreenOpen::NAME
+                | PhonesScreenControl::NAME
+                | PhonesScreenshot::NAME
         ),
     }
 }
@@ -411,6 +423,7 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
         status: thread.status,
         head_seq: state.store.events_head_seq().map_err(internal)?,
         starts: starts(state).map_err(internal)?,
+        screen: crate::screen::display::kind(),
     })
 }
 

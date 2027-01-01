@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::super::service::{BoxCommand, BoxInfo, Capabilities, SandboxService, ServiceError, ServiceErrorKind};
-use super::super::{services, worker};
+use super::super::{services, systems, worker};
 use super::{github, prefer_in, prefers};
 use crate::state::AppState;
 
@@ -151,7 +151,7 @@ pub fn held_back(state: &AppState, service: &dyn SandboxService, project: Option
 /// The agents the new box of `row` should be signed in to by its service.
 pub async fn wanted(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> BTreeSet<ProviderKind> {
     let can = service.capabilities();
-    if held_back(state, service, Some(row.project_id)) {
+    if !systems::takes_service_sign_ins(can.systems, row) || held_back(state, service, Some(row.project_id)) {
         return BTreeSet::new();
     }
     let automatic: Vec<_> = can.service_sign_ins.iter().copied().filter(|agent| prefer_in(state, *agent, row) == Automatic).collect();

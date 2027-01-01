@@ -7,6 +7,7 @@ import { writeClipboardText } from '../platform/os.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { ProblemLine } from '../problems/Line.tsx'
 import { useEffect, useState } from 'react'
+import { PHONES_FEATURE } from '../../../../packages/kybern-client/src/types.ts'
 import type { ComputerCheck, ComputerDriver, ComputerNote, ComputerPermission, ComputerStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
@@ -80,8 +81,10 @@ export function ComputerUse() {
     }
   }
   if (!settings) return null
+  // Phones don't need this computer's own screen.
+  const phones = getClient()?.info?.features?.includes(PHONES_FEATURE) ? <PhonesRow /> : null
   if (loadError && !status) return <Section title="Computer use"><div style={{ padding: 16 }}><ProblemLine error={loadError} action="check computer use" retry={() => setRefreshKey((key) => key + 1)} testId="computer-problem" /></div></Section>
-  if (status && !status.supported) return <Section title="Computer use"><Row title="Not available here" description="Computer use is not supported on this operating system yet." /></Section>
+  if (status && !status.supported) return <Section title="Computer use"><Row title="Not available here" description="Computer use is not supported on this operating system yet." />{phones}</Section>
   const needsInstall = !!status && (!status.installed || status.checks.some((check) => INSTALL_CHECKS.includes(check.name) && check.name !== 'installed' && !check.ok))
   // Only macOS has permissions to grant; Windows and Linux show the doctor's checks instead.
   const permissions = os === 'macos' && !!status && status.enabled && status.installed && !needsInstall
@@ -97,6 +100,7 @@ export function ComputerUse() {
       <Row title={`Let agents use apps on ${where}`} description="You approve each app the first time a thread uses it." status={readiness}><Switch testId="computer-enabled" aria-label={`Let agents use apps on ${where}`} checked={enabled} onCheckedChange={(checked) => update({ enabled: checked })} /></Row>
       {enabled && <Row title="Take over your cursor and keyboard"><Select testId="computer-foreground" label="Take over your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>}
       {enabled && driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Can use over 1 GB of memory."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
+      {phones}
       {allowed.length > 0 && <Row title="Apps allowed without asking" description="They still ask before taking over your cursor.">
         <div testId="computer-allowed" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, maxWidth: 320 }}>{allowed.map((app) => <AllowedApp key={app} app={app} onRemove={() => update({ always_allowed_apps: allowed.filter((item) => item !== app) })} />)}</div>
       </Row>}
@@ -119,6 +123,13 @@ export function ComputerUse() {
     </Section>
     <AppNotes />
   </>
+}
+
+/** Simulators, emulators and phones of every machine. A phone somebody holds asks each time. */
+function PhonesRow() {
+  const { settings } = useSettings()
+  const change = (agents: boolean) => void updateSettings({ phones: { ...latestSettings()?.phones, agents } })
+  return <Row title="Let agents use phones" description="On all your machines. They ask before using a phone on a cable." shared="phones"><Switch testId="computer-phones" aria-label="Let agents use phones" checked={settings?.phones?.agents ?? false} onCheckedChange={change} /></Row>
 }
 
 function DriverVersion({ status, driver }: { status: ComputerStatus; driver: ComputerDriver }) {

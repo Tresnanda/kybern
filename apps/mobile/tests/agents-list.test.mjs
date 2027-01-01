@@ -96,8 +96,8 @@ test("every agent stands once: in its sandbox's card, or among the ones on the c
   const summary = { ...agentsSummary, sandboxes: [...agentsSummary.sandboxes, { box_id: "box-third", service: "boat", name: "acme-web-8", state: "awake", agents: ["a-cart"] }] };
   const boxes = agentBoxes(summary, new Map(threads.map((thread) => [thread.id, thread])), new Map(), start);
   assert.deepEqual(boxes.map((box) => [box.title, box.price, box.rows.map((row) => row.state)]), [
-    ["acme-web-6", "$0.200 an hour", ["Needs approval", "Working · 14m", "Working · 6m", "Finished"]],
-    ["acme-web-7", "$0.048 an hour", ["Working · 9m", "Working · 4m"]],
+    ["acme-web-6", "$0.036 an hour", ["Needs approval", "Working · 14m", "Working · 6m", "Finished"]],
+    ["acme-web-7", "$0.034 an hour", ["Working · 9m", "Working · 4m"]],
     ["acme-web-8", null, []],
   ]);
   const { needsYou, working: busy, finished } = agentGroups(agentsModel(threads, [], start).agents, boxes);

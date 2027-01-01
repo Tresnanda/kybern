@@ -10,7 +10,7 @@ import type { KybernClient } from '../../../../packages/kybern-client/src/client
 import type { DeleteSandboxAsk } from '../../../../packages/kybern-client/src/sandboxRecovery.ts'
 import {
   SANDBOX_CONNECT_CHANGED_NOTIFICATION, SANDBOX_SIGN_IN_CHANGED_NOTIFICATION, SANDBOXES_FEATURE,
-  type MachineId, type ProviderKind, type SandboxConnectFlow, type SandboxGithub, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type SandboxSignInPreference, type SandboxSizeInfo, type Settings, type Thread, type ThreadId,
+  type MachineId, type ProjectId, type ProviderKind, type SandboxConnectFlow, type SandboxGithub, type SandboxServiceInfo, type SandboxSignIn, type SandboxSignInFlow, type SandboxSignInPreference, type SandboxSizeInfo, type Settings, type Thread, type ThreadId, type SandboxSystem,
 } from '../../../../packages/kybern-client/src/types.ts'
 import { useMachineLive } from '../machines/away.ts'
 import { machineHub } from '../machines/index.ts'
@@ -20,7 +20,9 @@ import type { KeptSandbox } from './list.ts'
 
 /** What is open over the window. */
 export type SandboxSheet =
-  | { kind: 'new' }
+  | { kind: 'new'; system?: SandboxSystem }
+  /** `project`: of the machine `home`. `panel`: the Phone panel that shows it. */
+  | { kind: 'new_iphone'; project: ProjectId; home: SandboxHome; panel: string }
   | { kind: 'connect'; service: string }
   /** `row`: the agent's own row is in sight and shows how it went. */
   | { kind: 'sign_in'; agent: ProviderKind; method?: 'api_key'; row?: true; machineId?: MachineId }
