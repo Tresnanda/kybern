@@ -81,8 +81,10 @@ async fn a_box_that_nobody_can_reach_in_the_middle_of_a_turn_can_be_deleted() {
     wire.cut();
     world.eventually("its work is not saved", async || !world.info(id).await.unsaved_work.is_empty()).await;
     world.delete(id).await;
-    let lost = world.info(id).await.unsaved_work;
-    assert_eq!(lost, [SandboxUnsavedWork { thread_id: id, saved_at: None }]);
+    let info = world.info(id).await;
+    // The start of its work can have been saved before the connection ended.
+    let lost = info.unsaved_work;
+    assert_eq!(lost, [SandboxUnsavedWork { thread_id: id, saved_at: info.saved_at }]);
     world.call("sandbox.delete", json!({ "thread_id": id, "threads": [id], "without_saving": lost })).await;
     world.reaches(id, SandboxStage::Deleted).await;
     assert!(world.there().await.is_empty());
