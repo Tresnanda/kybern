@@ -93,6 +93,9 @@ pub mod features {
     /// pass `machine` to use apps here. Listed in presence only while that is true, so it is not part
     /// of [`ALL`].
     pub const COMPUTER_USE_V1: &str = "computer.use.v1";
+    /// Agents may use the phones of this machine, and it can have some, so another machine's agents may too. Listed in presence
+    /// only while that is true, so it is not part of [`ALL`].
+    pub const PHONES_AGENTS_V1: &str = "phones.agents.v1";
     /// A machine that asks for a session after it was removed is answered with the signed operations that
     /// removed it (a 403 with a `RemovalNotice` body), so one that was offline at its removal learns of it.
     /// A session request lists it in its `features` to ask for that answer.
@@ -147,6 +150,9 @@ pub mod features {
     /// Shows the screen of a thread's sandbox: `ThreadSandbox.screen`, `sandbox.screen.open`, `sandbox.screen.control` and
     /// `sandbox.wake`. A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const SANDBOX_SCREEN_V1: &str = "sandbox.screen.v1";
+    /// Phones beside the chat: `phones.list` and the other `phones.*` methods, and `Settings.phones`. A daemon feature, not a
+    /// network one, so it is not part of [`ALL`].
+    pub const PHONES_V1: &str = "phones.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

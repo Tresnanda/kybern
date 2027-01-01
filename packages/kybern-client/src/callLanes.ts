@@ -39,6 +39,11 @@ export const CONTROL_METHODS: readonly string[] = [
 /** Methods that run a subprocess, probe the network or wait on another machine. */
 export const SLOW_METHODS: readonly string[] = [
   "sandbox.wake",
+  "phones.start",
+  "phones.stop",
+  "phones.screen.open",
+  "phones.screenshot",
+  "phones.fix",
   "usage.summary",
   "providers.list",
   "providers.accounts.usage",

@@ -357,6 +357,13 @@ expression: names
 - sandbox.wake
 - sandbox.screen.open
 - sandbox.screen.control
+- phones.list
+- phones.start
+- phones.stop
+- phones.screen.open
+- phones.screen.control
+- phones.screenshot
+- phones.fix
 - sandbox.delete
 - sandbox.check_out
 - sandboxes.cost

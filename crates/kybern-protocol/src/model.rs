@@ -3396,6 +3396,8 @@ pub struct Settings {
     pub access: AccessSettings,
     /// Desktop control through CuaDriver for non-Codex harnesses.
     pub computer_use: ComputerUseSettings,
+    /// Phones beside the chat.
+    pub phones: crate::PhoneSettings,
     /// Antigravity's link to Kybern's tools. Per machine: it is one entry in this machine's `agy` MCP servers.
     pub antigravity: AntigravitySettings,
     /// Limits on agents delegating work to other agents.
@@ -3926,6 +3928,7 @@ impl Default for Settings {
             background: BackgroundSettings::default(),
             access: AccessSettings::default(),
             computer_use: ComputerUseSettings::default(),
+            phones: Default::default(),
             antigravity: AntigravitySettings::default(),
             orchestration: OrchestrationSettings::default(),
             coordinator_mcp_servers: BTreeMap::new(),

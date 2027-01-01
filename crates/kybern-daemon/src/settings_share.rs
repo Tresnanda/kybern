@@ -81,6 +81,8 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     background => PerMachine,
     access => PerMachine,
     computer_use => PerMachine,
+    // One answer about all phones. It reaches a machine that is away once it is back, so that a no counts everywhere.
+    phones => Shared,
     antigravity => PerMachine,
     coordinator_mcp_servers => PerMachine,
     orchestration => Shared,
