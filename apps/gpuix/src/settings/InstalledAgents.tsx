@@ -113,7 +113,7 @@ function AgentRow({ provider, record, customBinary, settings, failure, checkable
       {detail && !details && <Button testId={`agent-failure-details-${provider.kind}`} size="sm" variant="ghost" onClick={() => setDetails(true)}>Show details</Button>}
       {setup && <Button testId={`agent-setup-${provider.kind}`} onClick={() => void setUpAgent(provider.kind, 'update', { done: () => void loadProviders(true) }).catch(() => {})}>Update</Button>}
       {updatable && !running && <Button testId={`agent-update-${provider.kind}`} disabled={anyStarting || starting} busy={starting} onClick={onUpdate}>Update now</Button>}
-      {opens && <div onClick={toggle} style={{ display: 'flex', alignItems: 'center', alignSelf: 'stretch', cursor: 'pointer' }}><Chevron open={open} size={14} color={t.iconSecondary} /></div>}
+      {opens && <div onClick={toggle} style={{ display: 'flex', alignItems: 'center', alignSelf: 'stretch', cursor: 'pointer' }}><Chevron open={open} size={14} color={t.iconTertiary} /></div>}
     </div>
     {open && inside}
   </div>

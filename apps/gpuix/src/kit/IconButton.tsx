@@ -1,4 +1,4 @@
-// The one icon button: a square at the control height (24 / 28 / 32), ghost by default. Rest glyph `icon2`, hover and press
+// The one icon button: a square at the control height (24 / 28 / 32), ghost by default. Rest glyph `restIcon`, hover and press
 // `text`; `active` is the toggled or current state (the accent tint); `secondary` is the filled square. Replaces
 // `sidebar/rows.tsx` IconButton, `nav/TitleBar` ChromeIcon, `notes/EditorBar` IconButton, the terminal toolbar buttons,
 // Tasks `AddButton`, `ChromeButton` and `Toggle`'s icon form. The hit area is never under 24.
@@ -7,7 +7,7 @@ import { useState, type ReactNode, type Ref } from 'react'
 import { Icon } from '../icons.tsx'
 import { SCALE } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
-import { ink, useTheme } from '../ui.tsx'
+import { ink, restIcon, useTheme } from '../ui.tsx'
 import { glyphSource } from './Button.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 
@@ -54,7 +54,7 @@ export function IconButton({ icon, label, size = 'md', active = false, secondary
   const g = CONTROL[size]
   const [hover, setHover] = useState(false)
   const lit = (hover || false) && !disabled
-  const fg = disabled ? c.disabled.fg : active ? c.iconButton.activeFg : color ? color : lit || secondary ? t.text : quiet ? ink(t, t.variant === 'dark' ? 0.4 : 0.5) : t.iconSecondary
+  const fg = disabled ? ink(t, t.levels.quaternary) : active ? c.iconButton.activeFg : color ? color : lit || secondary ? t.text : quiet ? ink(t, t.variant === 'dark' ? 0.4 : 0.5) : restIcon(t)
   const rest = active ? c.iconButton.activeBg : secondary ? c.secondary.bg : 'rgba(0, 0, 0, 0)'
   return (
     <div

@@ -9,7 +9,7 @@ import type { ProblemView } from '../../../../packages/kybern-client/src/problem
 import { Icon, glyph } from '../icons.tsx'
 import { N } from '../nav/glyphs.ts'
 import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
-import { MENU, menuFill, MenuIcon, MenuLead, MenuLine, menuRow, MenuText, MenuTrail } from '../kit/menuRow.tsx'
+import { MENU, menuFill, MenuIcon, MenuLead, MenuLine, menuRow, MenuText, MenuTrail, PressRow } from '../kit/menuRow.tsx'
 import { Button } from '../kit/Button.tsx'
 import { placeWords } from '../../../../packages/kybern-client/src/threadPlace.ts'
 import { machineName, placeOf } from '../machines/ThreadMachine.tsx'
@@ -84,19 +84,15 @@ export function EnvironmentOverlay() {
   </motion.div>
 }
 
-/** One line of the panel, drawn as every menu row is. `decorative`: a menu's trigger, which takes the presses itself. */
-function Row({ icon, label, trailing, onClick, disabled, testId, decorative, spinning }: { icon: string; label: string; trailing?: ReactNode; onClick?: () => void; disabled?: boolean; testId?: string; decorative?: boolean; spinning?: boolean }) {
-  const t = useTheme()
-  const live = decorative || (!!onClick && !disabled)
-  return <div testId={testId} role={onClick ? 'button' : undefined} tabIndex={onClick && !disabled ? 0 : -1} onClick={disabled ? undefined : onClick} onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onClick?.() }}
-    style={{ ...menuRow(t, { disabled }), width: '100%', minWidth: 0, pointerEvents: decorative ? 'none' : 'auto', ...(live ? { cursor: 'pointer', hover: menuFill(t, { active: true }) } : {}) }}>
+/** One line of the panel, drawn as every menu row is. `decorative`: a menu's trigger, which takes the presses itself; `open` while its menu is. */
+function Row({ icon, label, trailing, onClick, disabled, testId, decorative, open, spinning }: { icon: string; label: string; trailing?: ReactNode; onClick?: () => void; disabled?: boolean; testId?: string; decorative?: boolean; open?: boolean; spinning?: boolean }) {
+  return <PressRow testId={testId} disabled={disabled} decorative={decorative} lit={open} onPress={onClick} style={{ width: '100%', minWidth: 0 }}>
     {spinning ? <MenuLead><MatrixLoader variant="orbit" /></MenuLead> : <MenuIcon source={icon} />}<MenuText>{label}</MenuText>{trailing && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, pointerEvents: 'none' }}>{trailing}</div>}
-  </div>
+  </PressRow>
 }
-/** A menu's trigger inside the panel lights as a row does. */
-function RowMenu({ testId, width = 220, row, children }: { testId: string; width?: number; row: ReactNode; children: ReactNode }) {
-  const t = useTheme()
-  return <Menu testId={testId} width={width} trigger={(open) => <div style={{ display: 'flex', width: '100%', borderRadius: MENU.rowRadius, ...(open ? menuFill(t, { active: true }) : { hover: menuFill(t, { active: true }) }) }}>{row}</div>}>{children}</Menu>
+/** A row that opens a menu. */
+function RowMenu({ testId, width = 220, row, children }: { testId: string; width?: number; row: (open: boolean) => ReactNode; children: ReactNode }) {
+  return <Menu testId={testId} width={width} trigger={(open) => <div style={{ display: 'flex', width: '100%' }}>{row(open)}</div>}>{children}</Menu>
 }
 
 /** The words for a failed read of the branch. A "not found" that names nothing is a guess, so it says only what to do; a machine that is away says so. */
@@ -141,7 +137,7 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
   const cwd = (thread && threadFolder(thread)) ?? project?.path ?? ''
   const group = !!thread && isGroupThread(thread)
   const dirty = group && thread ? groupDirty(thread, diff, git) : { files: 0, repos: 0 }
-  const chevron = <Icon source={N.chevronDown} size={12} color={t.textTertiary} />
+  const chevron = <Icon source={N.chevronDown} size={12} color={t.iconTertiary} />
   const place = placeOf({ sandbox: thread?.sandbox, machineId })
   // Only a folder on this computer opens here: not a sandbox's, nor another machine's.
   const here = activeEnvironment().local && place.kind === 'here'
@@ -177,14 +173,14 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, paddingRight: 2 }}>
       <div testId="environment-repository" role={openRepository ? 'button' : undefined} aria-label={repository ? `Open ${repository} on the web` : undefined} tabIndex={openRepository ? 0 : -1} onClick={openRepository} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') openRepository?.() }}
         style={{ ...menuRow(t), flexGrow: 1, flexShrink: 1, minWidth: 0, ...(openRepository ? { cursor: 'pointer', hover: menuFill(t, { active: true }) } : {}) }}>
-        {repository && !logo ? <MenuIcon source={G.github} color={t.text} /> : <ProjectIcon menu projectId={project?.id} group={group} color={t.text} />}<MenuText weight={500}>{repository ?? project?.name ?? 'Environment'}</MenuText>
+        {repository && !logo ? <MenuIcon source={G.github} /> : <ProjectIcon menu projectId={project?.id} group={group} />}<MenuText weight={500} color={t.text}>{repository ?? project?.name ?? 'Environment'}</MenuText>
       </div>
       <OpenIn folder={cwd} here={here && !!cwd} machineId={place.kind === 'machine' ? place.machineId : undefined} />
       <Menu testId="environment-sections" align="end" width={192} trigger={() => <IconButton label="Choose what to show" icon={N.settings} size="sm" glyph={14} quiet />}>{SECTIONS.filter(([key]) => key !== 'repository' || group).map(([key, label]) => <MenuItem key={key} id={key} testId={`environment-section-${key}`} label={label} on={!hidden[key]} keepOpen onSelect={() => { const next = { ...hidden, [key]: !hidden[key] }; setHidden(next); save('kybern.env.hidden', next) }} />)}</Menu>
     </div>
     {error != null && <ProblemRow flush {...problemProps(branchProblem(error), { retry: refresh, projectId: thread?.project_id }, 'environment-problem')} />}
-    {git?.is_git && <RowMenu testId="environment-branch" row={<Row decorative icon={N.branch} label={(group ? thread?.worktree?.branch : null) ?? git.branch ?? 'detached'} trailing={<>{(git.ahead || git.behind) ? <MenuTrail>{[git.ahead ? `↑${git.ahead}` : '', git.behind ? `↓${git.behind}` : ''].filter(Boolean).join(' ')}</MenuTrail> : null}{chevron}</>} />}>{git.upstream && <><MenuItem id="upstream" label={`Tracks ${git.upstream}`} disabled onSelect={() => {}} /><MenuSeparator /></>}<MenuItem id="copy" icon={G.copy} label="Copy branch name" onSelect={() => copyText(git.branch ?? '')} /></RowMenu>}
-    <RowMenu testId="environment-running" width={240} row={<Row decorative icon={place.kind === 'sandbox' ? N.sandboxes : thread?.worktree ? N.worktree : N.laptop} label={where} trailing={<>{thread?.worktree && place.kind !== 'sandbox' && <MenuTrail>Worktree</MenuTrail>}{chevron}</>} />}>
+    {git?.is_git && <RowMenu testId="environment-branch" row={(open) => <Row decorative open={open} icon={N.branch} label={(group ? thread?.worktree?.branch : null) ?? git.branch ?? 'detached'} trailing={<>{(git.ahead || git.behind) ? <MenuTrail>{[git.ahead ? `↑${git.ahead}` : '', git.behind ? `↓${git.behind}` : ''].filter(Boolean).join(' ')}</MenuTrail> : null}{chevron}</>} />}>{git.upstream && <><MenuItem id="upstream" label={`Tracks ${git.upstream}`} disabled onSelect={() => {}} /><MenuSeparator /></>}<MenuItem id="copy" icon={G.copy} label="Copy branch name" onSelect={() => copyText(git.branch ?? '')} /></RowMenu>}
+    <RowMenu testId="environment-running" width={240} row={(open) => <Row decorative open={open} icon={place.kind === 'sandbox' ? N.sandboxes : thread?.worktree ? N.worktree : N.laptop} label={where} trailing={<>{thread?.worktree && place.kind !== 'sandbox' && <MenuTrail>Worktree</MenuTrail>}{chevron}</>} />}>
       {cwd && <><MenuItem id="cwd" label={tildify(cwd, homedir())} disabled onSelect={() => {}} /><MenuSeparator /></>}
       <MenuItem id="copy" icon={G.copy} label="Copy path" disabled={!cwd} onSelect={() => copyText(cwd)} />
     </RowMenu>
@@ -203,6 +199,6 @@ function EnvironmentPanel({ threadId }: { threadId: string }) {
     {!group && !hidden.pullRequest && git?.is_git && (git.pull_request ? <Row testId="environment-pr" icon={N.pullRequest} label={`#${git.pull_request.number} ${git.pull_request.title}`} trailing={git.pull_request.is_draft && <MenuTrail>Draft</MenuTrail>} onClick={() => openTab(threadId, { kind: 'review' })} /> : <Row testId="environment-pr-create" icon={N.pullRequest} spinning={busy} label="Create pull request" disabled={busy || !git.remote_url} onClick={() => void run('pr')} />)}
     {!hidden.editor && <Row testId="environment-editor" icon={N.layoutSidebar} label="Editor view" onClick={() => dock('explorer')} />}
     {!hidden.agents && thread && <ThreadAgents thread={thread} machineId={machineId ?? undefined} reload={reload} onAll={() => dock('agents')} divider={<MenuLine />} />}
-    {!hidden.notes && <><MenuLine /><div testId="environment-notes-toggle" role="button" tabIndex={0} aria-expanded={notesOpen} onClick={toggleNotes} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggleNotes() }} style={{ ...menuRow(t), cursor: 'pointer', hover: menuFill(t, { active: true }) }}><MenuLead><Icon source={notesOpen ? N.chevronDown : N.chevronRight} size={12} color={t.textTertiary} /></MenuLead><MenuText>Notes</MenuText></div>{notesOpen && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2 }}><ThreadNote key={threadId} threadId={threadId} /></div>}</>}
+    {!hidden.notes && <><MenuLine /><PressRow testId="environment-notes-toggle" expanded={notesOpen} onPress={toggleNotes}><MenuLead><Icon source={notesOpen ? N.chevronDown : N.chevronRight} size={12} color={t.iconTertiary} /></MenuLead><MenuText>Notes</MenuText></PressRow>{notesOpen && <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2 }}><ThreadNote key={threadId} threadId={threadId} /></div>}</>}
   </>
 }

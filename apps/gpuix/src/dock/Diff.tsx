@@ -95,7 +95,7 @@ export function DiffPane({ thread, onStats, mode = 'list', path }: { thread: Thr
   return <>
     {mode === 'list' && <>
     <div {...ISLAND} style={{ display: 'flex', flexDirection: 'column', width: '100%', gap: 2, padding: 6, flexShrink: 0 }}>
-      <EnvironmentRow lead={group && !thread.worktree ? <ProjectIcon projectId={project?.id} group size={14} color={t.iconSecondary} /> : undefined} icon={group ? N.worktree : thread.sandbox ? N.sandboxes : N.laptop} label={project?.name ?? 'Local'} trailing={group ? repoBadge(included.length) : thread.sandbox ? sandboxLabel(thread.sandbox) : 'Local'} />
+      <EnvironmentRow lead={group && !thread.worktree ? <ProjectIcon projectId={project?.id} group size={14} color={t.iconTertiary} /> : undefined} icon={group ? N.worktree : thread.sandbox ? N.sandboxes : N.laptop} label={project?.name ?? 'Local'} trailing={group ? repoBadge(included.length) : thread.sandbox ? sandboxLabel(thread.sandbox) : 'Local'} />
       {group && <>
         <EnvironmentRow icon={N.branch} label={thread.worktree?.branch ?? git?.branch ?? 'detached'} trailing={`in ${repoBadge(included.length)}`} />
         <EnvironmentRow icon={DOCK_ICONS.commit} label={busy === 'commit' ? 'Committing…' : 'Commit and push'} disabled={!!busy || dirty.files === 0} onClick={() => void run('commit')} testId="dock-commit" trailing={dirty.files ? commitDetail(dirty.files, dirty.repos) : undefined} />
@@ -230,7 +230,7 @@ export const FileDiff = memo(function FileDiff({ file, threadId, range, defaultO
 function EnvironmentRow({ icon, lead, label, trailing, detail, onClick, disabled, busy, testId }: { icon: string; /** In its place. */ lead?: ReactNode; label: string; trailing?: ReactNode; /** A caption under the label (which repositories get a pull request). */ detail?: string; onClick?: () => void; disabled?: boolean; busy?: boolean; testId?: string }) {
   const t = useTheme()
   const row = <div testId={testId} role={onClick ? 'button' : undefined} tabIndex={onClick && !disabled ? 0 : -1} onClick={disabled ? undefined : onClick} onKeyDown={e => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onClick?.() }} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28, paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4, borderRadius: 8, opacity: disabled && !busy ? 0.5 : 1, cursor: onClick && !disabled ? 'pointer' : 'default', hover: onClick && !disabled ? { backgroundColor: t.buttonSecondaryHover } : {} }}>
-    {busy ? <div style={{ width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spinner size={12} /></div> : <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>{lead ?? <Icon source={icon} size={14} color={t.iconSecondary} />}</div>}
+    {busy ? <div style={{ width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spinner size={12} /></div> : <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>{lead ?? <Icon source={icon} size={14} color={t.iconTertiary} />}</div>}
     <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1 }}>{label}</Label>
     {typeof trailing === 'string' ? <Label color={t.textSecondary} size={14} lineHeight={21}>{trailing}</Label> : trailing ? <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>{trailing}</div> : null}
   </div>

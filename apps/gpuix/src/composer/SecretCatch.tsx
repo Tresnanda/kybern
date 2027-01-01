@@ -18,7 +18,7 @@ import { G } from './glyphs.ts'
 import { PickerItem, PickerMenu } from './Menu.tsx'
 import { TrayFrame } from './Tray.tsx'
 import { FONT_MONO } from '../theme.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, useTheme } from '../ui.tsx'
 import { projectClient, projectClientOrNull, threadClient, threadClientOrNull, useProjectLive, useThreadLive } from '../state.ts'
 
 /** What the strip stores into: the open thread, or the project's folder for a thread that has not started. */
@@ -150,10 +150,10 @@ export function SecretNameForm({ match, workspace, sandbox, onCancel, onStored }
               else if (e.key === 'enter' && !e.modifiers?.shift) { e.preventDefault(); void store() }
             }}
           />
-          <PickerMenu testId="secret-file" side="top" align="end" trigger={open => <PickerChip size="sm" open={open} icon={G.file} label={`Env file ${file}`}><Label color={t.text} size={12.5} lineHeight={16} weight={500} font={FONT_MONO}>{file}</Label></PickerChip>}>
+          <PickerMenu testId="secret-file" side="top" align="end" trigger={open => <PickerChip size="sm" open={open} icon={G.file} label={`Env file ${file}`}>{(color) => <Label color={color} size={12.5} lineHeight={16} weight={500} font={FONT_MONO}>{file}</Label>}</PickerChip>}>
             {CATCH_FILES.map(f => (
               <PickerItem key={f} id={f} testId={`secret-file-${f}`} onSelect={() => { picked.current = true; setFile(f) }}>
-                <Label color={t.text} font={FONT_MONO} size={12.5}>{f}</Label>
+                {({ active }) => <Label color={rest(t, active)} font={FONT_MONO} size={12.5}>{f}</Label>}
               </PickerItem>
             ))}
           </PickerMenu>

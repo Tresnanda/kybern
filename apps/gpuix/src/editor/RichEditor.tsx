@@ -4,7 +4,7 @@
 // place with the reading look (desktop `NoteBody` + `.note-prose`); this component
 // feeds it Markdown, reads Markdown back, and draws the desktop's slash menu,
 // selection format bar and link bubble around it. See src/editor/README.md.
-import { MENU, MenuIcon, menuRow } from '../kit/menuRow.tsx'
+import { MENU, MenuIcon, MenuLit, menuRow, MenuText } from '../kit/menuRow.tsx'
 import { useGpuix, useWindowSize, type EventPayload, type PublicInstance, type StyleDesc } from '@gpuix/react'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STATUS_LABEL } from '@/state/tasksModel'
@@ -418,8 +418,7 @@ function SlashMenu({ rect, items, index, query, onHover, onChoose }: { rect: Rec
         : items.map((item, i) => <div key={item.id} ref={(node) => { if (node) rows.current.set(i, node); else rows.current.delete(i) }} testId={`editor-slash-${item.id}`} role="option" aria-selected={i === index}
             onMouseEnter={() => onHover(i)} onClick={() => onChoose(item)}
             style={{ ...menuRow(t, { active: i === index }), cursor: 'pointer' }}>
-            <MenuIcon source={SLASH_ICON[item.icon]} />
-            <div style={{ flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} truncate>{item.title}</Label></div>
+            <MenuLit value={i === index}><MenuIcon source={SLASH_ICON[item.icon]} /><MenuText>{item.title}</MenuText></MenuLit>
             {item.shortcut ? <Label color={t.textTertiary} size={12} font={FONT_MONO}>{item.shortcut}</Label> : null}
           </div>)}
     </div>

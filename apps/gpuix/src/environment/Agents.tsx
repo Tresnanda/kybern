@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { childState } from '../../../../packages/kybern-client/src/delegations.ts'
 import type { PullRequest, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
-import { menuFill, MenuGroup, MenuLead, menuRow, MenuText } from '../kit/menuRow.tsx'
+import { MenuGroup, MenuLead, MenuText, PressRow } from '../kit/menuRow.tsx'
 import { openThread } from '../nav/history.ts'
 import { ownProjectId, requireThreadClient, type StateThread } from '../state.ts'
 import { openTab } from '../tabs/open.ts'
@@ -40,15 +40,14 @@ export function ThreadAgents({ thread, machineId, reload, onAll, divider }: { th
       const state = pull ? (pull.state === 'MERGED' ? ' merged' : pull.state === 'CLOSED' ? ' closed' : pull.is_draft ? ' draft' : '') : ''
       // Two buttons side by side: the agent, and its pull request.
       return <div key={agent.id} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <div testId={`environment-agent-${agent.id}`} role="button" tabIndex={0} aria-label={`${agent.title}, ${word}`} onClick={open} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') open() }}
-          style={{ ...menuRow(t), flexGrow: 1, flexShrink: 1, minWidth: 0, cursor: 'pointer', hover: menuFill(t, { active: true }) }}>
+        <PressRow testId={`environment-agent-${agent.id}`} label={`${agent.title}, ${word}`} onPress={open} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <MenuLead><ProviderMark kind={agent.provider.kind} size={14} quiet /></MenuLead>
           <MenuText>{agent.title}</MenuText>
           {phase !== 'done' && phase !== 'idle' && <Label color={phase === 'waiting' ? t.warning : phase === 'failed' ? t.red : t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>{word}</Label>}
-        </div>
+        </PressRow>
         {pull && <Button testId={`environment-agent-pr-${agent.id}`} size="sm" variant="ghost" style={{ marginRight: 2 }} label={`Open pull request ${pull.number}, ${pull.title}`} onClick={() => openTab(thread.id, { kind: 'pr', projectId: thread.project_id, number: pull.number, ...(pull.repo ? { repo: pull.repo } : {}) })}>{`#${pull.number}${state}`}</Button>}
       </div>
     })}
-    {agents.length > SHOWN && <div testId="environment-agents-all" role="button" tabIndex={0} onClick={onAll} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onAll() }} style={{ ...menuRow(t), cursor: 'pointer', hover: menuFill(t, { active: true }) }}><MenuLead>{null}</MenuLead><MenuText color={t.textSecondary}>{`Show all ${agents.length}`}</MenuText></div>}
+    {agents.length > SHOWN && <PressRow testId="environment-agents-all" onPress={onAll}><MenuLead>{null}</MenuLead><MenuText>{`Show all ${agents.length}`}</MenuText></PressRow>}
   </>
 }

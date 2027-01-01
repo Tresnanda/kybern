@@ -21,7 +21,7 @@ import { EASE } from '../motion/tokens.ts'
 import { pressTransform } from '../motion/press.ts'
 import { markdownTheme } from '../transcript/kit.tsx'
 import type { Theme } from '../theme.ts'
-import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, ProviderMark, REDUCED_MOTION, rest, restIcon, useTheme } from '../ui.tsx'
 
 const OVERFLOW = glyph(ArrowRightDoubleIcon)
 const X = glyph(Cancel01Icon)
@@ -281,8 +281,8 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
   const closable = !item.pinned && !!props.onClose
   const showClose = closable && (hover || (active && !item.dirty))
   const dim = active && !focused
-  const labelColor = item.disabled ? t.textTertiary : active ? (dim ? t.textSecondary : t.text) : hover ? t.text : t.textSecondary
-  const iconColor = active && !dim ? t.text : t.textSecondary
+  const labelColor = item.disabled ? t.textTertiary : active ? (dim ? t.textSecondary : t.text) : rest(t, hover)
+  const iconColor = restIcon(t, (active && !dim) || hover)
   const minWidth = props.minWidth ?? 96
   const pad = item.iconOnly && props.iconPad !== undefined ? props.iconPad : geometry.pad
   const underlineGap = props.underlineGap ?? (size === 'md' ? 9 : 4)

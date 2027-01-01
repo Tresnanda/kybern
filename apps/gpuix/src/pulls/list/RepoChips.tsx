@@ -30,10 +30,10 @@ export function RepoChips({ project, scope, onChange }: { project: Project; scop
   const whole = scope.repos.length === 0
   return <div ref={scroll} testId="pr-repo-chips" role="group" aria-label="Repository" onScroll={readOffset} edgeFade={fade} style={{ display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 0, overflowX: 'scroll', overflowY: 'hidden' }}>
     <div ref={inner} style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-      <PickerChip size="sm" chevron={false} selected={whole} quiet={!whole} muted testId="pr-repo-all" onClick={() => onChange(chooseRepo(project, null))}>All</PickerChip>
+      <PickerChip size="sm" chevron={false} selected={whole} quiet={!whole} testId="pr-repo-all" onClick={() => onChange(chooseRepo(project, null))}>All</PickerChip>
       {members.map(m => {
         const on = scope.repos.includes(m.path)
-        return <PickerChip key={m.path} size="sm" chevron={false} quiet={!on} selected={on} muted testId={`pr-repo-${m.path}`} onClick={() => onChange(chooseRepo(project, m.path))}>{m.name}</PickerChip>
+        return <PickerChip key={m.path} size="sm" chevron={false} quiet={!on} selected={on} testId={`pr-repo-${m.path}`} onClick={() => onChange(chooseRepo(project, m.path))}>{m.name}</PickerChip>
       })}
     </div>
   </div>

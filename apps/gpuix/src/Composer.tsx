@@ -1475,8 +1475,9 @@ export function ComposerView(input: ComposerViewProps) {
                   void props.onReloadModels(true).catch((e) => setError(problemLine(e, { action: 'reload the models' })))
                 }}
                 lead={accountLead(provider.kind, triggerAccount)}
-                label={() => (
+                label={(color) => (
                   <ModelTriggerLabel
+                    color={color}
                     account={triggerAccount}
                     model={modelName}
                     qualifier={qualifier}

@@ -74,9 +74,9 @@ export function PermissionPicker({
           open={open}
           chevron={showLabel}
           label={info.label}
-          lead={<Icon source={info.icon} size={14} color={accent ?? t.iconSecondary} />}
+          lead={<Icon source={info.icon} size={14} color={accent ?? t.iconTertiary} />}
         >
-          {showLabel ? <Label color={accent ?? t.text} size={13} lineHeight={18} weight={500} truncate>{info.label}</Label> : null}
+          {showLabel ? (color) => <Label color={accent ?? color} size={13} lineHeight={18} weight={500} truncate>{info.label}</Label> : null}
         </PickerChip>
       )}
     >

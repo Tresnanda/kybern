@@ -32,11 +32,11 @@ import { muted, popoverStyle, PopupLayer, surfaceShadow } from '../composer/Menu
 import { Icon } from '../icons.tsx'
 import { hoverTrigger, useHover } from '../kit/hover.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
-import { MENU, MenuIcon, MenuLead, menuRow, MenuSwitch, MenuText, MenuTrail } from '../kit/menuRow.tsx'
+import { MENU, MenuIcon, MenuLead, MenuLit, menuRow, MenuSwitch, MenuText, MenuTrail } from '../kit/menuRow.tsx'
 import { isEmacsCtrl, keyCaps, shortcutLabel } from '../platform/keys.ts'
 import { kitOverlayOpen } from '../kit/AlertDialog.tsx'
 import { TOOLTIP_DELAY_MS, TOOLTIP_SKIP_MS } from '../kit/hoverController.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, restIcon, useTheme } from '../ui.tsx'
 import { N } from './glyphs.ts'
 import { containsPoint, submenuCorridor, submenuOverlapsParent, type Point } from './menuGeometry.ts'
 import { pointerNav } from './store.ts'
@@ -63,6 +63,8 @@ interface Entry {
   disabled: boolean
   keepOpen: boolean
   onSelect: () => void
+  /** The row's element, which the keys scroll into view. */
+  row?: () => PublicInstance | null
   /** A submenu trigger: open its menu (by key: focus moves into it and its first item lights up). */
   openSub?: (byKey: boolean) => void
 }
@@ -217,6 +219,8 @@ function useMenuLevel(tree: MenuTree, depth: number, closeSelf: () => void) {
     const next = at < 0 ? (step > 0 ? 0 : enabled.length - 1) : (at + step + enabled.length) % enabled.length
     child.current?.close()
     setActive(enabled[next]!.key)
+    const row = enabled[next]!.row?.()
+    if (row) renderer?.scrollIntoView?.(row.id)
   }
   const first = useCallback(() => {
     const enabled = entries.current.find((e) => !e.disabled)
@@ -257,6 +261,8 @@ function panelStyle(t: ReturnType<typeof useTheme>, width?: number, minWidth = 1
     display: 'flex',
     flexDirection: 'column',
     padding: MENU.pad,
+    maxHeight: MENU.maxHeight,
+    overflowY: 'scroll',
     ...(width ? { width, minWidth: width } : { minWidth }),
   }
 }
@@ -414,6 +420,9 @@ export function Menu({
   )
 }
 
+/** A context menu lists what its item can do and nothing else, so it may run to all of it before it scrolls. */
+const CONTEXT_MAX = 480
+
 /** A context menu at the pointer (`ContextMenuContent`, `w-48`). */
 export function ContextMenu({
   at,
@@ -460,7 +469,7 @@ export function ContextMenu({
       onMouseMove={tree.note}
       onMouseLeave={(e) => tree.left(0, e)}
       onMouseDown={() => { input.byPointer(); pointerNav() }}
-      style={panelStyle(t, undefined, width)}
+      style={{ ...panelStyle(t, undefined, width), maxHeight: CONTEXT_MAX }}
     >
       <MenuLeaving.Provider value={leaving}>
         <MenuContext.Provider value={menu.context}>{children}</MenuContext.Provider>
@@ -511,14 +520,18 @@ export function MenuItem({
   const menu = useContext(MenuContext)!
   const select = useRef(onSelect)
   select.current = onSelect
+  const row = useRef<PublicInstance | null>(null)
   useLayoutEffect(
-    () => menu.register({ key: id, disabled, keepOpen, onSelect: () => select.current() }),
+    () => menu.register({ key: id, disabled, keepOpen, row: () => row.current, onSelect: () => select.current() }),
     [menu.register, id, disabled, keepOpen],
   )
+  // A long list opens on its current choice.
+  const { renderer } = useGpuix()
+  useEffect(() => { if (checked && row.current) renderer?.scrollIntoView?.(row.current.id) }, [])
   const active = menu.active === id && !disabled
-  const color = destructive ? t.red : t.text
   return (
     <div
+      ref={(node) => { row.current = node }}
       testId={testId}
       role={on !== undefined ? 'menuitemcheckbox' : checked !== undefined ? 'menuitemradio' : 'menuitem'}
       aria-checked={on ?? checked}
@@ -533,8 +546,10 @@ export function MenuItem({
       onClick={() => menu.pick(id)}
       style={menuRow(t, { active, selected: checked, disabled, tall: !!description })}
     >
-      {iconNode ? <MenuLead>{iconNode}</MenuLead> : (icon && <MenuIcon source={icon} color={destructive ? t.red : undefined} />)}
-      <MenuText color={color} description={description} truncate={false}>{label}</MenuText>
+      <MenuLit value={active || !!checked || !!on}>
+        {iconNode ? <MenuLead>{iconNode}</MenuLead> : (icon && <MenuIcon source={icon} color={destructive ? t.red : undefined} />)}
+        <MenuText color={destructive ? t.red : undefined} description={description} truncate={false}>{label}</MenuText>
+      </MenuLit>
       {detail && <MenuTrail>{detail}</MenuTrail>}
       {shortcut && <MenuTrail>{shortcutLabel(shortcut)}</MenuTrail>}
       {trailing}
@@ -620,7 +635,7 @@ export function MenuSub({
   const showRef = useRef(show)
   showRef.current = show
   useLayoutEffect(
-    () => parent.register({ key: id, disabled, keepOpen: true, onSelect: () => showRef.current(true), openSub: (viaKey) => showRef.current(viaKey) }),
+    () => parent.register({ key: id, disabled, keepOpen: true, row: () => wrapper.current, onSelect: () => showRef.current(true), openSub: (viaKey) => showRef.current(viaKey) }),
     [parent.register, id, disabled],
   )
   // On unmount only: `parent` (the context value) changes whenever the highlight does.
@@ -679,8 +694,8 @@ export function MenuSub({
         }}
         style={menuRow(t, { active: lit && !disabled, disabled })}
       >
-        {iconNode ? <MenuLead>{iconNode}</MenuLead> : icon && <MenuIcon source={icon} />}
-        <Label color={t.text} truncate style={{ flexGrow: hint ? 0 : 1, flexShrink: 1, pointerEvents: 'none' }}>
+        {iconNode ? <MenuLead>{iconNode}</MenuLead> : icon && <MenuIcon source={icon} color={restIcon(t, lit && !disabled)} />}
+        <Label color={rest(t, lit && !disabled)} truncate style={{ flexGrow: hint ? 0 : 1, flexShrink: 1, pointerEvents: 'none' }}>
           {label}
         </Label>
         {hint && (
@@ -712,11 +727,11 @@ export function MenuSub({
           }}
           onMouseLeave={(e) => parent.tree.left(parent.depth + 1, e)}
           onMouseDown={pointerNav}
-          style={panelStyle(t, width)}
+          style={{ ...panelStyle(t, width), ...(maxHeight ? { maxHeight } : {}) }}
         >
           <MenuLeaving.Provider value={parentLeaving}>
             <MenuContext.Provider value={menu.context}>
-              {maxHeight ? <div style={{ display: 'flex', flexDirection: 'column', maxHeight, overflow: 'scroll' }}>{children}</div> : children}
+              {children}
             </MenuContext.Provider>
           </MenuLeaving.Provider>
         </PopupLayer>

@@ -43,7 +43,8 @@ import type { SandboxSignInRows } from '../../../../packages/kybern-client/src/s
 import { Icon } from '../icons.tsx'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { FONT_UI } from '../theme.ts'
-import { EASE_OUT, ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { EASE_OUT, ink, Label, ProviderMark, REDUCED_MOTION, rest, useTheme } from '../ui.tsx'
+import { MenuText } from '../kit/menuRow.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Kbd } from '../kit/Kbd.tsx'
@@ -152,7 +153,7 @@ export function ModelPicker(props: ModelPickerProps) {
       {...(props.priority !== undefined ? { priority: props.priority } : {})}
       trigger={(
         <PickerChip bare truncate open={open} disabled={!enabled} chevron={enabled && fit.model} {...(props.lead ? { lead: props.lead } : { mark: props.provider.kind })}>
-          {props.label(t.text)}
+          {props.label}
         </PickerChip>
       )}
     >
@@ -725,7 +726,7 @@ const ModelRow = memo(function ModelRow({
     >
       <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
-          <Label color={t.text} lineHeight={18} truncate>
+          <Label color={rest(t, active || selected)} lineHeight={18} truncate>
             {title}
           </Label>
           {detail && (
@@ -1111,9 +1112,7 @@ function TraitRow({
         return (
           <PickerItem selected={entry.value === value} key={entry.value} id={entry.value} disabled={!!reason} onSelect={() => onChange(entry.value)}>
             <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-              <Label color={t.text} truncate>
-                {entry.label}
-              </Label>
+              <MenuText>{entry.label}</MenuText>
               {reason && (
                 <Label color={muted(t, 0.7)} size={13}>
                   {reason}
@@ -1152,6 +1151,7 @@ function AccountMark({ kind, dot }: { kind: ProviderKind; dot: [string, string] 
 
 /** `ComposerModelTriggerLabel`: account, model, qualifier, bolt, effort, traits. The mark leads and the chevron trails, both drawn by the `PickerChip`. */
 export function ModelTriggerLabel({
+  color,
   account,
   model,
   qualifier,
@@ -1159,6 +1159,8 @@ export function ModelTriggerLabel({
   effort,
   traits,
 }: {
+  /** The chip's ink. */
+  color: string
   account?: { name: string; color?: string | null } | null
   model: string
   qualifier: string | null
@@ -1170,26 +1172,26 @@ export function ModelTriggerLabel({
   const fit = useFooterFit()
   return (
     <div testId="model-label" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1, overflow: 'hidden' }}>
-      {account && fit.labels && <Label color={t.textSecondary} lineHeight={16} style={{ maxWidth: 96, flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{account.name}</Label>}
+      {account && fit.labels && <Label color={t.textTertiary} lineHeight={16} style={{ maxWidth: 96, flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{account.name}</Label>}
       {/* `min-w-0 truncate`: the name takes the shrinking, and goes below 360px. */}
       {fit.model && (
-        <Label color={t.text} lineHeight={16} truncate>
+        <Label color={color} lineHeight={16} truncate>
           {model}
         </Label>
       )}
       {qualifier && fit.labels && (
-        <Label color={t.textSecondary} lineHeight={16} style={{ flexShrink: 0 }}>
+        <Label color={t.textTertiary} lineHeight={16} style={{ flexShrink: 0 }}>
           {qualifier}
         </Label>
       )}
-      {fast && <Icon source={G.bolt} size={14} color={t.text} />}
+      {fast && <Icon source={G.bolt} size={14} color={color} />}
       {effort && fit.effort && (
-        <Label color={t.textSecondary} lineHeight={16} style={{ flexShrink: 0 }}>
+        <Label color={t.textTertiary} lineHeight={16} style={{ flexShrink: 0 }}>
           {effort}
         </Label>
       )}
       {traits.length > 0 && fit.effort && (
-        <Label color={t.textSecondary} lineHeight={16} style={{ flexShrink: 0 }}>
+        <Label color={t.textTertiary} lineHeight={16} style={{ flexShrink: 0 }}>
           {traits.join(' · ')}
         </Label>
       )}

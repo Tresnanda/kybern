@@ -23,7 +23,7 @@
 // first, `useEscapeLayer`), Tab closes it, Backspace in an empty chips input removes the last chip. Leaving a
 // single combobox restores the input to its selected value.
 import { boundsOf, scrollOffsetOf } from '../native/layout.ts'
-import { MENU, menuRow } from './menuRow.tsx'
+import { MENU, MenuLit, menuRow, MenuText } from './menuRow.tsx'
 import { UnfoldMoreIcon } from '@hugeicons/core-free-icons'
 import { useGpuix, type PublicInstance } from '@gpuix/react'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -256,7 +256,7 @@ export function Combobox({
                     onClick={() => { pick(item); focusInput() }}
                     style={menuRow(t, { active: on, selected: selectedList.includes(item) })}
                   >
-                    <Label color={t.text} size={14} lineHeight={20} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{itemToLabel(item)}</Label>
+                    <MenuLit value={on || selectedList.includes(item)}><MenuText>{itemToLabel(item)}</MenuText></MenuLit>
                   </div>
                 )
               })}

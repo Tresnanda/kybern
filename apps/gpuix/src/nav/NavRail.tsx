@@ -14,7 +14,7 @@ import {
 } from '@/lib/providerUsage'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Icon } from '../icons.tsx'
-import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, ProviderMark, REDUCED_MOTION, restIcon, useTheme } from '../ui.tsx'
 import { RAIL } from '../shell/layout.ts'
 import type { Theme } from '../theme.ts'
 import { N } from './glyphs.ts'
@@ -33,7 +33,7 @@ import { Limits } from '../usage/Limits.tsx'
 import { AccountDot } from '../usage/AccountMark.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
-import { MENU, menuFill, MenuLead, MenuLine, menuRow, MenuText } from '../kit/menuRow.tsx'
+import { MENU, MenuLead, MenuLine, MenuText, PressRow } from '../kit/menuRow.tsx'
 import { useAccountsEverywhere, type UnifiedView } from '../accounts/store.ts'
 import { railEntries, type RailEntry } from '../accounts/unified.ts'
 import { signInOn } from '../accounts/actions.ts'
@@ -57,8 +57,7 @@ const EVERY_ITEM: { page: Page; icon: string; label: string }[] = [
 /** Without Sandboxes, while this Kybern has none. */
 const PLAIN_ITEMS = EVERY_ITEM.filter((item) => item.page !== 'sandboxes')
 
-/** `--app-rail-idle` / `--app-rail-hover` / `--app-rail-active` (`kit.css:131-133`). */
-const railIdle = (t: Theme) => ink(t, 0.62)
+/** `--app-rail-hover` / `--app-rail-active` (`kit.css:132-133`). */
 const railHover = (t: Theme) => ink(t, 0.06)
 const railActive = (t: Theme) => ink(t, 0.1)
 
@@ -151,7 +150,7 @@ function RailButton({
           ...(active ? {} : { hover: { backgroundColor: railHover(t) } }),
         }}
       >
-        <Icon source={icon} size={18} color={active || hover ? t.text : railIdle(t)} />
+        <Icon source={icon} size={18} color={restIcon(t, active || hover)} />
         {testId === 'rail-tasks' && <TasksReviewDot />}
       </div>
     </Tip>
@@ -176,8 +175,9 @@ function ringSvg(left: number | null): { track: string; arc: ReturnType<typeof r
   return { track: RING_TRACK, arc: ringValue({ size: 24, radius: R, strokeWidth: 2, fraction: Math.min(100, left) / 100, drawIn: true }) }
 }
 
-function toneColor(t: Theme, tone: ReturnType<typeof limitTone>) {
-  return tone === 'critical' ? t.v('--destructive') : tone === 'warning' ? t.warning : ink(t, 0.62)
+/** The ring rests with the rail's glyphs; a limit that is close keeps its colour. */
+function toneColor(t: Theme, tone: ReturnType<typeof limitTone>, lit: boolean) {
+  return tone === 'critical' ? t.v('--destructive') : tone === 'warning' ? t.warning : ink(t, lit ? 0.62 : t.variant === 'dark' ? 0.4 : 0.48)
 }
 
 /** One ring per agent, filled with what is left of its default account's tightest limit, read on whichever machine has it;
@@ -266,9 +266,9 @@ function UsageRing({
       >
         <div paintTransform={dim.paintTransform} style={{ position: 'relative', width: 24, height: 24, pointerEvents: 'none', ...dim.style }}>
           <svg source={svg.track} style={{ position: 'absolute', left: 0, top: 0, width: 24, height: 24, color: ink(t, 0.12), pointerEvents: 'none' }} />
-          {svg.arc && <svg source={svg.arc.source} {...(svg.arc.paintAnimation ? { paintAnimation: svg.arc.paintAnimation } : {})} style={{ position: 'absolute', left: 0, top: 0, width: 24, height: 24, color: toneColor(t, limitTone(used)), pointerEvents: 'none' }} />}
+          {svg.arc && <svg source={svg.arc.source} {...(svg.arc.paintAnimation ? { paintAnimation: svg.arc.paintAnimation } : {})} style={{ position: 'absolute', left: 0, top: 0, width: 24, height: 24, color: toneColor(t, limitTone(used), open), pointerEvents: 'none' }} />}
           <div style={{ position: 'absolute', left: 0, top: 0, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-            <ProviderMark kind={rail.kind} size={11} />
+            <ProviderMark kind={rail.kind} size={11} quiet={!open} />
           </div>
           <DefaultDot color={rail.account?.color} />
         </div>
@@ -331,9 +331,7 @@ function UsageCard({ rail, view }: { rail: RailEntry; view: UnifiedView }) {
         </div>
       } />
       <MenuLine />
-      <div testId="usage-card-accounts" role="button" tabIndex={0} onClick={() => openSettingsTab('accounts')} style={{ ...menuRow(t), cursor: 'pointer', hover: menuFill(t, { active: true }) }}>
-        <MenuText>Manage accounts…</MenuText>
-      </div>
+      <PressRow testId="usage-card-accounts" onPress={() => openSettingsTab('accounts')}><MenuText>Manage accounts…</MenuText></PressRow>
     </>
   )
 }

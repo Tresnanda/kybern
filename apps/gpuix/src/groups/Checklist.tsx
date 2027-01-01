@@ -14,7 +14,7 @@ import { DURATION, EASE, Rise } from '../motion/kit.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { N } from '../nav/glyphs.ts'
 import { FONT_MONO } from '../theme.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, useTheme } from '../ui.tsx'
 import { candidatePathHint, isSelectable } from './model.ts'
 
 const ROW = 32
@@ -99,7 +99,7 @@ const CandidateRow = memo(function CandidateRow({ candidate, checked, onToggle }
     >
       <Checkbox checked={checked} disabled={!selectable} aria-label={candidate.name} style={{ pointerEvents: 'none' }} />
       {candidate.path === GROUP_FOLDER_MEMBER && <Icon source={N.folders} size={14} color={t.textSecondary} />}
-      <Label color={selectable ? t.text : t.textTertiary} size={13} lineHeight={18} weight={500} truncate style={{ flexShrink: 0, maxWidth: '45%' }}>{candidate.name}</Label>
+      <Label color={selectable ? rest(t, checked) : t.textTertiary} size={13} lineHeight={18} weight={500} truncate style={{ flexShrink: 0, maxWidth: '45%' }}>{candidate.name}</Label>
       {hint && <Label color={t.textTertiary} size={11.5} lineHeight={16} font={FONT_MONO} truncate style={{ flexShrink: 1 }}>{hint}</Label>}
       <div style={{ flexGrow: 1 }} />
       {candidate.added && <Badge variant="info" size="sm">{GROUP_COPY.added}</Badge>}

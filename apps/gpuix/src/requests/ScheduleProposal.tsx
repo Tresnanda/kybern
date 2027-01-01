@@ -25,6 +25,7 @@ import { machineOfThreadId } from '../state.ts'
 import { T } from '../transcript/glyphs.ts'
 import { Para } from '../transcript/kit.tsx'
 import { respondApproval } from '../transcript/store.ts'
+import { MenuText } from '../kit/menuRow.tsx'
 import { Label } from '../ui.tsx'
 import { CardShell, KeyValueWell, useCardTokens } from './Card.tsx'
 import { keyboardAnswer } from './Panel.tsx'
@@ -132,7 +133,7 @@ export function ScheduleProposalPanel({ approval, input, count }: { approval: Ap
             {computers.map((choice, i) => (
               <PickerItem selected={i === chosen} key={key(i)} id={key(i)} testId={`schedule-proposal-computer-${i}`} onSelect={() => setDraft((d) => withScheduleComputer(d, choice))}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, minWidth: 0 }}>
-                  <Label color={t.text} truncate>{scheduleChoiceLabel(choice, here)}</Label>
+                  <MenuText>{scheduleChoiceLabel(choice, here)}</MenuText>
                   {choice.offline && <Label color={t.textTertiary} size={12} lineHeight={16}>offline</Label>}
                 </div>
               </PickerItem>

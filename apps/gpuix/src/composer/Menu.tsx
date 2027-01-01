@@ -30,7 +30,7 @@ import {
 } from 'react'
 import { ink, Label, useTheme } from '../ui.tsx'
 import type { Theme } from '../theme.ts'
-import { MENU, MenuGroup, menuRow } from '../kit/menuRow.tsx'
+import { MENU, MenuGroup, MenuLit, menuRow } from '../kit/menuRow.tsx'
 import { BLUR, DURATION, EASE, POPUP, popupOrigin, popupTransform, SCALE } from '../motion/kit.tsx'
 import { EXIT, exitsInstantly, nextPresenceGeneration, presenceTransform } from '../motion/Presence.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
@@ -477,6 +477,8 @@ export function PickerMenu({
             flexDirection: 'column',
             gap,
             padding,
+            maxHeight: MENU.maxHeight,
+            overflowY: 'scroll',
             ...(width ? { width, minWidth: width } : { minWidth }),
           }}
         >
@@ -528,7 +530,7 @@ export function PickerItem({
       onClick={() => menu.pick(id)}
       style={{ ...menuRow(t, { active, selected, disabled }), cursor: 'default', ...style }}
     >
-      {typeof children === 'function' ? children({ active }) : children}
+      <MenuLit value={active || !!selected}>{typeof children === 'function' ? children({ active }) : children}</MenuLit>
     </div>
   )
 }

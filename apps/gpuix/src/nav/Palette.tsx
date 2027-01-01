@@ -18,7 +18,7 @@ import { isFreeChatProject, type Thread } from '../../../../packages/kybern-clie
 import { isChildThread } from '../../../../packages/kybern-client/src/subagents.ts'
 import { NotesOverlays } from '../notes/Overlays.tsx'
 import { newNote, openNote, openQuickNote, useNotes } from '../notes/store.ts'
-import { MenuGroup, MenuIcon, MenuLead, MenuLine, menuRow } from '../kit/menuRow.tsx'
+import { MenuGroup, MenuIcon, MenuLead, MenuLine, MenuLit, menuRow, MenuText } from '../kit/menuRow.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { MatrixLoader } from '../MatrixLoader.tsx'
 import { getClient, getState, useApp } from '../state.ts'
@@ -384,10 +384,10 @@ function PaletteDialog() {
                       onClick={() => run(item)}
                       style={{ ...menuRow(t, { active: at === active }), minHeight: 34 }}
                     >
-                      <MenuLead>{item.icon}</MenuLead>
-                      <Label color={t.text} lineHeight={20} truncate style={{ flexGrow: 1 }}>
-                        {item.label}
-                      </Label>
+                      <MenuLit value={at === active}>
+                        <MenuLead>{item.icon}</MenuLead>
+                        <MenuText>{item.label}</MenuText>
+                      </MenuLit>
                       {item.meta}
                     </div>
                   )

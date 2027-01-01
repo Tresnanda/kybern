@@ -79,7 +79,7 @@ function AdvancedRow({ open, summary, label, testId, onToggle }: { open: boolean
     onMouseDown={focus.handlers.onMouseDown} onFocus={focus.handlers.onFocus} onBlur={focus.handlers.onBlur}
     style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, height: 44, paddingLeft: 16, paddingRight: 16, cursor: 'pointer', backgroundColor: hover ? hoverFill : 'transparent', borderRadius: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <Chevron open={open} size={12} color={t.iconSecondary} />
+      <Chevron open={open} size={12} color={t.iconTertiary} />
       <RowTitle>Advanced</RowTitle>
     </div>
     {!open && <RowDetail>{summary}</RowDetail>}

@@ -1,5 +1,5 @@
 
-import { MENU } from '../kit/menuRow.tsx'
+import { MENU, MenuText } from '../kit/menuRow.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import type { PublicInstance } from '@gpuix/react'
 import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
@@ -55,7 +55,7 @@ export function Select({ value, onChange, options, label, disabled, testId, comp
   return <PickerMenu open={open} testId={testId} disabled={disabled} side="bottom" align="end" minWidth={190} onOpenChange={(next) => { setOpen(next); setQuery('') }} trigger={() => <SelectTrigger label={label} mark={current?.mark} open={open} disabled={disabled} minWidth={compact ? 96 : 144} maxWidth={248}>{current?.label ?? value}</SelectTrigger>}>
     {options.length > 10 && <SearchField label={`Search ${label}`} value={query} onChange={setQuery} width={230} />}
     <virtual-list style={{ width: 250, height: Math.max(MENU.row, Math.min(filtered.length, 9) * MENU.row) }}>
-      {filtered.map((option) => <PickerItem selected={option.value === value} key={option.value} id={option.value} testId={testId ? `${testId}-${option.value}` : undefined} disabled={option.disabled} onSelect={() => onChange(option.value)} style={{ height: MENU.row }}>{option.mark && <ProviderMark kind={option.mark} size={14} />}<Label color={t.text} truncate style={{ flexGrow: 1 }}>{option.label}</Label></PickerItem>)}
+      {filtered.map((option) => <PickerItem selected={option.value === value} key={option.value} id={option.value} testId={testId ? `${testId}-${option.value}` : undefined} disabled={option.disabled} onSelect={() => onChange(option.value)} style={{ height: MENU.row }}>{option.mark && <ProviderMark kind={option.mark} size={14} />}<MenuText>{option.label}</MenuText></PickerItem>)}
     </virtual-list>
   </PickerMenu>
 }
@@ -203,7 +203,7 @@ export function More({ title, value, holds = [], testId, children }: { title: st
       style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10, cursor: 'pointer', hover: { backgroundColor: t.hover }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}>
       <RowTitle style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</RowTitle>
       {value && <RowValue color={t.textTertiary} style={{ flexShrink: 0 }}>{value}</RowValue>}
-      <Chevron open={open} size={14} color={t.iconSecondary} />
+      <Chevron open={open} size={14} color={t.iconTertiary} />
     </div>
     {open && Children.toArray(children).filter((row) => row !== '').map((row, i) => <SubRow key={isValidElement(row) && row.key != null ? row.key : i} inset={16}>{row}</SubRow>)}
   </div>
