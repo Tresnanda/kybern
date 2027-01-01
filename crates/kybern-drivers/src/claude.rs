@@ -264,7 +264,7 @@ impl AgentDriver for ClaudeDriver {
                 let provider_name = claude_tool_name(bridge, tool);
                 cmd.args(["--disallowedTools", &provider_name]);
             }
-            // Kybern asks per-app consent for computer use, and approves note
+            // Kybern asks per-app consent for computer use and consent for each phone, and approves note
             // and task writes, itself, so a second harness prompt for the same
             // call would only add noise. Note and task reads are harmless.
             // The schedule tools are the same: `kybern_schedule` always shows the
@@ -277,6 +277,7 @@ impl AgentDriver for ClaudeDriver {
                 tool.name.starts_with("kybern_html_")
                     || tool.name.starts_with("kybern_ui_")
                     || tool.name.starts_with("kybern_computer_")
+                    || tool.name.starts_with("kybern_phone_")
                     || tool.name.starts_with("kybern_note")
                     || tool.name.starts_with("kybern_task")
                     || tool.name.starts_with("kybern_schedule")
