@@ -12,9 +12,6 @@ use crate::screen::display;
 
 /// How long a program that was opened may take to show a window.
 const OPENS: Duration = Duration::from_secs(8);
-/// A browser that runs shows a page within this. One that it shows already opens in another tab of the same name, and then there is no
-/// change to wait for.
-const OPENS_IN_A_TAB: Duration = Duration::from_secs(3);
 /// Opens a page on the screen. What `xdg-open` finds isn't always a browser.
 const BROWSERS: [&str; 4] = ["chromium", "google-chrome", "chromium-browser", "firefox"];
 
@@ -45,13 +42,9 @@ pub(super) fn outcome(result: &CallResult, outcome: Outcome) -> Outcome {
     Outcome { physical: false, stale: outcome.stale || disabled, ..outcome }
 }
 
-fn is_page(what: &str) -> bool {
-    ["http://", "https://", "file://"].iter().any(|scheme| what.starts_with(scheme))
-}
-
 /// A page goes to a browser, and a name or a command to CuaDriver.
 fn opens(what: &str, on_path: impl Fn(&str) -> bool) -> Value {
-    if is_page(what) {
+    if ["http://", "https://", "file://"].iter().any(|scheme| what.starts_with(scheme)) {
         return match BROWSERS.iter().find(|name| on_path(name)) {
             Some(browser @ &"firefox") => json!({ "name": browser, "additional_arguments": [what] }),
             Some(browser) => json!({ "name": browser, "additional_arguments": ["--no-first-run", "--no-default-browser-check", what] }),
@@ -83,9 +76,6 @@ impl CuaDriverBackend {
     /// watched at the same time.
     pub(super) async fn open_in_sandbox(&self, client: &DriverClient, what: &str) -> Result<Launched> {
         let before = self.windows_of(client, None).await?;
-        let in_a_tab =
-            is_page(what) && before.iter().any(|window| ["chrom", "firefox"].iter().any(|name| window.app.to_lowercase().contains(name)));
-        let limit = if in_a_tab { OPENS_IN_A_TAB } else { OPENS };
         let began = Instant::now();
         let launch = client.call("launch_app", opens(what, on_path));
         tokio::pin!(launch);
@@ -102,7 +92,7 @@ impl CuaDriverBackend {
             let is_new =
                 |window: &&WindowInfo| !before.iter().any(|known| known.window_id == window.window_id && known.title == window.title);
             let found = self.windows_of(client, None).await?.iter().any(|window| is_new(&window));
-            let over = began.elapsed() >= limit || (!launching && failed.is_some());
+            let over = began.elapsed() >= OPENS || (!launching && failed.is_some());
             if found || over {
                 // A page's title comes a moment after its window.
                 tokio::time::sleep(Duration::from_millis(if found { 700 } else { 0 })).await;
