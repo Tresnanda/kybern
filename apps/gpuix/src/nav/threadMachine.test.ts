@@ -14,11 +14,14 @@ const hub = {
   set: { patchThread: (machineId: string, thread: Thread) => { patched.push(`${machineId} ${thread.id}`); return true } },
 }
 mock.module('../machines/index.ts', () => ({ ...real, machineHub: () => hub }))
-const { getState, set } = await import('../state.ts')
+const state = { ...await import('../state.ts') }
+const { getState, machineOfThreadId, set } = state
+// Other files replace `threadClient` for the whole process; this one asks the real lookup.
+mock.module('../state.ts', () => ({ ...state, threadClient: (id: string) => hub.clientFor(machineOfThreadId(id) ?? 'mac') }))
 const { updateThread } = await import('./actions.ts')
 
 // Other test files share this process: give them the real module back.
-afterAll(() => { mock.module('../machines/index.ts', () => real); set({ threads: [] }) })
+afterAll(() => { mock.module('../machines/index.ts', () => real); mock.module('../state.ts', () => state); set({ threads: [] }) })
 beforeEach(() => { calls.length = 0; patched.length = 0 })
 
 test('marked done and taken back, a remote thread keeps its machine and project', async () => {
