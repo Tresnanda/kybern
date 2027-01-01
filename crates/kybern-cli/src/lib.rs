@@ -447,6 +447,9 @@ enum Cmd {
         /// With --all-machines: only these harnesses.
         #[arg(long = "kind", requires = "all_machines")]
         kinds: Vec<ProviderKind>,
+        /// Look for newer versions now instead of once a day. Installs nothing.
+        #[arg(long, conflicts_with_all = ["run", "all_machines"])]
+        check: bool,
     },
     /// Show the daemon's own update state, check the release feed, or install the newest version when idle.
     DaemonUpdate {
@@ -2202,12 +2205,15 @@ pub async fn run() -> Result<()> {
                 println!("{}", thread.id);
             }
         }
-        Cmd::HarnessUpdates { run, all_machines, kinds } => {
+        Cmd::HarnessUpdates { run, all_machines, kinds, check } => {
             if all_machines {
                 let result = client.call::<HarnessUpdatesRunAll>(HarnessUpdatesRunAllParams { kinds }).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else if let Some(kind) = run {
                 let result = client.call::<HarnessUpdatesRun>(HarnessUpdateParams { kind }).await?;
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else if check {
+                let result = client.call::<HarnessUpdatesCheck>(Empty {}).await?;
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
                 let result = client.call::<HarnessUpdatesList>(Empty {}).await?;

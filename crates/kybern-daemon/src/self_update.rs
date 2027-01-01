@@ -96,6 +96,16 @@ impl DaemonUpdates {
         self.save(store, record);
     }
 
+    /// Nothing on this machine can install an update: answer a request with `reason` and remember it.
+    pub(crate) fn refuse(&self, store: &Store, reason: String) -> DaemonUpdate {
+        let mut record = self.get();
+        record.status = Status::Unsupported;
+        record.message = reason;
+        record.checked_at = Some(Utc::now());
+        self.save(store, record.clone());
+        record
+    }
+
     /// Queue an install; the worker picks it up on its next pass.
     pub fn request(&self, store: &Store) -> DaemonUpdate {
         let record = self.get();

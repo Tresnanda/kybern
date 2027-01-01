@@ -292,13 +292,18 @@ async fn dispatch_part_3(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
             let p: HarnessUpdatesRunAllParams = parse_or_default(params)?;
             ok(crate::network::harness_updates::run_all(state, &p.kinds).await)
         }
+        HarnessUpdatesCheck::NAME => ok(HarnessUpdatesResult { updates: crate::harness_updates::check_now(state).await }),
         DaemonUpdateStatusMethod::NAME => ok(state.daemon_updates.get()),
         DaemonUpdateCheck::NAME => ok(crate::self_update::check(state).await),
         DaemonUpdateRun::NAME => {
             // The desktop app's daemon updates by updating the app (ADE-125), the way "Update all machines" does.
             if state.desktop_managed.load(std::sync::atomic::Ordering::SeqCst) {
-                crate::network::updates::start_self(state, None).await;
-                return ok(state.daemon_updates.get());
+                let answer = crate::network::updates::start_self(state, None).await;
+                return ok(match answer.reason {
+                    // A deb or rpm install, or a copy that cannot replace itself: the record says what to do instead.
+                    Some(reason) if !answer.started => state.daemon_updates.refuse(&state.store, reason),
+                    _ => state.daemon_updates.get(),
+                });
             }
             let record = state.daemon_updates.request(&state.store);
             tokio::spawn(crate::self_update::tick(state.clone()));
