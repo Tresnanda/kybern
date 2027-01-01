@@ -236,6 +236,11 @@ impl Screens {
         if let Some(calls) = lock(&self.calls).get_mut(&thread_id) {
             calls.retain(|(_, known)| known.id != call);
         }
+        self.part_rests(thread_id, call);
+    }
+
+    /// The subagent that this call started is done.
+    fn part_rests(&self, thread_id: ThreadId, call: &str) {
         for turns in lock(&self.turns).values_mut() {
             turns.finished(thread_id, call);
         }
@@ -308,11 +313,10 @@ impl Screens {
         }
     }
 
-    /// Wait for a turn and say in words why there is none. What waited for one does nothing either: others used the screen since.
-    async fn may_act(&self, store: &Store, key: &str, who: &Who) -> Result<(), String> {
+    /// Wait for a turn, and say in words why there is none. True when it had to wait.
+    async fn gets_turn(&self, store: &Store, key: &str, who: &Who) -> Result<bool, String> {
         match self.turn(key, who, PATIENCE).await {
-            Ok(false) => Ok(()),
-            Ok(true) => Err(LOOK_AGAIN.into()),
+            Ok(waited) => Ok(waited),
             Err(why) => Err(format!(
                 "{} Nothing was done. Go on with something that doesn’t need the screen, or try again. {WAITS}",
                 in_the_way(store, &why, who)
@@ -331,10 +335,14 @@ impl Screens {
             _ => return None,
         };
         self.agent_uses(store, thread_id);
-        self.may_act(store, &key, &Who { thread: thread_id, part: None }).await.err()
+        match self.gets_turn(store, &key, &Who { thread: thread_id, part: None }).await {
+            Ok(false) => None,
+            Ok(true) => Some(LOOK_AGAIN.into()),
+            Err(why) => Some(why),
+        }
     }
 
-    /// A `kybern_computer_*` call of an agent of this box. One that `acts` waits for its turn first. `call` is the agent's own id of
+    /// A `kybern_computer_*` call of an agent of this box. One that does something waits for its turn first. `call` is the agent's own id of
     /// it, where it says so.
     ///
     /// Models send several calls at once. They run one after the other, in the order they came: each tells its agent what changed in the
@@ -345,7 +353,7 @@ impl Screens {
         thread: ThreadId,
         session: Option<&str>,
         call: &str,
-        acts: bool,
+        does: Does,
     ) -> Result<MyTurn<'a>> {
         let key = match display::own(session) {
             Some(own) => own.key().to_owned(),
@@ -354,18 +362,18 @@ impl Screens {
         self.agent_uses(store, thread);
         let now = Instant::now();
         // Claude Code sends the second of two calls once the first is done, and it was aimed at what there was before both.
-        let (since, part) = match if acts { self.known(thread, call).await } else { None } {
+        let (since, part) = match if does != Does::Looks { self.known(thread, call).await } else { None } {
             Some((since, known)) => (since.min(now), known.parent_id),
             None => (now, None),
         };
         let who = Who { thread, part };
-        if acts {
-            self.may_act(store, &key, &who).await.map_err(anyhow::Error::msg)?;
+        if does != Does::Looks {
+            self.gets_turn(store, &key, &who).await.map_err(anyhow::Error::msg)?;
         }
         let one = lock(&self.one_by_one).entry(thread).or_default().clone();
         let alone = one.lock_owned().await;
         // Somebody used the screen after the agent decided on this.
-        anyhow::ensure!(!acts || !self.others_since(&key, since), LOOK_AGAIN);
+        anyhow::ensure!(does != Does::Acts || !self.others_since(&key, since), LOOK_AGAIN);
         Ok(MyTurn { screens: self, store, key, who, _alone: alone })
     }
 
@@ -383,6 +391,16 @@ impl Screens {
         }
         None
     }
+}
+
+/// What a call does with the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    Looks,
+    /// It opens a page or an app, which doesn't depend on what the agent saw before.
+    Opens,
+    /// It is aimed at what the agent saw.
+    Acts,
 }
 
 /// The turn that an agent's call has.
@@ -1050,6 +1068,12 @@ pub async fn watch_agents(state: AppState) {
                 }
             }
             EventPayload::ToolCallCompleted { tool_call_id, .. } => state.screens.ended(event.thread_id, tool_call_id),
+            // A subagent in the background goes on long after the call that started it, and Claude Code starts all of them there.
+            EventPayload::RuntimeTaskCompleted { task } => {
+                if let Some(call) = &task.tool_call_id {
+                    state.screens.part_rests(event.thread_id, call);
+                }
+            }
             EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. } => state.screens.agent_rests(event.thread_id),
             _ => {}
         }
@@ -1063,6 +1087,8 @@ fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use kybern_protocol::ThreadEvent;
 
     use crate::network::testutil::TempDir;
 
@@ -1185,8 +1211,8 @@ mod tests {
         let state = state(&dir);
         let (screens, store) = (&state.screens, &state.store);
         let thread = ThreadId::from_u128(1);
-        let first = screens.computer_call(store, thread, None, "mcp:1", true).await.unwrap();
-        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:2", false));
+        let first = screens.computer_call(store, thread, None, "mcp:1", Does::Acts).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:2", Does::Looks));
         assert!(futures::poll!(&mut second).is_pending(), "a look would see what the other one does");
         assert_eq!(first.in_the_way().await, None);
         drop(first);
@@ -1195,8 +1221,8 @@ mod tests {
         // A person was there while the second one stood in line: it was aimed at what the agent saw before that.
         let (screen, _records) = screen(Control::default());
         lock(&screens.open).insert(":0".into(), screen.clone());
-        let first = screens.computer_call(store, thread, None, "mcp:3", true).await.unwrap();
-        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:4", true));
+        let first = screens.computer_call(store, thread, None, "mcp:3", Does::Acts).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:4", Does::Acts));
         assert!(futures::poll!(&mut second).is_pending());
         screen.change(|control| control.take(7, Instant::now()));
         let why = first.in_the_way().await.unwrap();
@@ -1204,8 +1230,8 @@ mod tests {
         screen.change(|control| control.give(7));
         drop(first);
         assert_eq!(second.await.err().unwrap().to_string(), LOOK_AGAIN);
-        let first = screens.computer_call(store, thread, None, "mcp:5", true).await.unwrap();
-        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:6", true));
+        let first = screens.computer_call(store, thread, None, "mcp:5", Does::Acts).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:6", Does::Acts));
         assert!(futures::poll!(&mut second).is_pending());
         let waits = Who { thread: ThreadId::from_u128(2), part: None };
         assert!(screens.turn(":0", &waits, Duration::ZERO).await.is_err());
@@ -1218,9 +1244,38 @@ mod tests {
         screen.change(|control| control.take(7, Instant::now()));
         assert_eq!(screens.turn(":0", &waits, Duration::ZERO).await, Err(InTheWay::Person));
         screen.change(|control| control.give(7));
-        assert_eq!(screens.computer_call(store, thread, None, "toolu_1", true).await.err().unwrap().to_string(), LOOK_AGAIN);
+        assert_eq!(screens.computer_call(store, thread, None, "toolu_1", Does::Acts).await.err().unwrap().to_string(), LOOK_AGAIN);
         screens.began(thread, &call("toolu_2"));
-        assert!(screens.computer_call(store, thread, None, "toolu_2", true).await.is_ok(), "it decided on this one afterwards");
+        assert!(screens.computer_call(store, thread, None, "toolu_2", Does::Acts).await.is_ok(), "it decided on this one afterwards");
+        screens.began(thread, &call("toolu_3"));
+        screen.change(|control| control.take(7, Instant::now()));
+        assert_eq!(screens.turn(":0", &waits, Duration::ZERO).await, Err(InTheWay::Person));
+        screen.change(|control| control.give(7));
+        assert!(screens.computer_call(store, thread, None, "toolu_3", Does::Opens).await.is_ok(), "a page opens whatever was there");
+    }
+
+    /// Claude Code says at once that the call which starts a subagent is done. The task ends with the subagent.
+    #[tokio::test]
+    async fn a_subagent_in_the_background_lets_go_when_it_is_done() {
+        let dir = TempDir::new("screen");
+        let state = state(&dir);
+        let watching = tokio::spawn(watch_agents(state.clone()));
+        while state.events.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let part = |call: &str| Who { thread: THREAD, part: Some(call.into()) };
+        let says = |payload| {
+            let _ = state.events.send(ThreadEvent { seq: 1, thread_id: THREAD, turn_id: None, at: chrono::Utc::now(), payload });
+        };
+        assert_eq!(state.screens.turn(":0", &part("toolu_1"), Duration::ZERO).await, Ok(false));
+        let now = chrono::Utc::now();
+        let task = serde_json::json!({
+            "id": "a1", "thread_id": THREAD, "origin_turn_id": THREAD, "started_seq": 1, "updated_seq": 1, "kind": "agent", "status": "completed",
+            "title": "Cart", "backgrounded": true, "tool_call_id": "toolu_1", "started_at": now, "updated_at": now, "stats": {}, "capabilities": {},
+        });
+        says(EventPayload::RuntimeTaskCompleted { task: serde_json::from_value(task).unwrap() });
+        assert_eq!(state.screens.turn(":0", &part("toolu_2"), Duration::from_secs(5)).await.ok(), Some(true));
+        watching.abort();
     }
 
     #[tokio::test]

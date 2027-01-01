@@ -139,11 +139,11 @@ impl Orchestrator {
         let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("native tool caller thread no longer exists"))?;
         let session = live.session_instance_id;
         if ComputerUse::is_tool(name) {
-            let acts = ComputerUse::acts(name, &arguments);
+            let does = ComputerUse::does(name, &arguments);
             let turn = self
                 .inner
                 .screens
-                .computer_call(&self.inner.store, thread_id, thread.provider_session_id.as_deref(), call_id, acts)
+                .computer_call(&self.inner.store, thread_id, thread.provider_session_id.as_deref(), call_id, does)
                 .await?;
             return self.computer_call(&thread, turn_id, live, session, name, arguments, Some(turn)).await;
         }

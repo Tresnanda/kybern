@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::Mutex;
 
+use crate::screen::Does;
 use crate::settings::SettingsStore;
 use backend::{BackendKind, ComputerBackend, Effect, Escalation, Image, Os, Outcome, ReadOptions, Target};
 use digest::{DigestOptions, RefTable, Snapshot};
@@ -610,9 +611,13 @@ impl ComputerUse {
         sandbox_tool_definitions()
     }
 
-    /// Whether a call does something on the screen. The others only look.
-    pub(crate) fn acts(name: &str, arguments: &Value) -> bool {
-        name == "kybern_computer_act" || name == "kybern_computer_apps" && arguments["launch"].is_string()
+    /// What a call does with the screen.
+    pub(crate) fn does(name: &str, arguments: &Value) -> Does {
+        match name {
+            "kybern_computer_act" => Does::Acts,
+            "kybern_computer_apps" if arguments["launch"].is_string() => Does::Opens,
+            _ => Does::Looks,
+        }
     }
 
     /// Why a local call cannot run, in words for the agent, with the machines
