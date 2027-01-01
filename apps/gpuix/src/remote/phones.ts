@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { asError, problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
+import { sandboxPrice } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { PHONES_FEATURE, type PhoneOpenedNotification, type PhonesListResult, type Problem } from '../../../../packages/kybern-client/src/types.ts'
 import { attachToComposer } from '../composer/store.ts'
 import { isMachineAway, machineLive } from '../machines/away.ts'
@@ -17,7 +18,7 @@ import { getClient } from '../state.ts'
 import { useTheme } from '../ui.tsx'
 import { REMOTE_SCREENS } from './flag.ts'
 import { controlAction, type Phone, type PhoneHost, type PhoneSettings, type RemoteScreen } from './model.ts'
-import { getRemote, handBack, setPhones, setRemote, takeControl, type Picture } from './store.ts'
+import { getRemote, handBack, setPhones, setRemote, showAdded, takeControl, type Picture } from './store.ts'
 import { dresser } from './stream/mark.ts'
 import { openStream, type Stream } from './stream/stream.ts'
 import { StreamSurface } from './stream/Surface.tsx'
@@ -102,6 +103,13 @@ function meet() {
 /** What the app calls a phone of the machine behind `client`, or of the one it names. */
 export function phoneIdOf({ machine_id, phone }: PhoneOpenedNotification, from: string | undefined): string { return `${machine_id ?? from ?? localId()}/${phone}` }
 
+/** A sandbox was made for its phone, by the daemon of `home`: the panel `key` shows it as soon as that lists it. */
+export function showPhoneOf(key: string, boxId: string, home: string | undefined) {
+  const machine = home ?? localId()
+  showAdded(key, `${machine}/box:${boxId}`)
+  askAgain(machine)
+}
+
 /** Keeps the phones of every machine known for as long as something shows them. */
 export function usePhones(on = true) {
   useEffect(() => {
@@ -127,10 +135,15 @@ function hostOf(machine: Machine): PhoneHost | null {
 /** A problem as an error that carries it, which is what the words are made from. */
 const thrown = (problem: Problem) => ({ message: problem.detail ?? problem.title ?? '', data: { problem } })
 
+const priceOf = ({ price_micros_per_hour, currency }: NonNullable<PhonesListResult['phones'][number]['sandbox']>) => {
+  const price = sandboxPrice({ ...(price_micros_per_hour === undefined ? {} : { price_micros_per_hour }), ...(currency ? { currency } : {}) })
+  return price ? { price } : {}
+}
+
 function phonesOf(machine: Machine, host: PhoneHost): Phone[] {
   return (machine.said?.phones ?? []).map(({ width, height, sandbox, state, problem, ...phone }) => ({
-    ...phone, id: `${machine.id}/${phone.id}`, on: state === 'on', size: { width, height },
-    place: sandbox ? { id: sandbox.box_id, name: sandbox.name, sandbox: true, ...(sandbox.asleep ? { asleep: true } : {}) } : { id: machine.id, name: host.name, ...(host.mac ? { mac: true } : {}) },
+    ...phone, id: `${machine.id}/${phone.id}`, on: state === 'on', ...(state === 'starting' ? { starts: true } : {}), size: { width, height },
+    place: sandbox ? { id: sandbox.box_id, name: sandbox.name, sandbox: true, ...(sandbox.asleep ? { asleep: true } : {}), ...priceOf(sandbox) } : { id: machine.id, name: host.name, ...(host.mac ? { mac: true } : {}) },
     ...(problem ? { problem: thrown(problem) } : {}),
   }))
 }

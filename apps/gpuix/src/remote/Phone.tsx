@@ -6,6 +6,8 @@ import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { closeTab as closePanel, getDock, setDock } from '../dock/store.ts'
 import { ProblemState } from '../kit/Problem.tsx'
+import { problemProps } from '../problems/props.ts'
+import { useAddIphone } from '../sandboxes/NewIphone.tsx'
 import { closeTabAction, openTab } from '../tabs/open.ts'
 import { tabKey } from '../tabs/model.ts'
 import { ink, useTheme } from '../ui.tsx'
@@ -42,11 +44,13 @@ export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the ri
   // It is in one place at a time.
   useEffect(() => { if (shown && getRemote().floating?.phoneId === shown) landPhone() }, [shown])
   const [ref, room] = useRoom()
+  const iphone = useAddIphone(thread, key)
   const own = (phone: Phone) => { if (tab && phone.id !== tab.id) { openTab(thread.id, { kind: 'phone', id: phone.id }, { leaf: tab.leafId }); closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })) } }
   const moves: PhoneMoves = {
     pick: (phone) => { pickPhone(key, phone); own(phone) },
     ask: (host, need) => askSetup(key, host.id, need),
     shoot: (phone) => shootPhone(phone.id, thread.id),
+    iphone,
     ...(shown ? { float: () => { floatPhone(thread.id, shown); if (tab) closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })); else leavePanel(thread.id) } } : {}),
     ...(shown && !tab ? { tab: () => { openTab(thread.id, { kind: 'phone', id: shown }); leavePanel(thread.id) } } : {}),
   }
@@ -54,9 +58,9 @@ export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the ri
     {/* Nothing to choose from: the one button below is all there is. */}
     {(phones.length > 0 || view.show === 'need') && <PhoneBar view={view} here={here} moves={moves} />}
     <div ref={ref} style={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
-      {view.show !== 'phone' ? <PhoneSetup view={view} /> : room && <PhoneScreen phone={view.phone} room={room} color={ink(t, 0.12)} />}
+      {view.show !== 'phone' ? <PhoneSetup view={view} iphone={iphone} /> : room && <PhoneScreen phone={view.phone} room={room} color={ink(t, 0.12)} />}
     </div>
-    {view.show === 'phone' && !view.phone.place.sandbox && <AgentsQuestion />}
+    {view.show === 'phone' && (view.phone.system === 'ios' || !view.phone.place.sandbox) && <AgentsQuestion />}
   </div>
 }
 
@@ -73,8 +77,8 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
     {/* The phone's outline, there before its picture is. */}
     <div style={{ position: 'absolute', left: -1, top: -1, width: rect.width + 2, height: rect.height + 2, borderRadius: radius + 1, borderWidth: 1, borderColor: color, pointerEvents: 'none' }} />
     {shown && screen && <RemotePicture id={phone.id} screen={screen} name={phone.name} room={rect} radius={radius} touch />}
-    {phase === 'off' && <ScreenState testId="phone-off" icon={REMOTE_ICONS.phone} title={`${phone.name} is off`} action={{ label: 'Start', onClick: () => startPhone(phone.id) }} />}
-    {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={`Starting ${phone.name}`} body={phone.fresh ? 'The first start takes longer.' : undefined} busy />}
+    {phase === 'off' && <ScreenState testId="phone-off" icon={REMOTE_ICONS.phone} title={`${phone.name} is off`} body={phone.place.asleep && phone.place.price ? `It costs ${phone.place.price} while it’s on.` : undefined} action={{ label: 'Start', onClick: () => startPhone(phone.id) }} />}
+    {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={`Starting ${phone.name}`} body={phone.place.asleep && phone.place.price ? 'Its Mac takes a few minutes.' : phone.fresh ? 'The first start takes longer.' : undefined} busy />}
     {phase === 'connecting' && <ScreenState testId="phone-connecting" icon={REMOTE_ICONS.phone} title="Connecting" busy />}
     {phase === 'reconnecting' && <ScreenState testId="phone-reconnecting" icon={REMOTE_ICONS.phone} title="Reconnecting" busy />}
     {phase === 'failed' && <FailedPhone phone={phone} error={screen?.error} />}
@@ -85,7 +89,8 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
 
 /** It didn't start, or can't be used. A phone somebody holds has to allow this computer itself, so there is nothing to press here. */
 function FailedPhone({ phone, error }: { phone: Phone; error: unknown }) {
-  const { title, body, detail } = describeProblem(error, { action: `use ${phone.name}` })
+  const said = problemProps(describeProblem(error, { action: `use ${phone.name}` })), { title, body, detail } = said
   const waits = problemOf(error)?.subject === 'phone_not_allowed'
-  return <ProblemState testId="phone-problem" tone="neutral" icon={waits ? REMOTE_ICONS.phone : 'alert'} title={title} body={body} {...(waits ? {} : { primary: { label: 'Try again', onClick: () => reconnect(phone.id) }, detail })} />
+  const again = { label: 'Try again', onClick: () => reconnect(phone.id) }
+  return <ProblemState testId="phone-problem" tone="neutral" icon={waits ? REMOTE_ICONS.phone : 'alert'} title={title} body={body} {...(waits ? {} : { ...(said.primary ? { primary: said.primary, secondary: again } : { primary: again }), detail })} />
 }

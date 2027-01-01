@@ -134,6 +134,53 @@ const SCENES: Record<string, Scene> = {
     await tools.click('phone-iphone-17-pro')
     await tools.wait('remote-picture-iphone-17-pro')
   }],
+  'iphone-add': [{ ...PHONE, REMOTE_PHONES: 'none', SANDBOX_IPHONE: '1' }, async (tools) => {
+    await openPhone(tools, 'phone-none')
+    await tools.shot('iphone-none')
+    await tools.click('phone-none-other')
+    await tools.wait('sandbox-new-size-mac-6x12')
+    await away(tools.a)
+    await tools.shot('iphone-sheet')
+    await tools.click('sandbox-new-create')
+    await tools.wait('phone-starting')
+    await away(tools.a)
+    await tools.shot('iphone-starting')
+  }],
+  'iphone-menu': [{ ...PHONE, REMOTE_PHONES: 'one', SANDBOX_IPHONE: '1' }, async (tools) => {
+    await openPhone(tools)
+    await tools.click('phone-picker')
+    await tools.click('phone-add')
+    await tools.wait('phone-add-iphone')
+    await Bun.sleep(200)
+    await tools.shot('iphone-menu')
+  }],
+  'iphone-no-mac': [{ ...PHONE, REMOTE_PHONES: 'none', SANDBOX_IPHONE: 'no-mac' }, async (tools) => {
+    await openPhone(tools, 'phone-none')
+    await tools.click('phone-none-other')
+    await tools.wait('sandbox-new-problem')
+    await away(tools.a)
+    await tools.shot('iphone-no-mac')
+  }],
+  'iphone-full': [{ ...PHONE, REMOTE_PHONES: 'none', SANDBOX_IPHONE: '1', REMOTE_IPHONE: 'full' }, async (tools) => {
+    await openPhone(tools, 'phone-none')
+    await tools.click('phone-none-other')
+    await tools.wait('sandbox-new-size-mac-6x12')
+    await tools.click('sandbox-new-create')
+    await tools.wait('phone-problem')
+    await away(tools.a)
+    await tools.shot('iphone-full')
+  }],
+  'iphone-off': [{ ...PHONE, REMOTE_PHONES: 'cloud', SANDBOX_IPHONE: '1' }, async (tools) => {
+    await openPhone(tools)
+    await tools.click('phone-picker')
+    await tools.wait('phone-cloud-2')
+    await away(tools.a)
+    await tools.shot('iphone-list')
+    await tools.click('phone-cloud-2')
+    await tools.wait('phone-off')
+    await away(tools.a)
+    await tools.shot('iphone-off')
+  }],
   'phone-off': [{ ...PHONE, REMOTE_PHONES: 'off' }, async (tools) => { await openPhone(tools); await tools.shot('phone-off') }],
   'phone-blank': [{ ...PHONE, REMOTE_PHONES: 'one', REMOTE_PHONE: 'blank' }, async (tools) => { await openPhone(tools); await tools.shot('phone-blank') }],
   'phone-none': without('none'),

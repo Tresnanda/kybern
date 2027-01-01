@@ -22,7 +22,8 @@ const NEEDS: Record<Need, { title: string; body: (on: string) => string; action:
 const icon = REMOTE_ICONS.phone
 const sandbox = { label: 'New Android sandbox', onClick: newAndroid }
 
-export function PhoneSetup({ view }: { view: Exclude<PhoneView, { show: 'phone' }> }) {
+export function PhoneSetup({ view, iphone }: { view: Exclude<PhoneView, { show: 'phone' }>; iphone?: (() => void) | undefined }) {
+  const other = iphone && { label: 'New iPhone sandbox', onClick: iphone }
   const { phones, hosts } = useRemote()
   const on = 'host' in view && namesPlaces(phones, hosts) ? ` on ${view.host.name}` : ''
   switch (view.show) {
@@ -36,8 +37,8 @@ export function PhoneSetup({ view }: { view: Exclude<PhoneView, { show: 'phone' 
     case 'installing': return <ScreenState testId="phone-installing" icon={icon} title={`Setting up phones${on}`} body="Only the first time." busy />
     case 'failed': return <Failed error={view.host.problem} title={`Phones couldn’t be set up${on}`} retry={() => fixHost(view.host.id)} />
     case 'looking': return <ScreenState testId="phone-looking" icon={icon} title="Looking for phones" busy />
-    case 'offline': return <ScreenState testId="phone-offline" icon={icon} title={`${view.host.name} is offline`} body="Its phones show up when it’s back." action={sandbox} />
-    case 'none': return <ScreenState testId="phone-none" icon={icon} title="No phones" body="They come with Xcode on a Mac or with Android Studio." action={sandbox} />
+    case 'offline': return <ScreenState testId="phone-offline" icon={icon} title={`${view.host.name} is offline`} body="Its phones show up when it’s back." action={sandbox} other={other} />
+    case 'none': return <ScreenState testId="phone-none" icon={icon} title="No phones" body="They come with Xcode on a Mac or with Android Studio." action={sandbox} other={other} />
   }
 }
 

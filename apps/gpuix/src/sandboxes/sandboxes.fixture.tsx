@@ -20,7 +20,7 @@
 // share it), `none` (it didn't hear of any yet) or `split` (Boat here, instabox only on Studio PC, as with an older Kybern there).
 //
 // For agents in sandboxes (`agents.fixture.ts`): `SANDBOX_THREAD=lead` with `SANDBOX_AGENTS=working|unpriced|one|starting|settled`,
-// and `SANDBOX_CARD=agents|pull|pull-short`. For costs, the limit and failures: `cost.fixture.ts`, with `SANDBOX_THREAD=failed|lost`.
+// and `SANDBOX_CARD=agents|pull|pull-short`. `SANDBOX_IPHONE` gives instabox Macs for iPhones: `no-mac` has none saved. For costs, the limit and failures: `cost.fixture.ts`, with `SANDBOX_THREAD=failed|lost`.
 // For whose sign-in is used: `signIns.fixture.ts`.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -48,7 +48,7 @@ const problem = (code: number, message: string, data: Record<string, unknown>) =
 const setUp = DEMO !== 'none'
 const used = DEMO === 'used'
 /** As instabox has them (`services/instabox.rs`). */
-const SYSTEMS: SandboxSystemInfo[] = [{ system: 'standard', in_chats: true }, { system: 'omarchy', in_chats: true, without_service_sign_ins: true }, { system: 't3os', in_chats: true }, { system: 'android', min_cpus: 4, min_memory_mb: 8192 }]
+const SYSTEMS: SandboxSystemInfo[] = [{ system: 'standard', in_chats: true }, { system: 'omarchy', in_chats: true, without_service_sign_ins: true }, { system: 't3os', in_chats: true }, { system: 'android', min_cpus: 4, min_memory_mb: 8192 }, ...(process.env.SANDBOX_IPHONE ? [{ system: 'iphone' as const }] : [])]
 const services: SandboxServiceInfo[] = [
   { id: 'boat', name: 'Boat', connected: setUp, ...(setUp ? { account: { label: 'sam@acme.example', plan: 'Starter' } } : {}) },
   { id: 'instabox', name: 'instabox', connects_in_browser: true, connected: used, ...(used ? { account: { label: 'Acme workspace' } } : {}), ...(process.env.SANDBOX_PROBLEM === 'key' ? { problem: KEY_REFUSED } : {}), ...(process.env.SANDBOX_OLD ? {} : { systems: SYSTEMS }) },
@@ -159,6 +159,7 @@ const settings: Record<string, unknown> = {
 if (process.env.SANDBOX_AGENT) settings.default_provider = process.env.SANDBOX_AGENT
 const size = (id: string, cpus: number, gb: number, price: number, isDefault = false) => ({ id, cpus, memory_mb: gb * 1024, price_micros_per_hour: price, currency: 'USD', ...(isDefault ? { default: true } : {}) })
 /** Each service's own, with what they cost there. */
+const NO_MAC = { kind: 'not_found' as const, subject: 'sandbox_no_mac', title: 'Save a Mac with Xcode at instabox first', hint: 'Kybern starts iPhones from it.', action: { id: 'install_tool', label: 'Show how', params: { tool: 'mac-with-xcode' } } }
 const SIZES: Record<string, object[]> = {
   boat: [size('s', 2, 4, 18_000), size('m', 4, 8, 36_000, true)],
   instabox: [size('2x4', 2, 4, 17_000), size('4x8', 4, 8, 34_000, true), size('8x16', 8, 16, 68_000), size('16x32', 16, 32, 136_000)],
@@ -241,7 +242,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'sandboxes.agents.stop': () => { const stopped = stopAgents(); notify('sandboxes.agents.changed', agentsSummary(p.thread_id)); return stopped },
       'sandboxes.project.get': () => projectSandboxes(p), 'sandboxes.project.update': () => { if (p.agents) permission = p.agents; if (p.env_files) { envCopied = p.env_files; envDecided = true } return projectSandboxes(p) },
       'mcp.servers.list': () => ({ enabled: true, machine_name: 'laptop', servers: TOOLS.map(([name, transport]) => ({ name, status: 'connected', server: { transport } })) }),
-      'sandboxes.services.list': () => ({ services: !OWNER ? services : self.keeps ? servicesThere() : servicesHere() }), 'sandboxes.sizes': () => { if (process.env.SANDBOX_SIZES === 'none') throw problem(-32010, 'no sizes', { kind: 'offline', subject: 'sandbox_unreachable', title: 'Boat can\'t be reached' }); return { sizes: SIZES[p.service] } },
+      'sandboxes.services.list': () => ({ services: !OWNER ? services : self.keeps ? servicesThere() : servicesHere() }), 'sandboxes.sizes': () => { if (p.system === 'iphone') { if (process.env.SANDBOX_IPHONE === 'no-mac') throw problem(-32010, 'no mac', NO_MAC); return { sizes: [{ id: 'mac-6x12', cpus: 6, memory_mb: 12288, price_micros_per_hour: 1_200_000, currency: 'USD', default: true }] } } if (process.env.SANDBOX_SIZES === 'none') throw problem(-32010, 'no sizes', { kind: 'offline', subject: 'sandbox_unreachable', title: 'Boat can\'t be reached' }); return { sizes: SIZES[p.service] } },
       'sandboxes.services.connect': () => {
         const service = services.find((item) => item.id === p.service)!
         if (String(p.api_key).startsWith('bad')) throw problem(-32010, `${service.name} refused the API key`, { kind: 'signed_out', subject: 'sandbox_key_refused', title: `${service.name} refused the API key`, hint: 'Add a new key in Settings → Sandboxes.', detail: 'HTTP 401 {"error":"invalid_api_key"}' })

@@ -4,7 +4,7 @@
 import { useSyncExternalStore, type ComponentType } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { REMOTE_SCREENS } from './flag.ts'
-import type { Need, Phone, PhoneButton, PhoneHost, PhoneSettings, Rect, RemoteScreen, Size } from './model.ts'
+import { pickedPhone, type Need, type Phone, type PhoneButton, type PhoneHost, type PhoneSettings, type Rect, type RemoteScreen, type Size } from './model.ts'
 
 /** Draws the newest frame of a screen in a box of this size: a stream's web view, or a still picture of a fixture. */
 export type Picture = ComponentType<{ width: number; height: number; screen: Size }> & { /** It takes clicks and keys itself, and draws the pointers. */ stream?: { focus(): void; /** Something of the app lies on the picture: the page draws the shadow around it. */ shade(box: Rect & { radius: number } | null): void } }
@@ -55,8 +55,14 @@ export const setPhones = (keeps: RemoteSource) => { phones = keeps }
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
+/** Phones that were just added, and the panel each was added in. */
+const added = new Map<string, string>()
+/** The panel shows `phoneId` as soon as its machine lists it. */
+export function showAdded(key: string, phoneId: string) { added.set(phoneId, key); setRemote({}) }
+
 export function setRemote(patch: Partial<RemoteState>, from?: RemoteSource) {
   state = { ...state, ...patch }
+  for (const [id, key] of added) if (pickedPhone(state.phones, id)) { added.delete(id); state = { ...state, picked: { ...state.picked, [key]: id }, asked: { ...state.asked, [key]: undefined } } }
   if (from) fixture = from
   for (const listener of listeners) listener()
 }
@@ -94,10 +100,10 @@ export const lookAtPhone = (id: string) => phoneKeeper()?.look?.(id)
 export const shootPhone = (id: string, threadId: string) => phoneKeeper()?.shoot?.(id, threadId)
 export const fixHost = (id: string, need?: Need) => phoneKeeper()?.fix(id, need)
 
-/** Shows `phone` in the thread's panel. Picking one that is off starts it. */
+/** Shows `phone` in the thread's panel. Picking one that is off starts it, unless that starts a Mac too: it says what that costs first. */
 export function pickPhone(threadId: string, phone: Phone) {
   keepPhone(threadId, phone.id)
-  if (!phone.on) startPhone(phone.id)
+  if (!phone.on && !(phone.place.price && phone.place.asleep)) startPhone(phone.id)
 }
 /** The panel stays with a phone it has shown, whatever a slower machine still brings. */
 export function keepPhone(threadId: string, phoneId: string) {

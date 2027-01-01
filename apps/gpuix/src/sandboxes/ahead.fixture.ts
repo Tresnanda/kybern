@@ -1,6 +1,7 @@
 // Sandboxes made before a thread needs them, on the made-up daemon. `SANDBOX_AHEAD=making|ready|failed` starts with one for
 // acme-web at instabox; `SANDBOX_CREATE=limit` refuses a new one, `system` one more with Android, and one that is made is ready after `SANDBOX_MAKES` ms (1500).
 import { writeFileSync } from 'node:fs'
+import { addedIphone } from '../remote/remote.iphone.fixture.ts'
 import type { Problem, SandboxAhead, SandboxListItem } from '../../../../packages/kybern-client/src/types.ts'
 
 const START = process.env.SANDBOX_AHEAD as SandboxAhead['stage'] | undefined
@@ -32,6 +33,7 @@ export function aheadHandlers(p: Record<string, any>, notify: (method: string, p
       if (env.asks()) throw refuse(-32010, 'nobody decided', { kind: 'permission', subject: 'sandbox_env_files', title: 'Choose which env files may go to instabox' })
       const box = made(`made-${boxes.length + 1}`, 'making', { project_id: p.project_id, service: p.service, size: p.size, ...(p.system ? { system: p.system } : {}), name: `${NAMES[p.project_id]}-8` })
       boxes = [box, ...boxes]
+      if (p.system === 'iphone') addedIphone(box.box_id)
       return make(change(box))
     },
     'sandboxes.retry': () => { const { problem: _was, ...box } = boxes.find((one) => one.box_id === p.box_id)!; return make(change({ ...box, stage: 'making', state: 'starting' })) },

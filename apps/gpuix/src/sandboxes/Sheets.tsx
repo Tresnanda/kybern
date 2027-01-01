@@ -7,6 +7,7 @@ import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFoote
 import { useSettingsModal } from '../settings/controls.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { deleteSandbox, deleteUnused, type SandboxThread } from './actions.ts'
+import { NewIphone } from './NewIphone.tsx'
 import { NewSandbox } from './NewSandbox.tsx'
 import { runHere } from './recover.ts'
 import { BrowserConnect } from './BrowserConnect.tsx'
@@ -30,12 +31,13 @@ export function SandboxDialogs() {
   </>
 }
 
-const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'new' ? true : sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as SandboxThread) : sheet.kind === 'delete_unused' ? !!sandboxHomeOf(sheet.item) : false)
+const elsewhere = (sheet: SandboxSheet) => (sheet.kind === 'new' || sheet.kind === 'new_iphone' ? true : sheet.kind === 'sign_in' ? !!sheet.machineId : sheet.kind === 'delete' || sheet.kind === 'leave_unsaved' ? !!sandboxHomeOf(sheet.thread as SandboxThread) : sheet.kind === 'delete_unused' ? !!sandboxHomeOf(sheet.item) : false)
 
 const keyOf = (sheet: SandboxSheet) => (sheet.kind === 'connect' || sheet.kind === 'disconnect' ? `${sheet.kind}:${sheet.service}` : sheet.kind === 'sign_in' ? `${sheet.kind}:${sheet.agent}` : sheet.kind === 'delete' ? `${sheet.kind}:${sheet.thread.id}:${sheet.ask.body}` : sheet.kind)
 
 function Sheet({ sheet }: { sheet: SandboxSheet }) {
   switch (sheet.kind) {
+    case 'new_iphone': return <SandboxSheetFrame testId="sandbox-new" width={480}><NewIphone {...sheet} /></SandboxSheetFrame>
     case 'new': return <SandboxSheetFrame testId="sandbox-new" width={480}><NewSandbox system={sheet.system} /></SandboxSheetFrame>
     case 'connect': return <SandboxSheetFrame testId="sandbox-connect"><Connect service={sheet.service} /></SandboxSheetFrame>
     case 'sign_in': return <SandboxSheetFrame testId="sandbox-sign-in"><SignIn sheet={sheet} /></SandboxSheetFrame>

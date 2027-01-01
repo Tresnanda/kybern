@@ -115,7 +115,7 @@ const SYSTEMS_HEIGHT = 2 * RAIL_PAD + RAIL_ROW_HEIGHT
 const MOST_ROWS = 6.6
 
 /** The Run on picker's two columns, standing in the sheet. Its height is that of the longest list, so choosing moves nothing. */
-function Sizes({ offers, service, sizes, size, systems, system, onSystem, disabled, onService, onSize, onEnter }: {
+export function Sizes({ offers, service, sizes, size, systems, system, onSystem, disabled, onService, onSize, onEnter }: {
   offers: readonly SandboxOffer[]
   service: string | undefined
   sizes: readonly SandboxSizeInfo[]

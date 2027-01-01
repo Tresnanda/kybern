@@ -24,6 +24,8 @@ export interface PhoneMoves {
   /** Out of the panel, over the chat or into a tab. Unset where the phone is already there. */
   float?: () => void
   tab?: () => void
+  /** Add an iPhone that runs at a sandbox service. Unset where none has Macs. */
+  iphone?: (() => void) | undefined
 }
 
 export function PhoneBar({ view, here, moves }: { view: PhoneView; here: string | undefined; moves: PhoneMoves }) {
@@ -49,7 +51,8 @@ function PhonePicker({ view, here, moves }: { view: PhoneView; here: string | un
   const shown = view.show === 'phone' ? { name: view.phone.name, place: view.phone.place.name } : view.show === 'need' ? { name: KIND[view.need], place: view.host.name } : { name: 'Phones', place: undefined }
   const groups = phoneGroups(phones, hosts, here), waiting = waitingHosts(hosts)
   const adds = <>
-    <MenuItem id="add-sandbox" testId="phone-add-sandbox" label="Android in a sandbox" onSelect={newAndroid} />
+    {moves.iphone && <MenuItem id="add-iphone" testId="phone-add-iphone" label="iPhone in a sandbox…" onSelect={moves.iphone} />}
+    <MenuItem id="add-sandbox" testId="phone-add-sandbox" label="Android in a sandbox…" onSelect={newAndroid} />
     {phoneNeeds(hosts).map(({ host, need }) => <MenuItem key={`${host.id}:${need}`} id={`add-${host.id}-${need}`} testId={`phone-add-${host.id}-${need}`} label={names ? `${KIND[need]} on ${host.name}` : KIND[need]} onSelect={() => moves.ask(host, need)} />)}
   </>
   return <Menu testId="phone-picker" minWidth={264} trigger={(open) => <PickerChip bare square truncate maxWidth={240} open={open} secondary={names ? shown.place : undefined} label={shown.place && names ? `${shown.name} on ${shown.place}` : shown.name}>{shown.name}</PickerChip>}>
@@ -101,6 +104,6 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
       {moves.float && <MenuItem id="float" testId="phone-float" icon={REMOTE_ICONS.float} label="Float over the chat" onSelect={moves.float} />}
     </>}
     {moves.tab && <MenuItem id="tab" testId="phone-open-tab" icon={N.splitRight} label="Open as a tab" onSelect={moves.tab} />}
-    {phone.on && !phone.real && !phone.place.sandbox && <><MenuSeparator /><MenuItem id="stop" testId="phone-stop" icon={REMOTE_ICONS.power} label="Turn off" onSelect={() => stopPhone(phone.id)} /></>}
+    {phone.on && !phone.real && (ios || !phone.place.sandbox) && <><MenuSeparator /><MenuItem id="stop" testId="phone-stop" icon={REMOTE_ICONS.power} label="Turn off" onSelect={() => stopPhone(phone.id)} /></>}
   </Menu>
 }

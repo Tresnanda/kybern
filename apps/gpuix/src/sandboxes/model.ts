@@ -3,7 +3,7 @@
 import { listed, mayBeSignedInAt } from '../../../../packages/kybern-client/src/sandboxSignIns.ts'
 import { agentBlocker } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { listedName, listedWord, sandboxesInOrder } from '../../../../packages/kybern-client/src/sandboxList.ts'
-import { sameSystem, sizesFor, systemsToChoose, unusualSystem } from '../../../../packages/kybern-client/src/sandboxSystems.ts'
+import { holdsThreads, sameSystem, sizesFor, systemsToChoose, unusualSystem } from '../../../../packages/kybern-client/src/sandboxSystems.ts'
 import { PROVIDER_LABEL } from '../shared/lib/format.ts'
 import type { MachineId, ProjectId, ProviderKind, SandboxAhead, SandboxListItem, SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxStage, SandboxSystem, SandboxSystemInfo, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
@@ -178,6 +178,7 @@ export function withListed(existing: readonly ExistingSandbox[], kept: readonly 
 
 /** Without those that a chat has no use for: at a service that is gone, or with a system that isn't a place to work in. */
 export const forChats = (existing: readonly ExistingSandbox[], offers: readonly SandboxOffer[]): ExistingSandbox[] => existing.filter((box) => {
+  if (!holdsThreads(box.system)) return false
   const offer = offers.find((item) => item.service === box.service)
   const info = systemInfo(offer, box.system)
   return offer && (!info || info.in_chats)

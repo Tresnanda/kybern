@@ -5,6 +5,7 @@ const agent = { provider: 'claude-code', name: 'Claude Code' }
 const screen = (patch: Partial<RemoteScreen>): RemoteScreen => ({ phase: 'live', size: { width: 1280, height: 800 }, mine: false, ...patch })
 const phone = (id: string, place: Phone['place'], patch: Partial<Phone> = {}): Phone => ({ id, name: id, system: 'ios', version: 'iOS 27.1', place, on: false, size: { width: 402, height: 874 }, ...patch })
 const mac = { id: 'mac', name: 'MacBook Pro', mac: true }, box = { id: 'box', name: 'acme-web-5', sandbox: true }
+const cloud = { id: 'cloud', name: 'iphone-1', sandbox: true, asleep: true, price: '$1.20 an hour' }
 
 describe('control', () => {
   test('is only shown while an agent uses a live screen', () => {
@@ -44,11 +45,12 @@ describe('phones', () => {
   test('the ones that are on lead, then each machine, the thread’s first and the sandboxes last', () => {
     const hosts: PhoneHost[] = [{ id: 'studio', name: 'Mac Studio', mac: true, state: 'ready' }, { id: 'mac', name: 'MacBook Pro', mac: true, state: 'ready' }]
     const studio = { id: 'studio', name: 'Mac Studio', mac: true }
-    const groups = phoneGroups([phone('s', studio), phone('new', mac, { fresh: true }), phone('x', mac, { name: 'iPhone 17' }), phone('y', mac, { name: 'iPhone 17', version: 'iOS 26.4', on: true }), phone('z', box)], hosts, 'mac')
-    expect(groups.map((group) => group.label)).toEqual(['Running', 'MacBook Pro', 'Mac Studio', 'Android sandboxes'])
+    const groups = phoneGroups([phone('s', studio), phone('new', mac, { fresh: true }), phone('x', mac, { name: 'iPhone 17' }), phone('y', mac, { name: 'iPhone 17', version: 'iOS 26.4', on: true }), phone('z', box, { system: 'android' }), phone('m', cloud), phone('n', cloud)], hosts, 'mac')
+    expect(groups.map((group) => group.label)).toEqual(['Running', 'MacBook Pro', 'Mac Studio', 'iphone-1', 'Android sandboxes'])
     expect(groups[0]!.phones.map((one) => [one.name, one.detail])).toEqual([['iPhone 17, iOS 26.4', 'MacBook Pro']])
     expect(groups[1]!.phones.map((one) => one.name)).toEqual(['iPhone 17, iOS 27.1', 'new'])
-    expect(groups[3]!.phones.map((one) => one.name)).toEqual(['acme-web-5'])
+    expect(groups[3]!.phones.map((one) => [one.name, one.detail])).toEqual([['m', undefined], ['n', undefined]])
+    expect(groups[4]!.phones.map((one) => one.name)).toEqual(['acme-web-5'])
   })
   test('a single machine is never named', () => {
     const groups = phoneGroups([phone('a', mac, { on: true }), phone('b', mac)], [{ ...mac, state: 'ready' }])
@@ -63,6 +65,12 @@ describe('what the phone panel shows', () => {
     const hosts: PhoneHost[] = [ready, { id: 's', name: 'S', state: 'looking' }, { id: 'o', name: 'O', state: 'offline' }]
     expect(show(hosts, [phone('a', mac)])).toBe('phone')
     expect(waitingHosts(hosts).map((host) => host.id)).toEqual(['s', 'o'])
+  })
+  test('a new iPhone is picked by its sandbox, until its Mac names its phones', () => {
+    const picked = 'pc/box:1', other = phone('pc/box:12', cloud, { on: true })
+    const view = (phones: Phone[]) => phoneView({ phones: [other, ...phones], hosts: [], picked })
+    expect(view([phone(picked, cloud)])).toMatchObject({ phone: { id: picked } })
+    expect(view([phone(`${picked}:sim:a`, cloud), phone(`${picked}:sim:b`, cloud, { starts: true })])).toMatchObject({ phone: { id: `${picked}:sim:b` } })
   })
   test('without a phone it says the nearest reason', () => {
     expect(show([])).toBe('none')

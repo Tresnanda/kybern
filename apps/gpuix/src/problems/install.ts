@@ -17,6 +17,8 @@ const INSTALLERS: Record<string, Installer> = {
   gh: { title: 'Install GitHub CLI', win: 'winget install --id GitHub.cli -e', brew: 'brew install gh', url: 'https://cli.github.com' },
   git: { title: 'Install Git', win: 'winget install --id Git.Git -e', brew: 'brew install git', url: 'https://git-scm.com/downloads' },
   node: { title: 'Install Node.js', win: 'winget install --id OpenJS.NodeJS.LTS -e', brew: 'brew install node', url: 'https://nodejs.org/en/download' },
+  // An iPhone sandbox starts from a Mac that the person saved at the service, which takes its website.
+  'mac-with-xcode': { title: 'Save a Mac with Xcode', url: 'https://instabox.sh/docs/machines/macos' },
   tailscale: { title: 'Install Tailscale', win: 'winget install --id Tailscale.Tailscale -e', brew: 'brew install --cask tailscale', url: 'https://tailscale.com/download' },
 }
 const ALIASES: Record<string, string> = { npm: 'node', npx: 'node' }

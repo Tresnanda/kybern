@@ -29,6 +29,7 @@ import { useDirtyKeys } from '../dock/fileBuffers.ts'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { SoundButton } from '../remote/Screen.tsx'
 import { desktopId, hasDesktop, useRemote } from '../remote/store.ts'
+import { pickedPhone } from '../remote/model.ts'
 import { nextPhoneTab } from '../remote/open.ts'
 import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
@@ -78,7 +79,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
       case 'preview': return { ...common, label: page || 'Browser', icon: ICONS.browser, tooltip: page ? `Browser · ${page}` : 'Browser' }
       case 'review': return { ...common, label: 'Review', icon: N.pullRequest }
       case 'desktop': return { ...common, label: 'Desktop', icon: REMOTE_ICONS.desktop, action: <SoundButton id={desktopId(thread) ?? ''} /> }
-      case 'phone': return { ...common, label: phones.find((one) => one.id === tab.id)?.name ?? 'Phone', icon: REMOTE_ICONS.phone }
+      case 'phone': return { ...common, label: pickedPhone(phones, tab.id)?.name ?? 'Phone', icon: REMOTE_ICONS.phone }
       case 'pr': return { ...common, label: `#${tab.number}${tab.title ? ` ${tab.title}` : ''}`, icon: N.pullRequest, tooltip: `${tab.repo ? `${tab.repo} · ` : ''}#${tab.number}${tab.title ? ` ${tab.title}` : ''}` }
       case 'note': return { ...common, label: notes.find((n) => n.id === tab.id)?.title || tab.title || 'Note', icon: N.note }
       case 'task': { const task = tasks[tab.id]; return { ...common, label: task ? `${task.key} ${task.title}` : tab.title || 'Task', icon: N.tasks } }

@@ -3,11 +3,12 @@
 //
 // `REMOTE_DESKTOP`: `watching`, `mine`, `other` and `other-rests` (the agent of another thread has it), `free` (nobody uses it), `sound`, `asleep`, `reconnecting` or `lost`, for the sandbox of the
 // thread `shared-1`, or of `asleep-pay`. `REMOTE_DOCK` is the width of the right sidebar. `REMOTE_PHONES`: `mac` (several machines, two
-// phones on), `android` (the one that is on is Android), `off`, `one` (a single Mac), or a machine without phones: see `HOSTS`.
+// phones on), `android` (the one that is on is Android), `off`, `one` (a single Mac), `cloud` (an iPhone sandbox that is off), or a machine without phones: see `HOSTS`.
 // `REMOTE_PHONE`: the phase of the phone that opens. `REMOTE_AGENT`: `works`, `waits` or `none`, with an app in front.
 import { FakeDesktop } from './FakeDesktop.tsx'
 import { homeScreen, shopApp } from './FakePhone.tsx'
 import type { Phone, PhoneHost, RemoteScreen } from './model.ts'
+import { cloudPhone } from './remote.iphone.fixture.ts'
 import { getRemote, setRemote, type RemoteState } from './store.ts'
 
 const CLAUDE = { provider: 'claude-code', name: 'Claude Code' }
@@ -39,7 +40,7 @@ const MACS = [
   iphone('iphone-17-pro', 'iPhone 17 Pro', MAC, { on: kind === 'mac' || kind === 'one' }), iphone('iphone-17', 'iPhone 17', MAC), iphone('iphone-17-old', 'iPhone 17', MAC, { version: 'iOS 26.4' }),
   iphone('iphone-air', 'iPhone Air', MAC, { fresh: true }),
 ]
-const PHONES: Phone[] = kind === 'one' ? MACS : ['mac', 'android', 'off'].includes(kind) ? [
+const PHONES: Phone[] = kind === 'one' ? MACS : kind === 'cloud' ? [...['iPhone 17 Pro', 'iPhone 17 Pro Max', 'iPhone Air', 'iPhone 17', 'iPhone 17e', 'iPad Pro 13-inch'].map((name, n) => cloudPhone(`cloud-${n}`, name, 'iphone-1')), android('android-2', 'Android 14', { id: 'i8', name: 'acme-android-2', sandbox: true, asleep: true })] : ['mac', 'android', 'off'].includes(kind) ? [
   ...MACS, android('pixel', 'Pixel 9', MAC, { on: kind === 'mac', real: true }),
   iphone('iphone-duo', 'iPhone Duo', STUDIO),
   android('android-1', 'Android 14', { id: 'i9', name: 'acme-android-1', sandbox: true }, { on: kind === 'android' }), android('android-2', 'Android 14', { id: 'i8', name: 'acme-android-2', sandbox: true, asleep: true }),
@@ -47,7 +48,7 @@ const PHONES: Phone[] = kind === 'one' ? MACS : ['mac', 'android', 'off'].includ
 const mac = (more: Partial<PhoneHost>): PhoneHost => ({ ...MAC, state: 'ready', ...more })
 /** What each scene's machines answer. In the full list one is slow and one is away. */
 const HOSTS: Record<string, PhoneHost[]> = {
-  one: [mac({ needs: ['android'] })], none: [], xcode: [mac({ needs: ['xcode', 'android'] })], ios: [mac({ needs: ['ios'] })], 'ios-installing': [mac({ needs: ['ios'], progress: '3.1 of 8.4 GB' })],
+  one: [mac({ needs: ['android'] })], none: [], cloud: [], xcode: [mac({ needs: ['xcode', 'android'] })], ios: [mac({ needs: ['ios'] })], 'ios-installing': [mac({ needs: ['ios'], progress: '3.1 of 8.4 GB' })],
   installing: [mac({ state: 'installing' })], failed: [mac({ state: 'failed', problem: { message: 'getaddrinfo ENOTFOUND registry.npmjs.org', data: { problem: { kind: 'offline', subject: 'phone_helpers', title: 'Phones couldn’t be set up', hint: 'Check the internet connection, then try again.', detail: 'getaddrinfo ENOTFOUND registry.npmjs.org' } } } })], looking: [mac({ state: 'looking' })], offline: [mac({ state: 'offline' })],
 }
 const hosts = HOSTS[kind] ?? [mac({ needs: ['android'] }), { ...STUDIO, state: 'ready' }, { id: 'office', name: 'Office iMac', mac: true, state: 'looking' }, { id: 'mini', name: 'Mac mini', mac: true, state: 'offline' }]

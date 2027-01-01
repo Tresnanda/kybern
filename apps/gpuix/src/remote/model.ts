@@ -77,8 +77,10 @@ export interface Phone {
   /** "iOS 27.1". */
   version: string
   /** The machine or sandbox it runs on. */
-  place: { id: string; name: string; mac?: boolean; /** A sandbox has one phone, so it is listed by its own name. */ sandbox?: boolean; asleep?: boolean }
+  place: { id: string; name: string; mac?: boolean; /** One with Android has one phone, so it is listed by its own name. An iPhone's is a Mac with several. */ sandbox?: boolean; asleep?: boolean; /** "$1.20 an hour": starting a phone there while it is off starts a Mac. */ price?: string }
   on: boolean
+  /** Its machine says that it is on its way. */
+  starts?: boolean
   /** Never started. Its first start takes longer. */
   fresh?: boolean
   /** A phone somebody holds, on a cable: it can't be turned off from here. */
@@ -112,12 +114,22 @@ export interface PhoneRow extends Phone { detail?: string }
 /** Without a label its rows speak for themselves. */
 export interface PhoneGroup { id: string; label?: string; phones: PhoneRow[] }
 
-/** The phones that are on, then the rest by machine: the thread's own first, the Android sandboxes last. Phones that were never
+/** The phone that was picked. A new iPhone is picked by its sandbox, whose phones are only known once its Mac runs. */
+export const pickedPhone = (phones: readonly Phone[], picked: string | undefined): Phone | undefined => {
+  if (!picked) return undefined
+  const own = phones.find((phone) => phone.id === picked)
+  if (own) return own
+  const there = phones.filter((phone) => phone.id.startsWith(`${picked}:`))
+  return there.find((phone) => phone.on || phone.starts) ?? there[0]
+}
+const inAndroid = (phone: Phone) => !!phone.place.sandbox && phone.system === 'android'
+
+/** The phones that are on, then the rest by machine: the thread's own first, the sandboxes last. Phones that were never
  *  started are listed too, after the ones in use. */
 export function phoneGroups(phones: readonly Phone[], hosts: readonly PhoneHost[], here?: string): PhoneGroup[] {
   const names = namesPlaces(phones, hosts)
   const title = (phone: Phone) => {
-    if (phone.place.sandbox) return phone.place.name
+    if (inAndroid(phone)) return phone.place.name
     const twin = phones.some((other) => other.id !== phone.id && other.place.id === phone.place.id && other.name === phone.name)
     return twin ? `${phone.name}, ${phone.version}` : phone.name
   }
@@ -125,14 +137,14 @@ export function phoneGroups(phones: readonly Phone[], hosts: readonly PhoneHost[
   const groups = new Map<string, PhoneGroup & { rank: number }>()
   for (const phone of phones) {
     if (phone.on) continue
-    const { sandbox } = phone.place, id = sandbox ? 'sandboxes' : phone.place.id
-    const group = groups.get(id) ?? { id, ...(sandbox ? { label: 'Android sandboxes' } : names ? { label: phone.place.name } : {}), phones: [], rank: sandbox ? 2 : phone.place.id === here ? 0 : 1 }
-    group.phones.push({ ...phone, name: title(phone), ...(phone.place.asleep ? { detail: 'Asleep' } : {}) })
+    const shared = inAndroid(phone), id = shared ? 'sandboxes' : phone.place.id
+    const group = groups.get(id) ?? { id, ...(shared ? { label: 'Android sandboxes' } : names ? { label: phone.place.name } : {}), phones: [], rank: shared ? 3 : phone.place.sandbox ? 2 : phone.place.id === here ? 0 : 1 }
+    group.phones.push({ ...phone, name: title(phone), ...(shared && phone.place.asleep ? { detail: 'Asleep' } : {}) })
     groups.set(id, group)
   }
   const rest = [...groups.values()].sort((a, b) => a.rank - b.rank)
     .map(({ rank: _rank, ...group }) => ({ ...group, phones: group.phones.sort((a, b) => Number(!!a.fresh) - Number(!!b.fresh)) }))
-  const running = on.map((phone) => ({ ...phone, name: title(phone), ...(names ? { detail: phone.place.sandbox ? phone.version : phone.place.name } : {}) }))
+  const running = on.map((phone) => ({ ...phone, name: title(phone), ...(names ? { detail: inAndroid(phone) ? phone.version : phone.place.name } : {}) }))
   return [...(running.length ? [{ id: 'running', label: 'Running', phones: running }] : []), ...rest]
 }
 
@@ -162,7 +174,7 @@ export type PhoneView =
 export function phoneView({ phones, hosts, picked, need, here }: { phones: readonly Phone[]; hosts: readonly PhoneHost[]; picked?: string; need?: { host: string; need: Need }; here?: string }): PhoneView {
   const asked = need && hosts.find((host) => host.id === need.host)
   if (asked && asked.needs?.includes(need.need)) return { show: 'need', host: asked, need: need.need }
-  const own = phones.find((one) => one.id === picked)
+  const own = pickedPhone(phones, picked)
   // The one that was picked is on a machine that hasn't answered yet: another would only take its place for a moment.
   if (picked && !own && hosts.some((host) => host.state === 'looking' && picked.startsWith(`${host.id}/`))) return { show: 'looking' }
   const phone = own ?? firstPhone(phones, here)

@@ -102,7 +102,7 @@ export function SoundButton({ id }: { id: string }) {
 
 /** What stands in the middle while there is no picture: what it is, and the one thing to do. While that runs the loader takes the
  *  icon's place, so nothing moves. */
-export function ScreenState({ icon, title, body, action, busy = false, testId }: { icon: string; title: string; body?: string; action?: { label: string; onClick: () => void }; busy?: boolean; testId: string }) {
+export function ScreenState({ icon, title, body, action, other, busy = false, testId }: { icon: string; title: string; body?: string; action?: { label: string; onClick: () => void }; /** A second way to the same. */ other?: { label: string; onClick: () => void } | undefined; busy?: boolean; testId: string }) {
   const t = useTheme()
   return <Empty testId={testId} style={{ gap: 16, padding: 24, position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
     <EmptyHeader play={false}>
@@ -111,6 +111,9 @@ export function ScreenState({ icon, title, body, action, busy = false, testId }:
       {body && <Label color={t.textSecondary} size={13} lineHeight={20} style={{ textAlign: 'center', maxWidth: 360, marginTop: 4 }}>{body}</Label>}
     </EmptyHeader>
     {/* The room of the button stays while it is gone. */}
-    <div style={{ display: 'flex', height: 28 }}>{action && !busy && <Button testId={`${testId}-action`} variant="primary" onClick={action.onClick}>{action.label}</Button>}</div>
+    <div style={{ display: 'flex', gap: 8, height: 28 }}>
+      {other && !busy && <Button testId={`${testId}-other`} onClick={other.onClick}>{other.label}</Button>}
+      {action && !busy && <Button testId={`${testId}-action`} variant="primary" onClick={action.onClick}>{action.label}</Button>}
+    </div>
   </Empty>
 }
