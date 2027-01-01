@@ -27,6 +27,7 @@ import type { ToolCall } from '../../../../../packages/kybern-client/src/types.t
 import { webHost, type WebEvent } from '../../native/webview.ts'
 import { readClipboardText, writeClipboardText } from '../../platform/os.ts'
 import type { Size } from '../model.ts'
+import { joinParts, type Part } from './parts.ts'
 import { startSpeaker } from './speaker.ts'
 import pageText from './page.html' with { type: 'text' }
 import wasm from './decoder/h264.wasm' with { type: 'file' }
@@ -116,6 +117,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
   // Linux draws the web view in the app's own scene, so the app's shadow is on it already.
   const shaded = () => (process.platform === 'linux' ? null : shadow)
   const speaker = startSpeaker()
+  const join = joinParts()
   const change = (patch: Partial<StreamView>) => {
     if (closed) return
     const before = view
@@ -196,7 +198,12 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
       return later()
     }
     if (event.type !== 'message' || !event.data) return
-    const data = event.data as Record<string, unknown> & { kind?: string }
+    let data = event.data as Record<string, unknown> & { kind?: string }
+    if (data.kind === 'part') {
+      const whole = join(data as unknown as Part)
+      if (!whole) return
+      data = whole
+    }
     switch (data.kind) {
       case 'ready': ready = true; start(); break
       case 'picture': up(); break

@@ -28,6 +28,16 @@ const MAC = /Mac/.test(navigator.platform)
 const canvas = document.getElementById('screen'), context = canvas.getContext('2d', { alpha: false, desynchronized: true })
 const keys = document.getElementById('keys'), pointer = document.getElementById('pointer'), mark = document.getElementById('mark')
 const tell = (kind, more) => window.webkit.messageHandlers.kybern.postMessage({ kind, ...more })
+/** The web view's host drops a message of more than 64 KB (`webview.m`), so a large one goes in pieces that `parts.ts` joins. They are
+ *  ASCII: no character is cut in two, and none takes more than two bytes on its way. */
+function piecesOf(data) {
+  const text = JSON.stringify(data)
+  if (text.length < 10000) return [data]
+  const plain = text.replace(/[^\x00-\x7f]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')), pieces = []
+  for (let at = 0; at < plain.length; at += 30000) pieces.push({ kind: 'part', number: pieces.length, of: Math.ceil(plain.length / 30000), text: plain.slice(at, at + 30000) })
+  return pieces
+}
+const tellLarge = (kind, more) => { for (const { kind: one, ...rest } of piecesOf({ kind, ...more })) tell(one, rest) }
 
 let socket = null, address = '', generation = 0, shown = true, heard = true, watch = false, drawn = false
 let state = { live: false, mine: false, agent: null }
@@ -223,7 +233,7 @@ function close() {
   pointer.hidden = true
 }
 /** The last picture, for while there is none. */
-function still() { if (drawn) tell('still', { image: canvas.toDataURL('image/jpeg', 0.7) }); drawn = false }
+function still() { if (drawn) tellLarge('still', { image: canvas.toDataURL('image/jpeg', 0.7) }); drawn = false }
 function told(data) {
   if (data.type === 'state') {
     // What was held is let go by the other side, too.
@@ -237,7 +247,7 @@ function told(data) {
     point = data
     movePointer()
   } else if (data.type === 'cursor') { named = data.name; cursorNow() }
-  tell('told', { data })
+  tellLarge('told', { data })
 }
 
 // ---- pointers: the person's is the web view's own in the shape the other side asks for, so it never lags; the agent's is drawn ----
