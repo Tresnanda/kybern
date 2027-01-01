@@ -32,3 +32,15 @@ test("text blocks become the readable result and unknown bundle ids still get a 
   assert.equal(surfaceOutputText({ result: null, error: { message: "Computer Use was not approved to use ChatGPT" }, status: "failed" }), "Computer Use was not approved to use ChatGPT")
   assert.equal(appDisplayName("com.example.my-tool"), "My Tool")
 })
+
+test("what Codex gets from Kybern's computer tools reads as in the other agents", () => {
+  const call = { id: "1", name: "kybern_computer_screenshot", input: { window: "w7" } }
+  const ref = { kybern_media: { hash: "a".repeat(64), mime: "image/jpeg", size: 3, encoding: "data_url" } }
+  for (const imageUrl of ["data:image/jpeg;base64,/9j/", ref]) {
+    const output = { type: "dynamicToolCall", contentItems: [{ type: "inputText", text: "w7 Chromium · screenshot" }, { type: "inputImage", imageUrl }] }
+    const surface = toolSurface(call, output)
+    assert.equal(surface.app, "Chromium")
+    assert.equal(surface.screenshots.length, 1)
+    assert.equal(surfaceOutputText(output), "w7 Chromium · screenshot")
+  }
+})
