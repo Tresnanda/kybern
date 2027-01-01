@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "steer_tests.rs"]
+mod steered;
+
 const DELEGATE: &str = "kybern_agent_delegate";
 
 /// A home machine with an agent that waits in the middle of its turn, so that a test can use its tools.

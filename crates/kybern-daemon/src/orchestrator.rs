@@ -2877,8 +2877,9 @@ impl Orchestrator {
 
     pub(super) async fn steer_from(&self, mut params: methods::QueuedMessage, source: SteerSource) -> Result<methods::ThreadsSendResult> {
         self.ensure_not_subagent(params.thread_id)?;
-        // Clients steer in the box (`crate::sandbox::forward`); this machine's own messages take their turn.
-        if self.runs_in_sandbox(params.thread_id)? {
+        // Clients steer in the box (`crate::sandbox::forward`). What they steer here waits in the queue, and keeps its turn.
+        let in_sandbox = self.runs_in_sandbox(params.thread_id)?;
+        if in_sandbox && source == SteerSource::Client {
             return self.fallback_steer_to_followup(params).await;
         }
         anyhow::ensure!(!self.is_rotating(params.thread_id), rotation::ROTATING_STEER_ERROR);
@@ -2913,6 +2914,11 @@ impl Orchestrator {
         };
         if let Some(result) = receipt()? {
             return Ok(result);
+        }
+        if in_sandbox {
+            let message_id = params.id;
+            let turn = self.inner.sandboxes.steer(params).await?;
+            return Ok(methods::ThreadsSendResult { turn_id: turn.unwrap_or_default(), message_id, queued: turn.is_none() });
         }
         let thread = self.inner.store.thread_get(params.thread_id)?.ok_or_else(|| anyhow!("Thread not found."))?;
         let target = {

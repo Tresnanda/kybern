@@ -185,6 +185,11 @@ fn append_event_at(
                 "INSERT INTO steered_messages(id, thread_id, turn_id, payload) VALUES (?1, ?2, ?3, ?4)",
                 params![message_id.to_string(), thread_id.to_string(), turn_id.map(|id| id.to_string()), serde_json::to_string(message)?],
             )?;
+            // One for a sandbox waits in the queue until its box says that the turn has it.
+            c.execute(
+                "UPDATE queued_messages SET pending = 0 WHERE id = ?1 AND thread_id = ?2",
+                params![message_id.to_string(), thread_id.to_string()],
+            )?;
         }
         EventPayload::MessageQueueUpdated { message } => {
             c.execute(

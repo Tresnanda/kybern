@@ -550,6 +550,18 @@ A message goes through the home machine's queue, always: `threads.send` answers 
 under its own id on every new connection until the box's `turn_started` takes it out of the queue, so it runs once
 wherever the connection ends. `place::Given` says who has a waiting message, and with that who may change or remove it.
 
+A client's steer goes straight to the box. What this machine itself puts into a running turn (`place::steer`: messages of
+other threads, results and questions of agents) is in the queue first and leaves it with the box's `message_steered`:
+
+```text
+queue here ── threads.steer ──┬─ the turn took it ──> message_steered ──> out of the queue, the sender reads "steered"
+                              ├─ it can't ──> queue.add, an ordinary follow-up
+                              └─ no answer ──> after the next connection's events: threads.steer again, by the same id
+```
+
+It is a follow-up from the start when the box isn't connected, or when the model or effort was changed since the running
+turn got its message (`runs_as_chosen`): a box takes each steer for the user's and would restart the turn on the new one.
+
 ### Why not what was there
 
 - `network/peers.rs` and its sessions take their authority from membership in the owner's network, and serve every

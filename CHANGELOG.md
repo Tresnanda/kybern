@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.36.0-dev.10
+
+<!-- kybern-release-title: Steer agents in sandboxes -->
+<!-- kybern-release-summary: Another agent can now reach a sandbox thread while it works, and the buttons under your messages have room. -->
+
+- **Agents can steer sandbox threads.** A message from another thread, or the results of its own agents, reach a thread in a sandbox while it works. Before, they waited until it was done.
+- **Room under your messages.** The time, Copy and Save to note no longer cover what comes next.
+- **Fixed:** a message you remove from a sandbox thread's queue no longer stays listed as queued, and an agent in a sandbox no longer reads the same results twice.
+
 ## 0.36.0-dev.9
 
 <!-- kybern-release-title: Settings you can find your way in -->

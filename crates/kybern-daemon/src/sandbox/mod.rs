@@ -221,6 +221,9 @@ impl Drop for Waiter<'_> {
 type HasSignIns =
     Box<dyn Fn(Vec<ProviderKind>, SandboxBoxRow) -> futures::future::BoxFuture<'static, Vec<Result<(), Box<Problem>>>> + Send + Sync>;
 
+/// Gives a message to the turn that runs in a box ([`place::steer`]).
+type Steer = Box<dyn Fn(methods::QueuedMessage) -> futures::future::BoxFuture<'static, anyhow::Result<Option<TurnId>>> + Send + Sync>;
+
 type OpenService = Box<dyn Fn(&str) -> Result<Arc<dyn SandboxService>, ServiceError> + Send + Sync>;
 
 #[cfg(test)]
@@ -241,6 +244,7 @@ pub struct Sandboxes {
     /// Opens the account connected at a service, with the key this machine has now.
     open: OnceLock<OpenService>,
     has_sign_ins: OnceLock<HasSignIns>,
+    steer: OnceLock<Steer>,
     /// Held while an agent's sandbox is chosen and its thread gets its place there, so that limits hold and several
     /// agents that start at once get the same one.
     pub choosing: tokio::sync::Mutex<()>,
@@ -304,6 +308,7 @@ impl Default for Sandboxes {
             timing: RwLock::default(),
             open: OnceLock::new(),
             has_sign_ins: OnceLock::new(),
+            steer: OnceLock::new(),
             choosing: Default::default(),
             settling: Default::default(),
             agents: tokio::sync::broadcast::channel(64).0,
@@ -443,6 +448,12 @@ impl Sandboxes {
             Some(ask) => ask(agents, row).await,
             None => Vec::new(),
         }
+    }
+
+    /// Put a message of this machine's own into the turn that runs in the box of its thread. The turn that took it, or
+    /// `None`: it waits in the queue. `Err`: it can't be steered, and nothing was done with it.
+    pub async fn steer(&self, message: methods::QueuedMessage) -> anyhow::Result<Option<TurnId>> {
+        self.steer.get().ok_or_else(|| anyhow::anyhow!("sandboxes aren't running yet"))?(message).await
     }
 
     pub fn subscribe_agents(&self) -> tokio::sync::broadcast::Receiver<SandboxAgentsSummary> {
@@ -686,6 +697,14 @@ pub async fn run(state: AppState) {
         Box::pin(async move {
             let Some(inner) = weak.upgrade() else { return Vec::new() };
             sign_in::give::could_sign_in(&AppState { inner }, &agents, &row).await
+        })
+    }));
+    let weak = Arc::downgrade(&state.inner);
+    let _ = state.sandboxes.steer.set(Box::new(move |message| {
+        let weak = weak.clone();
+        Box::pin(async move {
+            let inner = weak.upgrade().ok_or_else(|| anyhow::anyhow!("Kybern is stopping"))?;
+            place::steer(&AppState { inner }, message).await
         })
     }));
     services::connect::check_at_start(&state);

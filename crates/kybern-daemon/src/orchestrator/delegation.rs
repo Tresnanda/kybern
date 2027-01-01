@@ -28,6 +28,7 @@ use super::child_questions::WaitingRequests;
 use super::sandbox_agents::{AgentPlace, SandboxAsk, bases_here};
 use super::still_working::{self, Finished};
 use super::{LiveSession, Orchestrator, SteerSource, derived_operation_id, truncate_utf8};
+use crate::sandbox::place;
 
 /// Names of the tools this module serves.
 pub(crate) const TOOL_NAMES: [&str; 6] = [
@@ -1932,10 +1933,7 @@ impl Orchestrator {
         }
         let mut items = items;
         cap_batch(&mut items);
-        if matches!(parent.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval)
-            && harness_supports_steer(parent.provider.kind)
-            && parent.sandbox.is_none()
-        {
+        if matches!(parent.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) && harness_supports_steer(parent.provider.kind) {
             let message = UserMessage { parts: vec![ContentPart::AgentResults { items: items.clone() }] };
             match self.steer_from(methods::QueuedMessage { id: Uuid::now_v7(), thread_id: parent_id, message }, SteerSource::Kybern).await {
                 Ok(_) => return Ok(()),
@@ -1949,7 +1947,12 @@ impl Orchestrator {
     fn queue_agent_results(&self, parent_id: ThreadId, mut items: Vec<AgentResultItem>) -> Result<()> {
         let _command = self.inner.commands.lock().map_err(|_| anyhow!("command lock poisoned"))?;
         let queued = self.inner.store.queue_list(Some(parent_id))?;
-        let existing = queued.into_iter().find(|queued| matches!(queued.message.parts.as_slice(), [ContentPart::AgentResults { .. }]));
+        // What a sandbox was given is read there, whatever is taken out of the queue here.
+        let in_sandbox = self.runs_in_sandbox(parent_id)?;
+        let here = |id| !in_sandbox || matches!(place::given(&self.inner.store, id), Ok(place::Given::No));
+        let existing = queued
+            .into_iter()
+            .find(|queued| matches!(queued.message.parts.as_slice(), [ContentPart::AgentResults { .. }]) && here(queued.id));
         if let Some(existing) = existing {
             if let [ContentPart::AgentResults { items: earlier }] = existing.message.parts.as_slice() {
                 let mut merged = Vec::new();

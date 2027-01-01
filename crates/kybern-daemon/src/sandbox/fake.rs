@@ -1041,6 +1041,9 @@ fn text_frame(text: &str) -> Vec<u8> {
 
 // ---- the agent ----
 
+/// A steered message by its id, and where its agent says what became of it.
+type UnreadSteer = (String, mpsc::Sender<DriverEvent>);
+
 /// The agent of every fake box. A message is a script, one step in each line:
 ///
 /// - `say <text>`: a message with it, streamed in pieces.
@@ -1061,6 +1064,8 @@ pub struct Script {
     helped: Arc<Mutex<Vec<(PathBuf, String)>>>,
     logins: Arc<Mutex<Vec<Option<Login>>>>,
     forgetful: Arc<AtomicBool>,
+    /// The messages put into a running turn that its agent hasn't read, while it keeps them.
+    unread: Arc<Mutex<Option<Vec<UnreadSteer>>>>,
     /// Boxes come without agents. Holds the programs an installer finds there.
     missing: Arc<Mutex<Option<PathBuf>>>,
 }
@@ -1075,6 +1080,19 @@ impl Script {
     /// From now on the agent leaves no files to resume a conversation from.
     pub fn forget_conversations(&self) {
         self.forgetful.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on a message that is put into a running turn isn't read before the agent says so, as Cursor's SDK does it.
+    pub fn keeps_steers(&self) {
+        *self.unread.lock().unwrap() = Some(Vec::new());
+    }
+
+    /// The agent read them, or gives them back as follow-ups.
+    pub async fn settles_steers(&self, outcome: kybern_drivers::SteerOutcome) {
+        let kept = self.unread.lock().unwrap().take().expect("it keeps them");
+        for (steer_id, out) in kept {
+            out.send(DriverEvent::SteerSettled { steer_id, outcome }).await.unwrap();
+        }
     }
 
     pub fn open(&self, gate: &str) {
@@ -1445,9 +1463,21 @@ impl AgentSession for ScriptSession {
         Ok(())
     }
 
-    async fn steer(&self, _message_id: &str, message: &UserMessage) -> kybern_drivers::Result<()> {
+    async fn steer(&self, message_id: &str, message: &UserMessage) -> kybern_drivers::Result<()> {
+        if let Some(unread) = self.script.unread.lock().unwrap().as_mut() {
+            unread.push((message_id.into(), self.out.clone()));
+            return Ok(());
+        }
         self.script.asked.lock().unwrap().push(message.plain_text());
         Ok(())
+    }
+
+    fn steer_may_pend(&self) -> bool {
+        self.script.unread.lock().unwrap().is_some()
+    }
+
+    fn take_pending_steer(&self, message_id: &str) -> bool {
+        self.script.unread.lock().unwrap().iter().flatten().any(|(id, _)| id == message_id)
     }
 
     async fn interrupt(&self) -> kybern_drivers::Result<()> {
