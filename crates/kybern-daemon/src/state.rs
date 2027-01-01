@@ -65,6 +65,8 @@ pub struct Inner {
     pub skill_homes: crate::network::skill_sync::SkillHomes,
     /// Preview file and proxy tickets (ADE-34).
     pub previews: Arc<crate::previews::tickets::PreviewTickets>,
+    /// In a box: its screen, for the people who look at it.
+    pub screens: crate::screen::Screens,
     /// Started by the desktop app, whose bundle owns this binary.
     pub desktop_managed: std::sync::atomic::AtomicBool,
     /// This state belongs to a `kybernd` process (`run`), not to a test harness: the process may be
@@ -260,6 +262,7 @@ impl AppState {
                 skill_homes: Default::default(),
                 plugin_runtime: Default::default(),
                 previews,
+                screens: Default::default(),
                 desktop_managed: std::sync::atomic::AtomicBool::new(false),
                 process_owned: std::sync::atomic::AtomicBool::new(false),
                 restart_pending: std::sync::atomic::AtomicBool::new(false),

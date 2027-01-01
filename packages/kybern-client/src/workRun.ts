@@ -38,6 +38,17 @@ export function liveAction(call: ToolCall): string {
   return activity.detail ? `${activity.verb} ${activity.detail}` : activity.verb
 }
 
+/** What the newest call in flight does, or nothing between two calls. */
+export function callInFlight(blocks: readonly Block[]): string | null {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]!
+    if (block.kind === 'tool' && !block.complete) return liveAction(block.call)
+    // Nothing of an earlier turn still runs.
+    if (block.kind === 'user') return null
+  }
+  return null
+}
+
 /** Settled calls that all did one thing ("Read system.css", "Ran bun test"), in past tense: a count only reads well from two. */
 function soleAction(calls: readonly ToolCall[]): string | null {
   const first = calls[0] && action(calls[0], true, 48)

@@ -2221,7 +2221,8 @@ impl Orchestrator {
             None => self.ensure_free_chat_project()?,
         };
         self.sandbox_admit(&params, &project)?;
-        self.sandbox_size(params.sandbox.as_ref()).await?;
+        let size = self.sandbox_size(params.sandbox.as_ref()).await?;
+        self.sandbox_system(params.sandbox.as_ref(), size.as_ref())?;
         let in_sandbox = params.sandbox.is_some();
         let settings = self.inner.settings.get();
         let permission_mode = params.permission_mode.unwrap_or(settings.default_permission_mode);
@@ -5422,7 +5423,9 @@ impl Orchestrator {
         let cli = crate::askpass::find_cli()?;
         let dir = crate::browser_open::install_openers(&self.inner.paths.root, &cli).ok()?;
         let (url, token) = gateway.register_browser(thread_id, session_instance_id)?;
-        Some(crate::browser_open::session_env(&dir, &url, &token, path))
+        // In a box: its commands wait while a person uses the screen.
+        let held = self.inner.home_line.as_ref().and_then(|_| crate::screen::hold::session_path(&self.inner.paths.root, path));
+        Some(crate::browser_open::session_env(&dir, &url, &token, held.as_deref().or(path)))
     }
 
     /// A machine that is in a network with others can run tools there (design §6.3). A thread another

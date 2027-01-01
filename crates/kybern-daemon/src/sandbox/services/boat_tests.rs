@@ -230,6 +230,7 @@ fn spec() -> BoxSpec {
         name: "acme-web-1".into(),
         labels: Default::default(),
         size: Some("small".into()),
+        system: Default::default(),
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     }

@@ -25,7 +25,8 @@ use crate::provision::*;
 use crate::sandbox::{
     BoxActivityResult, BoxAnswerParams, BoxCommitsParams, BoxCommitsResult, BoxJobResult, BoxLeaveParams, BoxOpenParams, BoxOpenResult,
     BoxRedirectParams, BoxRestoreParams, BoxSaveParams, SandboxCheckOutParams, SandboxCheckOutResult, SandboxDeleteParams,
-    SandboxGetParams, SandboxGetResult, SandboxRequest, SandboxSleepParams,
+    SandboxGetParams, SandboxGetResult, SandboxRequest, SandboxScreenControlParams, SandboxScreenOpenParams, SandboxScreenOpenResult,
+    SandboxSleepParams, SandboxWakeParams,
 };
 use crate::schedule::*;
 use crate::shared_state::*;
@@ -6513,6 +6514,9 @@ method!(BoxRedirect, "box.redirect", Some(Scope::OrchestrationOperate), BoxRedir
 method!(BoxActivity, "box.activity", Some(Scope::OrchestrationOperate), Empty, BoxActivityResult);
 method!(SandboxGet, "sandbox.get", Some(Scope::OrchestrationRead), SandboxGetParams, SandboxGetResult);
 method!(SandboxSleep, "sandbox.sleep", Some(Scope::OrchestrationOperate), SandboxSleepParams, Empty);
+method!(SandboxWake, "sandbox.wake", Some(Scope::OrchestrationOperate), SandboxWakeParams, Empty);
+method!(SandboxScreenOpen, "sandbox.screen.open", Some(Scope::OrchestrationRead), SandboxScreenOpenParams, SandboxScreenOpenResult);
+method!(SandboxScreenControl, "sandbox.screen.control", Some(Scope::OrchestrationOperate), SandboxScreenControlParams, Empty);
 method!(SandboxDelete, "sandbox.delete", Some(Scope::OrchestrationOperate), SandboxDeleteParams, Empty);
 method!(SandboxCheckOut, "sandbox.check_out", Some(Scope::OrchestrationOperate), SandboxCheckOutParams, SandboxCheckOutResult);
 // What sandboxes cost, and a sandbox that failed (sandbox_cost.rs).
@@ -7055,6 +7059,9 @@ registry!(
     BoxActivity,
     SandboxGet,
     SandboxSleep,
+    SandboxWake,
+    SandboxScreenOpen,
+    SandboxScreenControl,
     SandboxDelete,
     SandboxCheckOut,
     SandboxesCost,

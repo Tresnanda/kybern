@@ -36,7 +36,7 @@ import { subscribeTabs, threadHasTab, useGroups } from '../split/store.ts'
 import { useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
 import { PreviewResizeCapture } from './resize.tsx'
 import { MiniResize, type MiniCorner } from './MiniResize.tsx'
-import { MiniChrome } from './MiniChrome.tsx'
+import { MINI_CARD, MiniChrome } from './MiniChrome.tsx'
 import { PreviewChrome } from './Chrome.tsx'
 import { PortForwardBar } from './PortForwardBar.tsx'
 import { SlowLoadStrip } from './SlowLoad.tsx'
@@ -243,8 +243,6 @@ function MiniPlayer({ threadId, insetBottom, insetEnd }: { threadId: string; ins
     <MiniBody threadId={threadId} entry={entry} corner={corner} size={size} available={available} setSize={setSize} />
   </Floating>
 }
-/** kit.css `.preview-surface[data-shape="pip"]`: 12px radius, a heavy-border ring and the two-layer shadow. */
-const MINI_CARD = (t: ReturnType<typeof useTheme>) => ({ borderWidth: 1, borderColor: t.borderHeavy, boxShadow: { offsetX: 0, offsetY: 12, blurRadius: 32, spreadRadius: -8, color: t.variant === 'dark' ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.28)' } } as const)
 function MiniBody({ threadId, entry, corner, size, available, setSize }: { threadId: string; entry: NonNullable<ReturnType<typeof usePreview>['entries'][number]>; corner: MiniCorner; size: PlayerSize; available?: PlayerSize; setSize: (size: PlayerSize) => void }) {
   const s = usePreview(threadId)
   const selectedElsewhere = useApp(state => state.selectedId !== threadId), threadTitle = useApp(state => state.threads.find(th => th.id === threadId)?.title)

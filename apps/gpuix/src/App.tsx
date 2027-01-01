@@ -42,6 +42,7 @@ import { useFollowMove } from './fork/follow.ts'
 import { SubagentBar, SubagentPageMotion } from './subagents/Page.tsx'
 import { Composer } from './Composer.tsx'
 import { PreviewIntegration } from './preview/Preview.tsx'
+import { PhoneFloat } from './remote/PhoneFloat.tsx'
 import { ComputerLiveView } from './live/ComputerLiveView.tsx'
 import { Dock, DockResizeCapture } from './dock/Dock.tsx'
 import { Draft } from './Draft.tsx'
@@ -267,6 +268,7 @@ function Workspace() {
             {!settingsOpen && <Dock sidebarOpen={panelOpen} />}
             {!settingsOpen && page === 'home' && <ComputerLiveView />}
             <PreviewIntegration />
+            <PhoneFloat />
             </div>
           </div>
           {panelOpen && <SidebarResizeHandle />}

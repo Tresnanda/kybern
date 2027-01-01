@@ -49,10 +49,15 @@ pub enum FailureKind {
     OutOfCredit,
     /// The plan doesn't include this, or allows no more of it.
     PlanLimit,
+    SizeNotAllowed,
+    SystemNotAllowed,
+    SystemLimit,
     /// Too many starts or requests just now. It works again after `retry_after`.
     RateLimited,
     /// The service has no machine free.
     NoCapacity,
+    /// Nor will it have one for this account.
+    NoPlace,
     /// The box doesn't exist any more.
     BoxGone,
     /// The service didn't answer, or failed on its side.

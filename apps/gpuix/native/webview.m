@@ -359,10 +359,12 @@ void kybern_web_command(const char *json) {
         // ⌘= ⌘+ ⌘− ⌘0: the interface zoom (#292), handed back like the window shortcuts.
         if ([key isEqual:@"+"]) key = @"=";
         // ⌘W and ⌘1–9 (tabs), ⌘⌥ arrows (groups): the app's tab and thread switching, never a field's own keys.
-        if (!(alt ? [@[@"p",@"left",@"right",@"up",@"down"] containsObject:key] : [@[@"l",@"r",@"n",@"b",@"k",@"j",@"[",@"]",@"up",@",",@"\\",@"=",@"-",@"0",@"w",@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9"] containsObject:key])) return event;
+        if (!(alt ? [@[@"p",@"left",@"right",@"up",@"down"] containsObject:key] : [@[@"l",@"r",@"n",@"b",@"k",@"j",@"[",@"]",@"up",@",",@"\\",@"=",@"-",@"0",@"w",@"1",@"2",@"3",@"4",@"5",@"6",@"7",@"8",@"9"] containsObject:key]) && !(!alt && [key isEqual:@"."])) return event;
         for (KybernWebHost *h in hosts.allValues) {
           NSResponder *responder = event.window.firstResponder;
           if (h.web && [responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:h.web]) {
+            // ⌘. takes a remote screen from its agent or gives it back. In any other page it is the page's.
+            if ([key isEqual:@"."] && ![h.category isEqual:@"screen"]) return event;
             kybernEmit(@{@"id":h.identifier,@"type":@"shortcut",@"key":key,@"modifiers":@{@"cmd":@YES,@"ctrl":@((event.modifierFlags & NSEventModifierFlagControl)!=0),@"alt":@(alt),@"shift":@((event.modifierFlags & NSEventModifierFlagShift)!=0)}}); return nil;
           }
         }
@@ -399,6 +401,8 @@ void kybern_web_command(const char *json) {
       WKWebViewConfiguration *config = [WKWebViewConfiguration new]; config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
       [config setURLSchemeHandler:host forURLScheme:@"tauri"];
       config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+      // A remote screen is heard like the picture is seen: its mute button is Kybern's, not in the page.
+      if ([cmd[@"category"] isEqual:@"screen"]) config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
       // Element fullscreen (a video's full-screen button, a Preview page's own): off by default in WKWebView (macOS 12.3+).
       if (@available(macOS 12.3, *)) config.preferences.elementFullscreenEnabled = YES;
       [config.userContentController addScriptMessageHandler:host name:@"kybern"];

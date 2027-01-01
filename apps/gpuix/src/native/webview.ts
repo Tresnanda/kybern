@@ -215,6 +215,13 @@ export const webHost = {
     command({ op: 'create', id, category: 'renderer', generation, allowedOrigins: [], html })
     return generation
   },
+  /** A trusted document that is placed and has no child frame: a remote screen (`remote/stream/page.html`). It takes the keyboard and
+   *  plays sound without a press of its own, and none of its contents comes from elsewhere but as pictures. */
+  createScreen(id: string, html: string) {
+    const generation = ++nextGeneration
+    command({ op: 'create', id, category: 'screen', generation, allowedOrigins: [], html })
+    return generation
+  },
   /** `trust`: the one certificate a Fast preview's `https://localhost` origin presents (ADE-116). The host accepts exactly it,
    *  (macOS by SHA-256 of the DER for its exact origin; Windows by PEM for its exact origin, remembered per host in the
    *  document's own InPrivate profile; Linux by PEM for its host, for every web view of the process: WPE has no narrower exception);

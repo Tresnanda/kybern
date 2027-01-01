@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { basename, liveAction, runSummary } from "../src/workRun.ts";
+import { basename, callInFlight, liveAction, runSummary } from "../src/workRun.ts";
 
 let n = 0;
 const tool = (name, input, extra = {}) =>
@@ -82,4 +82,12 @@ test("a fetch is Fetched, a web search Searched", () => {
   assert.equal(liveAction({ id: "x", name: "WebFetch", input: { url: "https://example.com" } }), "Fetching https://example.com");
   assert.equal(basename("/a/b/c.ts"), "c.ts");
   assert.equal(basename("C:\\a\\b\\"), "b");
+});
+
+test("the call in flight is the newest one of the turn that runs", () => {
+  const running = { complete: false };
+  assert.equal(callInFlight([tool("Read", { file_path: "/w/a.ts" }, running), tool("Bash", { command: "bun test" }, running)]), "Running bun test");
+  assert.equal(callInFlight([tool("Read", { file_path: "/w/a.ts" }, running), tool("Bash", { command: "bun test" })]), "Reading a.ts");
+  assert.equal(callInFlight([tool("Bash", { command: "bun test" })]), null);
+  assert.equal(callInFlight([tool("Bash", { command: "bun test" }, running), { kind: "user" }, thought()]), null);
 });

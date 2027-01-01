@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kybern_protocol::{Problem, ProblemKind, ProviderKind, SandboxBoxState, SecretText, sandbox_subjects as subjects};
+use kybern_protocol::{
+    Problem, ProblemKind, ProviderKind, SandboxBoxState, SandboxSystem, SandboxSystemInfo, SecretText, sandbox_subjects as subjects,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -158,6 +160,8 @@ pub struct Capabilities {
     pub activity_probe: Option<&'static str>,
     /// [`SandboxService::grow_disk`] works. `None`: a box keeps the disk it was made with.
     pub grow_disk: Option<DiskGrowth>,
+    /// What a new box can run ([`BoxSpec::system`]), the usual system first. Empty: there is one.
+    pub systems: &'static [SandboxSystemInfo],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +202,8 @@ pub struct BoxSpec {
     pub labels: BTreeMap<String, String>,
     /// [`SizeFacts::id`]; `None` for the service's default.
     pub size: Option<String>,
+    /// What the box runs, one of [`Capabilities::systems`]. A copy runs what its source does.
+    pub system: SandboxSystem,
     /// The agents whose sign-in at the service itself the box should have. A box gets them when it is created or never,
     /// and a copy has none, so a box that should have some is created, not copied. Empty: none, whatever the account has.
     pub service_sign_ins: BTreeSet<ProviderKind>,
@@ -305,8 +311,16 @@ pub enum ServiceErrorKind {
     KeyLimited,
     OutOfCredit,
     PlanLimit,
+    /// The plan doesn't include the size.
+    SizeNotAllowed,
+    /// The plan doesn't include the system.
+    SystemNotAllowed,
+    /// The account has as many boxes with this system as it may.
+    SystemLimit,
     /// No machine free; the same call can work in a moment.
     NoCapacity,
+    /// The service has nowhere to run boxes of this account, and says that asking again won't help.
+    NoPlace,
     /// Too many calls just now; the same one works after [`ServiceError::retry_after`].
     RateLimited,
     BoxGone,
@@ -338,11 +352,17 @@ pub struct ServiceError {
     pub message: String,
     /// The wait the service asked for.
     pub retry_after: Option<Duration>,
+    /// What the box it is about runs, when that isn't the usual system: another one may work.
+    pub system: Option<SandboxSystem>,
 }
 
 impl ServiceError {
     pub fn new(kind: ServiceErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), retry_after: None }
+        Self { kind, message: message.into(), retry_after: None, system: None }
+    }
+
+    pub fn about(self, system: SandboxSystem) -> Self {
+        Self { system: system.unusual(), ..self }
     }
 
     /// The problem a person sees. `service` is the service's name.
@@ -378,6 +398,7 @@ impl ServiceError {
     fn worded(&self, service: &str, approve: Option<(String, String)>, id: Option<&str>) -> Problem {
         use ServiceErrorKind as K;
         let new_key = "Add a new key in Settings → Sandboxes.".to_string();
+        let system = self.system.map_or("this system", SandboxSystem::name);
         let (kind, subject, title, hint) = match self.kind {
             K::NotConnected => (
                 ProblemKind::SignedOut,
@@ -405,11 +426,43 @@ impl ServiceError {
                 format!("Your {service} plan doesn't allow this"),
                 format!("Delete a sandbox you don't need or change your plan at {service}, then try again."),
             ),
-            K::NoCapacity => (
-                ProblemKind::Offline,
-                subjects::NO_CAPACITY,
-                format!("{service} has no free sandbox right now"),
-                "Try again in a few minutes.".to_string(),
+            K::SizeNotAllowed => (
+                ProblemKind::Permission,
+                subjects::PLAN_LIMIT,
+                format!("Your {service} plan doesn't include this size"),
+                format!("Choose another size, or change your plan at {service}."),
+            ),
+            K::SystemNotAllowed => (
+                ProblemKind::Permission,
+                subjects::PLAN_LIMIT,
+                format!("Your {service} plan doesn't include {system}"),
+                format!("Choose another system, or change your plan at {service}."),
+            ),
+            K::SystemLimit => (
+                ProblemKind::Permission,
+                subjects::PLAN_LIMIT,
+                format!("{service} allows no more {system} sandboxes"),
+                "Delete one you don't need, or choose another system.".to_string(),
+            ),
+            K::NoCapacity => match self.system {
+                None => (
+                    ProblemKind::Offline,
+                    subjects::NO_CAPACITY,
+                    format!("{service} has no free sandbox right now"),
+                    "Try again in a few minutes.".to_string(),
+                ),
+                Some(_) => (
+                    ProblemKind::Offline,
+                    subjects::NO_CAPACITY,
+                    format!("{service} can't start {system} right now"),
+                    "Try again in a few minutes, or choose another system.".to_string(),
+                ),
+            },
+            K::NoPlace => (
+                ProblemKind::Permission,
+                subjects::PLAN_LIMIT,
+                format!("{service} can't run sandboxes for your account"),
+                format!("Trying again won't help. Contact {service} support with the details."),
             ),
             K::RateLimited => (
                 ProblemKind::Offline,

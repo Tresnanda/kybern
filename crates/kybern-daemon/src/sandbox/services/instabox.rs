@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kybern_protocol::{ProviderKind, SandboxBoxState};
+use kybern_protocol::{ProviderKind, SandboxBoxState, SandboxSystem, SandboxSystemInfo};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -70,6 +70,31 @@ fn login_name(agent: ProviderKind) -> Option<&'static str> {
         ProviderKind::Codex => Some("codex"),
         ProviderKind::Opencode => Some("opencode"),
         ProviderKind::Pi | ProviderKind::Omp | ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::Acp => None,
+    }
+}
+
+/// The systems a new box can have, by its template (https://instabox.sh/docs/machines/templates.md; every plan has them).
+/// Omarchy comes without agents, and instabox signs in only those that a template has
+/// (https://instabox.sh/docs/integrations/coding-agent-accounts.md). Android wants the default size, 4 CPUs and 8 GB, or a
+/// larger one (https://instabox.sh/docs/use-cases/android.md).
+const SYSTEMS: [SandboxSystemInfo; 4] = [
+    system(SandboxSystem::Standard, true),
+    SandboxSystemInfo { without_service_sign_ins: true, ..system(SandboxSystem::Omarchy, true) },
+    system(SandboxSystem::T3os, true),
+    SandboxSystemInfo { min_cpus: Some(4), min_memory_mb: Some(8192), ..system(SandboxSystem::Android, false) },
+];
+
+const fn system(system: SandboxSystem, in_chats: bool) -> SandboxSystemInfo {
+    SandboxSystemInfo { system, in_chats, min_cpus: None, min_memory_mb: None, without_service_sign_ins: false }
+}
+
+/// `None` where instabox chooses: the usual one.
+fn template(system: SandboxSystem) -> Option<&'static str> {
+    match system {
+        SandboxSystem::Standard => None,
+        SandboxSystem::Omarchy => Some("omarchy"),
+        SandboxSystem::T3os => Some("t3os"),
+        SandboxSystem::Android => Some("android"),
     }
 }
 
@@ -213,6 +238,8 @@ pub struct NewMachine {
     pub metadata: BTreeMap<String, String>,
     /// `None` for the source's size on a copy, the plan's default on a create.
     pub spec: Option<Spec>,
+    /// `None` for the usual one. Only for a create.
+    pub template: Option<&'static str>,
     /// The agents to sign in with the account the person connected at instabox ([`login_name`]). Only for a create.
     pub agent_logins: Vec<&'static str>,
 }
@@ -404,6 +431,9 @@ impl InstaboxClient {
     pub async fn create(&self, new: &NewMachine, repeat_key: &str) -> Result<String, Failure> {
         let mut body = Self::settings(new);
         body["vault"] = json!(false);
+        if let Some(template) = new.template {
+            body["templateId"] = json!(template);
+        }
         if !new.agent_logins.is_empty() {
             body["agentLogins"] = json!(new.agent_logins);
         }
@@ -627,13 +657,13 @@ pub(super) fn read_error(status: StatusCode, body: &Value) -> Failure {
         | "card_required" => FailureKind::OutOfCredit,
         // Too many commands at once is over in a moment; too many boxes is not.
         "quota_exceeded" if error["retryable"].as_bool() == Some(true) => FailureKind::RateLimited,
-        "quota_exceeded"
-        | "concurrency_limit"
-        | "early_allowance_ended"
-        | "spec_not_allowed"
-        | "template_not_allowed"
-        | "template_limit" => FailureKind::PlanLimit,
+        "quota_exceeded" | "concurrency_limit" | "early_allowance_ended" => FailureKind::PlanLimit,
+        "spec_not_allowed" => FailureKind::SizeNotAllowed,
+        "template_not_allowed" => FailureKind::SystemNotAllowed,
+        "template_limit" => FailureKind::SystemLimit,
         "rate_limited" | "machine_cooldown" => FailureKind::RateLimited,
+        // An account that is bound to machines the service doesn't have.
+        "no_capacity" if error["retryable"].as_bool() == Some(false) => FailureKind::NoPlace,
         "no_capacity" | "template_unavailable" | "kernel_unavailable" => FailureKind::NoCapacity,
         "fork_unavailable" if reason.starts_with("source_host_") => FailureKind::NoCapacity,
         "not_found" => FailureKind::BoxGone,
@@ -729,7 +759,13 @@ impl Instabox {
             .size
             .as_deref()
             .map(|size| Spec::parse(size).ok_or_else(|| Failure::new(FailureKind::PlanLimit, "", format!("instabox has no size {size}."))));
-        Ok(NewMachine { name: machine_name(&spec.name), metadata: labels_for(spec), spec: size.transpose()?, agent_logins: vec![] })
+        Ok(NewMachine {
+            name: machine_name(&spec.name),
+            metadata: labels_for(spec),
+            spec: size.transpose()?,
+            template: template(spec.system),
+            agent_logins: vec![],
+        })
     }
 
     /// `spec` was refused. The reason may be its name, for which instabox documents no code of its own: look who has it.
@@ -856,6 +892,7 @@ impl SandboxService for Instabox {
             sign_ins_bring_others: false,
             activity_probe: Some(PROBES),
             grow_disk: Some(DiskGrowth { most_gb: MOST_DISK_GB, micros_per_gb_hour: Some(DISK_MICROS_PER_GB_HOUR) }),
+            systems: &SYSTEMS,
         }
     }
 

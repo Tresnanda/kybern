@@ -236,6 +236,8 @@ struct DelegateArgs {
     service: Option<String>,
     #[serde(default)]
     size: Option<String>,
+    #[serde(default)]
+    system: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -842,7 +844,12 @@ impl Orchestrator {
         if let Some(existing) = self.inner.store.delegation_find_by_operation(operation_id)? {
             return self.delegate_response(existing, parent.id, mode, timeout).await;
         }
-        let sandbox = SandboxAsk { sandbox: args.sandbox.clone(), service: args.service.clone(), size: args.size.clone() };
+        let sandbox = SandboxAsk {
+            sandbox: args.sandbox.clone(),
+            service: args.service.clone(),
+            size: args.size.clone(),
+            system: args.system.clone(),
+        };
         if let Some(machine) = args.machine.as_deref().map(str::trim).filter(|machine| !machine.is_empty()) {
             ensure!(args.workspace != Some(DelegationWorkspace::Sandbox), "A sandbox belongs to this machine. Leave machine out.");
             let request = super::remote_delegation::RemoteRequest {

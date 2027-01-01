@@ -145,13 +145,17 @@ const TIME: Duration = Duration::from_secs(15 * 60);
 
 /// Where the installers below put a program, ahead of an older one that came with the box.
 const FOLDERS: [&str; 3] = [".local/bin", ".opencode/bin", ".bun/bin"];
+/// Where t3os has Node.js and pnpm. A command of the service doesn't get the shell's own path, so its agents wouldn't find
+/// them. Behind the rest: nothing that a box has already is another one for it. `tools.sh` looks in the same ones.
+const FOLDERS_AFTER: [&str; 3] = [".local/share/vite-plus/bin", ".vite-plus/bin", ".local/share/pnpm/bin"];
 
 /// What the box daemon starts with so that it finds agents that are installed later.
 pub fn environment() -> Vec<(&'static str, OsString)> {
     let mut set = Vec::new();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let folders = FOLDERS.map(|folder| home.join(folder)).into_iter().chain(std::env::split_paths(&path));
+        let after = FOLDERS_AFTER.map(|folder| home.join(folder)).into_iter().filter(|folder| folder.is_dir());
+        let folders = FOLDERS.map(|folder| home.join(folder)).into_iter().chain(std::env::split_paths(&path)).chain(after);
         if let Ok(path) = std::env::join_paths(folders) {
             set.push(("PATH", path));
         }
@@ -240,7 +244,12 @@ fn at_least(agent: ProviderKind, asked: Option<&str>) -> Option<String> {
 }
 
 /// pi runs on Node.js of this version or a newer one.
-const NODE_VERSION: &str = "22.24.0";
+pub const NODE_VERSION: &str = "22.24.0";
+/// Of its archives for x86_64 and arm64.
+pub const NODE_SUMS: [&str; 2] = [
+    "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2",
+    "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152",
+];
 
 /// Leaves a Node.js that is new enough, with npm, in `$node` and first in `$PATH`: the box's own, else one below
 /// `~/.local` that only these agents use, so that the project keeps the one it came with.
@@ -252,8 +261,8 @@ if [ -z "$node" ] || ! command -v npm >/dev/null 2>&1 || ! new_enough "$node"; t
   node="$ours/bin/node"
   if ! new_enough "$node"; then
     case "$(uname -s)-$(uname -m)" in
-      Linux-x86_64) arch=x64; sum=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2;;
-      Linux-aarch64 | Linux-arm64) arch=arm64; sum=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152;;
+      Linux-x86_64) arch=x64; sum="$node_sum_x64";;
+      Linux-aarch64 | Linux-arm64) arch=arm64; sum="$node_sum_arm64";;
       *) echo "There is no Node.js 22 for this kind of sandbox." >&2; exit 5;;
     esac
     fetch "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-$arch.tar.xz"
@@ -329,6 +338,7 @@ async fn run(
         command.env_remove(variable);
     }
     command.env("version", version.unwrap_or_default()).env("known", known(agent).unwrap_or_default()).env("node_version", NODE_VERSION);
+    command.env("node_sum_x64", NODE_SUMS[0]).env("node_sum_arm64", NODE_SUMS[1]);
     if let Some(home) = home(context) {
         command.current_dir(home);
     }

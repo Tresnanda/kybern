@@ -3,13 +3,14 @@
 import { useMemo } from 'react'
 import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts'
 import type { MachineChoice } from '../../../../packages/kybern-client/src/machineTarget.ts'
+import { unusualSystem } from '../../../../packages/kybern-client/src/sandboxSystems.ts'
 import { SANDBOX_GROUPS_FEATURE, type Project, type ProjectId, type ProviderKind, type SandboxRequest, type SandboxSignInFrom, type ThreadSandbox } from '../../../../packages/kybern-client/src/types.ts'
 import { infoOf, primaryId } from '../accounts/store.ts'
 import { getData, patchDraft, useComposer } from '../composer/store.ts'
 import { getFocusedPaneId, useApp } from '../state.ts'
 import { useAhead } from './ahead.ts'
 import { useListed } from './listed.ts'
-import { agentBlocker, canStart, defaultSandbox, joinableSandboxes, sandboxOffers, settledTarget, withAhead, withListed, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
+import { agentBlocker, canStart, defaultSandbox, forChats, joinableSandboxes, sandboxOffers, settledTarget, withAhead, withListed, type ExistingSandbox, type LastSandbox, type SandboxOffer, type SandboxTarget } from './model.ts'
 import { openSandboxSetup, sandboxHomeOf, showSandboxSheet, useSandboxesOn, useSandboxSource, type SandboxHome } from './store.ts'
 
 export interface SandboxChoice {
@@ -46,6 +47,7 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
   const next = useComposer((d) => !!d.draft.sandboxNext)
   const lastService = useComposer((d) => d.draft.sandboxLast?.service)
   const lastSizes = useComposer((d) => d.draft.sandboxSizes)
+  const lastSystem = useComposer((d) => (projectId ? d.draft.sandboxSystems?.[projectId] : undefined))
   const threads = useApp((s) => s.threads)
   const offered = on && eligible && !!projectId && fitsSandbox(project, infoOf(home ?? primaryId())?.features)
   // Where the project is, under each machine's own id of it.
@@ -61,22 +63,25 @@ export function useSandboxChoice(projectId: ProjectId | null | undefined, projec
     const offers = sandboxOffers(services, sizes)
     // A thread in a sandbox that is there starts on the machine that keeps it, so that one has to be in reach.
     const reach = threads.filter((thread) => { const at = sandboxHomeOf(thread); return !at || machines.some((machine) => machine.machineId === at && machine.selectable && machine.state === 'online') })
-    const existing = withListed(withAhead(joinableSandboxes(reach, projectId, sandboxHomeOf), made, threads), listed, offers, threads).filter((box) => offers.some((offer) => offer.service === box.service))
-    const last = { service: lastService, sizes: lastSizes ?? {} }
+    const existing = forChats(withListed(withAhead(joinableSandboxes(reach, projectId, sandboxHomeOf), made, threads), listed, offers, threads), offers)
+    const last = { service: lastService, sizes: lastSizes ?? {}, system: lastSystem }
     const wanted = next || !!picked
     return { offered, needsSetup: !canStart(services, signIns), offers, existing, last, wanted, target: !wanted ? null : picked ? settledTarget(picked, offers, existing, last) : defaultSandbox(offers, last, existing), ...(home ? { home } : {}) }
-  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, threads, projectId, home, machines, made, listed])
+  }, [offered, services, signIns, sizes, picked, next, lastService, lastSizes, lastSystem, threads, projectId, home, machines, made, listed])
 }
 
-/** Run the project's next chats in `target`, or on a computer again (`null`). */
+/** Run the project's next chats in `target`, or on a computer again (`null`). The system is remembered by itself: it stays when
+ *  the project's chats go somewhere else for a while. */
 export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null, paneId = getFocusedPaneId()) {
   const draft = getData(paneId).draft
   const { [projectId]: _was, ...others } = draft.sandboxes ?? {}
+  const { system, ...place } = target ?? {}
   patchDraft({
     sandboxNext: false,
-    sandboxes: target ? { ...others, [projectId]: target } : others,
+    sandboxes: target ? { ...others, [projectId]: { ...place, service: target.service } } : others,
     ...(target ? { sandboxLast: { service: target.service } } : {}),
     ...(target?.size ? { sandboxSizes: { ...draft.sandboxSizes, [target.service]: target.size } } : {}),
+    ...(system && !target?.boxId ? { sandboxSystems: { ...draft.sandboxSystems, [projectId]: system } } : {}),
   }, paneId)
 }
 
@@ -84,12 +89,12 @@ export function chooseSandbox(projectId: ProjectId, target: SandboxTarget | null
 export const startInSandbox = () => patchDraft({ sandboxNext: true })
 
 /** What `threads.create` is asked for. */
-export const sandboxRequest = ({ service, boxId, size, fresh }: SandboxTarget, signIn?: SandboxSignInFrom): SandboxRequest => ({
-  service, ...(boxId ? { box_id: boxId } : { ...(size ? { size } : {}), ...(fresh ? { new: true } : {}) }), ...(signIn ? { sign_in: signIn } : {}),
+export const sandboxRequest = ({ service, boxId, size, system, fresh }: SandboxTarget, signIn?: SandboxSignInFrom): SandboxRequest => ({
+  service, ...(boxId ? { box_id: boxId } : { ...(size ? { size } : {}), ...(unusualSystem(system) ? { system } : {}), ...(fresh ? { new: true } : {}) }), ...(signIn ? { sign_in: signIn } : {}),
 })
 /** The new thread's sandbox until the daemon tells of it. */
 export const startingSandbox = (target: SandboxTarget, existing: readonly ExistingSandbox[], signIn?: SandboxSignInFrom): ThreadSandbox => ({
-  ...sandboxRequest(target, signIn), ...(target.boxId ? { name: existing.find((box) => box.boxId === target.boxId)?.name ?? null } : {}),
+  ...sandboxRequest(target, signIn), ...(target.boxId ? { name: existing.find((box) => box.boxId === target.boxId)?.name ?? null } : {}), ...(target.system ? { system: target.system } : {}),
   state: 'starting', stage: 'starting', since: new Date().toISOString(),
 })
 

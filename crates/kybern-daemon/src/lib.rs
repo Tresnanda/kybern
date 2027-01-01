@@ -70,6 +70,7 @@ mod accounts_shared;
 mod plugins;
 mod sandbox;
 mod schedules;
+mod screen;
 #[allow(dead_code)]
 mod secret_store;
 mod secrets;

@@ -47,6 +47,7 @@ use super::sign_in::{at_service, give};
 use super::stages::logged;
 use super::{
     Place, agent_apps, ahead, box_mode, box_project_dir, cost, left, lock, names, project, project_dir, services, set_stage, shared,
+    systems,
 };
 use crate::orchestrator::group_git::member_dir;
 use crate::state::AppState;
@@ -295,11 +296,13 @@ pub async fn get_box(state: &AppState, service: &dyn SandboxService, row: &Sandb
 async fn box_named(state: &AppState, service: &dyn SandboxService, row: &SandboxBoxRow) -> Result<BoxInfo, NoBox> {
     let other = |error: anyhow::Error| ServiceError::new(ServiceErrorKind::Other, format!("{error:#}"));
     let preparing = &state.sandboxes.preparing;
+    let system = systems::of(row);
     let mut spec = BoxSpec {
         id: row.id,
         name: names::at_service(row),
         labels: Default::default(),
         size: row.size.clone(),
+        system,
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),
     };
@@ -317,7 +320,10 @@ async fn box_named(state: &AppState, service: &dyn SandboxService, row: &Sandbox
             }
             Err(error) if error.kind == ServiceErrorKind::NoSignIns => {
                 let (asked, needed) = (std::mem::take(&mut spec.service_sign_ins), std::mem::take(&mut spec.needed_sign_ins));
-                at_service::refused(state, service.id(), &asked, &needed);
+                // Another system can lack an agent that the account is signed in to.
+                if systems::is_standard(row) {
+                    at_service::refused(state, service.id(), &asked, &needed);
+                }
                 if !needed.is_empty() {
                     return Err(NoBox::SignIn(give::nobody_signed_in(state, row, &needed, error.message).await));
                 }
@@ -326,7 +332,8 @@ async fn box_named(state: &AppState, service: &dyn SandboxService, row: &Sandbox
         }
     }
     let mut made = None;
-    if service.capabilities().copy {
+    // A prepared box runs the standard system, and so would its copy.
+    if service.capabilities().copy && systems::is_standard(row) {
         let _copying = preparing.copying.read().await;
         // A repeated call must ask for the same thing: the service knows the box by its id.
         let prepared = state.store.sandbox_prepared(Some((row.project_id, &row.service))).map_err(other)?;
@@ -413,6 +420,34 @@ pub async fn install(
         Ok(Some(source.mark()))
     };
     logged(box_id, "install Kybern's program", installing).await
+}
+
+/// Bring what the box's system lacks and Kybern or an agent needs, unless `mark` says that it is there. Returns the new
+/// mark.
+pub async fn bring_tools(
+    service: &dyn SandboxService,
+    row: &SandboxBoxRow,
+    info: &BoxInfo,
+    begins: impl FnOnce(),
+) -> Result<Option<String>, Box<Problem>> {
+    let Some((mark, command)) = systems::tools_command(systems::of(row)).filter(|(mark, _)| row.data[systems::TOOLS_MARK] != mark.as_str())
+    else {
+        return Ok(None);
+    };
+    begins();
+    let bringing = async {
+        let output = service.run(&info.id, &command).await.map_err(|error| Box::new(error.problem(service.name())))?;
+        if output.status != 0 {
+            let detail =
+                format!("the system's missing tools were not installed (exit {}): {}", output.status, install::tail(&output.stderr));
+            return Err(Box::new(
+                super::unreachable(detail)
+                    .with_copy("Kybern couldn't set up this sandbox", "Kybern keeps trying, and your messages are kept."),
+            ));
+        }
+        Ok(Some(mark))
+    };
+    logged(row.id, "bring the tools", bringing).await
 }
 
 // ---- a thread's place ----
@@ -559,7 +594,7 @@ async fn fill(state: &AppState, link: &Arc<Link>, row: &SandboxBoxRow, here: &Bo
         let _turn = turn.lock().await;
         logged(row.id, "find the agent", agent_apps::give(state, &target, agent)).await?
     };
-    if installed {
+    if installed && systems::is_standard(row) {
         // The next prepared box gets it as well.
         agent_apps::want(&state.store, row.project_id, &row.service, agent).map_err(failed)?;
     }
@@ -616,6 +651,11 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
         project_dir: box_project_dir(&row).ok_or_else(|| failed("the box has no project folder"))?,
     };
     let decided = setup::of(&state.store, row.project_id).map_err(failed)?;
+    let system = systems::of(&row);
+    let left = systems::runnable(setup::steps(&decided).unwrap_or_default(), system).1;
+    if let Some(text) = systems::told(system, left) {
+        target.ask::<()>(state, BoxTask::Tell { thread: here.thread_id, text }).await?;
+    }
     match setup::steps(&decided) {
         Some(steps) => {
             if !steps.is_empty() && !is_set_up(state, &row, &here, &setup::hash(steps)).await.map_err(failed)? {
@@ -630,7 +670,7 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
                     .filter(|member| member.missing || !member.included)
                     .map(|member| member.path.clone())
                     .collect();
-                let steps = &setup::without(steps, &missing)[..];
+                let steps = &setup::without(systems::runnable(steps, system).0, &missing)[..];
                 if let Some(failed_step) = run_setup(state, &target, &here.checkout_path, steps).await? {
                     let (text, problem) = setup::failure(&failed_step, steps);
                     state.orchestrator.sandbox_notice(here.thread_id, text, Some(problem));
@@ -638,11 +678,14 @@ pub async fn after_open(state: &AppState, place: &Place, link: &Arc<Link>) -> Re
             }
         }
         // An agent that goes on with saved work has other things to read first.
-        None if here.saved.is_none() => ask_for_setup(state, &target, &row, here.thread_id).await?,
+        // Steps that work here would fail in the project's other sandboxes.
+        None if here.saved.is_none() && systems::has_apt(system) => ask_for_setup(state, &target, &row, here.thread_id).await?,
         None => {}
     }
     state.store.sandbox_box_thread_update(row.id, here.thread_id, |here| here.data["set_up"] = true.into()).map_err(failed)?;
-    refresh(state, row.project_id, &row.service);
+    if systems::is_standard(&row) {
+        refresh(state, row.project_id, &row.service);
+    }
     Ok(())
 }
 
@@ -821,9 +864,10 @@ pub async fn run(state: AppState) {
 }
 
 /// The services each project is used at, of one project or of all. A service without a sandbox of a project gets no
-/// prepared box of it.
+/// prepared box of it, and neither does one where the project only has sandboxes that are never copies.
 fn used_at(state: &AppState, project: Option<ProjectId>) -> HashSet<(ProjectId, String)> {
-    let boxes = state.store.sandbox_boxes().unwrap_or_default().into_iter().map(|row| (row.project_id, row.service));
+    let boxes =
+        state.store.sandbox_boxes().unwrap_or_default().into_iter().filter(systems::is_standard).map(|row| (row.project_id, row.service));
     let prepared = state.store.sandbox_prepared(None).unwrap_or_default().into_iter().map(|row| (row.project_id, row.service));
     boxes.chain(prepared).filter(|(of, _)| project.is_none_or(|project| project == *of)).collect()
 }
@@ -1049,6 +1093,8 @@ async fn build(
         name: row.name.clone(),
         labels: Default::default(),
         size: None,
+        // Only this one is kept ready: each costs money while it waits.
+        system: SandboxSystem::Standard,
         // It is copied for threads of any agent and any user of the project, so it never has a sign-in.
         service_sign_ins: Default::default(),
         needed_sign_ins: Default::default(),

@@ -26,7 +26,7 @@ use super::prepare::{self, Part};
 use super::project_files::{self, Target, failed as local};
 use super::save::Repos;
 use super::stages::logged;
-use super::{agent_apps, box_project_dir, cost, left, names, project, refusal, services, setup};
+use super::{agent_apps, box_project_dir, cost, left, names, project, refusal, services, setup, systems};
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
 
@@ -109,6 +109,7 @@ pub(super) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxA
         service: row.service.clone(),
         name: names::shown(&row.name).unwrap_or_default(),
         size: row.size.clone(),
+        system: systems::of(row).unusual(),
         state: row.state,
         stage,
         step: mark.step.filter(|_| stage == SandboxAheadStage::Making),
@@ -281,6 +282,7 @@ async fn fill(state: &AppState, box_id: Uuid, link: &Arc<Link>) {
     }
     if failure.is_none()
         && let Ok(Some(row)) = state.store.sandbox_box(box_id)
+        && systems::is_standard(&row)
     {
         prepare::refresh(state, row.project_id, &row.service);
     }
@@ -365,6 +367,7 @@ async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<O
     let decided = setup::of(&state.store, project.id).map_err(local)?;
     let Some(steps) = setup::steps(&decided) else { return Ok(None) };
     let hash = setup::hash(steps);
+    let (steps, left) = systems::runnable(steps, systems::of(&row));
     // A copy of a prepared box that has all this needs ([`fits`]).
     if row.prepared_id.is_some_and(|id| row.data["prepared"]["id"] == id.to_string()) && row.data["prepared"]["setup_hash"] == hash {
         return Ok(None);
@@ -377,6 +380,10 @@ async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<O
         let mut problem = setup::failure(&step, &steps).1;
         problem.hint = Some("Change the project's setup steps, or try again.".into());
         return Ok(Some(problem));
+    }
+    if !left.is_empty() {
+        // The first thread's agent does the rest in the system's own way.
+        return Ok(None);
     }
     // What it was given, as for a copy of a prepared box: a thread that needs the same packages installs nothing.
     let mut given = BTreeMap::new();
@@ -437,19 +444,21 @@ pub(super) async fn fits(state: &AppState, row: &SandboxBoxRow, prepared: &Prepa
 
 /// The sandbox made ahead that a new thread of the project gets when nothing speaks for another one: the one used last of
 /// those that are ready or being made, have room on their disk and a sign-in for `agent`. A size keeps it out of the ones
-/// that have another.
+/// that have another. Only one with this `system` counts, and none named is the standard one.
 pub async fn to_join(
     orchestrator: &Orchestrator,
     project: ProjectId,
     agent: ProviderKind,
     service: Option<&str>,
     size: Option<&str>,
+    system: Option<SandboxSystem>,
 ) -> Result<Option<SandboxBoxRow>> {
     let store = orchestrator.store();
     for row in joinable(store, project)? {
         let mark = Mark::of(&row);
         let its_size = row.size.as_ref().or(mark.as_ref().and_then(|mark| mark.usual_size.as_ref()));
         let fits = service.is_none_or(|service| service == row.service)
+            && systems::is(&row, system.unwrap_or_default())
             && size.is_none_or(|size| its_size.is_none_or(|its| its == size))
             && orchestrator.sandboxes().is_connected(&row.service);
         if fits && orchestrator.sandboxes().has_sign_in(agent, row.clone()).await.is_ok() {
@@ -480,8 +489,9 @@ pub async fn join_by_default(state: &AppState, params: &mut ThreadsCreateParams)
         return Ok(());
     }
     let agent = params.provider.kind;
-    if let Some(row) = to_join(&state.orchestrator, project, agent, Some(&request.service), request.size.as_deref()).await? {
-        (request.box_id, request.size) = (Some(row.id), None);
+    if let Some(row) = to_join(&state.orchestrator, project, agent, Some(&request.service), request.size.as_deref(), request.system).await?
+    {
+        (request.box_id, request.size, request.system) = (Some(row.id), None, None);
     }
     Ok(())
 }
@@ -514,8 +524,16 @@ pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<S
     let orchestrator = &state.orchestrator;
     let project = state.store.project_get(params.project_id).map_err(RpcError::internal)?.ok_or_else(|| RpcError::not_found("project"))?;
     orchestrator.sandbox_admit_ahead(&params.service, &project).map_err(refused)?;
-    let request = SandboxRequest { service: params.service.clone(), box_id: None, new: true, size: params.size.clone(), sign_in: None };
-    orchestrator.sandbox_size(Some(&request)).await.map_err(refused)?;
+    let request = SandboxRequest {
+        service: params.service.clone(),
+        box_id: None,
+        new: true,
+        size: params.size.clone(),
+        system: params.system,
+        sign_in: None,
+    };
+    let size = orchestrator.sandbox_size(Some(&request)).await.map_err(refused)?;
+    orchestrator.sandbox_system(Some(&request), size.as_ref()).map_err(refused)?;
     let unasked = project::unasked_env_files(&state.store, &project, &params.service).await.map_err(refused)?;
     if !unasked.is_empty() {
         let files = unasked.iter().map(|file| file.path.as_str()).collect::<Vec<_>>().join(", ");
@@ -561,6 +579,7 @@ pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<S
             None => row.name = names::for_new(&state.store, &project.name).map_err(RpcError::internal)?,
         }
         row.size = params.size;
+        systems::set(&mut row, params.system);
         row.data["project_dir"] = super::project_dir(&project).into();
         row.data[AHEAD] = json!(mark);
         let id = row.id;

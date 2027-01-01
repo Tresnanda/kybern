@@ -462,6 +462,10 @@ export const SANDBOX_SIGN_IN_CHOICE_FEATURE = "sandbox.sign_in_choice.v1";
 export const SANDBOX_GROUPS_FEATURE = "sandboxes.groups.v1";
 /** `DaemonInfo.features`: `sandboxes.create`, `.ahead`, `.retry`, `.delete`, `.rename` and `SandboxRequest.new`. */
 export const SANDBOX_AHEAD_FEATURE = "sandboxes.ahead.v1";
+/** `DaemonInfo.features`: `SandboxServiceInfo.systems`, and `system` where a sandbox is asked for. */
+export const SANDBOX_SYSTEMS_FEATURE = "sandbox.systems.v1";
+/** What a sandbox runs. It stays as it was made. Absent: `standard`, the service's usual one. */
+export type SandboxSystem = "standard" | "omarchy" | "t3os" | "android";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
 /** `DaemonInfo.features`: `sandboxes.list`, `sandboxes.prepared.delete` and the notification that the list changed. */
@@ -499,6 +503,7 @@ export interface ThreadSandbox {
   checkout?: string | null;
   /** How large the box is: an id from `sandboxes.sizes`. Absent: none was asked for. */
   size?: string | null;
+  system?: SandboxSystem | null;
   state: SandboxBoxState;
   stage: SandboxStage;
   /** While `stage` is `starting`. */
@@ -509,11 +514,17 @@ export interface ThreadSandbox {
   problem?: Problem | null;
   /** When `stage` began. */
   since: DateTime;
-  /** Its box was made from nothing, because no copy has the service's own agent sign-ins. So starting it takes longer. */
+  /** Its box was made from nothing, because no copy has the service's own agent sign-ins or its system. So starting it takes longer. */
   slow_start?: boolean;
   /** The sign-in the person chose for the agent when the sandbox was made. Absent: nobody chose. */
   sign_in?: SandboxSignInFrom;
+  /** Whose screen its box has (`sandbox.screen.open`). Absent: none, or it isn't known yet. */
+  screen?: SandboxScreen;
 }
+/** `shared`: one for all threads of the box. `own`: each agent has its own. */
+export type SandboxScreen = "shared" | "own";
+/** `DaemonInfo.features`: `sandbox.wake`, `sandbox.screen.open` and `sandbox.screen.control`. */
+export const SANDBOX_SCREEN_FEATURE = "sandbox.screen.v1";
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
   service: string;
@@ -522,6 +533,8 @@ export interface SandboxRequest {
   box_id?: string;
   /** How large the new box is: an id from `sandboxes.sizes`. Absent: the usual size. Not together with `box_id`. */
   size?: string;
+  /** One of `SandboxServiceInfo.systems`. Not together with `box_id`. Only for a daemon with `SANDBOX_SYSTEMS_FEATURE`. */
+  system?: SandboxSystem;
   /** Which of the agent's two sign-ins the new box uses, whatever the settings say. Not together with `box_id`. Only for a
    *  daemon with `SANDBOX_SIGN_IN_CHOICE_FEATURE`. */
   sign_in?: SandboxSignInFrom;
@@ -541,6 +554,7 @@ export interface SandboxAhead {
   service: string;
   name: string;
   size?: string;
+  system?: SandboxSystem;
   /** What the service last said about the box. */
   state: SandboxBoxState;
   stage: SandboxAheadStage;
@@ -563,6 +577,8 @@ export interface SandboxesCreateParams {
   service: string;
   /** An id from `sandboxes.sizes`. Absent: the usual size. */
   size?: string;
+  /** One of `SandboxServiceInfo.systems`. Only for a daemon with `SANDBOX_SYSTEMS_FEATURE`. */
+  system?: SandboxSystem;
   /** Absent: the project's name and a number. */
   name?: string;
 }
@@ -618,6 +634,18 @@ export interface SandboxServiceInfo {
   /** How a new sandbox starts there: `fast` as a copy of the project's prepared one, `slow` from nothing, because no copy has
    *  the service's own agent sign-ins. Absent: not connected, or not known yet. */
   start?: "fast" | "slow";
+  /** What a new sandbox can run there, the standard system first. Absent: there is nothing to choose, or an older daemon. */
+  systems?: SandboxSystemInfo[];
+}
+export interface SandboxSystemInfo {
+  system: SandboxSystem;
+  /** A place to work in, which a new chat offers. The others are only made on purpose. */
+  in_chats?: boolean;
+  /** The smallest size it runs on. */
+  min_cpus?: number;
+  min_memory_mb?: number;
+  /** The service's own agent sign-ins don't reach it: its agents use the ones made in Kybern. */
+  without_service_sign_ins?: boolean;
 }
 
 export interface SandboxServicesListParams {
@@ -950,6 +978,7 @@ export interface SandboxListItem {
   /** Why one that was made ahead failed. `sandboxes.retry` goes on where it stopped. */
   problem?: Problem;
   state: SandboxListState;
+  system?: SandboxSystem;
   /** Absent while the service hasn't said what its sizes have. */
   cpus?: number;
   memory_mb?: number;
@@ -6952,6 +6981,12 @@ export interface Methods {
   "box.activity": [{}, BoxActivityResult];
   "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
   "sandbox.sleep": [{ thread_id: ThreadId }, {}];
+  /** Wake the box without a message. It costs money from then on. Answers when it can be used. */
+  "sandbox.wake": [{ thread_id: ThreadId }, {}];
+  /** A ticket for the screen that this thread sees, to look at. The stream is a WebSocket at `<path>/stream`. Never wakes the box. */
+  "sandbox.screen.open": [{ thread_id: ThreadId }, { ticket: string; path: string }];
+  /** The ticket may also use the mouse, keyboard and clipboard there, and leave files. */
+  "sandbox.screen.control": [{ thread_id: ThreadId; ticket: string }, {}];
   "sandbox.delete": [SandboxDeleteParams, {}];
   "sandbox.check_out": [{ thread_id: ThreadId }, SandboxCheckOutResult];
   "sandbox.retry": [{ thread_id: ThreadId }, Thread];

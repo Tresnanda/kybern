@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use super::service::SizeFacts;
-use super::{ahead, cost, names};
+use super::{ahead, cost, names, systems};
 use crate::state::AppState;
 
 /// Many threads of one sandbox change at the same moment. Clients hear of it once.
@@ -135,6 +135,7 @@ fn items(
             problem: ahead.and_then(|ahead| ahead.problem),
             used_by: used_by(store, &threads)?,
             box_id: row.id,
+            system: systems::of(&row).unusual(),
             name: names::shown(&row.name),
             project_id: row.project_id,
             project_name: projects.get(&row.project_id).cloned(),
@@ -158,6 +159,7 @@ fn items(
             project_id: row.project_id,
             project_name: projects.get(&row.project_id).cloned(),
             prepared: true,
+            system: None,
             ahead: false,
             problem: None,
             cpus: facts.map(|facts| facts.cpus),

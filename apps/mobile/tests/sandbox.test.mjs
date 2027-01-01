@@ -128,7 +128,7 @@ test("one question at a time: the thread's own, oldest first, then the one its a
 });
 
 test("the limit is asked in two short lines", () => {
-  assert.deepEqual(sandbox.sandboxLimitWords(limitCard.input), { title: "Go over your $20 limit?", body: "A new sandbox is $0.034 an hour.", raise: "Raise to $25" });
+  assert.deepEqual(sandbox.sandboxLimitWords(limitCard.input), { title: "Go over your $20 limit?", body: "A new sandbox is $0.036 an hour.", raise: "Raise to $25" });
   assert.equal(sandbox.sandboxLimitWords({ ...limitCard.input, price_micros_per_hour: undefined }).body, "Sandboxes have cost about $20.31 this month.");
 });
 

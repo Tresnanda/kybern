@@ -26,7 +26,7 @@ let agents = KIND === 'one' ? all.filter((agent) => ['agent-e2e', 'agent-audit']
 
 if (ASKS) agents = agents.map((agent) => ({ ...agent, asks: (asking[ASKS] ?? []).includes(agent.id) }))
 
-const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8', size: agent.box === 'box-heavy' ? (agent.service === 'boat' ? 'l' : '16x32') : agent.service === 'boat' ? 'm' : '4x8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
+const box = (agent: Agent) => ({ service: agent.service, box_id: agent.box, ...(agent.box ? { name: NAME[agent.box] ?? 'acme-web-8', size: agent.service === 'boat' ? 'm' : agent.box === 'box-heavy' ? '16x32' : '4x8' } : {}), checkout: agent.box ? '/home/sandbox/project' : null, state: agent.done ? 'asleep' : agent.box ? 'awake' : 'starting', stage: agent.done ? 'asleep' : agent.box ? 'working' : 'starting', ...(agent.box ? {} : { step: 'creating_box' }), since: ago(agent.minutes) })
 const child = (agent: Agent) => ({
   id: agent.id, project_id: 'web', title: agent.title, provider: { kind: agent.provider, instance: 'default' }, model: agent.model, permission_mode: 'supervised', cwd: `/fixture/${agent.id}`, pinned: false,
   status: agent.done ? 'idle' : agent.asks ? 'awaiting-approval' : 'running', created_at: ago(agent.minutes), updated_at: ago(1), last_seq: 4, parent_thread_id: agent.parent ?? LEAD, sandbox: box(agent),
@@ -38,13 +38,12 @@ export const agentThreads = (): Thread[] => agents.map(child)
 export const agentChildren = (parent: string): Thread[] => agentThreads().filter((thread) => thread.parent_thread_id === parent)
 
 const NAME: Record<string, string> = { 'box-heavy': 'acme-web-6', 'box-tests': 'acme-web-7' }
-const PRICE: Record<string, number> = { 'box-heavy': 168_000, 'box-tests': 84_000 }
 export function agentsSummary(thread_id: string): SandboxAgentsSummary {
   if (thread_id !== LEAD) return { thread_id, sandboxes: [], running: 0 }
   const ids = [...new Set(agents.flatMap((agent) => (agent.box ? [agent.box] : [])))]
   const sandboxes = ids.map((box_id) => {
     const inside = agents.filter((agent) => agent.box === box_id)
-    return { box_id, service: inside[0]!.service, name: NAME[box_id] ?? 'acme-web-8', label: { 'box-heavy': 'heavy', 'box-tests': 'browser tests' }[box_id] ?? 'main', state: inside.every((agent) => agent.done) ? 'asleep' as const : 'awake' as const, agents: inside.map((agent) => agent.id), price_micros_per_hour: PRICE[box_id], currency: 'USD' }
+    return { box_id, service: inside[0]!.service, name: NAME[box_id] ?? 'acme-web-8', label: { 'box-heavy': 'heavy', 'box-tests': 'browser tests' }[box_id] ?? 'main', state: inside.every((agent) => agent.done) ? 'asleep' as const : 'awake' as const, agents: inside.map((agent) => agent.id), price_micros_per_hour: inside[0]!.service === 'boat' ? 36_000 : box_id === 'box-heavy' ? 136_000 : 34_000, currency: 'USD' }
   })
   const price = sandboxes.filter((one) => one.state === 'awake').reduce((sum, one) => sum + (one.price_micros_per_hour ?? 0), 0)
   return { thread_id, sandboxes, running: agents.filter((agent) => !agent.done).length, ...(KIND === 'unpriced' || !price ? {} : { price_micros_per_hour: price, currency: 'USD' }) }

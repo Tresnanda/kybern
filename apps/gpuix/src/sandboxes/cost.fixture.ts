@@ -68,7 +68,7 @@ function cost(limit: typeof monthlyLimit | null): SandboxesCostResult {
 
 export const limitCard = (thread_id: string) => ({
   id: 'card', thread_id, turn_id: '00000000-0000-0000-0000-000000000000', tool_name: 'kybern_sandbox_limit', summary: 'Create another Boat sandbox? This month\'s limit of $20.00 is reached.', created_at: ago(1), suggestions: [],
-  input: { project_id: 'web', box_id: 'b9', service: 'boat', service_name: 'Boat', status: status({ micros: 20_000_000, currency: 'USD', time_zone: 'Europe/Berlin' }, 20_310_000), price_micros_per_hour: 34_000, currency: 'USD' },
+  input: { project_id: 'web', box_id: 'b9', service: 'boat', service_name: 'Boat', status: status({ micros: 20_000_000, currency: 'USD', time_zone: 'Europe/Berlin' }, 20_310_000), price_micros_per_hour: 36_000, currency: 'USD' },
 })
 export function answerLimit(decision: { response?: { limit_micros?: number } }) {
   if (process.env.SANDBOX_REFUSES && decision.response?.limit_micros) throw refusal({ kind: 'invalid_input', subject: SANDBOX_SUBJECTS.monthlyLimit, title: 'This limit is too low now', hint: 'Sandboxes cost about $26.40 this month. Allow this one, or set a higher limit in Kybern\'s settings.', detail: 'the new limit is not above what this month\'s sandboxes cost' })

@@ -46,6 +46,8 @@ export interface TabsItem {
   /** A trailing count or badge after the label (`text3`), or a node (coloured diff stats). */
   detail?: string
   extra?: ReactNode
+  /** A control after the label with a press of its own: it lies beside the tab's hit area, so it never selects the tab. */
+  action?: ReactNode
   tooltip?: string
   testId?: string
   /** Defaults to `<testId>-close`. */
@@ -118,7 +120,7 @@ const GEOMETRY = {
 } as const
 const MAX = 200, CLOSE = 16
 /** A pinned tab (the chat) is up to 320 wide; one with an `extra` (the title bar's machine pill) gets room for it on top. */
-const pinnedMax = (item: { extra?: unknown }) => 320 + (item.extra ? 120 : 0)
+const pinnedMax = (item: { extra?: unknown; action?: unknown }) => 320 + (item.extra || item.action ? 120 : 0)
 
 /** Italic is a Markdown emphasis in GPUIX (text styles have no `fontStyle`): one short line, pre-truncated to the tab's room. */
 const italicThemes = new WeakMap<Theme, Map<string, object>>()
@@ -322,7 +324,7 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
           if (next) props.onSelect(next.key)
         }
       }}
-      style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1, minWidth: 0, height: geometry.height, paddingLeft: pad, paddingRight: closable ? 6 : pad, cursor: 'pointer' }}
+      style={{ display: 'flex', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1, minWidth: 0, height: geometry.height, paddingLeft: pad, paddingRight: closable || item.action ? 6 : pad, cursor: 'pointer' }}
     >
       {glyphNode && <div style={{ display: 'flex', width: geometry.glyph, height: geometry.glyph, alignItems: 'center', justifyContent: 'center', flexShrink: 0, pointerEvents: 'none' }}>{glyphNode}</div>}
       {label && <div edgeFade={fade ? LABEL_FADE : undefined} style={{ display: 'flex', alignItems: 'center', flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none', ...(fade ? { overflow: 'hidden' } : {}) }}>{label}</div>}
@@ -338,13 +340,14 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
       onMouseLeave={() => { setHover(false); onHover((key) => key === item.key ? null : key) }}
       style={{
         display: 'flex', alignItems: 'center', height: geometry.height, minWidth: item.pinned ? undefined : minWidth, maxWidth: item.pinned ? pinnedMax(item) : MAX, flexShrink: 0,
-        paddingRight: closable ? geometry.pad - 3 : 0, borderRadius: 8, position: 'relative', ...(item.disabled ? { opacity: 0.55 } : {}),
+        paddingRight: closable ? geometry.pad - 3 : item.action ? geometry.pad : 0, borderRadius: 8, position: 'relative', ...(item.disabled ? { opacity: 0.55 } : {}),
         hover: { backgroundColor: tok.hover },
       }}
     >
       {separator && <div style={{ position: 'absolute', left: -(props.gap ?? 2) / 2 - 0.5, top: (geometry.height - 16) / 2, width: 1, height: 16, backgroundColor: tok.divider, pointerEvents: 'none' }} />}
       {drop && <div style={{ position: 'absolute', left: -2, top: (geometry.height - 18) / 2, width: 2, height: 18, borderRadius: 1, backgroundColor: tok.mark, pointerEvents: 'none' }} />}
       {hit}
+      {item.action}
       {closable && (
         <div
           testId={item.closeTestId ?? `${item.testId ?? `tab-${item.key}`}-close`}
@@ -361,7 +364,7 @@ const TabView = memo(function TabView({ item, index, size, active, focused, prop
     </div>
   )
   // The full name in a tooltip when the label can be cut (documents; the pinned chat names itself in the header).
-  return item.tooltip || item.iconOnly || item.label.length > 18 ? <Tip label={item.tooltip ?? item.label} side="bottom" size={geometry.height}>{tab}</Tip> : tab
+  return item.tooltip || item.iconOnly || item.label.length > (item.action ? 40 : 18) ? <Tip label={item.tooltip ?? item.label} side="bottom" size={geometry.height}>{tab}</Tip> : tab
 })
 
 

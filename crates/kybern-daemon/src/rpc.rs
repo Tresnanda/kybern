@@ -98,11 +98,13 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     features.push(kybern_protocol::features::GROK_BUILD_V2.to_string());
                     features.push(kybern_protocol::features::SANDBOX_GROUPS_V1.to_string());
                     features.push(kybern_protocol::features::SANDBOX_AHEAD_V1.to_string());
+                    features.push(kybern_protocol::features::SANDBOX_SYSTEMS_V1.to_string());
                     features.push(kybern_protocol::features::THREADS_DONE_V1.to_string());
                     // Logos work without a network too; with one, presence lists them as well.
                     if !features.iter().any(|f| f == kybern_protocol::features::PROJECT_LOGOS_V1) {
                         features.push(kybern_protocol::features::PROJECT_LOGOS_V1.to_string());
                     }
+                    features.push(kybern_protocol::features::SANDBOX_SCREEN_V1.to_string());
                     features
                 },
             };
@@ -1731,7 +1733,7 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
 }
 
 /// The login broker and pushed keys (S4). The logic is in `network/broker.rs`; these arms parse and answer.
-async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, slot: &mut Option<Value>) -> Result<Value, RpcError> {
+async fn dispatch_part_17(state: &AppState, ctx: &ConnectionCtx, method: &str, slot: &mut Option<Value>) -> Result<Value, RpcError> {
     let params = slot.take().unwrap_or_default();
     let broker = || {
         state
@@ -1784,6 +1786,21 @@ async fn dispatch_part_17(state: &AppState, _ctx: &ConnectionCtx, method: &str, 
         BoxActivity::NAME => ok(crate::sandbox::box_work::activity(state)?),
         SandboxGet::NAME => ok(crate::sandbox::keep::get(state, parse(params)?)?),
         SandboxSleep::NAME => ok(crate::sandbox::keep::sleep(state, parse(params)?)?),
+        // The link is up, or the request wouldn't be here: the box is awake.
+        SandboxWake::NAME if state.box_home.is_some() => ok(Empty {}),
+        SandboxScreenOpen::NAME if state.box_home.is_some() => {
+            let SandboxScreenOpenParams { thread_id } = parse(params)?;
+            let kind = crate::previews::tickets::TicketKind::Screen { control: false };
+            let ticket = state.previews.mint(kind, thread_id, Some(ctx.principal.token_id));
+            ok(SandboxScreenOpenResult { path: format!("/screen/{ticket}"), ticket })
+        }
+        SandboxScreenControl::NAME if state.box_home.is_some() => {
+            let SandboxScreenControlParams { thread_id, ticket } = parse(params)?;
+            if !state.previews.allow_control(&ticket, thread_id, ctx.principal.token_id) {
+                return Err(RpcError::not_found("the screen's ticket"));
+            }
+            ok(Empty {})
+        }
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
         SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?).await?),

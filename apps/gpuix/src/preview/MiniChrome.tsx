@@ -29,3 +29,5 @@ export function MiniChrome({ title, otherThread, revealed, onHover, children }: 
   if (PATCHED_NATIVE) return <div {...props} paintTransform={{ initial: { opacity: 0, translateY: REDUCED_MOTION ? 0 : -2 }, animate: { opacity: revealed ? 1 : 0, translateY: rise }, transition: { duration: 0.15, ease: REDUCED_MOTION ? [0, 0, 1, 1] : EASE_OUT } }}>{body}</div>
   return <motion.div {...props} initial={{ opacity: 0, translateY: REDUCED_MOTION ? 0 : -2 }} animate={{ opacity: revealed ? 1 : 0, translateY: rise }} transition={transition}>{body}</motion.div>
 }
+/** kit.css `.preview-surface[data-shape="pip"]`: 12px radius, a heavy-border ring and the two-layer shadow. */
+export const MINI_CARD = (t: ReturnType<typeof useTheme>) => ({ borderWidth: 1, borderColor: t.borderHeavy, boxShadow: { offsetX: 0, offsetY: 12, blurRadius: 32, spreadRadius: -8, color: t.variant === 'dark' ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.28)' } } as const)

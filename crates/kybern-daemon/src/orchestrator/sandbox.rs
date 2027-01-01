@@ -7,8 +7,8 @@ use kybern_store::{BoxEventOutcome, BoxEventWrite, BoxThreadRow, JoinRefusal, Sa
 use super::delegation::TurnOutcome;
 use super::*;
 use crate::sandbox::life::Event;
-use crate::sandbox::names;
 use crate::sandbox::sign_in::at_service;
+use crate::sandbox::{names, systems};
 
 /// A checked event of a box, on its way into the home thread.
 pub struct BoxEvent {
@@ -173,6 +173,15 @@ impl Orchestrator {
         }
     }
 
+    /// Whether a box can be made with the system that was asked for, before anything is. `size`: from [`Self::sandbox_size`].
+    pub(crate) fn sandbox_system(&self, request: Option<&SandboxRequest>, size: Option<&SandboxSizeInfo>) -> Result<()> {
+        let Some(request) = request.filter(|request| request.system.is_some()) else { return Ok(()) };
+        let name = crate::sandbox::services::name(&request.service);
+        let service = self.inner.sandboxes.service(&request.service).map_err(|error| SandboxRefusal(error.problem(name)))?;
+        crate::sandbox::systems::refusal(service.name(), service.capabilities().systems, request, size)
+            .map_err(|problem| SandboxRefusal(problem).into())
+    }
+
     /// Place a new thread in the box it asked for, or in one that is still to be created. The box works on it from here.
     pub(super) fn sandbox_attach(
         &self,
@@ -201,7 +210,7 @@ impl Orchestrator {
             place
         };
         let agent = thread.provider.kind;
-        let (box_id, state, size, name, sign_in) = match request.box_id {
+        let (box_id, state, size, name, sign_in, system) = match request.box_id {
             Some(id) => {
                 let row = store.sandbox_box(id)?.ok_or_else(|| SandboxRefusal(box_unavailable(JoinRefusal::Going)))?;
                 let project_dir = crate::sandbox::box_project_dir(&row).unwrap_or_else(|| crate::sandbox::project_dir(project));
@@ -219,13 +228,14 @@ impl Orchestrator {
                     joined => joined,
                 };
                 joined.map_err(|refusal| SandboxRefusal(box_unavailable(refusal)))?;
-                let sign_in = at_service::chosen(&row, agent);
-                (id, row.state, row.size, row.name, sign_in)
+                let (sign_in, system) = (at_service::chosen(&row, agent), systems::of(&row));
+                (id, row.state, row.size, row.name, sign_in, system)
             }
             None => {
                 let _naming = self.inner.sandboxes.naming();
                 let mut row = SandboxBoxRow::new(&request.service, project.id, names::for_new(store, &project.name)?, now);
                 row.size = request.size.clone();
+                systems::set(&mut row, request.system);
                 if let Some(from) = request.sign_in {
                     at_service::choose(&mut row, agent, from);
                 }
@@ -234,7 +244,7 @@ impl Orchestrator {
                 new_box(&mut row);
                 // The thread a box is made for works in the project's folder itself, where everything is set up.
                 store.sandbox_box_insert(&row, &place(row.id, project_dir))?;
-                (row.id, row.state, row.size, row.name, request.sign_in)
+                (row.id, row.state, row.size, row.name, request.sign_in, request.system.unwrap_or_default())
             }
         };
         let step = match state {
@@ -246,6 +256,7 @@ impl Orchestrator {
             box_id: Some(box_id),
             name: names::shown(&name),
             size,
+            system: system.unusual(),
             state,
             step: Some(step),
             sign_in,

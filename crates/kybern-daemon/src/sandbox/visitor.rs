@@ -31,7 +31,11 @@ pub fn idle() -> Option<Duration> {
     #[cfg(not(unix))]
     let user = 0;
     let file = Path::new("/run/systemd/users").join(user.to_string());
-    let read = || Some((newest(&std::fs::read_to_string(&file).ok()?)?, file.metadata().ok()?.modified().ok()?));
+    let by_itself = |id: &str| {
+        let record = std::fs::read_to_string(Path::new("/run/systemd/sessions").join(id));
+        record.is_ok_and(|record| at_the_screen(&record))
+    };
+    let read = || Some((newest(&std::fs::read_to_string(&file).ok()?, by_itself)?, file.metadata().ok()?.modified().ok()?));
     let login = {
         let mut known = super::lock(&LOGINS);
         *known = read().map(|read| login(*known, read));
@@ -48,10 +52,21 @@ pub fn idle() -> Option<Duration> {
     Some(now.duration_since(last).unwrap_or_default())
 }
 
-/// The number of the newest login that systemd's record of a user names. They only go up; some have a letter in front.
-fn newest(record: &str) -> Option<u64> {
+/// Whether systemd's record of a login says that it is at the box's own screen. A system with a desktop of its own (Omarchy)
+/// logs itself in there at each start, and nobody can sit in front of it.
+fn at_the_screen(session: &str) -> bool {
+    session.lines().filter_map(|line| line.strip_prefix("SEAT=")).any(|seat| !seat.is_empty())
+}
+
+/// The number of the newest login that systemd's record of a user names, without those that `skip` means. They only go up;
+/// some have a letter in front.
+fn newest(record: &str, skip: impl Fn(&str) -> bool) -> Option<u64> {
     let sessions = record.lines().find_map(|line| line.strip_prefix("SESSIONS="))?;
-    sessions.split_whitespace().filter_map(|id| id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()).max()
+    sessions
+        .split_whitespace()
+        .filter(|id| !skip(id))
+        .filter_map(|id| id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok())
+        .max()
 }
 
 /// The last login: `read` when it is a new one. The record also changes when an old one ends.
@@ -158,8 +173,11 @@ mod tests {
 
     #[test]
     fn a_login_counts_when_it_begins_and_not_when_it_ends() {
-        assert_eq!(newest("NAME=user\nSESSIONS=289 288 c301 2 1\nACTIVE_SESSIONS=999\n"), Some(301));
-        assert_eq!(newest("NAME=user\n"), None);
+        assert_eq!(newest("NAME=user\nSESSIONS=289 288 c301 2 1\nACTIVE_SESSIONS=999\n", |_| false), Some(301));
+        // Omarchy's desktop logs itself in at each start.
+        assert_eq!(newest("SESSIONS=c301 2 1\n", |id| id == "c301"), Some(2));
+        assert!(at_the_screen("UID=1000\nSEAT=seat0\nVTNR=1\n") && !at_the_screen("UID=1000\nREMOTE=1\nSEAT=\n"));
+        assert_eq!(newest("NAME=user\n", |_| false), None);
         let first = login(None, (288, at(0)));
         assert_eq!(login(Some(first), (288, at(40))), (288, at(0)), "an old one ended");
         assert_eq!(login(Some(first), (289, at(40))), (289, at(40)));

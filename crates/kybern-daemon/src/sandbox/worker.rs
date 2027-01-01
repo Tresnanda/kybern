@@ -21,7 +21,9 @@ use super::service::{BoxInfo, SandboxService, ServiceError, ServiceErrorKind};
 use super::sign_in::at_service;
 use super::sign_in::give::Told;
 use super::stages::logged;
-use super::{BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, place, prepare, probe, recover, set_stage, unreachable};
+use super::{
+    BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, place, prepare, probe, recover, set_stage, systems, unreachable,
+};
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
 
@@ -184,7 +186,8 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
         |error: anyhow::Error| Down::Again { problem: Problem::new(ProblemKind::Internal, format!("{error:#}")).into(), wait: None };
     let mut row = state.store.sandbox_box(handle.id).map_err(store)?.filter(|row| row.deleted_at.is_none()).ok_or(Down::Gone)?;
     let service = left::service_of(state, &row.service, &row.data).map_err(Down::Stop)?;
-    let asked = |error: ServiceError| down(service.as_ref(), error);
+    let system = systems::of(&row);
+    let asked = |error: ServiceError| down(service.as_ref(), error.about(system));
     let step = |step| {
         if show {
             show_step(&state.orchestrator, handle, step);
@@ -213,7 +216,7 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
                 prepare::NoBox::Service(error) => asked(error),
                 prepare::NoBox::SignIn(problem) => Down::Stop(problem),
             })?;
-            let slow = info.service_sign_ins.as_ref().is_none_or(|agents| !agents.is_empty());
+            let slow = !systems::is_standard(&row) || info.service_sign_ins.as_ref().is_none_or(|agents| !agents.is_empty());
             each_thread(&state.orchestrator, handle, |sandbox| sandbox.slow_start = slow);
             let (id, size, account) = (info.id.clone(), info.size.clone(), left::account(state, &row.service));
             let noted = state.store.sandbox_box_update(row.id, |row| {
@@ -264,6 +267,11 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
     let installed = prepare::install(state, service.as_ref(), (row.id, &info), row.data["daemon"].as_str(), begins).await;
     if let Some(mark) = installed.map_err(|problem| Down::Again { problem, wait: None })? {
         state.store.sandbox_box_update(row.id, |row| row.data["daemon"] = mark.into()).map_err(store)?;
+    }
+    let begins = || step(SandboxStep::PreparingBox);
+    let brought = prepare::bring_tools(service.as_ref(), &row, &info, begins).await;
+    if let Some(mark) = brought.map_err(|problem| Down::Again { problem, wait: None })? {
+        state.store.sandbox_box_update(row.id, |row| row.data[systems::TOOLS_MARK] = mark.into()).map_err(store)?;
     }
     at_service::look(state, service.as_ref(), &row, &info).await.map_err(asked)?;
     step(SandboxStep::Connecting);
@@ -601,7 +609,7 @@ pub fn gone(state: &AppState, box_id: Uuid, how: Gone) {
 /// The thread has no box now.
 pub fn no_box(sandbox: &mut ThreadSandbox) {
     sandbox.state = SandboxBoxState::Gone;
-    (sandbox.box_id, sandbox.name, sandbox.checkout) = (None, None, None);
+    (sandbox.box_id, sandbox.name, sandbox.checkout, sandbox.screen) = (None, None, None, None);
     set_stage(sandbox, SandboxStage::Deleted);
 }
 

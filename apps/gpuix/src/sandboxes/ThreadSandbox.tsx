@@ -8,6 +8,8 @@ import { muted, Tip } from '../nav/overlay.tsx'
 import { TEXT } from '../transcript/kit.tsx'
 import { Shimmer } from '../transcript/motion.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
+import { hasDesktop } from '../remote/store.ts'
+import { openTab } from '../tabs/open.ts'
 import { ServiceTile } from './ServiceTile.tsx'
 
 const said = (thread: Thread) => ({ name: sandboxLabel(thread.sandbox!), word: sandboxStateWord(thread.sandbox!), sentence: sandboxSentence(thread.sandbox!) })
@@ -16,8 +18,12 @@ export function SandboxPill({ thread, testId }: { thread: Thread; testId?: strin
   const t = useTheme()
   if (!thread.sandbox) return null
   const { name, sentence } = said(thread)
-  return <Tip label={sentence} side="bottom">
-    <div testId={testId} aria-label={sentence} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 20, paddingLeft: 3, paddingRight: 7, borderRadius: 10, flexShrink: 0, backgroundColor: ink(t, 0.06) }}>
+  // The sandbox has a screen: its name opens it.
+  const open = hasDesktop(thread) ? () => { openTab(thread.id, { kind: 'desktop' }) } : undefined
+  return <Tip label={open ? 'Open desktop' : sentence} side="bottom">
+    <div testId={testId} aria-label={sentence}
+      {...(open ? { role: 'button' as const, tabIndex: 0, onClick: open, onKeyDown: (event: { key?: string }) => { if (event.key === 'enter' || event.key === 'space') open() } } : {})}
+      style={{ display: 'flex', alignItems: 'center', gap: 5, height: 20, paddingLeft: 3, paddingRight: 7, borderRadius: 10, flexShrink: 0, backgroundColor: ink(t, 0.06), ...(open ? { cursor: 'pointer' as const, hover: { backgroundColor: ink(t, 0.12) }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: 0 } } : {}) }}>
       <ServiceTile service={thread.sandbox.service} size={14} />
       <Label color={t.textSecondary} size={12} lineHeight={16} weight={500} truncate style={{ pointerEvents: 'none', maxWidth: 160 }}>{name}</Label>
     </div>

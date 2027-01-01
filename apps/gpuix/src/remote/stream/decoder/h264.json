@@ -1,0 +1,6 @@
+{
+  "toolchain": "wasi-sdk-34",
+  "source": "524a702b6d98f8b9271238fdda9a064a1e6861e7",
+  "wrapper": "e38232daf894de9fcceb815e9d6bff859d4ea9a9fb9088cfa4aafc2cf8d756c1",
+  "wasm": "548044f565e72b90f3d356fdbafabb7b05b6700cb8a19e98356fd5eb572196d7"
+}

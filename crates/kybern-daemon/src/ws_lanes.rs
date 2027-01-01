@@ -135,6 +135,7 @@ const CONTROL: &[&str] = &[
 
 /// Methods that run a subprocess, probe the network or wait on another machine.
 const SLOW: &[&str] = &[
+    "sandbox.wake",
     "usage.summary",
     "providers.list",
     "providers.accounts.usage",

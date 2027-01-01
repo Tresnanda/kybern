@@ -4,8 +4,8 @@ use anyhow::Result;
 use kybern_store::{BoxThreadRow, SandboxBoxRow};
 
 use super::*;
-use crate::sandbox::names;
 use crate::sandbox::sign_in::at_service;
+use crate::sandbox::{names, systems};
 
 fn note_key(thread_id: ThreadId) -> String {
     format!("sandbox_note:{thread_id}")
@@ -31,6 +31,7 @@ impl Orchestrator {
         let mut row = SandboxBoxRow::new(&old.service, old.project_id, names::for_replacement(store, &old)?, now);
         names::go_on(&old, &mut row);
         row.size = old.size.clone();
+        systems::go_on(&old, &mut row);
         row.data["project_dir"] = old.data["project_dir"].clone();
         if let Some(from) = sign_in {
             at_service::choose(&mut row, thread.provider.kind, from);
@@ -56,6 +57,7 @@ impl Orchestrator {
                 box_id: Some(row.id),
                 name: names::shown(&row.name),
                 size: row.size.clone(),
+                system: systems::of(&row).unusual(),
                 sign_in,
                 ..ThreadSandbox::starting(&row.service, now)
             }));
