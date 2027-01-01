@@ -25,8 +25,11 @@ fn env_value(context: &ProbeContext, key: &str) -> Option<String> {
     }
 }
 
+/// Where the harness keeps its login: the home the provider settings name, else this machine's, which Windows calls
+/// `USERPROFILE`.
 fn home_dir(context: &ProbeContext) -> Option<PathBuf> {
-    env_value(context, "HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+    let set = |key: &str| context.env.get(key).filter(|value| !value.is_empty()).map(PathBuf::from);
+    set("HOME").or_else(|| set("USERPROFILE")).or_else(crate::binary::user_home)
 }
 
 async fn run_json(binary: &Path, args: &[&str], context: &ProbeContext) -> Option<(bool, Value)> {
@@ -625,6 +628,22 @@ mod tests {
         let status = json!({"loggedIn": false, "authMethod": "none"});
         assert_eq!(claude_identity_from_status(&status, false).0, AccountStatus::SignedOut);
         assert_eq!(claude_identity_from_status(&status, true).0, AccountStatus::NeedsSignIn);
+    }
+
+    #[tokio::test]
+    async fn a_codex_login_is_found_where_only_windows_names_the_home_folder() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".codex")).unwrap();
+        let auth = json!({"auth_mode": "chatgpt", "tokens": {"id_token": jwt(&json!({"email": "me@example.com"}))}});
+        std::fs::write(home.path().join(".codex/auth.json"), auth.to_string()).unwrap();
+        let context = ProbeContext {
+            binary: Some(home.path().join("no-codex-here")),
+            env: [("USERPROFILE".to_string(), home.path().to_string_lossy().into_owned())].into(),
+            cwd: None,
+        };
+        let (status, identity) = identity(ProviderKind::Codex, &context).await;
+        assert_eq!(status, AccountStatus::SignedIn);
+        assert_eq!(identity.unwrap().email.as_deref(), Some("me@example.com"));
     }
 
     #[test]

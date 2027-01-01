@@ -1,6 +1,5 @@
 // What a machine card says (Settings → Machines, design §5.2), from the machine set's row, the member card the network
 // reported and the machine's own `machines.info`. Pure, so the words are tested without a window.
-import { compareVersions } from '../../../../packages/kybern-client/src/updateRun.ts'
 import { looksGeneratedName, shortMachineName } from '../../../../packages/kybern-client/src/forkMachine.ts'
 import { harnessChips, machineSpecs, osKind, type HarnessChip, type MachineSpecs, type OsKind } from '../../../../packages/kybern-client/src/machineSpecs.ts'
 import type { KeepReachableStatus, MachineCard, MachineInfo } from '../../../../packages/kybern-client/src/types.ts'
@@ -32,7 +31,7 @@ export interface MachineCardModel {
   reaching: boolean
   /** This app reaches it, and the daemon of this computer has no session to it: what goes through the daemon fails. */
   linkDown: boolean
-  /** The machine runs an older version than the one the user is at. */
+  /** The machine runs an older version than the newest one it would take. */
   behind: boolean
   canPause: boolean
   canRename: boolean
@@ -41,15 +40,12 @@ export interface MachineCardModel {
 const OS_NAME: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 export const osName = (os: string | undefined | null) => (os ? OS_NAME[os.toLowerCase()] ?? os : null)
 
-/** An older version than `latest`, dev builds included; a missing or odd one is never "behind". */
-export const isBehind = (version: string | undefined | null, latest: string | undefined | null) => (compareVersions(version, latest) ?? 0) < 0
-
 export function buildCards(input: {
   rows: readonly MachineRow[]
   members: readonly MachineCard[]
   infos: Record<string, MachineInfo | false>
-  /** The version of the machine the user is at: the newest this window can compare with. */
-  latest?: string | null
+  /** The machines that run an older version than they would take (`updateAll/plan.ts`). */
+  behind?: ReadonlySet<string>
   now?: number
 }): MachineCardModel[] {
   const cards = new Map(input.members.map((card) => [card.machine_id, card]))
@@ -85,7 +81,7 @@ export function buildCards(input: {
       specs: machineSpecs(info),
       harnesses: harnessChips(info && info.harnesses?.length ? info.harnesses : harnesses),
       harnessesKnown: !!(info && info.harnesses) || !!card?.harnesses,
-      behind: !row.isLocal && isBehind(version, input.latest),
+      behind: !row.isLocal && !!input.behind?.has(row.machineId),
       canPause: row.member && !row.isLocal,
       canRename: row.member,
     }

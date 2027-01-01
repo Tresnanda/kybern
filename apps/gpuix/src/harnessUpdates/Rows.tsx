@@ -71,12 +71,15 @@ type TriggerHandlers = { onMouseEnter?: Handler; onMouseLeave?: Handler; onMouse
  * One row: tile, name, capsule. `onOpen` makes the tile and name a button (Kybern's row opens its release details); `menu` is
  * the context menu's items; `tip` is the capsule's tooltip (a failed update's next step).
  */
-export function UpdateListRow({ testId, label, tile, name, capsule, onOpen, menu, tip }: {
+export function UpdateListRow({ testId, label, tile, name, detail, failed = false, capsule, onOpen, menu, tip }: {
   testId: string
   /** The row's accessible name: "Claude Code 2.1.330 is out". */
   label: string
   tile: ReactNode
   name: string
+  /** What the row can't say with its name alone: what a machine updates, or how far it is. */
+  detail?: string
+  failed?: boolean
   capsule: ReactNode
   onOpen?: () => void
   menu?: ReactNode
@@ -88,15 +91,19 @@ export function UpdateListRow({ testId, label, tile, name, capsule, onOpen, menu
   const body = (
     <div testId={onOpen ? `${testId}-open` : undefined} role={onOpen ? 'button' : undefined} aria-label={onOpen ? label : undefined} tabIndex={onOpen ? 0 : undefined}
       onClick={onOpen} onKeyDown={onOpen ? (e) => { if (e.key === 'enter' || e.key === 'space') onOpen() } : undefined}
-      style={{ display: 'flex', alignItems: 'center', gap: 10, flexGrow: 1, flexShrink: 1, minWidth: 0, height: CARD.rowHeight, cursor: onOpen ? 'pointer' : 'default' }}>
+      style={{ display: 'flex', alignItems: 'center', gap: 10, flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: CARD.rowHeight, cursor: onOpen ? 'pointer' : 'default' }}>
       {tile}
-      <Label color={t.text} size={13} lineHeight={18} weight={500} truncate style={{ flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>{name}</Label>
+      <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
+        <div style={{ display: 'flex', minWidth: 0, ...(failed ? { paddingTop: 6 } : {}) }}><Label color={t.text} size={13} lineHeight={18} weight={500} truncate style={{ flexShrink: 1, minWidth: 0 }}>{name}</Label></div>
+        {/* A reason is read whole; a list of agents may end in an ellipsis. */}
+        {detail && <div testId={`${testId}-detail`} style={{ display: 'flex', minWidth: 0, ...(failed ? { paddingBottom: 6 } : {}) }}><Label color={failed ? t.red : t.textSecondary} size={12} lineHeight={15} truncate={!failed} style={{ flexShrink: 1, minWidth: 0 }}>{detail}</Label></div>}
+      </div>
     </div>
   )
   return (
     <div testId={testId} role="group" aria-label={label}
       onAuxClick={menu ? (e: { isRightClick?: boolean; button?: number; x?: number; y?: number }) => { if (e.isRightClick || e.button === 2) setAt({ x: e.x ?? 0, y: e.y ?? 0 }) } : undefined}
-      style={{ display: 'flex', alignItems: 'center', gap: 10, height: CARD.rowHeight, flexShrink: 0, paddingLeft: 8, paddingRight: 10, borderRadius: CARD.rowRadius, hover: { backgroundColor: c.ink(t.variant === 'dark' ? 0.06 : 0.045) } }}>
+      style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: CARD.rowHeight, flexShrink: 0, paddingLeft: 8, paddingRight: 10, borderRadius: CARD.rowRadius, hover: { backgroundColor: c.ink(t.variant === 'dark' ? 0.06 : 0.045) } }}>
       {body}
       {/* The next step (a failed update, what Restart does) is the capsule's tooltip: it is about that action. */}
       {tip ? <Tip label={tip} side="top" size={CAPSULE.minWidth}>{capsule as ReactElement}</Tip> : capsule}
@@ -106,14 +113,14 @@ export function UpdateListRow({ testId, label, tile, name, capsule, onOpen, menu
 }
 
 /** A harness's row: its logo, its name, Update (Retry after a failed attempt), and Skip This Version in the context menu. */
-export function HarnessUpdateRow({ row, starting }: { row: UpdateRow; starting: readonly ProviderKind[] }) {
+export function HarnessUpdateRow({ row, starting, onUpdate = () => void updateHarnesses([row.kind]) }: { row: UpdateRow; starting: readonly ProviderKind[]; onUpdate?: () => void }) {
   const busy = row.busy || starting.includes(row.kind)
   const action = row.failed ? 'Retry' : 'Update'
   return (
     <UpdateListRow testId={`harness-update-${row.kind}`} label={row.text} name={row.name}
       tile={<UpdateTile><ProviderMark kind={row.kind} size={18} /></UpdateTile>}
       tip={row.failed && !busy ? FAILED_UPDATE_LINE : undefined}
-      capsule={<UpdateCapsule testId={`harness-update-${row.kind}-update`} label={busy ? `Updating ${row.name}` : `${action} ${row.name}`} busy={busy} onClick={() => void updateHarnesses([row.kind])}>{action}</UpdateCapsule>}
+      capsule={<UpdateCapsule testId={`harness-update-${row.kind}-update`} label={busy ? `Updating ${row.name}` : `${action} ${row.name}`} busy={busy} onClick={onUpdate}>{action}</UpdateCapsule>}
       menu={<MenuItem id="skip" testId={`harness-update-${row.kind}-skip`} label="Skip This Version" onSelect={() => dismissHarness(row.kind)} />} />
   )
 }

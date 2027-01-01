@@ -1054,6 +1054,8 @@ pub struct HarnessUpdateParams {
     pub kind: ProviderKind,
 }
 method!(HarnessUpdatesRun, "harness_updates.run", Some(Scope::OrchestrationOperate), HarnessUpdateParams, HarnessUpdate);
+// Asks the version feeds now instead of once a day, and answers with the list. Installs nothing (`features::HARNESS_CHECK_V1`).
+method!(HarnessUpdatesCheck, "harness_updates.check", Some(Scope::OrchestrationOperate), Empty, HarnessUpdatesResult);
 
 /// Sent with the whole list whenever a harness's update record changes: a version check found a newer
 /// version, or an update started, waited or finished.
@@ -6770,6 +6772,7 @@ registry!(
     HarnessUpdatesList,
     HarnessUpdatesRun,
     HarnessUpdatesRunAll,
+    HarnessUpdatesCheck,
     DaemonUpdateStatusMethod,
     DaemonUpdateCheck,
     DaemonUpdateRun,

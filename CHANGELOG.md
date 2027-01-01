@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.36.0-dev.11
+
+<!-- kybern-release-title: Update everything in one click -->
+<!-- kybern-release-summary: One button updates Kybern and every agent on all your machines. -->
+
+- **Update all your machines in one click.** The update button at the bottom left now covers every machine: its agents first, then Kybern, and the app you are using last. Running threads finish first, and offline machines are skipped.
+- **Update all agents everywhere** from Settings → Agents, and Kybern on every machine from Settings → Machines. When nothing is behind, the button checks for updates.
+- **Every agent is listed** on the Sandboxes page in Settings, Antigravity included, with a button to sign in.
+- **Fixed:** a Codex login in the terminal of a Windows PC joins its account instead of showing as "Terminal login".
+- **Fixed:** marking a thread of another machine as done, or pinning or renaming it, no longer shows it twice, with rows that stay stuck in the sidebar.
+
 ## 0.36.0-dev.10
 
 <!-- kybern-release-title: Steer agents in sandboxes -->

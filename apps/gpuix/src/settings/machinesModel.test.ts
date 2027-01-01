@@ -2,29 +2,17 @@ import { expect, test } from 'bun:test'
 import type { KeepReachableStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
 import type { MachineRow } from '../machines/index.ts'
 import { footerText } from '../machines/format.ts'
-import { buildCards, doctorRows, doctorSummary, isBehind, outboxRows, reachableRow, unnamedMachines } from './machinesModel.ts'
+import { buildCards, doctorRows, doctorSummary, outboxRows, reachableRow, unnamedMachines } from './machinesModel.ts'
 
 const row = (over: Partial<MachineRow> & { machineId: string; name: string }): MachineRow => ({ status: 'online', offline: false, isLocal: false, glyph: { letter: over.name[0]!, hue: 10 }, showGlyph: true, member: true, paused: false, ...over })
 const member = (over: Partial<MachineCard> & { machine_id: string; name: string }): MachineCard => ({ os: 'linux', status: 'online', ...over })
-
-test('versions compare by number, never by text', () => {
-  expect(isBehind('0.18.2', '0.19.0')).toBe(true)
-  expect(isBehind('0.9.0', '0.19.0')).toBe(true)
-  expect(isBehind('0.19.0', '0.19.0')).toBe(false)
-  expect(isBehind('0.20.0', '0.19.0')).toBe(false)
-  expect(isBehind('0.19.0-rc1', '0.19.0')).toBe(true)
-  expect(isBehind('0.36.0-dev.7', '0.36.0-dev.8')).toBe(true)
-  expect(isBehind('0.36.0-dev.8', '0.36.0-dev.8')).toBe(false)
-  expect(isBehind(undefined, '0.19.0')).toBe(false)
-  expect(isBehind('dev', '0.19.0')).toBe(false)
-})
 
 test('a card: status, facts, harnesses, relay name, and whether it is behind', () => {
   const cards = buildCards({
     rows: [row({ machineId: 'mac', name: 'This Mac', isLocal: true, version: '0.19.0' }), row({ machineId: 'vps', name: 'VPS', status: 'relaying', version: '0.18.0' }), row({ machineId: 'sat', name: 'satyamas', status: 'offline', offline: true, lastSeenAt: 0 })],
     members: [member({ machine_id: 'mac', name: 'Mac', os: 'macos' }), member({ machine_id: 'vps', name: 'VPS', ts_name: 'vps.tail.ts.net', relay_via: 'mac', harnesses: [{ kind: 'claude-code', available: true, signed_in: false }] }), member({ machine_id: 'sat', name: 'satyamas', os: 'windows', status: 'offline' })],
     infos: { sat: { cpu: { model: 'Ryzen', logical_cores: 12 } } },
-    latest: '0.19.0',
+    behind: new Set(['mac', 'vps']),
     now: 3 * 3600_000,
   })
   const [mac, vps, sat] = cards

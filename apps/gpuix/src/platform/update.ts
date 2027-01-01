@@ -246,6 +246,15 @@ export async function readTrack(current: string, track: UpdateTrack, feeds: Feed
   return compareVersions(newest.version, current) > 0 ? newest : null
 }
 
+/** The newest release of each track, whatever this app runs: what other machines can be behind (`updateAll/`). Throws when no feed answers. */
+export async function newestReleases(feeds: Feeds = feed(), fetcher: typeof fetch = fetch): Promise<{ stable: string | null; dev: string | null }> {
+  const read = (endpoints: string[]) => (endpoints.length ? readManifest(endpoints, fetcher).then(release => release?.version ?? null) : Promise.resolve(null))
+  const [stable, dev] = await Promise.allSettled([read(feeds.stable), read(feeds.dev)])
+  // The dev feed is missing until the first dev release.
+  if (stable.status === 'rejected') throw stable.reason
+  return { stable: stable.value, dev: dev.status === 'fulfilled' ? dev.value : null }
+}
+
 const storedTrack = (): UpdateTrack => readPref<UpdateTrack>(TRACK_KEY, 'stable') === 'dev' ? 'dev' : 'stable'
 function rememberTrack(track: UpdateTrack) {
   try { if (storedTrack() !== track) writePref(TRACK_KEY, track) } catch { /* the next check asks the daemon again */ }
@@ -428,10 +437,40 @@ async function prepareInstall(update: Pending, onProgress: (progress: number | n
   }
 }
 
+/** A release "Update all" downloaded and verified, waiting for its turn: Restart uses it instead of downloading again. */
+let prepared: { version: string; apply: () => Promise<void> } | null = null
+
+/**
+ * Download and verify the pending release without restarting: "Update all" updates this app last. Answers `null` once
+ * `installAppUpdate` only has to swap it in, or the sentence that says why it cannot.
+ */
+export async function prepareAppUpdate(): Promise<string | null> {
+  if (checkInFlight) await checkInFlight
+  const update = pending
+  if (!update || state.manual) return 'There is no update to install on this computer.'
+  // Another machine asked for the same update, and that one restarts the app by itself.
+  if (prepared?.version === update.version || requestedInFlight) return null
+  installInFlight ??= downloadUpdate(update).finally(() => { installInFlight = null })
+  await installInFlight
+  return state.errorKind === 'install' ? state.error : null
+}
+
+async function downloadUpdate(update: Pending) {
+  set({ phase: 'installing', progress: null, error: null, errorKind: null })
+  try {
+    prepared = { version: update.version, apply: await prepareInstall(update, (progress) => set({ progress })) }
+    set({ phase: 'available', progress: null })
+  } catch (error) {
+    set({ phase: 'available', progress: null, error: describe(error), errorKind: 'install' })
+  }
+}
+
 async function runUpdateInstall(update: Pending) {
   set({ phase: 'installing', progress: null, error: null, errorKind: null })
   try {
-    const apply = await prepareInstall(update, (progress) => set({ progress }))
+    const ready = prepared?.version === update.version ? prepared.apply : null
+    prepared = null
+    const apply = ready ?? await prepareInstall(update, (progress) => set({ progress }))
     await apply()
   } catch (error) {
     set({ phase: 'available', progress: null, error: describe(error), errorKind: 'install' })

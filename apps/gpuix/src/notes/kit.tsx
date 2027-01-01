@@ -51,13 +51,13 @@ export function ProjectDot({ projectId }: { projectId: string | null | undefined
 }
 
 /** `ChecklistRing`: the done share over a faint track (12px). */
-export function Ring({ done, total, color }: { done: number; total: number; color: string }) {
+export function Ring({ done, total, color, size = 12 }: { done: number; total: number; color: string; size?: number }) {
   const share = total > 0 ? Math.min(1, done / total) : 0
   const r = 4.75
   const c = 2 * Math.PI * r
   const track = `<circle cx="6" cy="6" r="${r}" fill="none" stroke="#000" stroke-opacity="0.32" stroke-width="1.4"/>`
   const arc = share > 0 ? `<circle cx="6" cy="6" r="${r}" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="${(share * c).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 6 6)"/>` : ''
-  return <svg source={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">${track}${arc}</svg>`} style={{ width: 12, height: 12, flexShrink: 0, color }} />
+  return <svg source={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">${track}${arc}</svg>`} style={{ width: size, height: size, flexShrink: 0, color }} />
 }
 
 /** The same color fully transparent, so gradients fade without a grey cast. */

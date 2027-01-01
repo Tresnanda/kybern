@@ -806,7 +806,8 @@ export function Tip({
   label = shortcutLabel(label)
   const caps = shortcut && keyCaps(shortcut)
   const vertical = side === 'left' || side === 'right'
-  const extent = vertical ? (caps?.length ? TIP_KBD_HEIGHT : TIP_HEIGHT) : tipWidth(label, caps)
+  const lines = label.split('\n')
+  const extent = vertical ? (caps?.length ? TIP_KBD_HEIGHT : TIP_HEIGHT) : Math.max(...lines.map((line) => tipWidth(line, caps)))
   const alignOffset = Math.round((size - extent) / 2)
   return (
     <div style={{ display: 'flex', position: 'relative', alignItems: 'start', flexShrink: 0 }}>
@@ -841,9 +842,9 @@ export function Tip({
             pointerEvents: 'none',
           }}
         >
-          <Label color={t.text} size={13} lineHeight={17} style={{ whiteSpace: 'nowrap' }}>
-            {label}
-          </Label>
+          <div style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+            {lines.map((line, i) => <Label key={i} color={t.text} size={13} lineHeight={17} style={{ whiteSpace: 'nowrap' }}>{line}</Label>)}
+          </div>
           {caps && <Kbd keys={shortcut!} />}
         </PopupLayer>
       )}

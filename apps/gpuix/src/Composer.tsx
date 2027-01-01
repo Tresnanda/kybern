@@ -57,6 +57,7 @@ import { Icon } from './icons.tsx'
 import { MatrixLoader } from './MatrixLoader.tsx'
 import { Spinner } from './kit/Spinner.tsx'
 import { upsert as upsertTask } from './tasks/store.ts'
+import { asListed } from './machines/merged.ts'
 import { localClient, requireThreadClient, ownProjectId, type StateThread, getState, refreshLists, setThreadOpen, usePaneCompact, focusPane, getFocusedPaneId, usePaneAccess, getPane, selectPaneThread, setPane, set, useApp, machineOfThreadId } from './state.ts'
 import { newChatProject } from './nav/recentProjects.ts'
 import { FONT_UI } from './theme.ts'
@@ -242,7 +243,7 @@ function ThreadComposer({ thread, placeholderEnter }: { thread: StateThread; pla
     const switched = await requireThreadClient(threadId, thread.machineId).call('coordinator.switch_harness', { project_id: thread.coordinator_project_id!, provider: next, model, effort, permission_mode: permission })
     if (owner !== activeEnvironment()) return
     const state = pane.get()
-    set({ threads: state.threads.map(t => t.id === switched.id ? switched : t) })
+    set({ threads: state.threads.map(t => t.id === switched.id && t.machineId === thread.machineId ? asListed(t, switched) : t) })
     if (state.open.thread?.id === switched.id) setThreadOpen(switched.id, { ...state.open, thread: switched })
     await loadTarget(switched.id)
   }

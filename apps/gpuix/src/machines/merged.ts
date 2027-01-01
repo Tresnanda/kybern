@@ -181,5 +181,12 @@ export function withoutMovedCopies<T extends MovingThread>(threads: T[], hasMach
 /** Pinned first, then newest: the order the sidebar lists threads in. */
 export const byPinnedThenNewest = (a: Thread, b: Thread) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at)
 
+/** A daemon's answer about a listed thread, as the app lists it. The answer doesn't say which machine it came from: listed as it is,
+ *  another machine's thread would count as a local one, and the next merge would list it twice. */
+export const asListed = (listed: StateThread, answer: Thread): StateThread =>
+  listed.machineId
+    ? { ...answer, project_id: listed.project_id, machineId: listed.machineId, ...(listed.ownProjectId ? { ownProjectId: listed.ownProjectId } : {}) }
+    : answer
+
 /** A thread's project on the machine that owns it. */
 export const ownProjectOf = (thread: Pick<StateThread, 'project_id' | 'ownProjectId'>) => thread.ownProjectId ?? thread.project_id
