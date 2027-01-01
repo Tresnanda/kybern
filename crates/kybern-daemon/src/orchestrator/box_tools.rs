@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::sandbox_tools::{PULL_REQUEST_TOOL, ToolCall};
 use super::*;
+use crate::computer::ComputerUse;
 use crate::sandbox::allow::TOOLS;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
@@ -95,6 +96,9 @@ pub(crate) fn definitions(blocks: bool) -> Vec<NativeToolDefinition> {
             properties.retain(|name, _| !without.contains(&name.as_str()));
         }
     }
+    if crate::screen::display::driver().is_some() {
+        tools.extend(ComputerUse::sandbox_tool_definitions());
+    }
     tools.push(NativeToolDefinition {
         name: PULL_REQUEST_TOOL.into(),
         description: concat!(
@@ -134,6 +138,15 @@ impl Orchestrator {
     ) -> Result<Value> {
         let thread = self.inner.store.thread_get(thread_id)?.ok_or_else(|| anyhow!("native tool caller thread no longer exists"))?;
         let session = live.session_instance_id;
+        if ComputerUse::is_tool(name) {
+            let acts = ComputerUse::acts(name, &arguments);
+            let turn = self
+                .inner
+                .screens
+                .computer_call(&self.inner.store, thread_id, thread.provider_session_id.as_deref(), call_id, acts)
+                .await?;
+            return self.computer_call(&thread, turn_id, live, session, name, arguments, Some(turn)).await;
+        }
         if HERE.contains(&name) {
             return self.dispatch_native_tool(&thread, turn_id, live, session, name, arguments).await;
         }

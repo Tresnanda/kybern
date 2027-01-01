@@ -664,9 +664,33 @@ web view ──loopback relay (another machine's page only)──> home daemon �
   without input. Without an agent nothing about control is shown, and a person's input holds the screen just the same. The
   desktop app shows it in a pill at the bottom of the tab: what the agent does now, and Take over or Hand back (⌘. or Ctrl+.,
   which never reach the box while an agent uses the screen).
-- **Agents wait** (`hold.rs`): commands such as `xdotool` come first on the `PATH` of every session in a box as a script that
-  waits, does nothing and says why; instabox's own tools are held through its lock. A program that talks to X11 or the
-  compositor itself, and a browser driven over its debugging port, are **not** held.
+- **What agents use it with**: Kybern's own `kybern_computer_*` tools, the ones they have on a person's computer (`computer/`), so every
+  harness gets them the way it gets the others, and `@Computer` works. `ComputerUse::in_sandbox` is what differs. It is the agent's own
+  computer, so nobody is asked about an app, no setting turns it off, and it uses the real pointer, which browsers on Linux insist on. Behind the
+  tools is the CuaDriver that the box came with (`computer/cua/sandbox.rs`), one for the box, started by the first call and stopped after
+  ten minutes; in an instabox through instabox's wrapper. Kybern installs none. The set leaves out `help` and `note`, the `mode` and
+  the `menu` step: 4 KB instead of 6, where CuaDriver's own 66 tools are 229 KB. An agent's calls run one after the other, because models send several at once
+  and each tells what changed in the window. Where Codex and OpenCode have instabox's `computer-use`, it is switched off for the session, so nobody has two.
+
+  | Box | The tools |
+  | --- | --- |
+  | instabox Standard and Android | yes |
+  | Omarchy | no. instabox has no computer-use program for it, and CuaDriver can't aim at one window under Wayland |
+  | t3os | no. It gives Claude Code and Codex its own `desktop` server, with a screen for each session |
+  | Boat | only if the box daemon has a `DISPLAY` and the box has CuaDriver, which Kybern doesn't install |
+
+- **One agent at a time** (`turns.rs`, a value without a clock). An agent that acts has the screen; the others wait for 45 seconds and
+  are then told who has it. It is free when that agent's turn ends or after a minute without an action, and who waited first is next.
+  A person comes before all of them, also between two steps of one call, and the agent that they interrupted goes on first. Who had to
+  wait does nothing and looks again, because its picture is old. Looking needs no turn. Nothing of this is stored, so after a crash or a
+  restart the screen is free. Claude Code says which call of the conversation a tool call is, so its subagents take turns too;
+  their shell commands can't be told apart and count as the main agent's.
+- **Agents wait** (`hold.rs`): commands such as `xdotool` come first on the `PATH` of every session in a box as a script that asks
+  the box daemon (`kybern screen-turn`), and does nothing and says why when it isn't their turn. instabox's own tools are held through
+  its lock, and who takes control in instabox's viewer holds Kybern's agents too. A program that talks to X11 or the compositor itself,
+  one that is called by its path, and a browser driven over its debugging port are **not** held.
+- **The pill** names the agent of another thread by that thread's title. `State.agent.call` is what it does now, in the words of
+  `screenAction` (`workRun.ts`), which never repeat what is typed.
 - **Nothing piles up.** Every hop has one message in hand. The engine takes the next picture only when the client's
   acknowledgements say that the line is free, and always of what the screen shows then. Pictures have a connection of their own,
   so they never stand in front of a call in a queue here; they do share the line. Where the line carries much less than the

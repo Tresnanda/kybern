@@ -22,6 +22,11 @@ use tokio::io::AsyncWriteExt as _;
 const OVERRIDE: &str = "KYBERN_SCREEN_DISPLAY";
 /// instabox's own command for its desktop: it starts it, sizes it on Wayland and keeps who controls it.
 const INSTABOX: &str = "/usr/local/bin/instabox-desktop";
+/// instabox's wrapper around CuaDriver: it starts the desktop, and refuses to act while a person has control there.
+pub const INSTABOX_COMPUTER_USE: &str = "/usr/local/bin/instabox-computer-use";
+pub const CUA_DRIVER: &str = "/usr/local/bin/cua-driver";
+/// instabox's lock lasts this long after who has control last said so.
+const INSTABOX_LASTS: u64 = 30;
 const INSTABOX_WAYLAND: &str = "/etc/instabox/desktop-wayland-v1";
 const T3OS: &str = "/usr/local/bin/t3os-space";
 const T3OS_SESSIONS: &str = "/tmp/t3os-spaces";
@@ -97,6 +102,96 @@ pub fn kind() -> Option<SandboxScreen> {
         return Some(SandboxScreen::Own);
     }
     (Path::new(INSTABOX).exists() || usual_display().is_some()).then_some(SandboxScreen::Shared)
+}
+
+/// The program that gives agents the screen, behind the `kybern_computer_*` tools (`computer/cua/sandbox.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Driver {
+    Instabox,
+    Direct { display: String },
+}
+
+/// What there is of it in this box, without starting anything.
+///
+/// Only where CuaDriver is installed and works: on X11. Omarchy's Hyprland has no program of this kind (instabox: "no
+/// computer-use agents"), and CuaDriver can't click into one window under Wayland. t3os gives Claude Code and Codex a server of its own,
+/// `desktop`, with a screen for each session.
+pub fn driver() -> Option<Driver> {
+    if cfg!(test) && overridden().is_none() || !cfg!(target_os = "linux") {
+        return None;
+    }
+    let direct = |display: String| Path::new(CUA_DRIVER).exists().then_some(Driver::Direct { display });
+    if let Some(display) = overridden() {
+        return direct(display);
+    }
+    if Path::new(INSTABOX_WAYLAND).exists() || Path::new(T3OS).exists() {
+        return None;
+    }
+    if Path::new(INSTABOX).exists() {
+        // The same name has stood for another program, with other tools.
+        let wraps = std::fs::read_to_string(INSTABOX_COMPUTER_USE).is_ok_and(|wrapper| wrapper.contains("cua-driver"));
+        return wraps.then_some(Driver::Instabox);
+    }
+    direct(usual_display()?)
+}
+
+/// The command that serves CuaDriver on the screen here, once that runs.
+pub async fn start_driver() -> Result<tokio::process::Command> {
+    let driver = driver().context("This sandbox has no screen that agents can use.")?;
+    // The first one in a box that came without a desktop waits for it to be installed, which goes on without this call.
+    match tokio::time::timeout(super::turns::PATIENCE, find(None, None)).await {
+        Ok(found) => found.context("The screen didn't start.")?,
+        Err(_) => bail!("The screen is still being set up. Try again in half a minute."),
+    };
+    let mut command = match driver {
+        Driver::Instabox => tokio::process::Command::new(INSTABOX_COMPUTER_USE),
+        Driver::Direct { display } => {
+            let mut command = tokio::process::Command::new(CUA_DRIVER);
+            command.env("DISPLAY", display).env_remove("WAYLAND_DISPLAY");
+            command
+        }
+    };
+    // Without its own pointer, which it draws over the screen: the real one is the one to watch.
+    command.args(["mcp", "--no-overlay"]);
+    Ok(command)
+}
+
+/// The key ([`Target::key`]) of the screen that the agents of this box share, without starting it.
+pub fn shared() -> Option<String> {
+    if let Some(display) = overridden() {
+        return Some(display);
+    }
+    if cfg!(test) {
+        return Some(":0".into());
+    }
+    if Path::new(INSTABOX_WAYLAND).exists() {
+        return Some("wayland".into());
+    }
+    if Path::new(T3OS).exists() {
+        return T3OS_MAIN.into_iter().find(|display| runs(display)).map(str::to_owned);
+    }
+    if Path::new(INSTABOX).exists() {
+        return Some(":1".into());
+    }
+    usual_display()
+}
+
+/// A person took control of this screen in instabox's own viewer, or here.
+pub fn person_at_instabox(key: &str) -> bool {
+    if overridden().is_some() || cfg!(test) || !matches!(key, ":1" | "wayland") || !Path::new(INSTABOX).exists() {
+        return false;
+    }
+    let lock = std::fs::read_to_string(runtime_dir().join("instabox-control")).unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    is_persons(&lock, now)
+}
+
+/// `human <who> <since>`, renewed while they are there.
+fn is_persons(lock: &str, now: u64) -> bool {
+    let mut words = lock.split_whitespace();
+    words.next() == Some("human")
+        && words.next().is_some()
+        && words.next().and_then(|since| since.parse().ok()).is_some_and(|since: u64| now.saturating_sub(since) <= INSTABOX_LASTS)
 }
 
 fn usual_display() -> Option<String> {
@@ -445,6 +540,14 @@ mod tests {
         assert_eq!(own_in(&root, "cccc-3"), None, "not a display");
         assert_eq!(own_in(&root, "../by-key/aaaa-1"), None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn instaboxs_lock_counts_while_it_is_renewed() {
+        assert!(is_persons("human abc 1000\n", 1030));
+        for lock in ["human abc 1000", "agent", "", "human abc", "human abc soon"] {
+            assert!(!is_persons(lock, 1031), "{lock}");
+        }
     }
 
     fn tempfile_dir() -> PathBuf {

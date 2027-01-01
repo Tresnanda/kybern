@@ -290,8 +290,14 @@ pub(crate) struct DriverClient {
 impl DriverClient {
     pub(crate) async fn start(installation: &Installation, show_cursor: bool) -> Result<Self> {
         let mut command = Command::new(&installation.binary);
+        command.arg("mcp");
+        Self::over(command, show_cursor).await
+    }
+
+    /// A client of the server that `command` starts.
+    pub(crate) async fn over(mut command: Command, show_cursor: bool) -> Result<Self> {
+        let program = command.as_std().get_program().to_string_lossy().into_owned();
         command
-            .arg("mcp")
             .envs(DAEMON_ENV.iter().copied())
             .env_remove("CUA_DRIVER_PERMISSION_MODE")
             .env_remove("CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS")
@@ -299,7 +305,7 @@ impl DriverClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        let mut child = command.spawn().with_context(|| format!("start {}", installation.binary.display()))?;
+        let mut child = command.spawn().with_context(|| format!("start {program}"))?;
         let tag = child.id().map_or_else(|| "0".to_owned(), |id| id.to_string());
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("CuaDriver stdin is unavailable"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("CuaDriver stdout is unavailable"))?;

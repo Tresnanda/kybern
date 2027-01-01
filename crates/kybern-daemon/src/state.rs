@@ -66,7 +66,7 @@ pub struct Inner {
     /// Preview file and proxy tickets (ADE-34).
     pub previews: Arc<crate::previews::tickets::PreviewTickets>,
     /// In a box: its screen, for the people who look at it.
-    pub screens: crate::screen::Screens,
+    pub screens: Arc<crate::screen::Screens>,
     /// Started by the desktop app, whose bundle owns this binary.
     pub desktop_managed: std::sync::atomic::AtomicBool,
     /// This state belongs to a `kybernd` process (`run`), not to a test harness: the process may be
@@ -189,6 +189,7 @@ impl AppState {
         let terminals = TerminalManager::default();
         let native_tools = crate::native_tools_mcp::NativeToolsGateway::default();
         let previews = Arc::new(crate::previews::tickets::PreviewTickets::new());
+        let screens = Arc::<crate::screen::Screens>::default();
         // The network comes first: remote delegation reaches other machines through it.
         let network = Arc::new(crate::network::Network::new(&paths.root, &store, &environment_id, tailscale, timing));
         native_tools.mcp().attach_network(network.clone());
@@ -204,6 +205,7 @@ impl AppState {
         let orchestrator = Orchestrator::new(store.clone(), drivers.clone(), events.clone(), paths.clone(), settings.clone())
             .with_terminal_manager(terminals.clone())
             .with_previews(previews.clone())
+            .with_screens(screens.clone())
             .with_remote_hub(hub)
             .with_login_broker(login_broker.clone());
         let box_home = in_box.then(Arc::<crate::sandbox::box_mode::HomeLine>::default);
@@ -262,7 +264,7 @@ impl AppState {
                 skill_homes: Default::default(),
                 plugin_runtime: Default::default(),
                 previews,
-                screens: Default::default(),
+                screens,
                 desktop_managed: std::sync::atomic::AtomicBool::new(false),
                 process_owned: std::sync::atomic::AtomicBool::new(false),
                 restart_pending: std::sync::atomic::AtomicBool::new(false),

@@ -548,11 +548,6 @@ impl Orchestrator {
             ContentPart::ThreadReference { title, .. } => {
                 Some(format!("[the Kybern thread \"{title}\", which can't be read from this sandbox]"))
             }
-            ContentPart::Mention { path, .. } if path == crate::computer::MENTION_PATH => Some(
-                "[@Computer] The user asked you to use apps on their computer, which an agent in a sandbox can't do. \
-Tell them so; a thread on their own machine can."
-                    .to_string(),
-            ),
             _ => None,
         };
         let copy = items.as_ref().unwrap_or(message);

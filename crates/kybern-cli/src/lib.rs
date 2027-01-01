@@ -18,6 +18,7 @@ mod sandbox_connect;
 mod sandbox_sign_ins;
 mod sandboxes;
 mod schedules;
+mod screen_turn;
 mod skill_sync;
 mod spaces;
 mod utilities;
@@ -341,6 +342,12 @@ enum Cmd {
         /// The opener's own arguments.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+    /// How commands that use a sandbox's screen wait for their turn on it.
+    #[command(hide = true)]
+    ScreenTurn {
+        /// The command that waits, such as `xdotool`.
+        name: String,
     },
     /// The stdio MCP server Antigravity starts to reach Kybern's tools. Inert outside a Kybern session.
     #[command(hide = true)]
@@ -1957,6 +1964,9 @@ pub async fn run() -> Result<()> {
     if let Cmd::OpenUrl { opener, args } = &cli.cmd {
         return open_url::run(opener, args).await;
     }
+    if let Cmd::ScreenTurn { name } = &cli.cmd {
+        return screen_turn::run(name).await;
+    }
     // Speaks MCP on stdio to `agy` and to its own session's gateway.
     if matches!(cli.cmd, Cmd::McpBridge) {
         return mcp_bridge::run().await;
@@ -1984,6 +1994,7 @@ pub async fn run() -> Result<()> {
         Cmd::ImagePreview { .. } => unreachable!("local image helper handled before connecting"),
         Cmd::Askpass { .. } => unreachable!("askpass handled before connecting"),
         Cmd::OpenUrl { .. } => unreachable!("open-url handled before connecting"),
+        Cmd::ScreenTurn { .. } => unreachable!("screen-turn handled before connecting"),
         Cmd::McpBridge => unreachable!("mcp-bridge handled before connecting"),
         Cmd::Credentials { .. } => unreachable!("credentials handled before connecting"),
         Cmd::Requests { cmd } => requests::requests(&client, cmd).await?,

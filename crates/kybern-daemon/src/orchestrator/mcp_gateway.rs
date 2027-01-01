@@ -112,7 +112,10 @@ impl Orchestrator {
         servers: Vec<String>,
     ) -> Option<McpGatewaySession> {
         let native = self.inner.native_tools.as_ref()?;
-        let token = token.filter(|_| !servers.is_empty())?;
+        // instabox gives Codex and OpenCode the same program under this name. Beside Kybern's tools it would be there twice, and the
+        // second one goes past the turns that agents take on the screen.
+        let twice = crate::screen::display::driver().is_some().then(|| "computer-use".to_owned());
+        let token = token.filter(|_| !servers.is_empty() || twice.is_some())?;
         let binding = native.mcp().bind(Binding {
             thread_id: thread.id,
             thread_key: thread.id.to_string(),
@@ -127,7 +130,8 @@ impl Orchestrator {
             token: token.to_string(),
             peer: None,
         });
-        Some(self.session_on_relay(native, thread, &binding, servers.clone(), servers).await)
+        let replaced = servers.iter().cloned().chain(twice).collect();
+        Some(self.session_on_relay(native, thread, &binding, servers, replaced).await)
     }
 
     /// `names` on this daemon's relay, as the thread's harness takes them.

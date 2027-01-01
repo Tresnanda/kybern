@@ -16,6 +16,8 @@
 //! the screen when the client's acknowledgements say that the line is free, so on a slow line it takes fewer, always of what
 //! the screen shows then. On a line that is much slower than it expected, another engine begins with less ([`Screen::slower`]).
 //!
+//! **Agents take turns** ([`turns`]): one acts at a time on a screen that they share, and a person comes before all of them.
+//!
 //! **A new size** needs a new engine. The client's connection stays: it sees a picture of another size.
 //!
 //! Nothing here writes to the log what a person typed, copied or sees.
@@ -25,6 +27,7 @@ pub mod display;
 mod engine;
 pub mod files;
 pub mod hold;
+pub mod turns;
 pub mod wire;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -34,11 +37,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures::stream::SplitSink;
 use futures::{SinkExt as _, StreamExt as _};
-use kybern_protocol::{EventPayload, Problem, ProblemKind, ProviderKind, ThreadId, sandbox_subjects};
+use kybern_protocol::{EventPayload, Problem, ProblemKind, ProviderKind, ThreadId, ToolCall, sandbox_subjects};
+use kybern_store::Store;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message as EngineMessage;
@@ -46,6 +50,7 @@ use tokio_tungstenite::tungstenite::Message as EngineMessage;
 use self::control::{Agent, Control, Viewer};
 use self::display::{Looks, Target};
 use self::engine::{Engine, Stream};
+use self::turns::{InTheWay, PATIENCE, Turns, Who};
 use crate::previews::tickets::TicketKind;
 use crate::state::AppState;
 
@@ -65,6 +70,10 @@ const FITS: Duration = Duration::from_secs(20);
 const AGAIN: Duration = Duration::from_millis(400);
 const SMALLEST: (u16, u16) = (320, 240);
 const LARGEST: (u16, u16) = (4096, 4096);
+/// How often a call that waits for its turn asks again.
+const ASKS: Duration = Duration::from_millis(250);
+/// What a client is told of a call is no larger than this.
+const LARGEST_CALL: usize = 2048;
 /// More than the engine takes.
 const LARGEST_CLIPBOARD: usize = 256 * 1024;
 
@@ -101,6 +110,9 @@ struct ToldAgent {
     name: &'static str,
     /// Threads that share a screen each have an agent.
     thread: ThreadId,
+    /// What it does now, for a client that doesn't follow its thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    call: Option<ToolCall>,
 }
 
 /// What a client asks for besides its input. Everything but `retry` needs a ticket that may use the screen.
@@ -137,6 +149,29 @@ pub struct Screens {
     /// When a person last opened a screen or did something on one. An open screen by itself is no use of the box.
     person: Mutex<Option<Instant>>,
     viewers: AtomicU64,
+    /// Whose turn it is, by the screen's key ([`Target::key`]).
+    turns: Mutex<HashMap<String, Turns>>,
+    /// Numbers the calls that ask for a turn.
+    asked: AtomicU64,
+    /// What agents do now, the newest call last.
+    calls: Mutex<HashMap<ThreadId, Vec<ToolCall>>>,
+    /// Held by the call that an agent has on its screen ([`Screens::computer_call`]).
+    one_by_one: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// A place among the calls that wait for their turn. It is given up with the call, however that ends.
+struct Place<'a> {
+    screens: &'a Screens,
+    key: &'a str,
+    number: u64,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if let Some(turns) = lock(&self.screens.turns).get_mut(self.key) {
+            turns.leave(self.number);
+        }
+    }
 }
 
 impl Screens {
@@ -149,16 +184,21 @@ impl Screens {
         lock(&self.person).map(|at| at.elapsed())
     }
 
-    fn agent_uses(&self, state: &AppState, thread_id: ThreadId) {
-        let Ok(Some(thread)) = state.store.thread_get(thread_id) else { return };
+    fn agent_uses(&self, store: &Store, thread_id: ThreadId) {
+        let Ok(Some(thread)) = store.thread_get(thread_id) else { return };
         let agent = Agent { thread: thread_id, provider: thread.provider.kind };
         lock(&self.agents).insert(thread_id, agent.clone());
-        if let Some(screen) = self.of(state, thread_id) {
+        if let Some(screen) = self.of(thread.provider_session_id.as_deref()) {
             screen.change(|control| control.uses(agent));
         }
     }
 
     fn agent_rests(&self, thread_id: ThreadId) {
+        lock(&self.calls).remove(&thread_id);
+        lock(&self.one_by_one).remove(&thread_id);
+        for turns in lock(&self.turns).values_mut() {
+            turns.rests(thread_id);
+        }
         if lock(&self.agents).remove(&thread_id).is_some() {
             for screen in lock(&self.open).values() {
                 screen.change(|control| control.rests(thread_id));
@@ -166,20 +206,182 @@ impl Screens {
         }
     }
 
-    /// The open screen that this thread's agent uses: its own where agents have one, else the one they share.
-    fn of(&self, state: &AppState, thread_id: ThreadId) -> Option<Arc<Screen>> {
-        let own = display::own(session(state, thread_id).as_deref());
+    /// The open screen that an agent session uses: its own where agents have one, else the one they share.
+    fn of(&self, session: Option<&str>) -> Option<Arc<Screen>> {
+        let own = display::own(session);
         let open = lock(&self.open);
         match own {
             Some(own) => open.get(own.key()).cloned(),
             None => open.values().find(|screen| !screen.own).cloned(),
         }
     }
+
+    fn began(&self, thread_id: ThreadId, call: &ToolCall) {
+        let mut calls = lock(&self.calls);
+        let calls = calls.entry(thread_id).or_default();
+        calls.retain(|known| known.id != call.id);
+        let small = serde_json::to_string(&call.input).is_ok_and(|input| input.len() <= LARGEST_CALL);
+        calls.push(ToolCall { input: if small { call.input.clone() } else { serde_json::Value::Null }, ..call.clone() });
+    }
+
+    fn ended(&self, thread_id: ThreadId, call: &str) {
+        if let Some(calls) = lock(&self.calls).get_mut(&thread_id) {
+            calls.retain(|known| known.id != call);
+        }
+        for turns in lock(&self.turns).values_mut() {
+            turns.finished(thread_id, call);
+        }
+        if lock(&self.agents).contains_key(&thread_id) {
+            self.tell();
+        }
+    }
+
+    fn tell(&self) {
+        for screen in lock(&self.open).values() {
+            screen.changed.send_modify(|count| *count += 1);
+        }
+    }
+
+    fn person_has(&self, key: &str) -> bool {
+        lock(&self.open).get(key).is_some_and(|screen| lock(&screen.control).held()) || display::person_at_instabox(key)
+    }
+
+    /// Whoever did nothing for a while lets go, and nobody's time runs while a person has the screen.
+    fn tick(&self, key: &str) {
+        let person = self.person_has(key);
+        let let_go = lock(&self.turns).get_mut(key).is_some_and(|turns| {
+            let had = turns.holder().is_some();
+            turns.tick(person, Instant::now());
+            had && turns.holder().is_none()
+        });
+        if let_go {
+            self.tell();
+        }
+    }
+
+    /// Wait until `who` may act on this screen, at most for `patience`. True when it had to wait: what it saw before may be gone.
+    async fn turn(&self, key: &str, who: &Who, patience: Duration) -> Result<bool, InTheWay> {
+        let place = Place { screens: self, key, number: self.asked.fetch_add(1, Ordering::Relaxed) };
+        let (began, mut waited) = (Instant::now(), false);
+        loop {
+            let person = self.person_has(key);
+            let (asked, changed) = {
+                let mut turns = lock(&self.turns);
+                let turns = turns.entry(key.to_owned()).or_default();
+                let before = turns.holder().cloned();
+                (turns.ask(place.number, who, person, Instant::now()), turns.holder() != before.as_ref())
+            };
+            if changed {
+                self.tell();
+            }
+            match asked {
+                Ok(()) => return Ok(waited),
+                Err(why) if began.elapsed() >= patience => return Err(why),
+                Err(_) => waited = true,
+            }
+            tokio::time::sleep(ASKS).await;
+        }
+    }
+
+    /// Wait for a turn and say in words why there is none. What waited for one does nothing either: others used the screen since.
+    async fn may_act(&self, store: &Store, key: &str, who: &Who) -> Result<(), String> {
+        match self.turn(key, who, PATIENCE).await {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("You had to wait for this screen, and it may look different now, so nothing was done. It’s your turn: look at it again, then go on.".into()),
+            Err(why) => Err(format!("{} Nothing was done. Go on with something that doesn’t need the screen, or try again in a minute.", in_the_way(store, &why, who))),
+        }
+    }
+
+    /// `xdotool` and its like ask before they do anything. What comes back is why they can't.
+    pub async fn command_waits(&self, store: &Store, thread_id: ThreadId, display: &str) -> Option<String> {
+        let display = display.strip_suffix(".0").unwrap_or(display);
+        let own = display::own(session(store, thread_id).as_deref()).filter(|own| own.key() == display);
+        // Another display, which the agent started itself, is nobody else's.
+        let key = match (own, display::shared()?) {
+            (Some(own), _) => own.key().to_owned(),
+            (None, shared) if shared == display || shared == "wayland" => shared,
+            _ => return None,
+        };
+        self.agent_uses(store, thread_id);
+        self.may_act(store, &key, &Who { thread: thread_id, part: None }).await.err()
+    }
+
+    /// A `kybern_computer_*` call of an agent of this box. One that `acts` waits for its turn first. `call` is the agent's own id of
+    /// it, where it says so.
+    ///
+    /// Models send several calls at once. They run one after the other, in the order they came: each tells its agent what changed in the
+    /// window, and two at a time would tell it of each other's changes.
+    pub async fn computer_call<'a>(
+        &'a self,
+        store: &'a Store,
+        thread: ThreadId,
+        session: Option<&str>,
+        call: &str,
+        acts: bool,
+    ) -> Result<MyTurn<'a>> {
+        let key = match display::own(session) {
+            Some(own) => own.key().to_owned(),
+            None => display::shared().context("This sandbox has no screen.")?,
+        };
+        self.agent_uses(store, thread);
+        let part = if acts { self.part(thread, call).await } else { None };
+        let who = Who { thread, part };
+        if acts {
+            self.may_act(store, &key, &who).await.map_err(anyhow::Error::msg)?;
+        }
+        let one = lock(&self.one_by_one).entry(thread).or_default().clone();
+        let alone = one.lock_owned().await;
+        Ok(MyTurn { screens: self, store, key, who, _alone: alone })
+    }
+
+    /// The subagent that a call is from, by the call that started it. Only Claude Code says which call of the conversation
+    /// this is, and the conversation may tell of it a moment later.
+    async fn part(&self, thread_id: ThreadId, call: &str) -> Option<String> {
+        if call.starts_with("mcp:") {
+            return None;
+        }
+        for _ in 0..10 {
+            if let Some(known) = lock(&self.calls).get(&thread_id).and_then(|calls| calls.iter().find(|known| known.id == call)) {
+                return known.parent_id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        None
+    }
+}
+
+/// The turn that an agent's call has.
+pub struct MyTurn<'a> {
+    screens: &'a Screens,
+    store: &'a Store,
+    key: String,
+    who: Who,
+    _alone: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl MyTurn<'_> {
+    /// Why it is this agent's no longer, asked before each step.
+    pub async fn in_the_way(&self) -> Option<String> {
+        let asked = self.screens.turn(&self.key, &self.who, Duration::ZERO).await;
+        asked.err().map(|why| in_the_way(self.store, &why, &self.who))
+    }
 }
 
 /// The agent's own id of its conversation, which t3os names its screen after.
-fn session(state: &AppState, thread_id: ThreadId) -> Option<String> {
-    state.store.thread_get(thread_id).ok()??.provider_session_id
+fn session(store: &Store, thread_id: ThreadId) -> Option<String> {
+    store.thread_get(thread_id).ok()??.provider_session_id
+}
+
+/// Who has the screen, for `who`.
+fn in_the_way(store: &Store, why: &InTheWay, who: &Who) -> String {
+    match why {
+        InTheWay::Person => "A person is using this screen now.".into(),
+        InTheWay::Agent(other) if other.thread == who.thread => "Another agent of this chat is using this screen now.".into(),
+        InTheWay::Agent(other) => match store.thread_get(other.thread).ok().flatten() {
+            Some(thread) => format!("The agent of another chat, {:?}, is using this screen now.", thread.title),
+            None => "Another agent is using this screen now.".into(),
+        },
+    }
 }
 
 /// One screen that somebody looks at. It ends a while after the last one left.
@@ -230,10 +432,16 @@ impl Screen {
         }
     }
 
-    fn told(&self, viewer: Viewer, live: bool, first: bool) -> Told {
+    fn told(&self, screens: &Screens, viewer: Viewer, live: bool, first: bool) -> Told {
+        let holder = lock(&screens.turns).get(self.target.key()).and_then(|turns| turns.holder().map(|who| who.thread));
         let control = lock(&self.control);
-        let agent =
-            control.agent().map(|agent| ToldAgent { provider: agent.provider, name: agent.provider.display_name(), thread: agent.thread });
+        // Who has its turn is at work on the screen. The others only looked at it, or wait.
+        let agent = control.agent(holder).map(|agent| ToldAgent {
+            provider: agent.provider,
+            name: agent.provider.display_name(),
+            thread: agent.thread,
+            call: lock(&screens.calls).get(&agent.thread).and_then(|calls| calls.last().cloned()),
+        });
         Told::State { live, first, agent, mine: control.is_mine(viewer), resizable: control.may_resize() }
     }
 
@@ -299,9 +507,7 @@ impl Screen {
                 _ = every.tick() => {}
                 _ = changed.changed() => {}
             }
-            for thread_id in hold::used(&state.paths.root) {
-                state.screens.agent_uses(&state, thread_id);
-            }
+            state.screens.tick(self.target.key());
             let now = Instant::now();
             let runs_out = {
                 let mut control = lock(&self.control);
@@ -316,9 +522,9 @@ impl Screen {
             let held = lock(&self.control).held();
             if held && kept.is_none_or(|at| at.elapsed() >= hold::RENEW) {
                 kept = Some(now);
-                hold::keep(&state.paths.root, &self.target).await;
+                hold::keep(&self.target).await;
             } else if !held && kept.take().is_some() {
-                hold::release(&state.paths.root, &self.target).await;
+                hold::release(&self.target).await;
             }
             // Under the lock that a new viewer takes too, so that nobody joins a screen that is going.
             let mut open = lock(&state.screens.open);
@@ -328,7 +534,7 @@ impl Screen {
             }
         }
         if kept.is_some() {
-            hold::release(&state.paths.root, &self.target).await;
+            hold::release(&self.target).await;
         }
         if let Some(running) = self.engine.lock().await.take() {
             running.engine.stop().await;
@@ -379,7 +585,7 @@ async fn own_connection(ours: Stream, mut records: mpsc::Receiver<[u8; wire::REC
 
 /// The screen that a thread sees, tended from its first viewer on. The place of a viewer in it is taken already.
 async fn enter(state: &AppState, thread_id: ThreadId, size: Option<(u16, u16)>) -> Result<Seat, Box<Problem>> {
-    let session = session(state, thread_id);
+    let session = session(&state.store, thread_id);
     let own = display::own(session.as_deref()).is_some();
     let target = display::find(session.as_deref(), size).await.map_err(|error| failed(&error))?;
     let known = lock(&state.screens.open).get(target.key()).cloned();
@@ -549,7 +755,7 @@ async fn read(
                     Asked::Take => {
                         screen.change(|control| control.take(viewer, Instant::now()));
                         // Before the first key or click can reach the screen, and not after the next look.
-                        hold::keep(&state.paths.root, &screen.target).await;
+                        hold::keep(&screen.target).await;
                     }
                     Asked::Give => screen.change(|control| control.give(viewer)),
                     Asked::Resize { width, height } => {
@@ -565,7 +771,7 @@ async fn read(
                     Asked::Clipboard { text } => {
                         let allowed = {
                             let control = lock(&screen.control);
-                            control.agent().is_none() || control.is_mine(viewer)
+                            control.agent(None).is_none() || control.is_mine(viewer)
                         };
                         if allowed
                             && text.len() <= LARGEST_CLIPBOARD
@@ -615,7 +821,7 @@ async fn write(
                 let screen = seat.0.clone();
                 at.send_replace(Some(screen.clone()));
                 let first = !engine::is_installed(&state.paths.root, &screen.target);
-                if first && tell(&mut to, &screen.told(viewer, false, true)).await.is_err() {
+                if first && tell(&mut to, &screen.told(&state.screens, viewer, false, true)).await.is_err() {
                     return;
                 }
                 let ready = async {
@@ -712,7 +918,7 @@ async fn show(
     checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut said, mut pointer) = (None, None);
     loop {
-        let told = screen.told(viewer, true, false);
+        let told = screen.told(&state.screens, viewer, true, false);
         if said.as_ref() != Some(&told) {
             // A pointer that was somebody else's is told anew.
             pointer = None;
@@ -769,7 +975,7 @@ async fn show(
                     return End::Left;
                 }
                 // The agent opened a screen of its own, or its screen went away.
-                let own = display::own(session(state, thread_id).as_deref());
+                let own = display::own(session(&state.store, thread_id).as_deref());
                 if own.as_ref().is_some_and(|own| own != &screen.target) || (screen.own && own.is_none()) {
                     return End::Next;
                 }
@@ -802,7 +1008,13 @@ pub async fn watch_agents(state: AppState) {
             Err(broadcast::error::RecvError::Closed) => return,
         };
         match &event.payload {
-            EventPayload::ToolCallStarted { call, .. } if hold::uses_screen(call) => state.screens.agent_uses(&state, event.thread_id),
+            EventPayload::ToolCallStarted { call, .. } => {
+                state.screens.began(event.thread_id, call);
+                if hold::uses_screen(call) {
+                    state.screens.agent_uses(&state.store, event.thread_id);
+                }
+            }
+            EventPayload::ToolCallCompleted { tool_call_id, .. } => state.screens.ended(event.thread_id, tool_call_id),
             EventPayload::TurnCompleted { .. } | EventPayload::TurnFailed { .. } => state.screens.agent_rests(event.thread_id),
             _ => {}
         }
@@ -892,5 +1104,83 @@ mod tests {
         assert_eq!(records.try_recv().unwrap()[0], 4);
         assert_eq!(records.try_recv().unwrap(), wire::RELEASE_ALL, "nothing stays pressed for the agent");
         assert!(records.try_recv().is_err());
+    }
+
+    /// Two agents and a person at one screen, as their calls meet there.
+    #[tokio::test]
+    async fn an_agent_waits_for_another_and_both_for_a_person() {
+        let dir = TempDir::new("screen");
+        let state = state(&dir);
+        let screens = state.screens.clone();
+        let (screen, _records) = screen(Control::default());
+        lock(&screens.open).insert(":0".into(), screen.clone());
+        let who = |thread| Who { thread: ThreadId::from_u128(thread), part: None };
+        let (one, two, soon) = (who(1), who(2), Duration::from_millis(300));
+        assert_eq!(screens.turn(":0", &one, soon).await, Ok(false));
+        assert_eq!(screens.turn(":0", &two, soon).await, Err(InTheWay::Agent(one.clone())));
+        assert_eq!(screens.turn(":101", &two, soon).await, Ok(false), "a screen of its own");
+
+        let waits = tokio::spawn({
+            let (screens, two) = (screens.clone(), two.clone());
+            async move { screens.turn(":0", &two, PATIENCE).await }
+        });
+        tokio::time::sleep(soon).await;
+        screens.agent_rests(one.thread);
+        assert_eq!(waits.await.unwrap(), Ok(true), "the turn of the other one ended");
+
+        screen.change(|control| control.take(7, Instant::now()));
+        assert_eq!(screens.turn(":0", &two, Duration::ZERO).await, Err(InTheWay::Person), "in the middle of its steps too");
+        let waits = tokio::spawn({
+            let (screens, one) = (screens.clone(), one.clone());
+            async move { screens.turn(":0", &one, PATIENCE).await }
+        });
+        tokio::time::sleep(soon).await;
+        screen.change(|control| control.give(7));
+        assert_eq!(screens.turn(":0", &two, PATIENCE).await, Ok(false), "it goes on where the person left it");
+        waits.abort();
+        assert!(waits.await.unwrap_err().is_cancelled());
+        assert!(lock(&screens.turns)[":0"].holder() == Some(&two));
+        screens.agent_rests(two.thread);
+        assert_eq!(screens.turn(":0", &one, Duration::ZERO).await, Ok(false), "a call that is gone holds up nobody");
+    }
+
+    #[tokio::test]
+    async fn the_calls_of_one_agent_run_one_after_the_other() {
+        let dir = TempDir::new("screen");
+        let state = state(&dir);
+        let (screens, store) = (&state.screens, &state.store);
+        let thread = ThreadId::from_u128(1);
+        let first = screens.computer_call(store, thread, None, "mcp:1", true).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:2", false));
+        assert!(futures::poll!(&mut second).is_pending(), "a look would see what the other one does");
+        assert_eq!(first.in_the_way().await, None);
+        drop(first);
+        second.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_client_is_told_whose_turn_it_is_and_what_they_do() {
+        let dir = TempDir::new("screen");
+        let state = state(&dir);
+        let (screen, _records) = screen(Control::default());
+        let uses = |thread| Agent { thread: ThreadId::from_u128(thread), provider: ProviderKind::Codex };
+        screen.change(|control| control.uses(uses(1)));
+        let call = |id: &str, input| ToolCall { id: id.into(), name: "kybern_computer_act".into(), input, parent_id: None };
+        state.screens.turn(":0", &Who { thread: uses(1).thread, part: None }, Duration::ZERO).await.unwrap();
+        state.screens.began(uses(1).thread, &call("a", serde_json::json!({ "window": 1 })));
+        screen.change(|control| control.uses(uses(2)));
+        let agent = |told| match told {
+            Told::State { agent: Some(agent), .. } => agent,
+            other => panic!("{other:?}"),
+        };
+        let told = agent(screen.told(&state.screens, 1, true, false));
+        assert_eq!((told.thread, told.call.map(|call| call.id)), (uses(1).thread, Some("a".into())), "the other one only looked");
+        state.screens.began(uses(1).thread, &call("b", serde_json::json!({ "text": "x".repeat(LARGEST_CALL) })));
+        assert_eq!(agent(screen.told(&state.screens, 1, true, false)).call.unwrap().input, serde_json::Value::Null);
+        state.screens.ended(uses(1).thread, "b");
+        state.screens.ended(uses(1).thread, "a");
+        assert_eq!(agent(screen.told(&state.screens, 1, true, false)).call, None);
+        state.screens.agent_rests(uses(1).thread);
+        assert_eq!(agent(screen.told(&state.screens, 1, true, false)).thread, uses(2).thread);
     }
 }

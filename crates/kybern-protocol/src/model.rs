@@ -2845,7 +2845,7 @@ pub enum ApprovalDecision {
 }
 
 /// A tool invocation as shown in the transcript.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,

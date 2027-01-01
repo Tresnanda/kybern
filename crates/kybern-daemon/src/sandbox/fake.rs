@@ -55,6 +55,8 @@ pub enum Op {
 pub struct FakeService {
     dir: TempDir,
     pub script: Script,
+    /// The boxes run the agents of this machine instead of [`Script`], with the home folder of whoever runs it.
+    pub real_agents: std::sync::atomic::AtomicBool,
     boxes: tokio::sync::Mutex<BTreeMap<String, FakeBox>>,
     wires: Mutex<HashMap<Uuid, Arc<Wire>>>,
     failures: Mutex<HashMap<Op, VecDeque<Option<ServiceErrorKind>>>>,
@@ -149,6 +151,7 @@ impl FakeService {
         Arc::new(Self {
             dir,
             script: Script::default(),
+            real_agents: Default::default(),
             boxes: Default::default(),
             wires: Default::default(),
             failures: Default::default(),
@@ -550,16 +553,18 @@ impl FakeService {
             }
             self.kill(one).await;
         }
-        let (dir, script) = (one.dir.clone(), self.script.clone());
+        let (dir, script, real) = (one.dir.clone(), self.script.clone(), self.real_agents.load(Ordering::SeqCst));
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let running = runtime.spawn(async move {
             let data = box_mode::data_dir(&dir, id);
             std::fs::create_dir_all(&data)?;
             box_mode::remove_other_boxes(&dir, id)?;
-            let mut drivers = DriverRegistry::default();
-            drivers.register(Arc::new(script.clone()));
-            for agent in [ProviderKind::Codex, ProviderKind::Antigravity] {
-                drivers.register(Arc::new(Other(agent, script.clone())));
+            let mut drivers = if real { DriverRegistry::with_cache_dir(&data.join("cache")) } else { DriverRegistry::default() };
+            if !real {
+                drivers.register(Arc::new(script.clone()));
+                for agent in [ProviderKind::Codex, ProviderKind::Antigravity] {
+                    drivers.register(Arc::new(Other(agent, script.clone())));
+                }
             }
             let state = AppState::initialize_box(&Paths::resolve(Some(data))?, drivers)?;
             state.skill_homes.set(Default::default(), dir.clone());
@@ -567,6 +572,9 @@ impl FakeService {
             // The agent keeps its conversations in the box's own home folder.
             let agent_home = dir.join(".claude").to_string_lossy().into_owned();
             state.settings.update(|settings| {
+                if real {
+                    return None;
+                }
                 let mut settings = settings.clone();
                 settings.providers.entry(ProviderKind::ClaudeCode).or_default().env.insert("CLAUDE_CONFIG_DIR".into(), agent_home);
                 // Antigravity's sign-in is a file in the box's home, never in the home of whoever runs the tests.

@@ -30,9 +30,9 @@ pub struct Control {
 }
 
 impl Control {
-    /// The agent that uses the screen now, whichever of its threads that is.
-    pub fn agent(&self) -> Option<&Agent> {
-        self.agents.last()
+    /// The agent that uses the screen now: the one whose turn it is, else the last one that did something with it.
+    pub fn agent(&self, turn: Option<ThreadId>) -> Option<&Agent> {
+        self.agents.iter().find(|agent| Some(agent.thread) == turn).or(self.agents.last())
     }
 
     /// A person has the screen, so the agents' input waits.
@@ -149,10 +149,12 @@ mod tests {
         control.uses(agent(2));
         control.take(1, now);
         assert!(!control.may_resize());
+        assert_eq!(control.agent(None), Some(&agent(2)));
+        assert_eq!(control.agent(Some(ThreadId::from_u128(1))), Some(&agent(1)), "whose turn it is, whoever looked since");
         control.rests(ThreadId::from_u128(2));
-        assert_eq!(control.agent(), Some(&agent(1)));
+        assert_eq!(control.agent(None), Some(&agent(1)));
         assert!(!control.may_resize());
         control.rests(ThreadId::from_u128(1));
-        assert!(control.may_resize() && control.agent().is_none());
+        assert!(control.may_resize() && control.agent(None).is_none());
     }
 }

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::computer::backend::neutral_role;
-use crate::computer::digest::{Element, Snapshot, one_line};
+use crate::computer::digest::{Element, Snapshot, one_line, with_identities};
 
 fn element_from_value(value: &Value) -> Option<Element> {
     let role = value.get("role").and_then(Value::as_str)?;
@@ -74,6 +74,37 @@ pub(super) fn parse_snapshot(structured: &Value) -> Snapshot {
         text("window_title"),
         text("app_name"),
     )
+}
+
+/// The same from Linux. Its elements carry marks for pictures in their labels, every one of them says that it has an action, and
+/// a hint for the agent stands where a description would.
+pub(super) fn parse_linux(mut structured: Value) -> Snapshot {
+    let clean = |value: &mut Value| {
+        for key in ["label", "value", "description"] {
+            let Some(text) = value.get(key).and_then(Value::as_str) else { continue };
+            let text = text.replace('\u{fffc}', "");
+            // Chromium adds how much memory a tab takes, which changes all the time.
+            let text = text.split(" - Memory usage - ").next().unwrap_or_default();
+            let hint = text.starts_with("off-screen:") || value.get("unlabelled").is_some_and(|flag| flag == true) && key == "description";
+            value[key] = if hint { Value::Null } else { text.into() };
+        }
+        if let Some(actions) = value.get_mut("actions").and_then(Value::as_array_mut) {
+            actions.retain(|action| {
+                action.as_str().is_some_and(|name| matches!(name, "click" | "press" | "activate" | "jump" | "toggle" | "open"))
+            });
+        }
+    };
+    for list in ["elements", "observations"] {
+        structured.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten().for_each(clean);
+    }
+    // A label of a field comes as its own row and as the text in it.
+    let texts = structured.get("observations").and_then(Value::as_array).into_iter().flatten();
+    let texts = texts.filter(|row| row.get("role").and_then(Value::as_str) == Some("static")).filter_map(|row| {
+        let text = element_from_value(row).filter(|text| !text.label.is_empty() || text.value.is_some())?;
+        Some(Element { role: "text".into(), ..text })
+    });
+    // A text that is cut short looks like a fault of the page to an agent that tests it.
+    Snapshot { texts: with_identities(texts), text_chars: 300, ..parse_snapshot(&structured) }
 }
 
 /// Unindexed rows of `tree_markdown` that carry text, e.g.
@@ -180,6 +211,45 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn linux_rows_lose_what_no_agent_needs() {
+        let row = |role: &str, label: &str, actions: &[&str]| serde_json::json!({ "role": role, "label": label, "actions": actions, "element_token": "s1:1", "frame": { "x": 0, "y": 0, "w": 90, "h": 20 } });
+        let plain = ["doDefault", "showContextMenu"];
+        let mut status = row("statusbar", "off-screen: scroll it into view", &plain);
+        status["description"] = "off-screen: scroll it into view".into();
+        let snapshot = parse_linux(serde_json::json!({
+            "window_title": "Shop",
+            "elements": [
+                row("panel", "\u{fffc}\u{fffc}", &plain),
+                row("section", "Plain text", &plain),
+                row("section", "Opens on a click", &["click", "showContextMenu"]),
+                row("push button", "Save", &["press"]),
+                row("page tab", "Shop - Memory usage - 25.4 MB", &plain),
+                status,
+            ],
+            "observations": [
+                { "role": "static", "label": "Total " },
+                { "role": "static", "label": "Thank you. We sent a confirmation with your order number to ada@example.com." },
+                { "role": "label", "label": "Name \u{fffc}" },
+                { "role": "static", "label": "\u{fffc}" },
+            ],
+        }));
+        let mut refs = crate::computer::digest::RefTable::default();
+        let options = crate::computer::digest::DigestOptions { query: None, limit: 50, include_text: false };
+        let (lines, ..) = crate::computer::digest::render(&snapshot, &mut refs, &options);
+        assert_eq!(
+            lines,
+            [
+                "@1 text \"Opens on a click\"",
+                "@2 button \"Save\"",
+                "@3 tab \"Shop\"",
+                "text \"Total\"",
+                "text \"Thank you. We sent a confirmation with your order number to ada@example.com.\""
+            ]
+        );
+    }
+
     use crate::computer::digest::{DEFAULT_LIMIT, DigestOptions, RefTable, diff, render};
 
     fn snapshot(elements: Value) -> Snapshot {

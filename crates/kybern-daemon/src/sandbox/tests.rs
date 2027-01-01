@@ -1260,7 +1260,7 @@ async fn an_agent_in_a_box_reads_what_a_chip_names() {
     let got = world.says(id, "two").await;
     let heard = world.service.script.asked().pop().unwrap();
     assert!(heard.contains("Ship on Friday."), "{heard}");
-    assert!(heard.contains("sandbox can't do") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
+    assert!(heard.contains("no tools for the screen") && heard.contains("Other work") && !heard.contains("kybern_thread_read"), "{heard}");
     let kept = got.transcript.iter().rev().find_map(|entry| match entry {
         TranscriptEntry::User { message, .. } => Some(serde_json::to_value(message).unwrap()),
         _ => None,

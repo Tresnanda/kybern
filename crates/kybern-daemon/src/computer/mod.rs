@@ -1,6 +1,8 @@
 //! Desktop computer use for every harness except Codex where Codex has its own
 //! plugin (macOS and Windows), and for people on any OS through the machine
-//! network.
+//! network. In a sandbox the same tools use the sandbox's own screen: it is
+//! the agent's computer, so nobody is asked and no setting turns it off
+//! ([`ComputerUse::in_sandbox`]).
 //!
 //! The tool contract is Kybern's own and is designed to be cheap: accessibility
 //! text by default, screenshots only on request, batched actions that return a
@@ -72,6 +74,9 @@ const MENTION_INSTRUCTION: &str = "[@Computer] For this request, use Kybern's co
 /// Appended when only another machine of the user's network is ready.
 const MENTION_REMOTE_ONLY: &str = " Computer use is not set up on this machine, so pass machine (see kybern_machines) to every kybern_computer_* call to use apps on a machine where it is.";
 const MENTION_UNAVAILABLE: &str = "[@Computer] The user asked you to use apps on their computer, but Kybern's computer tools are not in this session. Do not substitute shell commands or other automation. Tell the user to check Kybern Settings → Computer use (it must be on, with its driver installed: CuaDriver or agent-desktop), then send the request again.";
+/// The same in a sandbox, where the guide says how the tools work.
+const SANDBOX_MENTION: &str = "[@Computer] For this request, use this sandbox's screen with the kybern_computer_* tools, as a person would, not with shell commands. Start with kybern_computer_apps.";
+const SANDBOX_MENTION_NO_SCREEN: &str = "[@Computer] The user asked you to use apps on this sandbox's screen, and Kybern has no tools for the screen of this kind of sandbox. If you have other tools for its desktop, use those. If not, tell the user, and do not substitute shell commands.";
 const MAX_TRACKED_THREADS: usize = 64;
 /// A driver's app scan can take about a second (CuaDriver scans every
 /// installed app), so the list is kept for a while.
@@ -119,6 +124,10 @@ pub(crate) trait ConsentGate: Send + Sync {
     fn ask(&self, request: ConsentRequest) -> BoxFuture<'_, Result<ConsentAnswer>>;
     /// The owning turn was interrupted or finished.
     fn cancelled(&self) -> BoxFuture<'_, bool>;
+    /// Why the next step has to wait, asked before each one: on the screen of a sandbox agents take turns, and a person comes first.
+    fn in_the_way(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
 }
 
 pub(crate) struct CallContext<'a> {
@@ -146,6 +155,8 @@ struct Held {
 
 struct Inner {
     settings: SettingsStore,
+    /// This daemon is in a sandbox, and its screen is the computer.
+    sandbox: bool,
     backend: std::sync::Mutex<Option<Held>>,
     /// Quiet period before the backend is released, and how often to check.
     idle: (Duration, Duration),
@@ -247,10 +258,20 @@ fn keeps_own_plugin(os: Os, provider: ProviderKind) -> bool {
 
 impl ComputerUse {
     pub(crate) fn new(settings: SettingsStore) -> Self {
+        Self::over(settings, false)
+    }
+
+    /// For the agents of the sandbox that this daemon is in.
+    pub(crate) fn in_sandbox(settings: SettingsStore) -> Self {
+        Self::over(settings, true)
+    }
+
+    fn over(settings: SettingsStore, sandbox: bool) -> Self {
         let notes = notes::NoteStore::new(settings.dir());
         Self {
             inner: Arc::new(Inner {
                 settings,
+                sandbox,
                 backend: std::sync::Mutex::new(None),
                 idle: (IDLE_SHUTDOWN, IDLE_CHECK),
                 last_used: std::sync::Mutex::new(Instant::now()),
@@ -293,6 +314,7 @@ impl ComputerUse {
     /// instruction says to pass `machine`. The stored message keeps the
     /// mention so it renders as one.
     pub(crate) fn expand_mention(
+        &self,
         message: &kybern_protocol::UserMessage,
         available: bool,
         remote_only: bool,
@@ -301,6 +323,8 @@ impl ComputerUse {
             return None;
         }
         let text = match (available, remote_only) {
+            (true, _) if self.inner.sandbox => SANDBOX_MENTION.to_owned(),
+            (false, _) if self.inner.sandbox => SANDBOX_MENTION_NO_SCREEN.to_owned(),
             (false, _) => MENTION_UNAVAILABLE.to_owned(),
             (true, true) => format!("{MENTION_INSTRUCTION}{MENTION_REMOTE_ONLY}"),
             (true, false) => MENTION_INSTRUCTION.to_owned(),
@@ -387,18 +411,38 @@ impl ComputerUse {
 
     // ---- the backend ----
 
+    /// A sandbox has CuaDriver or nothing.
+    fn driver(&self) -> ComputerDriver {
+        match self.inner.sandbox {
+            true => ComputerDriver::CuaDriver,
+            false => effective_driver(Os::current(), self.inner.settings.get().computer_use.driver),
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.inner.sandbox || self.inner.settings.get().computer_use.enabled
+    }
+
+    /// Password managers, system settings and Kybern itself are the user's. A sandbox has none of theirs.
+    fn denied(&self, app_id: Option<&str>, app: &str) -> bool {
+        !self.inner.sandbox && policy::denied_app(Os::current(), app_id, app)
+    }
+
     /// The live backend for the effective driver, made when absent and swapped
     /// when the setting changed. Returns the one it replaced, which the caller
     /// releases. Never starts a process.
     fn backend_now(&self) -> (Arc<dyn ComputerBackend>, Option<Held>) {
-        let driver = effective_driver(Os::current(), self.inner.settings.get().computer_use.driver);
+        let driver = self.driver();
         let mut slot = self.inner.backend.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(held) = slot.as_ref()
             && held.driver == driver
         {
             return (held.backend.clone(), None);
         }
-        let backend = make_backend(driver, &self.inner.settings);
+        let backend = match self.inner.sandbox {
+            true => Arc::new(cua::CuaDriverBackend::in_sandbox(self.inner.settings.clone())),
+            false => make_backend(driver, &self.inner.settings),
+        };
         let old = slot.replace(Held { driver, backend: backend.clone() });
         (backend, old)
     }
@@ -429,7 +473,7 @@ impl ComputerUse {
     /// Use this backend for the effective driver, for tests that drive a specific one.
     #[cfg(test)]
     pub(crate) fn use_backend(&self, backend: Arc<dyn ComputerBackend>) {
-        let driver = effective_driver(Os::current(), self.inner.settings.get().computer_use.driver);
+        let driver = self.driver();
         *self.inner.backend.lock().unwrap_or_else(|error| error.into_inner()) = Some(Held { driver, backend });
     }
 
@@ -489,7 +533,7 @@ impl ComputerUse {
     /// installed driver. Cheap: reads settings and the install, never starts
     /// the driver.
     pub(crate) fn locally_offerable(&self) -> bool {
-        if !self.inner.settings.get().computer_use.enabled {
+        if !self.enabled() {
             return false;
         }
         let (backend, old) = self.backend_now();
@@ -559,11 +603,24 @@ impl ComputerUse {
         tool_definitions()
     }
 
+    /// The tools as a sandbox has them.
+    pub(crate) fn sandbox_tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
+        sandbox_tool_definitions()
+    }
+
+    /// Whether a call does something on the screen. The others only look.
+    pub(crate) fn acts(name: &str, arguments: &Value) -> bool {
+        name == "kybern_computer_act" || name == "kybern_computer_apps" && arguments["launch"].is_string()
+    }
+
     /// Why a local call cannot run, in words for the agent, with the machines
     /// where it can.
     async fn unavailable(&self, ctx: &CallContext<'_>) -> Option<anyhow::Error> {
-        let enabled = self.inner.settings.get().computer_use.enabled;
+        let enabled = self.enabled();
         let backend = self.backend().await;
+        if self.inner.sandbox && !backend.installed() {
+            return Some(anyhow!("This sandbox has no screen that agents can use."));
+        }
         let unavailable_install;
         let reason = if !enabled {
             "Computer use is turned off in Kybern Settings."
@@ -625,17 +682,16 @@ impl ComputerUse {
 
     async fn apps(&self, ctx: &CallContext<'_>, args: AppsArgs) -> Result<Output> {
         let backend = self.backend().await;
-        let os = Os::current();
         if let Some(requested) = args.launch.as_deref().map(str::trim).filter(|app| !app.is_empty()) {
             let (app, app_id) = self.resolve_app(&backend, requested).await;
             let app = app.as_str();
-            ensure!(!policy::denied_app(os, app_id.as_deref(), app), "{app} is not available to agents.");
+            ensure!(!self.denied(app_id.as_deref(), app), "{app} is not available to agents.");
             self.require_consent(ctx, app, app_id.clone(), Mode::Background, &format!("open {app}")).await?;
             let launched = backend.launch(app, app_id.as_deref()).await?;
             let name = if launched.name.is_empty() { app.to_owned() } else { launched.name.clone() };
             let app_id = launched.app_id.clone().or(app_id);
             if app_id.is_some() || name != app {
-                ensure!(!policy::denied_app(os, app_id.as_deref(), &name), "{name} is not available to agents.");
+                ensure!(!self.denied(app_id.as_deref(), &name), "{name} is not available to agents.");
             }
             let pid = launched.pid;
             let mut windows = launched.windows;
@@ -651,8 +707,13 @@ impl ComputerUse {
                 }
             }
             let pid_note = pid.filter(|pid| *pid > 0).map(|pid| format!(" (pid {pid})")).unwrap_or_default();
-            let mut lines = vec![format!("Opened {name} in the background{pid_note}.")];
-            if windows.is_empty() {
+            let mut lines = vec![match self.inner.sandbox {
+                true => format!("Opened {name}."),
+                false => format!("Opened {name} in the background{pid_note}."),
+            }];
+            if windows.is_empty() && self.inner.sandbox {
+                lines.push("No new window showed up yet. kybern_computer_apps {} lists the open ones.".into());
+            } else if windows.is_empty() {
                 lines.push(
                     "It has no window on this desktop yet. Call kybern_computer_apps again in a moment. If it was already open, its window may be minimized or on another Space or desktop; ask the user to bring it here."
                         .into(),
@@ -676,7 +737,7 @@ impl ComputerUse {
         // Only regular apps: helpers, agents and overlays have no app id.
         windows.retain(|window| {
             (ids.is_empty() || ids.contains_key(&window.pid))
-                && !policy::denied_app(os, ids.get(&window.pid).map(String::as_str), &window.app)
+                && !self.denied(ids.get(&window.pid).map(String::as_str), &window.app)
                 && query.as_ref().is_none_or(|query| format!("{} {}", window.app, window.title).to_lowercase().contains(query))
         });
         windows.sort_by(|a, b| a.app.to_lowercase().cmp(&b.app.to_lowercase()).then(b.z_index.cmp(&a.z_index)));
@@ -893,7 +954,7 @@ impl ComputerUse {
                 (info.pid, info.app, id)
             }
         };
-        ensure!(!policy::denied_app(Os::current(), app_id.as_deref(), &app), "{app} is not available to agents.");
+        ensure!(!self.denied(app_id.as_deref(), &app), "{app} is not available to agents.");
         Ok(Resolved { target: Target { window_id, pid }, app, app_id })
     }
 
@@ -907,6 +968,9 @@ impl ComputerUse {
         mode: Mode,
         first_action: &str,
     ) -> Result<()> {
+        if self.inner.sandbox {
+            return Ok(());
+        }
         let settings = self.inner.settings.get().computer_use;
         if mode == Mode::Foreground {
             ensure!(
@@ -1116,7 +1180,8 @@ impl ComputerUse {
         let steps = &args.steps.0;
         ensure!(!steps.is_empty(), "steps is empty. Add at least one step.");
         ensure!(steps.len() <= MAX_STEPS, "Use at most {MAX_STEPS} steps per call.");
-        let mode = args.mode.unwrap_or(Mode::Background);
+        // In a sandbox there is nobody's pointer to spare, and browsers ignore anything but a real one.
+        let mode = if self.inner.sandbox { Mode::Foreground } else { args.mode.unwrap_or(Mode::Background) };
         for step in steps {
             step.validate()?;
         }
@@ -1148,6 +1213,11 @@ impl ComputerUse {
             let number = index + 1;
             if ctx.consent.cancelled().await {
                 lines.push(StepLine::Note(format!("{number} stopped: the turn was interrupted")));
+                stopped = true;
+                break;
+            }
+            if let Some(why) = ctx.consent.in_the_way().await {
+                lines.push(StepLine::Note(format!("{number} not run: {why}")));
                 stopped = true;
                 break;
             }
@@ -1307,7 +1377,10 @@ impl ComputerUse {
         if stopped && remaining > 0 {
             report.push(format!("Remaining {remaining} step(s) were not run."));
         }
-        self.note_unconfirmed(ctx.thread_id, unconfirmed).await;
+        // Four clicks on a plus are fine when the agent said that it looks later.
+        if !(self.inner.sandbox && observe == "none") {
+            self.note_unconfirmed(ctx.thread_id, unconfirmed).await;
+        }
 
         tracing::debug!(
             target: "kybern::computer",
@@ -1317,7 +1390,10 @@ impl ComputerUse {
             "act finished"
         );
         let mut output = Output::default();
-        output.push_text(format!("w{window_id} {app} · {} mode", mode.as_str()));
+        output.push_text(match self.inner.sandbox {
+            true => format!("w{window_id} {app}"),
+            false => format!("w{window_id} {app} · {} mode", mode.as_str()),
+        });
         output.push_text(report.join("\n"));
         output.append(observed);
         if let Some(note) = note {
@@ -2290,6 +2366,44 @@ fn tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
     ]
 }
 
+/// The same tools without what a sandbox has no use for: ways to spare the user's pointer, a menu bar, and the two about guidance and
+/// notes. Harnesses that can't put tools off send these with every request, so their words are as few as do.
+fn sandbox_tool_definitions() -> Vec<kybern_drivers::NativeToolDefinition> {
+    let words = |name: &str| match name {
+        "kybern_computer_apps" => {
+            Some("This sandbox's screen: list the open windows, or open a web page or an app with launch. Start here to get a window id.")
+        }
+        "kybern_computer_observe" => Some(
+            "This sandbox's screen: read one window as a short list of its controls with references like @12. Cheaper than a screenshot and enough to use most windows; text:true adds what is written there.",
+        ),
+        "kybern_computer_act" => Some(
+            "This sandbox's screen: use the mouse and keyboard in one window, up to 20 steps in order. You get each step's result and what changed, so you rarely need to observe again. Example: {\"window\":\"w12\",\"steps\":[{\"set\":\"@5\",\"value\":\"ada@example.com\"},{\"press\":\"@3\"},{\"wait_for\":\"Saved\"}]}. set replaces what a field holds, type adds to it. Never repeat an unconfirmed step blindly.",
+        ),
+        "kybern_computer_screenshot" => Some(
+            "This sandbox's screen: a picture of one window, or of a region [left, top, right, bottom] of the last one, larger. For how something looks, and for what observe doesn't list.",
+        ),
+        _ => None,
+    };
+    let mut tools = tool_definitions();
+    tools.retain_mut(|tool| {
+        let Some(words) = words(&tool.name) else { return false };
+        tool.description = words.into();
+        let Some(properties) = tool.input_schema["properties"].as_object_mut() else { return false };
+        properties.remove("mode");
+        if let Some(launch) = properties.get_mut("launch") {
+            launch["description"] = json!("An http(s) address, or the name or command of an app.");
+        }
+        if let Some(step) = properties.get_mut("steps").map(|steps| &mut steps["items"]) {
+            step["description"] = json!("Exactly one action: press, click_at, type, set, key, scroll, wait_for or wait_ms.");
+            let step = &mut step["properties"];
+            step.as_object_mut().map(|step| step.remove("menu"));
+            step["key"]["description"] = json!("Key or chord, e.g. \"return\", \"ctrl+s\".");
+        }
+        true
+    });
+    tools
+}
+
 fn is_mention(part: &kybern_protocol::ContentPart) -> bool {
     matches!(part, kybern_protocol::ContentPart::Mention { path, .. } if path == MENTION_PATH)
 }
@@ -2465,6 +2579,101 @@ mod tests {
         }
     }
 
+    /// Counts what it is asked, and lets `steps` go on before somebody is in the way.
+    struct Counts {
+        asked: std::sync::Mutex<Vec<(String, Mode)>>,
+        steps: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ConsentGate for Counts {
+        fn ask(&self, request: ConsentRequest) -> BoxFuture<'_, Result<ConsentAnswer>> {
+            self.asked.lock().unwrap().push((request.app, request.mode));
+            Box::pin(async { Ok(ConsentAnswer::Turn) })
+        }
+
+        fn cancelled(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+
+        fn in_the_way(&self) -> BoxFuture<'_, Option<String>> {
+            let left = self.steps.load(Ordering::SeqCst);
+            self.steps.store(left.saturating_sub(1), Ordering::SeqCst);
+            Box::pin(async move { (left == 0).then(|| "A person is using this screen now.".to_owned()) })
+        }
+    }
+
+    async fn called(computer: &ComputerUse, gate: &Counts, thread: ThreadId, tool: &str, arguments: Value) -> Result<String> {
+        let ctx = CallContext {
+            thread_id: thread,
+            permission_mode: kybern_protocol::PermissionMode::Supervised,
+            session_instance_id: uuid::Uuid::nil(),
+            turn_id: uuid::Uuid::nil(),
+            consent: gate,
+            ready_elsewhere: Vec::new(),
+        };
+        let value = computer.execute(ctx, tool, arguments).await?;
+        Ok(content_blocks(&value).iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"))
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_never_asks_and_the_users_own_computer_always_does() {
+        let (on, root) = temp_settings(true);
+        let (off, other_root) = temp_settings(false);
+        let gate = || Counts { asked: Default::default(), steps: 2.into() };
+        let steps = json!([{ "press": "@1" }, { "press": "@1" }, { "key": "return" }]);
+        let thread = uuid::Uuid::now_v7();
+
+        // At home: the setting counts, each app is asked about, and nothing takes the pointer unless the agent asks for that too.
+        let refused = called(&ComputerUse::new(off.clone()), &gate(), thread, "kybern_computer_apps", json!({})).await.unwrap_err();
+        assert!(refused.to_string().contains("turned off in Kybern Settings"), "{refused}");
+        assert!(!ComputerUse::new(off.clone()).locally_offerable());
+        let (home, fake, asks) = (ComputerUse::new(on), Fake::new(everything()), gate());
+        home.use_backend(fake.clone());
+        called(&home, &asks, thread, "kybern_computer_observe", json!({ "window": "w7" })).await.unwrap();
+        called(&home, &asks, thread, "kybern_computer_act", json!({ "window": "w7", "steps": [{ "press": "@1" }] })).await.unwrap();
+        called(&home, &asks, thread, "kybern_computer_act", json!({ "window": "w7", "steps": [{ "press": "@1" }], "mode": "foreground" }))
+            .await
+            .unwrap();
+        assert_eq!(*asks.asked.lock().unwrap(), [("Notes".to_owned(), Mode::Background), ("Notes".to_owned(), Mode::Foreground)]);
+        assert_eq!(fake.acts.lock().unwrap().iter().map(|(_, mode)| *mode).collect::<Vec<_>>(), [Mode::Background, Mode::Foreground]);
+
+        // In a sandbox: neither, with the real pointer, and it stops where a person takes over.
+        let (sandbox, fake, asks) = (ComputerUse::in_sandbox(off), Fake::new(everything()), gate());
+        sandbox.use_backend(fake.clone());
+        assert!(sandbox.locally_offerable());
+        called(&sandbox, &asks, thread, "kybern_computer_observe", json!({ "window": "w7" })).await.unwrap();
+        let said = called(&sandbox, &asks, thread, "kybern_computer_act", json!({ "window": "w7", "steps": steps })).await.unwrap();
+        assert!(asks.asked.lock().unwrap().is_empty());
+        assert_eq!(fake.acts.lock().unwrap().iter().map(|(_, mode)| *mode).collect::<Vec<_>>(), [Mode::Foreground; 2]);
+        assert!(said.contains("3 not run: A person is using this screen now.") && !said.contains("foreground mode"), "{said}");
+        for root in [root, other_root] {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn a_sandbox_has_fewer_tools_and_the_users_own_computer_has_the_same_six() {
+        let names = |tools: &[kybern_drivers::NativeToolDefinition]| {
+            tools.iter().map(|tool| tool.name["kybern_computer_".len()..].to_owned()).collect::<Vec<_>>()
+        };
+        let home = ComputerUse::tool_definitions();
+        assert_eq!(names(&home), ["apps", "observe", "act", "screenshot", "help", "note"]);
+        let act = &home[2].input_schema["properties"];
+        assert!(act["mode"].is_object() && act["steps"]["items"]["properties"]["menu"].is_object());
+        assert!(home.iter().all(|tool| !tool.description.contains("sandbox")));
+
+        let sandbox = ComputerUse::sandbox_tool_definitions();
+        assert_eq!(names(&sandbox), ["apps", "observe", "act", "screenshot"]);
+        let size = |tools: &[kybern_drivers::NativeToolDefinition]| {
+            tools.iter().map(|tool| tool.name.len() + tool.description.len() + tool.input_schema.to_string().len()).sum::<usize>()
+        };
+        let text = serde_json::to_string(&sandbox.iter().map(|tool| (&tool.description, &tool.input_schema)).collect::<Vec<_>>()).unwrap();
+        for gone in ["foreground", "menu", "macOS", "the user", "kybern_computer_help"] {
+            assert!(!text.contains(gone), "{gone}");
+        }
+        assert!(size(&sandbox) < 4_500 && size(&sandbox) < size(&home), "{} of {} bytes", size(&sandbox), size(&home));
+    }
+
     #[test]
     fn steps_accept_one_action_and_describe_themselves() {
         let steps: ActStepsShim = serde_json::from_value(json!([
@@ -2518,16 +2727,18 @@ mod tests {
     #[test]
     fn computer_mention_becomes_an_instruction_only_for_the_provider() {
         use kybern_protocol::{ContentPart, UserMessage};
+        let (settings, root) = temp_settings(true);
+        let computer = ComputerUse::new(settings.clone());
         let mention = ContentPart::Mention { name: "computer".into(), path: MENTION_PATH.into(), display_name: Some("Computer".into()) };
         let message = UserMessage { parts: vec![mention.clone(), ContentPart::Text { text: " add milk in Notes".into() }] };
-        let expanded = ComputerUse::expand_mention(&message, true, false).unwrap();
+        let expanded = computer.expand_mention(&message, true, false).unwrap();
         assert!(
             matches!(&expanded.parts[0], ContentPart::Text { text } if text.contains("kybern_computer_apps") && text.contains("kybern_computer_help") && text.contains("user's computer") && !text.contains("pass machine"))
         );
         assert_eq!(expanded.parts[1], message.parts[1]);
-        let remote = ComputerUse::expand_mention(&message, true, true).unwrap();
+        let remote = computer.expand_mention(&message, true, true).unwrap();
         assert!(matches!(&remote.parts[0], ContentPart::Text { text } if text.contains("pass machine")));
-        let missing = ComputerUse::expand_mention(&message, false, false).unwrap();
+        let missing = computer.expand_mention(&message, false, false).unwrap();
         assert!(
             matches!(&missing.parts[0], ContentPart::Text { text } if text.contains("not in this session") && text.contains("agent-desktop"))
         );
@@ -2538,7 +2749,13 @@ mod tests {
                 display_name: None,
             }],
         };
-        assert!(ComputerUse::expand_mention(&codex_plugin, true, false).is_none());
+        assert!(computer.expand_mention(&codex_plugin, true, false).is_none());
+        let sandbox = ComputerUse::in_sandbox(settings);
+        for (available, says) in [(true, "this sandbox's screen"), (false, "no tools for the screen")] {
+            let expanded = sandbox.expand_mention(&message, available, false).unwrap();
+            assert!(matches!(&expanded.parts[0], ContentPart::Text { text } if text.contains(says) && !text.contains("Settings")));
+        }
+        let _ = std::fs::remove_dir_all(root);
         let skill = ComputerUse::mention_skill();
         assert_eq!((skill.path.as_str(), skill.scope), (MENTION_PATH, kybern_protocol::SkillScope::Plugin));
     }

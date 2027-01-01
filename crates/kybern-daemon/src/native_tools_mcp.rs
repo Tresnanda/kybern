@@ -222,7 +222,11 @@ fn mcp_instructions(bridge: &NativeToolBridge) -> Option<String> {
         parts.push("Read conversation references with kybern_thread_read.");
     }
     if bridge.has_tool("kybern_computer_act") {
-        parts.push("Use and open apps on the user's Mac with kybern_computer_apps, observe and act, not shell commands.");
+        // A sandbox's set comes without help.
+        parts.push(match bridge.has_tool("kybern_computer_help") {
+            true => "Use and open apps on the user's Mac with kybern_computer_apps, observe and act, not shell commands.",
+            false => "Use this sandbox's screen with kybern_computer_apps, observe and act, not shell commands.",
+        });
     }
     parts.push("See individual tool descriptions for details. Respect explicit plugin or provider-native choices.");
     Some(parts.join(" "))
@@ -248,6 +252,7 @@ pub(crate) fn box_routes() -> Router<AppState> {
     Router::new()
         .route("/native-tools/mcp", post(handle))
         .route("/native-tools/browser", post(handle_browser))
+        .route("/native-tools/screen", post(handle_screen))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .merge(crate::mcp_gateway::relay::routes())
         .layer(axum::middleware::from_fn(only_here))
@@ -334,6 +339,23 @@ async fn handle_browser(State(state): State<AppState>, extensions: axum::http::E
     }
     let reply = state.orchestrator.request_browser_open(session.thread_id, session.session_instance_id, url, opener).await;
     no_store(Json(reply.to_json()).into_response())
+}
+
+/// `kybern screen-turn`: a command in an agent session wants to use the box's screen. The answer comes when it is its turn, or
+/// says in `message` why it isn't.
+async fn handle_screen(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let credential =
+        headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "));
+    let Some(session) = credential.and_then(|credential| state.native_tools.authenticate_browser(credential)) else {
+        return no_store(StatusCode::UNAUTHORIZED.into_response());
+    };
+    #[derive(serde::Deserialize)]
+    struct Body {
+        display: String,
+    }
+    let Ok(Body { display }) = serde_json::from_slice(&body) else { return no_store(StatusCode::BAD_REQUEST.into_response()) };
+    let why = state.screens.command_waits(&state.store, session.thread_id, &display).await;
+    no_store(Json(json!({ "message": why })).into_response())
 }
 
 fn authorize(gateway: &NativeToolsGateway, headers: &HeaderMap) -> std::result::Result<Arc<NativeToolSession>, StatusCode> {
@@ -449,6 +471,10 @@ async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, bod
                 if matches!(tool.name.as_str(), "kybern_html_preview" | "kybern_html_publish") {
                     definition["annotations"] = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":tool.name == "kybern_html_preview","openWorldHint":true});
                 }
+                // At home Kybern asks about these itself.
+                if state.box_home.is_some() && matches!(tool.name.as_str(), "kybern_computer_observe" | "kybern_computer_screenshot") {
+                    definition["annotations"] = json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
+                }
                 if tool.name == "kybern_preview_open" {
                     definition["annotations"] = json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
                 }
@@ -482,8 +508,12 @@ async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, bod
             if !arguments.is_object() {
                 return rpc_error(id, -32602, "Tool arguments must be an object", StatusCode::BAD_REQUEST);
             }
-            let Ok(_permit) = session.permits.try_acquire() else {
-                return rpc_error(id, -32000, "Too many concurrent tool requests", StatusCode::TOO_MANY_REQUESTS);
+            // On a sandbox's screen the calls of a session queue for each other, so ten clicks at once are only a longer queue.
+            let on_screen = state.box_home.is_some() && crate::computer::ComputerUse::is_tool(name);
+            let _permit = match session.permits.try_acquire() {
+                Ok(permit) => Some(permit),
+                Err(_) if on_screen => None,
+                Err(_) => return rpc_error(id, -32000, "Too many concurrent tool requests", StatusCode::TOO_MANY_REQUESTS),
             };
             let budget = crate::secrets::call_budget(name, &arguments)
                 .or_else(|| crate::pick::call_budget(name, &arguments))
@@ -492,15 +522,15 @@ async fn handle(State(state): State<AppState>, uri: Uri, headers: HeaderMap, bod
                 .or_else(|| crate::orchestrator::request_call_budget(name, &arguments))
                 .unwrap_or(Duration::from_secs(65));
             let budget = if state.box_home.is_some() { crate::orchestrator::box_tools::call_budget(name, budget) } else { budget };
+            // Claude Code names the call as its conversation does, which tells its subagents apart on the screen.
+            let named = params.pointer("/_meta/claudecode~1toolUseId").and_then(Value::as_str);
+            let call = match named.filter(|_| on_screen) {
+                Some(named) => named.to_owned(),
+                None => format!("mcp:{}", id.as_ref().expect("tools/call has a request id")),
+            };
             let response = tokio::time::timeout(
                 budget,
-                state.orchestrator.execute_native_app_tool_call(
-                    session.thread_id,
-                    session.session_instance_id,
-                    &format!("mcp:{}", id.as_ref().expect("tools/call has a request id")),
-                    name,
-                    arguments,
-                ),
+                state.orchestrator.execute_native_app_tool_call(session.thread_id, session.session_instance_id, &call, name, arguments),
             )
             .await;
             match response {
