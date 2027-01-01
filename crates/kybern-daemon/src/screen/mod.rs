@@ -77,6 +77,9 @@ const LARGEST_CALL: usize = 2048;
 /// More than the engine takes.
 const LARGEST_CLIPBOARD: usize = 256 * 1024;
 
+const LOOK_AGAIN: &str =
+    "You had to wait for this screen, and it may look different now, so nothing was done. It’s your turn: look at it again, then go on.";
+
 /// What a client is told besides pictures.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -155,6 +158,8 @@ pub struct Screens {
     asked: AtomicU64,
     /// What agents do now, the newest call last.
     calls: Mutex<HashMap<ThreadId, Vec<ToolCall>>>,
+    /// Goes up when somebody else used a screen: what an agent saw before may be gone.
+    others: Mutex<HashMap<String, u64>>,
     /// Held by the call that an agent has on its screen ([`Screens::computer_call`]).
     one_by_one: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -249,6 +254,9 @@ impl Screens {
     /// Whoever did nothing for a while lets go, and nobody's time runs while a person has the screen.
     fn tick(&self, key: &str) {
         let person = self.person_has(key);
+        if person {
+            self.another_was_here(key);
+        }
         let let_go = lock(&self.turns).get_mut(key).is_some_and(|turns| {
             let had = turns.holder().is_some();
             turns.tick(person, Instant::now());
@@ -259,20 +267,34 @@ impl Screens {
         }
     }
 
+    fn another_was_here(&self, key: &str) {
+        *lock(&self.others).entry(key.to_owned()).or_default() += 1;
+    }
+
+    fn others(&self, key: &str) -> u64 {
+        lock(&self.others).get(key).copied().unwrap_or_default()
+    }
+
     /// Wait until `who` may act on this screen, at most for `patience`. True when it had to wait: what it saw before may be gone.
     async fn turn(&self, key: &str, who: &Who, patience: Duration) -> Result<bool, InTheWay> {
         let place = Place { screens: self, key, number: self.asked.fetch_add(1, Ordering::Relaxed) };
         let (began, mut waited) = (Instant::now(), false);
         loop {
             let person = self.person_has(key);
-            let (asked, changed) = {
+            let (asked, changed, another) = {
                 let mut turns = lock(&self.turns);
                 let turns = turns.entry(key.to_owned()).or_default();
                 let before = turns.holder().cloned();
-                (turns.ask(place.number, who, person, Instant::now()), turns.holder() != before.as_ref())
+                let asked = turns.ask(place.number, who, person, Instant::now());
+                let now = turns.holder();
+                let another = before.as_ref().is_some_and(|before| now.is_some_and(|now| now.thread != before.thread));
+                (asked, now != before.as_ref(), another)
             };
             if changed {
                 self.tell();
+            }
+            if person || another {
+                self.another_was_here(key);
             }
             match asked {
                 Ok(()) => return Ok(waited),
@@ -287,8 +309,11 @@ impl Screens {
     async fn may_act(&self, store: &Store, key: &str, who: &Who) -> Result<(), String> {
         match self.turn(key, who, PATIENCE).await {
             Ok(false) => Ok(()),
-            Ok(true) => Err("You had to wait for this screen, and it may look different now, so nothing was done. It’s your turn: look at it again, then go on.".into()),
-            Err(why) => Err(format!("{} Nothing was done. Go on with something that doesn’t need the screen, or try again in a minute.", in_the_way(store, &why, who))),
+            Ok(true) => Err(LOOK_AGAIN.into()),
+            Err(why) => Err(format!(
+                "{} Nothing was done. Go on with something that doesn’t need the screen, or try again in a minute.",
+                in_the_way(store, &why, who)
+            )),
         }
     }
 
@@ -324,6 +349,7 @@ impl Screens {
             None => display::shared().context("This sandbox has no screen.")?,
         };
         self.agent_uses(store, thread);
+        let before = self.others(&key);
         let part = if acts { self.part(thread, call).await } else { None };
         let who = Who { thread, part };
         if acts {
@@ -331,6 +357,8 @@ impl Screens {
         }
         let one = lock(&self.one_by_one).entry(thread).or_default().clone();
         let alone = one.lock_owned().await;
+        // It stood behind another call of this agent while somebody used the screen.
+        anyhow::ensure!(!acts || self.others(&key) == before, LOOK_AGAIN);
         Ok(MyTurn { screens: self, store, key, who, _alone: alone })
     }
 
@@ -1156,6 +1184,25 @@ mod tests {
         assert_eq!(first.in_the_way().await, None);
         drop(first);
         second.await.unwrap();
+
+        // A person was there while the second one stood in line: it was aimed at what the agent saw before that.
+        let (screen, _records) = screen(Control::default());
+        lock(&screens.open).insert(":0".into(), screen.clone());
+        let first = screens.computer_call(store, thread, None, "mcp:3", true).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:4", true));
+        assert!(futures::poll!(&mut second).is_pending());
+        screen.change(|control| control.take(7, Instant::now()));
+        assert_eq!(first.in_the_way().await.as_deref(), Some("A person is using this screen now."));
+        screen.change(|control| control.give(7));
+        drop(first);
+        assert_eq!(second.await.err().unwrap().to_string(), LOOK_AGAIN);
+        let first = screens.computer_call(store, thread, None, "mcp:5", true).await.unwrap();
+        let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:6", true));
+        assert!(futures::poll!(&mut second).is_pending());
+        let waits = Who { thread: ThreadId::from_u128(2), part: None };
+        assert!(screens.turn(":0", &waits, Duration::ZERO).await.is_err());
+        drop(first);
+        assert!(second.await.is_ok(), "an agent that only waits changes nothing");
     }
 
     #[tokio::test]
