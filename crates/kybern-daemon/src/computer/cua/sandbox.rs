@@ -24,6 +24,13 @@ pub(super) fn read_all(request: &mut Value) {
     request["tree_format"] = json!("elements");
     request["max_elements"] = json!(1500);
     request["timeout_ms"] = json!(4000);
+    // On Linux a look without a picture makes CuaDriver forget the session's last one, and with it where `click_at` points. Kybern
+    // looks like this between steps. Elements are the same in every session.
+    if request["include_screenshot"] == json!(false)
+        && let Some(session) = request["session"].as_str()
+    {
+        request["session"] = json!(format!("{session}-look"));
+    }
 }
 
 /// What a step came to, as the tools take it.
@@ -104,6 +111,16 @@ impl CuaDriverBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_without_a_picture_keeps_the_one_that_positions_come_from() {
+        let session = |picture: bool| {
+            let mut request = json!({ "include_screenshot": picture, "session": "kybern-1" });
+            read_all(&mut request);
+            request["session"].clone()
+        };
+        assert_eq!((session(true), session(false)), (json!("kybern-1"), json!("kybern-1-look")));
+    }
 
     #[test]
     fn a_button_that_was_drawn_again_is_looked_up_again() {
