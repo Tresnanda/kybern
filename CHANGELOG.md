@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.37.0-dev.1
+
+<!-- kybern-release-title: See the desktop and the phone your agents use -->
+<!-- kybern-release-summary: Watch and use a sandbox's desktop and a phone beside the chat, and let agents test on iPhone and Android. -->
+
+- **Desktop tab.** Open the screen of a sandbox beside the chat, watch the agent work there, and take over with your own mouse and keyboard.
+- **Phone panel.** Use the iPhone simulators of your Macs, Android emulators and phones on a cable, from any of your machines.
+- **Agents test on phones.** They open your app or a page from their own localhost, tap, type and take screenshots. The first one asks you whether agents may use phones.
+- **Phones in sandboxes.** **Add a phone** gives you an Android phone or an iPhone at instabox. An agent can ask for one in the chat, and the card shows the price.
+- **An iPhone only costs while it is used.** It runs on an instabox Mac for about $1.20 an hour, and the Mac turns off a few minutes after nobody uses it.
+- **Omarchy and t3os.** Choose the system of a new instabox sandbox.
+- **Agents in sandboxes use the desktop** with the same tools as on your computer, not only Claude.
+- **A paused sandbox says so.** When its service pauses it, for example because of the plan, the thread tells you why instead of showing work that doesn't happen.
+- **Fixed:** the disk of an instabox sandbox grows when it fills up.
+
+To use iPhones in sandboxes, connect instabox again in Settings → Sandboxes and save an instabox Mac with Xcode in your account.
+
 ## 0.36.1
 
 <!-- kybern-release-title: Threads in the cloud, and a calmer Kybern -->
