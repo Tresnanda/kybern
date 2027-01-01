@@ -27,6 +27,7 @@ pub mod display;
 mod engine;
 pub mod files;
 pub mod hold;
+pub mod line;
 pub mod turns;
 pub mod wire;
 #[cfg(target_os = "linux")]
@@ -50,7 +51,8 @@ use tokio_tungstenite::tungstenite::Message as EngineMessage;
 use self::control::{Agent, Control, Viewer};
 use self::display::{Looks, Target};
 use self::engine::{Engine, Stream};
-use self::turns::{InTheWay, PATIENCE, Turns, Who};
+use self::line::{Line, Shared};
+use self::turns::{InTheWay, Who};
 use crate::previews::tickets::TicketKind;
 use crate::state::AppState;
 
@@ -70,18 +72,10 @@ const FITS: Duration = Duration::from_secs(20);
 const AGAIN: Duration = Duration::from_millis(400);
 const SMALLEST: (u16, u16) = (320, 240);
 const LARGEST: (u16, u16) = (4096, 4096);
-/// How often a call that waits for its turn asks again.
-const ASKS: Duration = Duration::from_millis(250);
 /// What a client is told of a call is no larger than this.
 const LARGEST_CALL: usize = 2048;
 /// More than the engine takes.
 const LARGEST_CLIPBOARD: usize = 256 * 1024;
-/// Without it, Claude Code ran `sleep 60` while the person was gone after ten seconds.
-const WAITS: &str = "Your next action waits for its turn by itself, so don’t sleep.";
-
-const LOOK_AGAIN: &str =
-    "You had to wait for this screen, and it may look different now, so nothing was done. It’s your turn: look at it again, then go on.";
-
 /// What a client is told besides pictures.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -155,28 +149,23 @@ pub struct Screens {
     person: Mutex<Option<Instant>>,
     viewers: AtomicU64,
     /// Whose turn it is, by the screen's key ([`Target::key`]).
-    turns: Mutex<HashMap<String, Turns>>,
-    /// Numbers the calls that ask for a turn.
-    asked: AtomicU64,
+    line: Line,
     /// What agents do now and since when, the newest call last.
     calls: Mutex<HashMap<ThreadId, Vec<(Instant, ToolCall)>>>,
-    /// When somebody else last used a screen: what an agent saw before may be gone.
-    others: Mutex<HashMap<String, Instant>>,
     /// Held by the call that an agent has on its screen ([`Screens::computer_call`]).
     one_by_one: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-/// A place among the calls that wait for their turn. It is given up with the call, however that ends.
-struct Place<'a> {
-    screens: &'a Screens,
-    key: &'a str,
-    number: u64,
-}
+impl Shared for Screens {
+    const NAME: &str = "screen";
 
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        if let Some(turns) = lock(&self.screens.turns).get_mut(self.key) {
-            turns.leave(self.number);
+    fn person_has(&self, key: &str) -> bool {
+        lock(&self.open).get(key).is_some_and(|screen| lock(&screen.control).held()) || display::person_at_instabox(key)
+    }
+
+    fn changed(&self) {
+        for screen in lock(&self.open).values() {
+            screen.changed.send_modify(|count| *count += 1);
         }
     }
 }
@@ -203,9 +192,7 @@ impl Screens {
     fn agent_rests(&self, thread_id: ThreadId) {
         lock(&self.calls).remove(&thread_id);
         lock(&self.one_by_one).remove(&thread_id);
-        for turns in lock(&self.turns).values_mut() {
-            turns.rests(thread_id);
-        }
+        self.line.rests(thread_id);
         if lock(&self.agents).remove(&thread_id).is_some() {
             for screen in lock(&self.open).values() {
                 screen.change(|control| control.rests(thread_id));
@@ -241,87 +228,14 @@ impl Screens {
 
     /// The subagent that this call started is done.
     fn part_rests(&self, thread_id: ThreadId, call: &str) {
-        for turns in lock(&self.turns).values_mut() {
-            turns.finished(thread_id, call);
-        }
+        self.line.finished(thread_id, call);
         if lock(&self.agents).contains_key(&thread_id) {
-            self.tell();
+            self.changed();
         }
     }
 
-    fn tell(&self) {
-        for screen in lock(&self.open).values() {
-            screen.changed.send_modify(|count| *count += 1);
-        }
-    }
-
-    fn person_has(&self, key: &str) -> bool {
-        lock(&self.open).get(key).is_some_and(|screen| lock(&screen.control).held()) || display::person_at_instabox(key)
-    }
-
-    /// Whoever did nothing for a while lets go, and nobody's time runs while a person has the screen.
-    fn tick(&self, key: &str) {
-        let person = self.person_has(key);
-        if person {
-            self.another_was_here(key);
-        }
-        let let_go = lock(&self.turns).get_mut(key).is_some_and(|turns| {
-            let had = turns.holder().is_some();
-            turns.tick(person, Instant::now());
-            had && turns.holder().is_none()
-        });
-        if let_go {
-            self.tell();
-        }
-    }
-
-    fn another_was_here(&self, key: &str) {
-        lock(&self.others).insert(key.to_owned(), Instant::now());
-    }
-
-    fn others_since(&self, key: &str, then: Instant) -> bool {
-        lock(&self.others).get(key).is_some_and(|last| *last > then)
-    }
-
-    /// Wait until `who` may act on this screen, at most for `patience`. True when it had to wait: what it saw before may be gone.
     async fn turn(&self, key: &str, who: &Who, patience: Duration) -> Result<bool, InTheWay> {
-        let place = Place { screens: self, key, number: self.asked.fetch_add(1, Ordering::Relaxed) };
-        let (began, mut waited) = (Instant::now(), false);
-        loop {
-            let person = self.person_has(key);
-            let (asked, changed, another) = {
-                let mut turns = lock(&self.turns);
-                let turns = turns.entry(key.to_owned()).or_default();
-                let before = turns.holder().cloned();
-                let asked = turns.ask(place.number, who, person, Instant::now());
-                let now = turns.holder();
-                let another = before.as_ref().is_some_and(|before| now.is_some_and(|now| now.thread != before.thread));
-                (asked, now != before.as_ref(), another)
-            };
-            if changed {
-                self.tell();
-            }
-            if person || another {
-                self.another_was_here(key);
-            }
-            match asked {
-                Ok(()) => return Ok(waited),
-                Err(why) if began.elapsed() >= patience => return Err(why),
-                Err(_) => waited = true,
-            }
-            tokio::time::sleep(ASKS).await;
-        }
-    }
-
-    /// Wait for a turn, and say in words why there is none. True when it had to wait.
-    async fn gets_turn(&self, store: &Store, key: &str, who: &Who) -> Result<bool, String> {
-        match self.turn(key, who, PATIENCE).await {
-            Ok(waited) => Ok(waited),
-            Err(why) => Err(format!(
-                "{} Nothing was done. Go on with something that doesn’t need the screen, or try again. {WAITS}",
-                in_the_way(store, &why, who)
-            )),
-        }
+        self.line.turn(self, key, who, patience).await
     }
 
     /// `xdotool` and its like ask before they do anything. What comes back is why they can't.
@@ -335,9 +249,9 @@ impl Screens {
             _ => return None,
         };
         self.agent_uses(store, thread_id);
-        match self.gets_turn(store, &key, &Who { thread: thread_id, part: None }).await {
+        match self.line.gets_turn(self, store, &key, &Who { thread: thread_id, part: None }).await {
             Ok(false) => None,
-            Ok(true) => Some(LOOK_AGAIN.into()),
+            Ok(true) => Some(line::look_again::<Self>()),
             Err(why) => Some(why),
         }
     }
@@ -368,12 +282,12 @@ impl Screens {
         };
         let who = Who { thread, part };
         if does != Does::Looks {
-            self.gets_turn(store, &key, &who).await.map_err(anyhow::Error::msg)?;
+            self.line.gets_turn(self, store, &key, &who).await.map_err(anyhow::Error::msg)?;
         }
         let one = lock(&self.one_by_one).entry(thread).or_default().clone();
         let alone = one.lock_owned().await;
         // Somebody used the screen after the agent decided on this.
-        anyhow::ensure!(does != Does::Acts || !self.others_since(&key, since), LOOK_AGAIN);
+        anyhow::ensure!(does != Does::Acts || !self.line.others_since(&key, since), line::look_again::<Self>());
         Ok(MyTurn { screens: self, store, key, who, _alone: alone })
     }
 
@@ -415,26 +329,13 @@ pub struct MyTurn<'a> {
 impl MyTurn<'_> {
     /// Why it is this agent's no longer, asked before each step.
     pub async fn in_the_way(&self) -> Option<String> {
-        let asked = self.screens.turn(&self.key, &self.who, Duration::ZERO).await;
-        asked.err().map(|why| format!("{} {WAITS}", in_the_way(self.store, &why, &self.who)))
+        self.screens.line.interrupted(self.screens, self.store, &self.key, &self.who).await
     }
 }
 
 /// The agent's own id of its conversation, which t3os names its screen after.
 fn session(store: &Store, thread_id: ThreadId) -> Option<String> {
     store.thread_get(thread_id).ok()??.provider_session_id
-}
-
-/// Who has the screen, for `who`.
-fn in_the_way(store: &Store, why: &InTheWay, who: &Who) -> String {
-    match why {
-        InTheWay::Person => "A person is using this screen now.".into(),
-        InTheWay::Agent(other) if other.thread == who.thread => "Another agent of this chat is using this screen now.".into(),
-        InTheWay::Agent(other) => match store.thread_get(other.thread).ok().flatten() {
-            Some(thread) => format!("The agent of another chat, {:?}, is using this screen now.", thread.title),
-            None => "Another agent is using this screen now.".into(),
-        },
-    }
 }
 
 /// One screen that somebody looks at. It ends a while after the last one left.
@@ -486,7 +387,7 @@ impl Screen {
     }
 
     fn told(&self, screens: &Screens, viewer: Viewer, live: bool, first: bool) -> Told {
-        let holder = lock(&screens.turns).get(self.target.key()).and_then(|turns| turns.holder().map(|who| who.thread));
+        let holder = screens.line.holder(self.target.key()).map(|who| who.thread);
         let control = lock(&self.control);
         // Who has its turn is at work on the screen. The others only looked at it, or wait.
         let agent = control.agent(holder).map(|agent| ToldAgent {
@@ -560,7 +461,7 @@ impl Screen {
                 _ = every.tick() => {}
                 _ = changed.changed() => {}
             }
-            state.screens.tick(self.target.key());
+            state.screens.line.tick(&*state.screens, self.target.key());
             let now = Instant::now();
             let runs_out = {
                 let mut control = lock(&self.control);
@@ -1092,6 +993,9 @@ mod tests {
 
     use crate::network::testutil::TempDir;
 
+    use super::line::WAITS;
+    use super::turns::PATIENCE;
+
     const THREAD: ThreadId = ThreadId::from_u128(1);
 
     fn state(dir: &TempDir) -> AppState {
@@ -1200,7 +1104,7 @@ mod tests {
         assert_eq!(screens.turn(":0", &two, PATIENCE).await, Ok(false), "it goes on where the person left it");
         waits.abort();
         assert!(waits.await.unwrap_err().is_cancelled());
-        assert!(lock(&screens.turns)[":0"].holder() == Some(&two));
+        assert!(screens.line.holder(":0") == Some(two.clone()));
         screens.agent_rests(two.thread);
         assert_eq!(screens.turn(":0", &one, Duration::ZERO).await, Ok(false), "a call that is gone holds up nobody");
     }
@@ -1229,7 +1133,7 @@ mod tests {
         assert!(why.starts_with("A person is using this screen now.") && why.ends_with(WAITS), "{why}");
         screen.change(|control| control.give(7));
         drop(first);
-        assert_eq!(second.await.err().unwrap().to_string(), LOOK_AGAIN);
+        assert_eq!(second.await.err().unwrap().to_string(), line::look_again::<Screens>());
         let first = screens.computer_call(store, thread, None, "mcp:5", Does::Acts).await.unwrap();
         let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:6", Does::Acts));
         assert!(futures::poll!(&mut second).is_pending());
@@ -1244,7 +1148,10 @@ mod tests {
         screen.change(|control| control.take(7, Instant::now()));
         assert_eq!(screens.turn(":0", &waits, Duration::ZERO).await, Err(InTheWay::Person));
         screen.change(|control| control.give(7));
-        assert_eq!(screens.computer_call(store, thread, None, "toolu_1", Does::Acts).await.err().unwrap().to_string(), LOOK_AGAIN);
+        assert_eq!(
+            screens.computer_call(store, thread, None, "toolu_1", Does::Acts).await.err().unwrap().to_string(),
+            line::look_again::<Screens>()
+        );
         screens.began(thread, &call("toolu_2"));
         assert!(screens.computer_call(store, thread, None, "toolu_2", Does::Acts).await.is_ok(), "it decided on this one afterwards");
         screens.began(thread, &call("toolu_3"));
