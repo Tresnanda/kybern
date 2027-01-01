@@ -155,7 +155,8 @@ async fn a_mac_that_nobody_uses_stops() {
     world.call("phones.stop", json!({ "phone": phone })).await;
     stopping.reached().await;
     world.eventually("its daemon is gone", async || world.home.state.sandboxes.open_link(box_id).is_none()).await;
-    assert_eq!(world.iphones(box_id).await[0]["state"], "off", "it doesn't start again");
+    let phone = world.iphones(box_id).await.remove(0);
+    assert_eq!((&phone["state"], &phone["sandbox"]["asleep"]), (&json!("off"), &json!(true)), "it doesn't start again");
     stopping.go();
     world.mac_stops(box_id).await;
     let spent = world.call("sandboxes.cost", json!({})).await;

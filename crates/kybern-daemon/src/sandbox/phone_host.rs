@@ -437,7 +437,8 @@ fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>, goes_off: bool) 
         }]
     });
     let chosen = row.data[CHOSEN].as_str().filter(|id| phones.iter().any(|phone| phone.id == *id)).unwrap_or(&phones[0].id).to_owned();
-    let runs = stage == SandboxAheadStage::Ready && row.state == SandboxBoxState::Awake;
+    // What one that stops said last can be from before.
+    let runs = stage == SandboxAheadStage::Ready && row.state == SandboxBoxState::Awake && !goes_off;
     let sandbox = PhoneSandbox {
         box_id: row.id,
         name: names::shown(&row.name).unwrap_or_else(|| "iPhone sandbox".into()),
@@ -450,8 +451,7 @@ fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>, goes_off: bool) 
         let starts = if is_chosen { PhoneState::Starting } else { PhoneState::Off };
         let state = match said {
             _ if stage == SandboxAheadStage::Making => starts,
-            // What it said last can be from before.
-            _ if !runs || goes_off => PhoneState::Off,
+            _ if !runs => PhoneState::Off,
             Some(list) if list.state == PhonesState::Installing => starts,
             Some(_) => phone.state,
             None => starts,
