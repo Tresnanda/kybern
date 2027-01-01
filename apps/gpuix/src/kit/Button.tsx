@@ -16,7 +16,7 @@ import { SCALE, SwapOnChange } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { N } from '../nav/glyphs.ts'
 import { shortcutLabel } from '../platform/keys.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest as restInk, restIcon, useTheme } from '../ui.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 import { Spinner } from './Spinner.tsx'
 
@@ -75,9 +75,11 @@ export function Button({ children, variant = 'secondary', danger = false, accent
     : variant === 'destructive' ? c.destructive.fg
     : danger ? c.danger
     : accent && variant === 'ghost' ? t.link
-    : variant === 'ghost' ? (hover ? t.text : c.ghost.fg)
-    : c.secondary.fg
+    : restInk(t, hover)
   const rest = off ? (filled ? c.disabled.bg : 'rgba(0, 0, 0, 0)') : v ? v.bg : 'rgba(0, 0, 0, 0)'
+  /** Waits for the pointer: its glyph stands a step behind its label, as in every row. */
+  const atRest = (variant === 'ghost' || variant === 'secondary') && !danger && !accent
+  const glyphFg = atRest && !off ? restIcon(t, hover) : fg
   const run = () => { if (!off) onClick?.() }
   const hasIcon = !!icon || busy
   const hasAfter = !!iconAfter || chevron || !!trailing
@@ -98,8 +100,8 @@ export function Button({ children, variant = 'secondary', danger = false, accent
       aria-disabled={off || undefined}
       onClick={onClick ? run : undefined}
       onKeyDown={onClick ? (e) => { if (e.key === 'enter' || e.key === 'space') { onKeyboard?.(); run() } } : undefined}
-      onMouseEnter={variant === 'ghost' ? () => setHover(true) : undefined}
-      onMouseLeave={variant === 'ghost' ? () => setHover(false) : undefined}
+      onMouseEnter={atRest ? () => setHover(true) : undefined}
+      onMouseLeave={atRest ? () => setHover(false) : undefined}
       paintTransform={pressTransform(!off && !!onClick && !block, SCALE.press)}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: g.gap, flexShrink: 0,
@@ -114,7 +116,7 @@ export function Button({ children, variant = 'secondary', danger = false, accent
         ...style,
       }}
     >
-      {busy ? <Spinner size={12} color={fg} /> : icon ? swapIcon ? <SwapOnChange kind="icon" active={icon}><Icon source={glyphSource(icon)} size={g.glyph} color={fg} style={{ pointerEvents: 'none' }} /></SwapOnChange> : <Icon source={glyphSource(icon)} size={g.glyph} color={fg} style={{ pointerEvents: 'none' }} /> : null}
+      {busy ? <Spinner size={12} color={fg} /> : icon ? swapIcon ? <SwapOnChange kind="icon" active={icon}><Icon source={glyphSource(icon)} size={g.glyph} color={glyphFg} style={{ pointerEvents: 'none' }} /></SwapOnChange> : <Icon source={glyphSource(icon)} size={g.glyph} color={glyphFg} style={{ pointerEvents: 'none' }} /> : null}
       {labelNode}
       {kbd && <Label color={fg} size={g.font - 1} lineHeight={g.line} weight={500} style={{ opacity: 0.55, marginLeft: 2, pointerEvents: 'none' }}>{shortcutLabel(kbd)}</Label>}
       {trailing}

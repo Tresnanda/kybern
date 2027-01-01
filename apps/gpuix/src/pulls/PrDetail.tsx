@@ -119,7 +119,7 @@ export function Detail({ project, number, repo, onBack, width, onChanged, showBa
           }))} />
       </div>
       <div style={{ flexGrow: 1 }} />
-      {loading && <SpinIcon testId="pr-detail-spinner" source={N.refresh} size={14} color={t.iconSecondary} />}
+      {loading && <SpinIcon testId="pr-detail-spinner" source={N.refresh} size={14} color={t.iconTertiary} />}
       {/* The three bare icon buttons are one menu; Merge lives in the verdict card. */}
       <div style={{ position: 'relative', display: 'flex' }}>
         <Menu testId="pr-more" align="end" trigger={() => <IconButton icon={N.ellipsis} label="More actions" testId="pr-more-trigger" />}>

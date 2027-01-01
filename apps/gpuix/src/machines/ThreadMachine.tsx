@@ -43,7 +43,7 @@ export function PlaceText({ thread, testId, lead = false, bare = false }: { thre
     : service ? `on ${placeWords(place, machineName)}` : placeWords(place, machineName) ?? osLabels().onThisComputer
   return (
     <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: lead ? 8 : 5, flexGrow: 1, flexShrink: 1, minWidth: 0, pointerEvents: 'none' }}>
-      <div style={{ display: 'flex', justifyContent: 'center', width: lead ? 16 : 12, flexShrink: 0 }}>{service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.textTertiary} />}</div>
+      <div style={{ display: 'flex', justifyContent: 'center', width: lead ? 16 : 12, flexShrink: 0 }}>{service ? <div style={{ display: 'flex', flexShrink: 0, opacity: 0.75 }}><ServiceTile service={service} size={12} /></div> : <Icon source={lighter(N.laptop)} size={12} color={t.iconTertiary} />}</div>
       <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{words}</Label>
     </div>
   )

@@ -247,7 +247,7 @@ const AgentRow = memo(function AgentRow({ row, fresh, last, rails, detailOpen, o
 function TreeToggle({ open, onClick, testId }: { open: boolean; onClick: () => void; testId: string }) {
   const t = useTheme()
   return <IconButton testId={testId} icon={N.chevronDown} label={open ? 'Collapse agents' : 'Expand agents'} size="sm" onClick={onClick}>
-    <Chevron open={open} size={14} color={t.iconSecondary} />
+    <Chevron open={open} size={14} color={t.iconTertiary} />
   </IconButton>
 }
 

@@ -106,11 +106,21 @@ target, so a shared card with several triggers (the rail usage rings) survives G
 `<SpinIcon source size color spinning periodMs testId />`: a glyph turning once per `periodMs` (1000) on the native
 `rotate` paint animation (`the fork commit from rotate_gpui.py`); still when hidden, minimized or under Reduce Motion.
 
+## At rest and in use
+
+What can be pressed but isn't in use rests: labels in `rest(t)`, glyphs in `restIcon(t)` (`ui.tsx`), 62% and 42% of the ink in dark (`REST_LEVELS`; light and Increase contrast keep the
+text ladder's second and third level).
+What is open, chosen, at work, waiting for someone or under the pointer takes the main ink, with a fill, a glyph or a mark beside it, so
+brightness is never the only sign. The rail, the sidebar, the title bar, menus, pickers and the buttons of a sheet all follow it; the one
+`primary` button and reading text (titles, messages, a setting's name) don't rest. Don't write another strength for an idle control.
+
 ## Menus (`nav/overlay.tsx`)
 
 Every menu, picker and list popup draws the row in `kit/menuRow.tsx`: 30px, a 14px glyph in the third ink with a lighter stroke, the
-label in the main ink at regular weight, and what stands beside or under it (description, shortcut, count, group title) at 12px in the
-third ink. Colour only where it says something: a destructive action, Full access. Use `MenuItem`/`PickerItem`; a popup with rows of its
+label in the second ink at regular weight, and what stands beside or under it (description, shortcut, count, group title) at 12px in the
+third ink. The row under the pointer or the keys, and the current choice, step up to the main ink (`MenuLit`, which `MenuItem` and
+`PickerItem` set); a row outside a menu that behaves like one is a `PressRow`. No menu is taller than `MENU.maxHeight`; a list that grows
+with what someone has (projects, agents) goes in a `MenuSub` with a `maxHeight` of its own. Colour only where it says something: a destructive action, Full access. Use `MenuItem`/`PickerItem`; a popup with rows of its
 own uses `menuRow`, `MenuIcon`, `MenuLead` (the mark's column) and `MenuText`, never its own row height or icon size. The current choice is a filled row (`selected`, or `checked` on a
 `MenuItem`); there are no ticks. An option that is on or off shows a small switch (`on`).
 

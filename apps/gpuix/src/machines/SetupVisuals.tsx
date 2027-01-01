@@ -9,7 +9,7 @@ const COMPUTER = glyph(ComputerIcon), APPLE = glyph(AppleIcon), WINDOWS = glyph(
 export function MachineSymbol({ os }: { os?: string }) {
   const t = useTheme()
   return <div aria-hidden style={{ display: 'flex', width: 20, height: 20, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-    <Icon source={os === 'linux' ? ICONS.console : os === 'windows' ? WINDOWS : os === 'darwin' || os === 'macos' ? APPLE : COMPUTER} size={14} color={t.iconSecondary} />
+    <Icon source={os === 'linux' ? ICONS.console : os === 'windows' ? WINDOWS : os === 'darwin' || os === 'macos' ? APPLE : COMPUTER} size={14} color={t.iconTertiary} />
   </div>
 }
 

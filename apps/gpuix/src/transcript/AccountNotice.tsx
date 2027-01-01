@@ -7,11 +7,11 @@ import { ACCOUNT_WAIT_CONTINUE_FEATURE, type ThreadId } from '../../../../packag
 import { loadTarget } from '../composer/store.ts'
 import { N } from '../nav/glyphs.ts'
 import { toastProblem } from '../problems/toast.ts'
-import { keyboardAnswer } from '../requests/Panel.tsx'
 import { requireThreadClient, threadClientOrNull, useApp } from '../state.ts'
 import { useTreeSlot } from '../tree/Tree.tsx'
-import { ink, Label, useTheme } from '../ui.tsx'
-import { fg, muted, Para, ROW_LINE, RowIcon } from './kit.tsx'
+import { restIcon, useTheme } from '../ui.tsx'
+import { muted, Para, ROW_LINE, RowIcon } from './kit.tsx'
+import { RowAction } from './RowAction.tsx'
 
 export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadId; text: string; notice: AccountNotice }) {
   const t = useTheme()
@@ -39,7 +39,7 @@ export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadI
   const continueNow = () => run('continue now', async () => { await requireThreadClient(threadId).call('threads.account_wait.continue', { thread_id: threadId }) })
   return (
     <div testId={`account-notice-${notice.kind}`} paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', alignItems: 'flex-start', gap: 8, paddingTop: 4, paddingBottom: 4, minWidth: 0 }}>
-      <RowIcon box={20} size={16} source={icon} color={muted(t)} />
+      <RowIcon box={20} size={16} source={icon} color={restIcon(t)} />
       <Para color={muted(t)} lineHeight={ROW_LINE} selectable style={{ flexShrink: 1, minWidth: 0 }}>{text}</Para>
       {(undo || waiting) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, height: ROW_LINE, flexShrink: 0 }}>
         {canContinue && <RowAction testId="account-wait-continue" label="Continue now" aria="Continue now on the same account" busy={busy} onClick={continueNow} />}
@@ -48,13 +48,4 @@ export function AccountNoticeRow({ threadId, text, notice }: { threadId: ThreadI
       {tree.lines}
     </div>
   )
-}
-
-/** The quiet pill beside a transcript line, like a fork notice's "Open". */
-function RowAction({ testId, label, aria, busy, onClick }: { testId: string; label: string; aria: string; busy: boolean; onClick: () => void }) {
-  const t = useTheme()
-  return <div testId={testId} role="button" aria-label={aria} aria-disabled={busy || undefined} tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') { keyboardAnswer(); onClick() } }}
-    style={{ display: 'flex', alignItems: 'center', height: 20, paddingLeft: 8, paddingRight: 8, borderRadius: 10, backgroundColor: ink(t, 0.06), cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1, hover: { backgroundColor: ink(t, 0.1) } }}>
-    <Label color={fg(t, 0.85)} size={12} lineHeight={16}>{label}</Label>
-  </div>
 }

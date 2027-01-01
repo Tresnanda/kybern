@@ -7,7 +7,7 @@ import { isGroupProject } from '../../../../packages/kybern-client/src/groups.ts
 import { isFreeChatProject, type Project } from '../../../../packages/kybern-client/src/types.ts'
 import { G } from '../composer/glyphs.ts'
 import { useClosePicker } from '../composer/Menu.tsx'
-import { MENU, MenuIcon, MenuLead, MenuLine, menuRow } from '../kit/menuRow.tsx'
+import { MENU, MenuIcon, MenuLead, MenuLine, MenuLit, menuRow, MenuText } from '../kit/menuRow.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { machineHub } from '../machines/index.ts'
 import { N } from '../nav/glyphs.ts'
@@ -99,8 +99,7 @@ export function ProjectList({ projects, current, onPick, onFree, onAdd, room, te
       onClick={() => run(key)}
       style={menuRow(t, { active: key === active })}
     >
-      {icon}
-      <Label color={t.text} truncate style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{name}</Label>
+      <MenuLit value={key === active}>{icon}<MenuText>{name}</MenuText></MenuLit>
       {hint && <Label color={t.textTertiary} size={12} truncate style={{ flexShrink: 0, maxWidth: 130 }}>{hint}</Label>}
     </div>
   )

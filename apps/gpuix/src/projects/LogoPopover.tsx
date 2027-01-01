@@ -8,7 +8,7 @@ import type { FoundLogo, ProjectLogoSource } from '../../../../packages/kybern-c
 import { popoverStyle, PopupLayer } from '../composer/Menu.tsx'
 import { uploadPath } from '../composer/store.ts'
 import { ErrorText } from '../kit/Dialog.tsx'
-import { MENU, menuFill, MenuIcon, MenuLine, menuRow, MenuText } from '../kit/menuRow.tsx'
+import { MENU, menuFill, MenuIcon, MenuLine, MenuLit, menuRow, MenuText } from '../kit/menuRow.tsx'
 import { Skeleton } from '../kit/Skeleton.tsx'
 import { N } from '../nav/glyphs.ts'
 import { toastProblem } from '../problems/toast.ts'
@@ -161,8 +161,7 @@ export function LogoPopover({ projectId, at, close }: { projectId: string; at: {
           onClick={run}
           style={menuRow(t, { active: active === key || (over && key === 'logo-upload') })}
         >
-          <MenuIcon source={icon} />
-          <MenuText>{label}</MenuText>
+          <MenuLit value={active === key}><MenuIcon source={icon} /><MenuText>{label}</MenuText></MenuLit>
         </div>
       ))}
       {wrongFile && <div style={{ paddingLeft: MENU.px, paddingRight: MENU.px, paddingTop: 4, paddingBottom: 6 }}><ErrorText testId="logo-wrong-file">{PROJECT_LOGO_COPY.wrongFile}</ErrorText></div>}

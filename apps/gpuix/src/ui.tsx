@@ -78,6 +78,14 @@ export function tone(t: Theme, strength: number): string {
   return strength >= 0.36 ? t.textTertiary : ink(t, t.levels.quaternary)
 }
 
+/**
+ * What can be pressed but isn't in use: a destination, a thread, a menu's row, a button in a sheet. Its label rests well below
+ * full ink and its glyph further (`REST_LEVELS`), so the eye goes to what is open, chosen, at work or under the pointer (full ink, with a fill or a mark).
+ * Titles, what someone wrote and other reading text are not at rest: they keep `t.text`.
+ */
+export const rest = (t: Theme, lit = false): string => (lit ? t.text : t.textRest)
+export const restIcon = (t: Theme, lit = false): string => (lit ? t.text : t.iconTertiary)
+
 export function Label({
   children,
   color,
@@ -133,7 +141,7 @@ export function ProviderMark({ kind, size = 14, tone = 'default', quiet = false 
   if (kind === 'omp' || kind === 'antigravity') return <img src={PROVIDER_IMAGES[kind]} objectFit="contain" style={style} />
   const source = PROVIDER_VECTORS[kind]
   if (source) return <svg source={source} style={{ ...style, color: kind === 'claude-code' || kind === 'claudeAgent' ? '#D97757' : kind === 'codex' && tone === 'header' ? t.textSecondary : t.text, opacity: kind === 'codex' && tone === 'header' ? 0.85 : rest }} />
-  return <Icon name="bot" size={size} color={t.iconSecondary} />
+  return <Icon name="bot" size={size} color={t.iconTertiary} />
 }
 
 /** The Kybern mark from `components/kybern/bits.tsx`. */

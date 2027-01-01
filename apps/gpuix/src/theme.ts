@@ -5,7 +5,7 @@
 // map over the desktop's opaque variables, chosen by scope.
 import {
   DEFAULT_THEME_STATE,
-  TEXT_LEVELS, TEXT_LEVELS_HIGH, buildThemeCssVariables, inkAndAccent,
+  REST_LEVELS, TEXT_LEVELS, TEXT_LEVELS_HIGH, buildThemeCssVariables, inkAndAccent,
   type ThemeVariant,
 } from './shared/lib/kit/theme/theme.logic.ts'
 import type { DesktopMaterial } from './platform/desktopMaterial.ts'
@@ -13,6 +13,8 @@ import { SINGLE_FILL, effectiveSurface, glassRecipe, materialCoverage, materialV
 import { FONTS } from './platform/fonts.ts'
 
 type Vars = Record<string, string>
+
+const INK: Record<ThemeVariant, [number, number, number]> = { dark: [252, 252, 252], light: [13, 13, 13] }
 
 function hexToRgb(hex: string): [number, number, number, number] {
   const h = hex.replace('#', '')
@@ -130,6 +132,8 @@ function build(variant: ThemeVariant, scope: WindowScope = 'none', contrast = fa
     textTertiary: v('--color-text-foreground-tertiary'),
     /** The ladder's alphas, for `tone()`. */
     levels: (contrast ? TEXT_LEVELS_HIGH : TEXT_LEVELS)[variant],
+    /** A label that waits to be pressed (`rest`, `ui.tsx`); its glyph is `iconTertiary`. */
+    textRest: contrast ? v('--color-text-foreground-secondary') : `rgba(${INK[variant].join(', ')}, ${REST_LEVELS[variant].label})`,
     textPlaceholder: v('--color-text-foreground-tertiary'),
     iconPrimary: v('--color-icon-primary'),
     iconSecondary: v('--color-icon-secondary'),
@@ -282,7 +286,6 @@ export function stack(top: string, under: string): string {
 
 const materials = new Map<string, Material>()
 const MAX_MATERIALS = 64
-const INK: Record<ThemeVariant, [number, number, number]> = { dark: [252, 252, 252], light: [13, 13, 13] }
 const rgbaOf = (rgb: readonly number[], alpha: number) => `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
 
 function glassTokens(variant: ThemeVariant, scope: WindowScope, opaque: Vars, surfaceOpacity: number | null, popover: string): GlassTokens {

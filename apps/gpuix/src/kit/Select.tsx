@@ -27,9 +27,9 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { menuShadow, PopupLayer } from '../composer/Menu.tsx'
 
 import { useSettingsModal } from '../settings/controls.tsx'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { useEscapeLayer } from './AlertDialog.tsx'
-import { MENU, MenuGroup, MenuIcon, MenuLine, menuRow } from './menuRow.tsx'
+import { MENU, MenuGroup, MenuIcon, MenuLine, MenuLit, menuRow, MenuText } from './menuRow.tsx'
 import { SelectTrigger, type LeadPlace } from './SelectTrigger.tsx'
 
 export type SelectOption = { value: string; label: string; disabled?: boolean; /** Before the label, in the popup and on the trigger. */ icon?: string; /** Instead of `icon`: a mark that draws itself, in the popup (`menu`) and on the trigger. */ lead?: (at: LeadPlace) => ReactNode }
@@ -176,7 +176,7 @@ export function Select({
     return h
   }
   const windowH = renderer?.getWindowSize?.()?.height ?? 820
-  const maxHeight = Math.min(448, windowH - EDGE * 2)
+  const maxHeight = Math.min(MENU.maxHeight, windowH - EDGE * 2)
   // A long list scrolls inside `maxHeight`; place it by its visible height, not its content height.
   const popupHeight = Math.min(maxHeight, rowsHeight() + s.pad * 2 + 2)
   const anchorValue = (selected && !selected.disabled ? selected : enabled[0])?.value
@@ -302,8 +302,8 @@ export function Select({
                   onClick={() => { if (!e.disabled) pick(e.value) }}
                   style={menuRow(t, { active: on, selected: e.value === value, disabled: e.disabled })}
                 >
-                  {e.lead ? e.lead({ menu: true }) : e.icon && <MenuIcon source={e.icon} />}
-                  <Label color={t.text} size={14} lineHeight={21} truncate style={{ flexGrow: 1, pointerEvents: 'none' }}>{e.label}</Label>
+                  <MenuLit value={on || e.value === value}>{e.lead ? e.lead({ menu: true }) : e.icon && <MenuIcon source={e.icon} />}
+                  <MenuText>{e.label}</MenuText></MenuLit>
                 </div>
               )
             })}

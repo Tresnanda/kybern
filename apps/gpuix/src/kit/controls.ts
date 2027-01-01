@@ -6,7 +6,7 @@
 // and the dark column serves Solid dark and glass alike. Nothing outside this file hard-codes 8/10/14 or 28/32.
 import { ACCENT } from '../shared/lib/kit/theme/theme.logic.ts'
 import type { Theme } from '../theme.ts'
-import { useTheme } from '../ui.tsx'
+import { rest, useTheme } from '../ui.tsx'
 
 /** Radius scale. `field` and `check` are named uses of `md`/`xs`; the segmented track is thumb + 2 (concentric). */
 export const RADIUS = { xs: 5, sm: 8, md: 9, lg: 11, xl: 13, field: 9, check: 5, kbd: 5, pill: 999, segTrack: 11, segThumb: 9 } as const
@@ -85,8 +85,8 @@ export function controlsFor(t: Theme): Controls {
     accent: fill,
     accentFg,
     primary: main,
-    secondary: { bg: ink(light ? 0.05 : 0.075), hover: ink(light ? 0.08 : 0.105), press: ink(light ? 0.1 : 0.06), fg: t.text },
-    ghost: { fg: t.textSecondary, hover: ink(0.06), press: ink(0.09) },
+    secondary: { bg: ink(light ? 0.05 : 0.075), hover: ink(light ? 0.08 : 0.105), press: ink(light ? 0.1 : 0.06), fg: rest(t) },
+    ghost: { fg: rest(t), hover: ink(0.06), press: ink(0.09) },
     destructive: { bg: '#d13438', hover: '#dc4549', press: '#b92b2f', fg: '#ffffff' },
     danger: light ? '#c42520' : '#ff8a83',
     disabled: { bg: ink(0.035), fg: t.textTertiary },

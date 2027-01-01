@@ -18,7 +18,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { useApp } from '../state.ts'
 import { over } from '../theme.ts'
 import type { Theme } from '../theme.ts'
-import { ink, REDUCED_MOTION, useMaterial, useTheme } from '../ui.tsx'
+import { ink, REDUCED_MOTION, restIcon, useMaterial, useTheme } from '../ui.tsx'
 import { activateSpace, useCurrentSpaceId } from './current.ts'
 import { registerSpaceScroller, registerSpaceTarget, useSpaceDrag } from './drop.ts'
 import { SpaceEditor } from './SpaceEditor.tsx'
@@ -30,8 +30,9 @@ import { askDeleteSpace, closeSpaceMenu, getSpaceUi, openSpaceEditor, openSpaceM
 const RAIL = 52
 const ROW = 40
 const TILE = 32
+/** How strongly a space that isn't open is drawn: on the light rail a colour that fades gets brighter, so it fades less there. */
+const TILE_REST = { dark: 0.7, light: 0.86 } as const
 
-const railIdle = (t: Theme) => ink(t, 0.62)
 
 /** Whether the section shows at all: the daemon has spaces (the divider and "+" appear with one). */
 export function useRailSpacesVisible(): boolean {
@@ -170,7 +171,8 @@ const SpaceRow = memo(function SpaceRow({ space, index, count, active, dot, rowR
           paintTransform={pop && PATCHED_NATIVE && !REDUCED_MOTION ? { initial: { opacity: 0, scale: 0.9 }, animate: { opacity: 1, scale: 1 }, transition: { duration: 0.15, ease: [...EASE.out] } } : pressTransform()}
           style={{ position: 'absolute', left: 10, top: 4, width: TILE, height: TILE }}
         >
-          <SpaceLogo space={space} size={32} />
+          {/* The other spaces stand back a little; the one that is open, or under the pointer, is in full colour. */}
+          <div style={{ display: 'flex', opacity: active || hover || dragActive || t.contrast ? 1 : TILE_REST[t.variant] }}><SpaceLogo space={space} size={32} /></div>
         </div>
         {ring && (
           <div style={{ position: 'absolute', left: 8, top: 2, width: 36, height: 36, borderRadius: 11, borderWidth: target ? 2 : 1, borderColor: target ? t.link : ink(t, 0.18), pointerEvents: 'none' }} />
@@ -207,7 +209,7 @@ function NewSpaceTile({ full, only }: { full: boolean; only?: Space }) {
           paintTransform={full ? undefined : pressTransform()}
           style={{ position: 'absolute', left: 10, top: 4, width: TILE, height: TILE, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: ink(t, hover && !full ? 0.1 : 0.06) }}
         >
-          <Icon source={N.plus} size={16} color={hover && !full ? t.text : railIdle(t)} style={{ pointerEvents: 'none' }} />
+          <Icon source={N.plus} size={16} color={restIcon(t, hover && !full)} style={{ pointerEvents: 'none' }} />
         </div>
       </div>
     </Tip>

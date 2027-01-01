@@ -27,7 +27,7 @@ import { Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub } from '../nav/overla
 import { activeEnvironment } from '../shell/environment.ts'
 import { projectClientOrNull, usePaneId, useProjectLive } from '../state.ts'
 import { FONT_MONO } from '../theme.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, useTheme } from '../ui.tsx'
 import { G } from './glyphs.ts'
 import { muted, PickerItem, PickerLabel, PickerMenu } from './Menu.tsx'
 import { useMachineTarget } from './machineTarget.ts'
@@ -183,7 +183,7 @@ export function ReposChip({ project, still = false, machineId, choiceProjectId =
           <PickerItem key={member.path} id={member.path} testId={`tray-repos-${member.path}`} keepOpen disabled={last} onSelect={() => save(toggleMember(project, choice, member.path))} style={{ alignItems: 'flex-start', paddingTop: 5, paddingBottom: 5, opacity: 1 }}>
             <div style={{ display: 'flex', paddingTop: 2 }}><Checkbox checked={on} disabled={last} aria-label={member.name} style={{ pointerEvents: 'none' }} /></div>
             <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-              <Label color={t.text} lineHeight={20} truncate>{member.name}</Label>
+              <Label color={rest(t, on)} lineHeight={20} truncate>{member.name}</Label>
               {dirty && <Label color={muted(t, 0.6)} size={12} lineHeight={16}>{dirty}</Label>}
             </div>
             {branch && (

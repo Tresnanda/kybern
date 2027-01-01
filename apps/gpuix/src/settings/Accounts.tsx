@@ -19,7 +19,7 @@ import { getClient, useApp } from '../state.ts'
 import { motion } from '@gpuix/react'
 import { EASE } from '../motion/kit.tsx'
 import { accent, accentActive } from '../sidebar/rowStyle.ts'
-import { ink, Label, ProviderMark, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, ProviderMark, REDUCED_MOTION, rest, useTheme } from '../ui.tsx'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { AccountAvatar, AccountDot, AccountUsageRing } from '../usage/AccountMark.tsx'
@@ -205,6 +205,7 @@ const loginHere = (account: UnifiedAccount, view: Pick<UnifiedView, 'primaryId'>
 function ListRow({ item, view, selected, onSelect, onMove }: { item: Item; view: UnifiedView; selected: boolean; onSelect: () => void; onMove: (by: number) => void }) {
   const t = useTheme()
   const c = useControls()
+  const [hover, setHover] = useState(false)
   const account = item.account
   const here = account ? loginHere(account, view) : undefined
   const flash = useAccountFlash(item.kind, here?.instance ?? '')
@@ -213,13 +214,14 @@ function ListRow({ item, view, selected, onSelect, onMove }: { item: Item; view:
   const left = account ? leftOf(account, Date.now()) : null
   const name = account?.name ?? 'Not signed in'
   return <div testId={`account-row-${item.id}`} role="option" aria-selected={selected} aria-label={name} tabIndex={0}
+    onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     onClick={onSelect}
     onKeyDown={(e) => { if (e.key === 'down') onMove(1); else if (e.key === 'up') onMove(-1); else if (e.key === 'enter' || e.key === 'space') onSelect() }}
     style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 9, minHeight: 44, paddingLeft: 8, paddingRight: 8, paddingTop: 6, paddingBottom: 6, borderRadius: 8, cursor: 'pointer', backgroundColor: selected ? accentActive(t) : 'transparent', ...(selected ? {} : { hover: { backgroundColor: accent(t) } }), focusVisible: { borderColor: c.accent } }}>
     {flash && <FlashOverlay />}
     <AccountAvatar kind={item.kind} color={account?.color} instance={account?.color ? 'named' : here && !here.terminal ? here.instance : 'default'} size={28} />
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <RowTitle truncate>{name}</RowTitle>
+      <RowTitle color={rest(t, selected || hover)} truncate>{name}</RowTitle>
       {line && <div testId={`account-summary-${item.id}`} style={{ display: 'flex', minWidth: 0 }}><Label color={summary.warn ? t.warning : t.textTertiary} size={12} lineHeight={16} truncate>{line}</Label></div>}
     </div>
     {left !== null && <div testId={`account-left-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}><AccountUsageRing left={left} size={14} /><RowDetail style={{ fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}%`}</RowDetail></div>}
@@ -341,7 +343,7 @@ function OtherMachines({ count, open, toggle, testId }: { count: number; open: b
   return <div testId={testId} role="button" tabIndex={0} aria-label={label} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggle() }}
     style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, paddingLeft: 14, paddingRight: 13, cursor: 'pointer', hover: { backgroundColor: t.hover }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}>
     <RowTitle style={{ flexGrow: 1 }}>{label}</RowTitle>
-    <Chevron open={open} size={14} color={t.iconSecondary} />
+    <Chevron open={open} size={14} color={t.iconTertiary} />
   </div>
 }
 

@@ -170,7 +170,7 @@ export function IssueDetail({ project, number, repo, onBack, showBack = true, wi
       <Label color={t.textSecondary} size={12.5} lineHeight={18}>{`#${number}`}</Label>
       {issue && <><Label color={t.textTertiary} size={12.5} lineHeight={18}>·</Label><StatePill word={stateWord(issue)} /></>}
       <div style={{ flexGrow: 1 }} />
-      {loading && <SpinIcon testId="issue-detail-spinner" source={N.refresh} size={14} color={t.iconSecondary} />}
+      {loading && <SpinIcon testId="issue-detail-spinner" source={N.refresh} size={14} color={t.iconTertiary} />}
       <Menu testId="issue-more" align="end" trigger={() => <IconButton icon={N.ellipsis} label="More actions" testId="issue-more-trigger" />}>
         <MenuItem id="refresh" testId="issue-refresh-detail" label="Refresh" disabled={loading} onSelect={refresh} />
         <MenuItem id="copy" testId="issue-copy-link" label="Copy link" disabled={!issue} onSelect={() => issue && copy(issue.url)} />

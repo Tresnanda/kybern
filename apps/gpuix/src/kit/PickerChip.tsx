@@ -15,12 +15,13 @@ import { SCALE } from '../motion/kit.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { N } from '../nav/glyphs.ts'
-import { Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, rest, restIcon, useTheme } from '../ui.tsx'
 import { glyphSource } from './Button.tsx'
 import { CONTROL, RADIUS, useControls } from './controls.ts'
 
 export interface PickerChipProps {
-  children?: ReactNode
+  /** A name, or a label that draws itself in the chip's ink. */
+  children?: ReactNode | ((color: string) => ReactNode)
   /** Lead glyph (a kit icon name or an SVG source). */
   icon?: string
   /** A provider mark (`claude-code`, `codex`, …) as the lead. */
@@ -41,8 +42,6 @@ export interface PickerChipProps {
   quiet?: boolean
   /** No fill at rest; hover and an open menu fill it (composer footer and tray chips). */
   bare?: boolean
-  /** An unselected chip reads in secondary ink until hovered (a filter row), instead of full ink. */
-  muted?: boolean
   size?: 'sm' | 'md'
   /** The size's rounded rectangle instead of a pill: in a toolbar row beside a segmented control and a search field. */
   square?: boolean
@@ -58,20 +57,20 @@ export interface PickerChipProps {
   style?: StyleDesc
 }
 
-export function PickerChip({ children, icon, mark, dot, lead, secondary, chevron = true, open = false, selected = false, neutral = false, quiet = false, bare = false, muted = false, size = 'md', square = false, disabled = false, truncate = false, maxWidth, onClick, onKeyboard, label, testId, style }: PickerChipProps) {
+export function PickerChip({ children, icon, mark, dot, lead, secondary, chevron = true, open = false, selected = false, neutral = false, quiet = false, bare = false, size = 'md', square = false, disabled = false, truncate = false, maxWidth, onClick, onKeyboard, label, testId, style }: PickerChipProps) {
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
   const [hover, setHover] = useState(false)
   const lit = hover && !disabled
   const selectedBg = neutral || quiet ? c.ink(0.12) : c.chip.selBg
-  const rest = selected ? selectedBg : open ? (quiet ? c.prop.hover : c.chip.open) : quiet || bare ? 'rgba(0, 0, 0, 0)' : c.chip.bg
+  const fill = selected ? selectedBg : open ? (quiet ? c.prop.hover : c.chip.open) : quiet || bare ? 'rgba(0, 0, 0, 0)' : c.chip.bg
   const hoverBg = selected ? selectedBg : quiet ? c.prop.hover : c.chip.hover
-  const fg = disabled ? c.disabled.fg : selected && !neutral && !quiet ? c.chip.selFg : muted && !selected && !lit && !open ? t.textSecondary : t.text
-  const glyphColor = disabled ? c.disabled.fg : selected && !neutral && !quiet ? c.chip.selFg : lit ? t.text : t.iconSecondary
+  const fg = disabled ? c.disabled.fg : selected && !neutral && !quiet ? c.chip.selFg : rest(t, selected || lit || open)
+  const glyphColor = disabled ? c.disabled.fg : selected && !neutral && !quiet ? c.chip.selFg : restIcon(t, selected || lit || open)
   const showChevron = chevron && (!quiet || lit || open)
   const hasLead = !!(icon || mark || dot || lead)
-  const text = typeof children === 'string' ? <Label color={fg} size={g.font} lineHeight={g.line} weight={500} truncate={truncate || !!maxWidth}>{children}</Label> : children
+  const text = typeof children === 'string' ? <Label color={fg} size={g.font} lineHeight={g.line} weight={500} truncate={truncate || !!maxWidth}>{children}</Label> : typeof children === 'function' ? children(fg) : children
   return (
     <div
       testId={testId}
@@ -88,7 +87,7 @@ export function PickerChip({ children, icon, mark, dot, lead, secondary, chevron
       paintTransform={pressTransform(!disabled && !!onClick, SCALE.large)}
       style={{
         display: 'flex', alignItems: 'center', gap: size === 'sm' ? 5 : 6, height: g.height, ...(truncate ? { minWidth: 0, flexShrink: 1 } : { flexShrink: 0 }), ...(maxWidth ? { maxWidth, minWidth: 0 } : {}),
-        paddingLeft: hasLead ? 8 : 10, paddingRight: chevron ? 7 : 10, borderRadius: square ? g.radius : RADIUS.pill, backgroundColor: rest, cursor: disabled ? 'default' : 'pointer',
+        paddingLeft: hasLead ? 8 : 10, paddingRight: chevron ? 7 : 10, borderRadius: square ? g.radius : RADIUS.pill, backgroundColor: fill, cursor: disabled ? 'default' : 'pointer',
         ...(disabled ? {} : { hover: { backgroundColor: hoverBg }, active: { backgroundColor: selected ? selectedBg : c.chip.open }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }),
         ...style,
       }}
@@ -101,7 +100,7 @@ export function PickerChip({ children, icon, mark, dot, lead, secondary, chevron
       {secondary && <Label color={disabled ? c.disabled.fg : t.textTertiary} size={g.font} lineHeight={g.line} weight={500} truncate={truncate || !!maxWidth}>{secondary}</Label>}
       {chevron && (
         <div style={{ display: 'flex', width: 11, height: 11, flexShrink: 0, opacity: showChevron ? 1 : 0, pointerEvents: 'none' }}>
-          <Chevron open={open} source={N.chevronDown} turn={180} duration={0.25} size={11} color={lit || open ? t.iconSecondary : t.textTertiary} />
+          <Chevron open={open} source={N.chevronDown} turn={180} duration={0.25} size={11} color={lit || open ? t.iconTertiary : t.textTertiary} />
         </div>
       )}
     </div>

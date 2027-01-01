@@ -15,7 +15,7 @@ import { isWindowVisible, onWindowVisibility } from '../native/visibility.ts'
 import { useApp, usePaneAccess, type StateThread } from '../state.ts'
 import { useNav } from '../nav/store.ts'
 import { useWindowWidth } from '../shell/layout.ts'
-import { ink, Label, useTheme } from '../ui.tsx'
+import { ink, Label, restIcon, useTheme } from '../ui.tsx'
 import { AccountMarkStack, LimitMeter } from '../usage/AccountMark.tsx'
 import { loadAccountLimits, useAccountLimitEntries, useAccounts } from '../usage/accounts.ts'
 import { useComposer } from './store.ts'
@@ -116,7 +116,7 @@ export function StatusGlyph({ provider, running, sandbox }: { provider: Provider
     account: binding && leftPercent !== null ? { name: multi ? accountName : 'Account', leftPercent, windowLabel: limitLabel(binding.limit, kind) } : null,
   })
   // `text-muted-foreground hover:text-foreground data-popup-open:text-foreground`; only the arc takes the tone.
-  const base = hovered || open ? t.text : ink(t, t.variant === 'dark' ? 0.58 : 0.598)
+  const base = restIcon(t, hovered || open)
   const arc = tone === 'critical' ? t.v('--destructive') : tone === 'warning' ? t.warning : base
   const head = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">'
   // The budget tick: a short radial stroke across the ring at the share of the window where the refresh happens.
