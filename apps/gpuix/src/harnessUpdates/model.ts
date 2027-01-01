@@ -1,6 +1,6 @@
 // Pure rules for harness version notices (no React), so tests load them directly: the rows in the rail's update card, what
-// dismissing one remembers, the quiet toast after an automatic update, and the summary of "Update on all machines".
-import type { HarnessUpdate, HarnessUpdatesRunAllResult, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
+// dismissing one remembers, and the quiet toast after an automatic update. Every machine at once is `updateAll/`.
+import type { HarnessUpdate, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { AGENT_NAMES } from '../onboarding/model.ts'
 
 /** The version each harness was dismissed at. A newer version shows it again. */
@@ -27,6 +27,10 @@ const waiting = (record: HarnessUpdate) => record.status === 'waiting' || record
 const newer = (record: HarnessUpdate, dismissed: Dismissed) =>
   !!record.update_available && !!record.latest_version && dismissed[record.kind] !== record.latest_version
 
+/** The records with a newer version to offer on any machine: not skipped, and with an updater Kybern can run there. */
+export const offeredUpdates = (records: readonly HarnessUpdate[], dismissed: Dismissed): HarnessUpdate[] =>
+  records.filter((record) => newer(record, dismissed) && record.status !== 'unsupported')
+
 /**
  * The harness rows of the rail's update card. Automatic updates install on their own, so they need none. A row that was
  * asked to update stays, busy, until the record says the new version is in (it then has no newer version).
@@ -37,11 +41,6 @@ export function updateRows(records: readonly HarnessUpdate[], dismissed: Dismiss
     const name = AGENT_NAMES[record.kind] ?? record.kind
     return { kind: record.kind, name, text: `${name} ${record.latest_version} is out`, busy: waiting(record), failed: record.status === 'failed' }
   })
-}
-
-/** The rail update button's accessible name, or null when it has nothing to show: a Kybern release, a harness, or both. */
-export function railName(appVersion: string | null, rows: readonly UpdateRow[]): string | null {
-  return rows.length > 0 || appVersion ? 'Updates available' : null
 }
 
 /** Dismissing remembers the version a row named, so only a newer one brings it back. Without a kind it dismisses every pending row. */
@@ -78,34 +77,3 @@ export function updatedText(records: readonly HarnessUpdate[]): string | null {
   const names = records.map((record) => AGENT_NAMES[record.kind] ?? record.kind)
   return `Updated ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
-
-export interface RunAllSummary {
-  /** The success line, or null when nothing started anywhere. */
-  started: string | null
-  /** Machines that were not updated for a reason someone may act on, each with its own headline. */
-  problems: { machineId: string; title: string; body: string; offline: boolean }[]
-}
-
-const UP_TO_DATE = /up to date|not installed/i
-
-/**
- * "Update on all machines", in words. A machine already up to date is no problem; an offline one is named, and so is
- * any other that could not start, with the machine's own reason as the sentence.
- */
-export function runAllSummary(result: HarnessUpdatesRunAllResult, nameOf: (machineId: string) => string, localId: string | undefined): RunAllSummary {
-  const machines = result.started.length
-  const started = machines === 0 ? null : machines === 1
-    ? (result.started[0].machine_id === localId ? 'Updating harnesses on this computer' : `Updating harnesses on ${nameOf(result.started[0].machine_id)}`)
-    : `Updating harnesses on ${machines} machines`
-  const problems = result.skipped.filter((skipped) => !UP_TO_DATE.test(skipped.reason)).map((skipped) => {
-    const here = skipped.machine_id === localId
-    const name = here ? 'this computer' : nameOf(skipped.machine_id)
-    const offline = skipped.reason === 'Offline'
-    return offline
-      ? { machineId: skipped.machine_id, title: `${name} is offline`, body: 'Its harnesses update the next time you run this while it is online.', offline }
-      : { machineId: skipped.machine_id, title: here ? 'Couldn’t update harnesses on this computer' : `Couldn’t update harnesses on ${name}`, body: sentence(skipped.reason), offline }
-  })
-  return { started, problems }
-}
-
-const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)

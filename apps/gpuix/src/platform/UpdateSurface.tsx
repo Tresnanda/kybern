@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useWindowSize } from '@gpuix/react'
 import type { PaintTransformProps } from '@gpuix/native/host'
-import { ArrowRight01Icon, ArrowUpRight01Icon, Cancel01Icon, Download04Icon } from '@hugeicons/core-free-icons'
+import { Alert02Icon, ArrowRight01Icon, ArrowUpRight01Icon, Cancel01Icon, Download04Icon } from '@hugeicons/core-free-icons'
 import { releasePresentation } from '@/lib/releaseNotes'
 import { glyph, Icon } from '../icons.tsx'
 import { Dialog, Tip, muted } from '../nav/overlay.tsx'
@@ -24,7 +24,12 @@ import { CARD, HarnessUpdateRow, idleKinds, UpdateCapsule, UpdateListRow, Update
 import { MenuItem } from '../nav/overlay.tsx'
 import { useControls } from '../kit/controls.ts'
 import type { Theme } from '../theme.ts'
-import { railName } from '../harnessUpdates/model.ts'
+import { contents, type PlannedMachine } from '../updateAll/plan.ts'
+import { APP, appView, isSettled, machineView, runLabel, type StepView } from '../updateAll/run.ts'
+import { dismissUpdateAll, laterUpdateAll, openUpdateAll, retryUpdateAll, seenNow, startUpdateAll, updateCardOpen, useUpdateAll, useUpdatePlan } from '../updateAll/store.ts'
+import { glyphOfMachine } from '../machines/index.ts'
+import { useUpdateRun } from '../machines/network.ts'
+import { Ring } from '../notes/kit.tsx'
 import { updateHarnesses, useUpdateRows } from '../harnessUpdates/store.ts'
 import { canCheckForUpdates, closeUpdateDetails, dismissUpdateAnnouncement, installAppUpdate, manualUpdateText, openUpdateDetails, useAppUpdate } from './update.ts'
 import { pressTransform } from '../motion/press.ts'
@@ -36,7 +41,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { NOTIFICATION_INSET } from '../shell/toastPlacement.ts'
 import { WebCover } from '../native/WebCover.tsx'
 
-const ICON = { download: glyph(Download04Icon), arrowRight: glyph(ArrowRight01Icon), arrowUpRight: glyph(ArrowUpRight01Icon), x: glyph(Cancel01Icon) }
+const ICON = { alert: glyph(Alert02Icon), download: glyph(Download04Icon), arrowRight: glyph(ArrowRight01Icon), arrowUpRight: glyph(ArrowUpRight01Icon), x: glyph(Cancel01Icon) }
 
 /**
  * `release-background.png` (AGENTS.md: the branded artwork), from the desktop's public folder or the app's Resources.
@@ -85,6 +90,9 @@ function ArtworkClose({ label, onClick, testId }: { label: string; onClick: () =
   return <IconButton testId={testId} label={label} icon={ICON.x} size="lg" color="#ffffff" onClick={onClick} style={{ position: 'absolute', right: 20, top: 20, borderRadius: 16, backgroundColor: 'rgba(0, 0, 0, 0.35)', hover: { backgroundColor: 'rgba(0, 0, 0, 0.55)' }, active: { backgroundColor: 'rgba(0, 0, 0, 0.65)' } }} />
 }
 
+/** About nine rows; more machines scroll under the header. */
+const LIST_MAX = 400
+
 /** The card's depth without a border: a hairline ring of shadow, a close contact shadow and a soft ambient one. */
 function cardShadow(t: Theme) {
   return t.variant === 'dark'
@@ -92,22 +100,49 @@ function cardShadow(t: Theme) {
     : [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0.5, color: 'rgba(0, 0, 0, 0.08)' }, { offsetX: 0, offsetY: 2, blurRadius: 6, spreadRadius: 0, color: 'rgba(0, 0, 0, 0.05)' }, { offsetX: 0, offsetY: 12, blurRadius: 32, spreadRadius: -4, color: 'rgba(0, 0, 0, 0.14)' }]
 }
 
-/** "Update All" in the card's header: text, no fill until hover. */
-function UpdateAllButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+/** The one text button in the card's header ("Update All", "Dismiss"): no fill until hover. */
+function HeaderButton({ children, testId, disabled = false, onClick }: { children: string; testId: string; disabled?: boolean; onClick: () => void }) {
   const t = useTheme()
   const c = useControls()
-  return <div testId="harness-update-all" role="button" aria-label="Update All" aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
+  return <div testId={testId} role="button" aria-label={children} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0}
     onClick={() => { if (!disabled) onClick() }} onKeyDown={(e) => { if (!disabled && (e.key === 'enter' || e.key === 'space')) onClick() }}
     paintTransform={pressTransform(!disabled, 0.96, 0.15, 0.15)}
     style={{ display: 'flex', alignItems: 'center', height: 24, paddingLeft: 6, paddingRight: 6, borderRadius: 6, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { hover: { backgroundColor: c.ghost.hover }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }) }}>
-    <Label color={disabled ? t.textTertiary : t.text} size={13} lineHeight={18} weight={500} style={{ pointerEvents: 'none' }}>Update All</Label>
+    <Label color={disabled ? t.textTertiary : t.text} size={13} lineHeight={18} weight={500} style={{ pointerEvents: 'none' }}>{children}</Label>
   </div>
 }
 
+/** The rail button's glyph: what the run needs from someone first, then whether anything moves. */
+function RailUpdateIcon({ seconds, failed, working, share, color }: { seconds: number | null; failed: boolean; working: boolean; share: { done: number; total: number } | null; color: string }) {
+  if (seconds !== null) return <Label color={color} size={13} lineHeight={16} weight={600}>{String(seconds)}</Label>
+  if (failed) return <Icon source={ICON.alert} size={16} color={color} />
+  if (working) return <Spinner size={14} color={color} />
+  // Every machine left waits for its own threads, which can take hours: a still ring, not a spinner.
+  if (share) return <Ring done={share.done} total={share.total} color={color} size={15} />
+  return <Icon source={ICON.download} size={16} color={color} />
+}
+
+/** Another machine: what it has to update, then how far it is, in the same row. */
+function MachineUpdateRow({ id, name, planned, step, disabled }: { id: string; name: string; planned: PlannedMachine | undefined; step: StepView | null; disabled: boolean }) {
+  const t = useTheme()
+  const glyph = glyphOfMachine(id)
+  const detail = step ? step.text : planned ? contents(planned) : ''
+  const capsule = step
+    ? step.failed ? <UpdateCapsule testId={`update-machine-${id}-retry`} label={`Retry ${name}`} onClick={() => retryUpdateAll(id)}>Retry</UpdateCapsule>
+      : step.busy && !step.waiting ? <UpdateCapsule testId={`update-machine-${id}-busy`} label={`Updating ${name}`} busy onClick={() => {}}>{step.percent === undefined ? '' : `${Math.round(step.percent)}%`}</UpdateCapsule>
+      : null
+    : planned && <UpdateCapsule testId={`update-machine-${id}-update`} label={`Update ${name}`} disabled={disabled} onClick={() => startUpdateAll({ machines: [planned], skipped: [] }, 'everything')}>Update</UpdateCapsule>
+  return <UpdateListRow testId={`update-machine-${id}`} label={`${name}: ${detail}`} name={name} detail={detail} failed={step?.failed}
+    tile={<UpdateTile><Label color={t.textSecondary} size={glyph.letter.length > 1 ? 12 : 15} lineHeight={18} weight={600}>{glyph.letter}</Label></UpdateTile>}
+    tip={!step && planned?.kybern ? `Restarts Kybern on ${name} once its threads finish.` : undefined}
+    capsule={capsule} />
+}
+
 /**
- * The app rail's update entry, above Settings, shown when a Kybern release is ready or a harness has a newer version.
- * Updating Kybern restarts it and the agents on this machine, so the badge opens a small card instead of installing on one
- * click; the card lists the Kybern update first, then a row per harness (`harnessUpdates/Rows.tsx`).
+ * The app rail's update entry, above Settings, shown when any machine has something to update, and while an "Update all" runs.
+ * Updating Kybern restarts it, so the badge opens a small card instead of installing on one click: the Kybern update of this
+ * computer, a row per agent here (`harnessUpdates/Rows.tsx`), then a row per other machine. Update All asks first
+ * (`updateAll/Dialog.tsx`); the rows then say how far each machine is.
  */
 export function RailUpdateButton() {
   const t = useTheme()
@@ -115,44 +150,75 @@ export function RailUpdateButton() {
   const { busy, label, errorKind, manual } = useUpdateLabel()
   const progress = useAppUpdate(s => s.progress)
   const { rows, starting } = useUpdateRows()
+  const plan = useUpdatePlan('everything')
+  const run = useUpdateAll(s => s.run)
+  const now = useUpdateAll(s => s.now)
+  const calm = useUpdateAll(s => s.idle)
+  // A member's Kybern progress arrives with the network.
+  useUpdateRun()
   const [open, setOpen] = useState(false)
   const pressedWhileOpen = useRef(false)
+  useEffect(() => updateCardOpen(open), [open])
   const app = !!version && canCheckForUpdates()
-  if (open && !app && rows.length === 0) setOpen(false)
-  const name = railName(app ? version : null, rows)
-  if (!name) return null
+  const planned = new Map(plan.machines.filter((machine) => !machine.hosted).map((machine) => [machine.id, machine]))
+  const inRun = new Map((run?.machines ?? []).filter((machine) => !machine.hosted).map((machine) => [machine.id, machine]))
+  const others = [...new Set([...inRun.keys(), ...planned.keys()])].map((id) => ({ id, name: inRun.get(id)?.name ?? planned.get(id)!.name, planned: planned.get(id), step: inRun.has(id) ? machineView(inRun.get(id)!, seenNow(id)) : null }))
+  const here = run?.machines.find((machine) => machine.hosted)
+  const appStep = run ? appView(run, calm, progress, now) : null
+  const showing = app || rows.length > 0 || others.length > 0 || run !== null
+  if (open && !showing) setOpen(false)
+  if (!showing) return null
+  const status = run && runLabel(run, now)
+  const running = run !== null && !isSettled(run)
+  const steps = [appStep, ...others.map((other) => other.step), here ? machineView(here, seenNow(here.id)) : null]
+  const working = run ? steps.some((step) => step?.busy && !step.waiting) : app && busy
   const short = version?.replace(/^v/, '')
-  const both = rows.length > 0
-  const tip = both ? 'Updates available' : busy ? label : `Kybern v${short} is ready`
+  const total = (app ? 1 : 0) + rows.length + others.length
+  const tip = status ? status.text : rows.length > 0 || others.length > 0 ? 'Updates available' : busy ? label : `Kybern v${short} is ready`
   const idle = idleKinds(rows, starting)
+  const updateAll = () => {
+    // Only agents on this computer: nothing restarts, so there is nothing to ask.
+    if (others.length === 0 && !(app && !manual)) return void updateHarnesses(idle)
+    setOpen(false)
+    openUpdateAll('everything')
+  }
   // The capsule's word: Restart, or Download for a deb or rpm install, Retry after a failed install, the percent while installing.
   const capsuleText = busy ? (progress === null ? '' : `${Math.round(progress * 100)}%`) : manual ? 'Download' : errorKind === 'install' ? 'Retry' : 'Restart'
+  const appCapsule = appStep && run?.app?.phase === 'countdown' ? <UpdateCapsule testId="rail-update-later" label="Restart later" onClick={laterUpdateAll}>Later</UpdateCapsule>
+    : appStep?.failed ? <UpdateCapsule testId="rail-update-retry" label="Retry Kybern" onClick={() => retryUpdateAll(APP)}>Retry</UpdateCapsule>
+    : appStep?.waiting ? null
+    : <UpdateCapsule testId="rail-update-install" label={label} busy={busy || !!appStep} onClick={() => void installAppUpdate()}>{capsuleText}</UpdateCapsule>
   return <div style={{ display: 'flex', position: 'relative' }}>
     <Tip label={tip} side="right" sideOffset={6} size={36} disabled={open}>
-      <div testId="rail-update" role="button" aria-label={name}
+      <div testId="rail-update" role="button" aria-label={status ? status.text : 'Updates available'}
         onMouseDown={() => { pressedWhileOpen.current = open }}
         onClick={() => { if (pressedWhileOpen.current) { pressedWhileOpen.current = false; return setOpen(false) } setOpen(true) }}
         paintTransform={pressTransform()}
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 10, cursor: 'pointer', hover: { backgroundColor: ink(t, 0.06) } }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 14, backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.09), pointerEvents: 'none' }}>
-          {app && busy ? <Spinner size={14} color={t.text} /> : <Icon source={ICON.download} size={16} color={t.text} />}
+          <RailUpdateIcon seconds={status?.seconds ?? null} failed={status?.failed ?? false} working={working} share={running ? status : null} color={status?.failed ? t.red : t.text} />
         </div>
       </div>
     </Tip>
     {open && <PopupLayer side="right" align="end" sideOffset={10} tabIndex={0} autoFocus testId="rail-update-card"
       onMouseDownOutside={() => setOpen(false)} onKeyDown={(e) => { if (e.key === 'escape') setOpen(false) }}
       style={{ display: 'flex', flexDirection: 'column', width: CARD.width, padding: CARD.padding, borderRadius: CARD.radius, backgroundColor: t.popover, boxShadow: cardShadow(t) }}>
-      {(app ? 1 : 0) + rows.length > 1 && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 32, paddingLeft: 8, paddingRight: 4 }}>
+      {(total > 1 || run) && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 32, paddingLeft: 8, paddingRight: 4, flexShrink: 0 }}>
         <Label color={t.text} size={13} lineHeight={18} weight={600}>Updates</Label>
-        {rows.length > 1 && <UpdateAllButton disabled={idle.length === 0} onClick={() => void updateHarnesses(idle)} />}
+        {run && !running ? <HeaderButton testId="update-all-dismiss" onClick={dismissUpdateAll}>Dismiss</HeaderButton>
+          : status ? <div testId="update-all-progress" style={{ display: 'flex', paddingRight: 6 }}><Label color={t.textSecondary} size={13} lineHeight={18}>{`${status.done} of ${status.total}`}</Label></div>
+          : <HeaderButton testId="harness-update-all" disabled={others.length === 0 && !app && idle.length === 0} onClick={updateAll}>Update All</HeaderButton>}
       </div>}
-      {app && <UpdateListRow testId="rail-update-app" label={`Kybern v${short} is ready`} name="Kybern"
-        tile={<UpdateTile><svg source={LOGO_SVG} style={{ width: 18, height: 18 * 315 / 504, color: t.text, pointerEvents: 'none' }} /></UpdateTile>}
-        tip={manual ? manualUpdateText(manual) : errorKind === 'install' ? 'The last update didn’t install. Try again, or see what’s new.' : 'Restarts Kybern and the agents running on this machine.'}
-        onOpen={() => { setOpen(false); openUpdateDetails() }}
-        capsule={<UpdateCapsule testId="rail-update-install" label={label} busy={busy} onClick={() => void installAppUpdate()}>{capsuleText}</UpdateCapsule>}
-        menu={<MenuItem id="details" testId="rail-update-details-menu" label="See What’s New" onSelect={() => { setOpen(false); openUpdateDetails() }} />} />}
-      {rows.map((row) => <HarnessUpdateRow key={row.kind} row={row} starting={starting} />)}
+      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: LIST_MAX, minHeight: 0, overflowY: 'scroll' }}>
+        {app && <UpdateListRow testId="rail-update-app" label={`Kybern v${short} is ready`} name="Kybern" detail={appStep?.text} failed={appStep?.failed}
+          tile={<UpdateTile><svg source={LOGO_SVG} style={{ width: 18, height: 18 * 315 / 504, color: t.text, pointerEvents: 'none' }} /></UpdateTile>}
+          tip={appStep ? undefined : manual ? manualUpdateText(manual) : errorKind === 'install' ? 'The last update didn’t install. Try again, or see what’s new.' : 'Restarts Kybern and the agents running on this machine.'}
+          onOpen={() => { setOpen(false); openUpdateDetails() }}
+          capsule={appCapsule}
+          menu={<MenuItem id="details" testId="rail-update-details-menu" label="See What’s New" onSelect={() => { setOpen(false); openUpdateDetails() }} />} />}
+        {rows.map((row) => <HarnessUpdateRow key={row.kind} row={row} starting={starting} {...(here?.stage === 'failed' ? { onUpdate: () => retryUpdateAll(here.id) } : {})} />)}
+        {others.map((other) => <MachineUpdateRow key={other.id} {...other} disabled={running} />)}
+      </div>
     </PopupLayer>}
   </div>
 }

@@ -24,7 +24,7 @@ function Fixture() {
   const t = useTheme()
   return <div testId="fixture-ready" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', backgroundColor: t.surface, paddingTop: 24 }}>
     <div testId="machines-update-results" style={{ display: 'flex', flexDirection: 'column' }}>
-      <Section>{buildCards({ rows, members: cards, infos: {}, latest: NEW }).map((card) => <MachineCardRow key={card.machineId} card={card} run={run[card.machineId]} busy={false} onRemove={() => {}} />)}</Section>
+      <Section>{buildCards({ rows, members: cards, infos: {}, behind: new Set(cards.filter((card) => card.version === OLD).map((card) => card.machine_id)) }).map((card) => <MachineCardRow key={card.machineId} card={card} run={run[card.machineId]} busy={false} onRemove={() => {}} />)}</Section>
     </div>
   </div>
 }

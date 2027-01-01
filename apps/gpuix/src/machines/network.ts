@@ -6,7 +6,7 @@ import { UpdateRunStore } from '../../../../packages/kybern-client/src/updateRun
 // user is at (any member answers for all of them), `machines.info` from each machine about itself, and the
 // actions of design §4.1. One store; it reads while something shows it and follows `network.changed`.
 import { useEffect, useSyncExternalStore } from 'react'
-import { NETWORK_CHANGED_NOTIFICATION, NETWORK_MACHINE_CHANGED_NOTIFICATION, OUTBOX_CHANGED_NOTIFICATION, type DoctorReport, type MachineCard, type MachineId, type MachineInfo, type NetworkAddResult, type NetworkCodeCreateResult, type NetworkRemoveParams, type NetworkStatus, type NetworkUpdateAllResult, type OutboxItem } from '../../../../packages/kybern-client/src/types.ts'
+import { NETWORK_CHANGED_NOTIFICATION, NETWORK_MACHINE_CHANGED_NOTIFICATION, OUTBOX_CHANGED_NOTIFICATION, type DoctorReport, type MachineCard, type MachineId, type MachineInfo, type NetworkAddResult, type NetworkCodeCreateResult, type NetworkRemoveParams, type NetworkStatus, type OutboxItem } from '../../../../packages/kybern-client/src/types.ts'
 import { isNetworkStatus } from '../../../../packages/kybern-client/src/machines.ts'
 import { getClient } from '../state.ts'
 import { describe, problemLine } from '../problems/describe.ts'
@@ -24,21 +24,19 @@ export interface NetworkState {
   busy: string | null
   /** Work waiting for, or stuck on its way to, another machine (the outbox list); empty while nothing waits. */
   outbox: OutboxItem[]
-  /** What the last "Update all machines" did on each machine, until the page is left. */
-  updated: NetworkUpdateAllResult | null
   /** What the last "Run check" found, kept until the next one so the list can be read and acted on. */
   doctor: DoctorReport | null
 }
 
-let state: NetworkState = { status: null, unavailable: false, error: '', infos: {}, busy: null, outbox: [], updated: null, doctor: null }
+let state: NetworkState = { status: null, unavailable: false, error: '', infos: {}, busy: null, outbox: [], doctor: null }
 const listeners = new Set<() => void>()
 export const updateRuns = new UpdateRunStore(async value => { const dir = configDir(); mkdirSync(dir, { recursive: true }); await fs.writeFile(join(dir, 'machine-updates.json'), value) })
 try { updateRuns.hydrate(readFileSync(join(configDir(), 'machine-updates.json'), 'utf8')) } catch {}
 export const useUpdateRun = () => useSyncExternalStore(updateRuns.subscribe, updateRuns.get)
-const emit = (patch: Partial<NetworkState>) => { if (patch.status) updateRuns.reconcile(patch.status.members ?? []); state = { ...state, ...patch }; for (const listener of listeners) listener() }
+const emit = (patch: Partial<NetworkState>) => { state = { ...state, ...patch }; if (patch.status) updateRuns.reconcile(patch.status.members ?? []); for (const listener of listeners) listener() }
 export const getNetwork = () => state
 /** Tests: forget everything. */
-export function resetNetwork() { state = { status: null, unavailable: false, error: '', infos: {}, busy: null, outbox: [], updated: null, doctor: null }; reading = undefined; again = false; pushes = 0 }
+export function resetNetwork() { state = { status: null, unavailable: false, error: '', infos: {}, busy: null, outbox: [], doctor: null }; reading = undefined; again = false; pushes = 0 }
 
 let reading: Promise<void> | undefined
 let again = false
@@ -102,6 +100,9 @@ export async function loadMachineInfo(machineId: MachineId): Promise<void> {
   }
 }
 
+/** What was last read of the network, without reading it (the sidebar and `UpdateAllFollower` follow it). */
+export const useNetworkState = (): NetworkState => useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => state)
+
 /** Follow the network while a surface shows it. */
 export function useNetwork(): NetworkState {
   const value = useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => state)
@@ -158,18 +159,7 @@ export const setNetworkEnabled = (enabled: boolean) => act('enabled', enabled ? 
   if (enabled) setup.startMachineSetup()
   return result
 })
-export async function updateAllMachines(): Promise<NetworkUpdateAllResult> {
-  const members = state.status?.members ?? []
-  updateRuns.begin(members)
-  try {
-    return await act('update', 'update your machines', async c => {
-      const updated = await c.call('network.update_all', {})
-      updateRuns.accept(updated, state.status?.members ?? members)
-      emit({ updated })
-      return updated
-    })
-  } catch (e) { updateRuns.fail(members.map(m => m.machine_id)); throw e }
-}
+/** Ask one machine to update itself. It waits for its own threads, and its progress arrives with the network. */
 export async function retryMachineUpdate(id: string) {
   const existing = state.status?.members.filter(m => m.machine_id === id) ?? []
   const conn = machineHub().set.connection(id)
@@ -187,7 +177,9 @@ export async function retryMachineUpdate(id: string) {
   updateRuns.begin(members)
   try {
     const update = await machineHub().clientFor(id).call('daemon_update.run', {})
-    updateRuns.reconcile(members.map(m => ({ ...m, update })))
+    // It cannot replace itself (a package install): the row says what to do instead of checking on.
+    if (update.status === 'unsupported') updateRuns.accept({ started: [], skipped: [{ machine_id: id, reason: update.message }] }, members)
+    else updateRuns.reconcile(members.map(m => ({ ...m, update })))
     return update
   } catch (e) { updateRuns.fail([id]); throw e }
 }

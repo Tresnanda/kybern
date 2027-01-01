@@ -1,7 +1,7 @@
 // The rail card's harness rows: one per harness, gone while automatic updates are on, and dismissed until a newer version.
 import { describe, expect, test } from 'bun:test'
 import type { HarnessUpdate, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
-import { dismiss, justUpdated, runAllSummary, shortVersion, updatedText, updateRows } from './model.ts'
+import { dismiss, justUpdated, shortVersion, updatedText, updateRows } from './model.ts'
 
 const record = (kind: ProviderKind, patch: Partial<HarnessUpdate> = {}): HarnessUpdate =>
   ({ kind, status: 'current', message: '', version: '1.0.0', checked_at: null, ...patch })
@@ -56,29 +56,5 @@ describe('after an automatic update', () => {
     expect(shortVersion('rust-v0.170.0')).toBe('0.170.0')
     expect(shortVersion('2026.11.17-f532c45')).toBe('2026.11.17-f532c45')
     expect(shortVersion(null)).toBeNull()
-  })
-})
-
-describe('update on all machines', () => {
-  const names: Record<string, string> = { here: 'Fedora', mac: 'Mac', pc: 'SatyaMas', vps: 'VPS' }
-  const nameOf = (id: string) => names[id] ?? id
-  test('says how many machines started and names the ones that could not', () => {
-    const summary = runAllSummary({
-      started: [{ machine_id: 'here', kinds: ['codex'] }, { machine_id: 'mac', kinds: ['claude-code'] }],
-      skipped: [
-        { machine_id: 'pc', reason: 'Offline' },
-        { machine_id: 'vps', reason: 'Running Kybern 0.23.0, which cannot update its harnesses from here. Update Kybern there first' },
-        { machine_id: 'other', reason: 'Every harness is up to date' },
-      ],
-    }, nameOf, 'here')
-    expect(summary.started).toBe('Updating harnesses on 2 machines')
-    expect(summary.problems.map((p) => p.title)).toEqual(['SatyaMas is offline', 'Couldn’t update harnesses on VPS'])
-    expect(summary.problems[1].body.endsWith('.')).toBe(true)
-  })
-  test('one machine, and nothing to do', () => {
-    expect(runAllSummary({ started: [{ machine_id: 'here', kinds: ['codex'] }], skipped: [] }, nameOf, 'here').started).toBe('Updating harnesses on this computer')
-    expect(runAllSummary({ started: [{ machine_id: 'mac', kinds: ['codex'] }], skipped: [] }, nameOf, 'here').started).toBe('Updating harnesses on Mac')
-    const none = runAllSummary({ started: [], skipped: [{ machine_id: 'here', reason: 'Every harness is up to date' }] }, nameOf, 'here')
-    expect(none).toEqual({ started: null, problems: [] })
   })
 })

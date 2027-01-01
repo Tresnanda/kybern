@@ -1,9 +1,9 @@
 // Settings › Agents: the installed agents. A row says what someone has to know now (why an agent can't run, a new version, a
 // failed update) with the one action that applies, and opens to that agent's own settings, its program and its update check.
 import { useEffect, useState, type ReactNode } from 'react'
-import { loadHarnessUpdates, updateHarnesses, updateOnAllMachines, useHarnessUpdates } from '../harnessUpdates/store.ts'
-import { useNetwork } from '../machines/network.ts'
-import { machineHub } from '../machines/index.ts'
+import { loadHarnessUpdates, updateHarnesses, useHarnessUpdates } from '../harnessUpdates/store.ts'
+import { EveryMachineButton } from '../updateAll/EveryMachineButton.tsx'
+import { useMachines } from '../machines/index.ts'
 import type { HarnessUpdate, ProviderKind, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { requireClient } from '../state.ts'
 import { setUpAgent } from '../problems/actions.ts'
@@ -30,8 +30,6 @@ export const AGENT_INSET = TILE + 12
 export function InstalledAgents({ providers, customBinary, settingsOf }: { providers: ProviderStatus[]; customBinary: (kind: ProviderKind) => boolean; settingsOf?: (provider: ProviderStatus) => ReactNode[] }) {
   const records = useHarnessUpdates((s) => s.records)
   const updating = useHarnessUpdates((s) => s.starting)
-  const allMachines = useHarnessUpdates((s) => s.allMachines)
-  const members = useNetwork().status?.members ?? []
   const [failure, setFailure] = useState<{ kind: ProviderKind; text: string } | null>(null)
   const [starting, setStarting] = useState<ProviderKind | null>(null)
   const busy = records.some((record) => record.status === 'waiting' || record.status === 'updating')
@@ -49,11 +47,8 @@ export function InstalledAgents({ providers, customBinary, settingsOf }: { provi
     setStarting(kind); setFailure(null)
     try { await requireClient().call('harness_updates.run', { kind }); await loadHarnessUpdates() } catch (e) { setFailure({ kind, text: problemLine(e, { action: `check ${AGENT_NAMES[kind] ?? kind} for updates` }) }) } finally { setStarting(null) }
   }
-  const nameOf = (id: string) => members.find((member) => member.machine_id === id)?.name ?? 'Another machine'
-  // Only with other machines to reach: on one machine, Update now is the same thing.
-  const everywhere = members.length > 1
-    ? <Button testId="agents-update-all-machines" size="sm" busy={allMachines} disabled={allMachines} onClick={() => void updateOnAllMachines(nameOf, machineHub().localMachineId)}>Update on all machines</Button>
-    : null
+  // Only with other machines to reach: on one machine, each agent's own button is the same thing.
+  const everywhere = useMachines().length > 1 ? <EveryMachineButton scope="agents" /> : null
   if (!providers.length) return null
   return (
     <Section {...(everywhere ? { title: 'Installed', accessory: everywhere } : {})}>
