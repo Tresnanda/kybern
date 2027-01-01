@@ -609,7 +609,7 @@ pub fn gone(state: &AppState, box_id: Uuid, how: Gone) {
 /// The thread has no box now.
 pub fn no_box(sandbox: &mut ThreadSandbox) {
     sandbox.state = SandboxBoxState::Gone;
-    (sandbox.box_id, sandbox.name, sandbox.checkout) = (None, None, None);
+    (sandbox.box_id, sandbox.name, sandbox.checkout, sandbox.screen) = (None, None, None, None);
     set_stage(sandbox, SandboxStage::Deleted);
 }
 

@@ -5417,7 +5417,9 @@ impl Orchestrator {
         let cli = crate::askpass::find_cli()?;
         let dir = crate::browser_open::install_openers(&self.inner.paths.root, &cli).ok()?;
         let (url, token) = gateway.register_browser(thread_id, session_instance_id)?;
-        Some(crate::browser_open::session_env(&dir, &url, &token, path))
+        // In a box: its commands wait while a person uses the screen.
+        let held = self.inner.home_line.as_ref().and_then(|_| crate::screen::hold::session_path(&self.inner.paths.root, path));
+        Some(crate::browser_open::session_env(&dir, &url, &token, held.as_deref().or(path)))
     }
 
     /// A machine that is in a network with others can run tools there (design §6.3). A thread another

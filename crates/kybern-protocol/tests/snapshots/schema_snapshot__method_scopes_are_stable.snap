@@ -704,6 +704,12 @@ expression: scopes
   - "orchestration:read"
 - - sandbox.sleep
   - "orchestration:operate"
+- - sandbox.wake
+  - "orchestration:operate"
+- - sandbox.screen.open
+  - "orchestration:read"
+- - sandbox.screen.control
+  - "orchestration:operate"
 - - sandbox.delete
   - "orchestration:operate"
 - - sandbox.check_out

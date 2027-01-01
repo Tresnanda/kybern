@@ -190,6 +190,10 @@ pub struct ThreadSandbox {
     /// While `stage` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
+    /// Its box has a screen that `sandbox.screen.open` shows. It stays while the box sleeps. Absent: it has none, the box was
+    /// never reached, or its daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_screen")]
+    pub screen: Option<SandboxScreen>,
     /// When `stage` began.
     pub since: DateTime<Utc>,
     /// Its box was made from nothing, because of the service's own agent sign-ins, which no copy has, or because of its
@@ -217,6 +221,7 @@ impl ThreadSandbox {
             step: Some(SandboxStep::CreatingBox),
             progress: None,
             problem: None,
+            screen: None,
             since: now,
             slow_start: false,
             sign_in: None,
@@ -340,6 +345,9 @@ pub struct BoxOpenResult {
     /// The daemon's last starts, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<BoxDaemonStart>,
+    /// The box has a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known_screen")]
+    pub screen: Option<SandboxScreen>,
 }
 
 /// One start of a box daemon. A box that lost power can come back without its last events, and numbers new ones the same.
@@ -451,6 +459,51 @@ pub struct SandboxLeftOut {
     pub path: String,
     /// `secret`, `too_large`, `unsafe_path`, `nested_repository`, `unreadable`, `unfinished_merge` or `stash`.
     pub reason: String,
+}
+
+/// Whose screen a thread sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxScreen {
+    /// The threads of the box share one.
+    Shared,
+    /// Each agent session has its own (t3os).
+    Own,
+}
+
+/// A kind of screen that a newer daemon names reads as none.
+fn known_screen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxScreen>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// `sandbox.screen.open`: watch the screen of a thread's sandbox. It never wakes one. What is shown, and what goes wrong, comes on
+/// the stream itself, because the first time the sandbox has to get the program that sends its picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenOpenParams {
+    pub thread_id: crate::ThreadId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenOpenResult {
+    /// Lets one client watch. `sandbox.screen.control` lets it use the mouse and keyboard too, `previews.close` ends it.
+    pub ticket: String,
+    /// The ticket's address on this daemon, `/screen/<ticket>`. The picture is the WebSocket `stream` below it, a dropped file
+    /// is a `POST` to `file`.
+    pub path: String,
+}
+
+/// `sandbox.screen.control`: this ticket may use the mouse, the keyboard, the clipboard and drop files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxScreenControlParams {
+    pub thread_id: crate::ThreadId,
+    pub ticket: String,
+}
+
+/// `sandbox.wake`: wake a sleeping sandbox because somebody wants to look at it. It answers once the sandbox can be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SandboxWakeParams {
+    pub thread_id: crate::ThreadId,
 }
 
 /// `sandbox.sleep`: save what is unsaved, then put the sandbox to sleep.

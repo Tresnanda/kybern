@@ -30,6 +30,7 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/video/{ticket}/media", get(crate::thread_video::serve_media))
         .route("/threads/{id}/file", get(get_thread_file).options(asset_preflight))
         .route("/threads/{id}/image", get(get_thread_image).options(asset_preflight))
+        .merge(crate::screen::files::routes())
 }
 
 pub fn routes() -> Router<AppState> {
@@ -234,7 +235,7 @@ fn png_name(name: &str) -> String {
 /// original filename in request headers. Keep the allow-list deliberately
 /// narrow: this daemon may be loopback-only, but its bearer token is still a
 /// privileged credential that arbitrary pages must not be allowed to use.
-async fn asset_preflight(headers: HeaderMap) -> Response {
+pub(crate) async fn asset_preflight(headers: HeaderMap) -> Response {
     let origin = allowed_asset_origin(&headers);
     if headers.contains_key(header::ORIGIN) && origin.is_none() {
         return (StatusCode::FORBIDDEN, "origin cannot upload").into_response();
@@ -261,7 +262,7 @@ pub(crate) fn allowed_asset_origin(headers: &HeaderMap) -> Option<HeaderValue> {
     (is_tauri || is_local_dev).then(|| origin.clone())
 }
 
-fn with_asset_cors(mut response: Response, origin: Option<HeaderValue>) -> Response {
+pub(crate) fn with_asset_cors(mut response: Response, origin: Option<HeaderValue>) -> Response {
     if let Some(origin) = origin {
         response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
         response.headers_mut().insert(header::VARY, HeaderValue::from_static("Origin"));

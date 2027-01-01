@@ -67,6 +67,10 @@ bytes = "=1.12.1"
 # Windows). Already in the lock through serde_with; the 5-field cron parser on top of it is in `schedules/cron.rs`.
 jiff = "=0.2.35"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The X server of a sandbox's screen (`screen/x11.rs`): its size and the pointer. Pure Rust, no libX11.
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr", "xfixes"] }
+
 [target.'cfg(windows)'.dependencies]
 # Shares account skill/plugin folders without the symlink privilege stock Windows users lack.
 junction = { version = "=2.1.0", default-features = false }

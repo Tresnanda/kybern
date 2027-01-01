@@ -416,7 +416,8 @@ impl Link {
         if !protocols.is_empty() {
             headers.insert("sec-websocket-protocol", HeaderValue::from_str(&protocols.join(", ")).ok()?);
         }
-        let connecting = tokio_tungstenite::connect_async(request);
+        // At once: held back, a key press would wait for the answer to the one before it.
+        let connecting = tokio_tungstenite::connect_async_with_config(request, None, true);
         Some(tokio::time::timeout(self.timing.connect, connecting).await.ok()?.ok()?.0)
     }
 

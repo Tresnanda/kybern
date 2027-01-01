@@ -518,7 +518,13 @@ export interface ThreadSandbox {
   slow_start?: boolean;
   /** The sign-in the person chose for the agent when the sandbox was made. Absent: nobody chose. */
   sign_in?: SandboxSignInFrom;
+  /** Whose screen its box has (`sandbox.screen.open`). Absent: none, or it isn't known yet. */
+  screen?: SandboxScreen;
 }
+/** `shared`: one for all threads of the box. `own`: each agent has its own. */
+export type SandboxScreen = "shared" | "own";
+/** `DaemonInfo.features`: `sandbox.wake`, `sandbox.screen.open` and `sandbox.screen.control`. */
+export const SANDBOX_SCREEN_FEATURE = "sandbox.screen.v1";
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
   service: string;
@@ -6975,6 +6981,12 @@ export interface Methods {
   "box.activity": [{}, BoxActivityResult];
   "sandbox.get": [{ thread_id: ThreadId }, SandboxGetResult];
   "sandbox.sleep": [{ thread_id: ThreadId }, {}];
+  /** Wake the box without a message. It costs money from then on. Answers when it can be used. */
+  "sandbox.wake": [{ thread_id: ThreadId }, {}];
+  /** A ticket for the screen that this thread sees, to look at. The stream is a WebSocket at `<path>/stream`. Never wakes the box. */
+  "sandbox.screen.open": [{ thread_id: ThreadId }, { ticket: string; path: string }];
+  /** The ticket may also use the mouse, keyboard and clipboard there, and leave files. */
+  "sandbox.screen.control": [{ thread_id: ThreadId; ticket: string }, {}];
   "sandbox.delete": [SandboxDeleteParams, {}];
   "sandbox.check_out": [{ thread_id: ThreadId }, SandboxCheckOutResult];
   "sandbox.retry": [{ thread_id: ThreadId }, Thread];

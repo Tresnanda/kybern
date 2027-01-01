@@ -252,7 +252,13 @@ pub fn activity(state: &AppState) -> Result<BoxActivityResult, RpcError> {
     Ok(BoxActivityResult { threads: threads.collect::<Result<_, RpcError>>()?, disk: disk(state), visitor_idle_seconds: visitor(state) })
 }
 
+/// How long ago a person did something here that isn't a message: at the service, over SSH, or on the box's screen.
 fn visitor(state: &AppState) -> Option<u64> {
+    let screen = state.screens.person_idle().map(|idle| idle.as_secs());
+    elsewhere(state).into_iter().chain(screen).min()
+}
+
+fn elsewhere(state: &AppState) -> Option<u64> {
     // The machine that runs the tests has people of its own.
     #[cfg(test)]
     return *state.sandboxes.visitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

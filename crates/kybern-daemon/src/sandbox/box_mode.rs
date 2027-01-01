@@ -221,6 +221,7 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
     state.orchestrator.recover_after_restart().await?;
     let queue = tokio::spawn(crate::drain_queues(state.clone()));
     let storage = tokio::spawn(crate::storage::run(state.clone()));
+    let agents = tokio::spawn(crate::screen::watch_agents(state.clone()));
     let app = router(state.clone());
     let shutdown = state.shutdown.clone();
     let server = tokio::spawn(async move {
@@ -236,6 +237,7 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
         }
         queue.abort();
         storage.abort();
+        agents.abort();
     });
     let started =
         BoxStarted { port: addr.port(), token: state.bootstrap_token.clone(), identity: state.environment_id.clone(), older: None };
@@ -411,6 +413,7 @@ pub async fn open(state: &AppState, params: BoxOpenParams) -> Result<BoxOpenResu
         status: thread.status,
         head_seq: state.store.events_head_seq().map_err(internal)?,
         starts: starts(state).map_err(internal)?,
+        screen: crate::screen::display::kind(),
     })
 }
 

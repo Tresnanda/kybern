@@ -1343,6 +1343,8 @@ impl Turn {
                     let id = self.tool("Bash", json!({ "command": command })).await;
                     self.done(id, printed.into(), false).await;
                 }
+                // A command that goes on until the turn ends.
+                "running" => drop(self.tool("Bash", json!({ "command": rest })).await),
                 "picture" => {
                     let bytes = Script::picture(rest.trim().parse().unwrap_or(0));
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);

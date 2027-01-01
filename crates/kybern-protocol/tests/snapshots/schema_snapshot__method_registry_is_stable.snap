@@ -353,6 +353,9 @@ expression: names
 - box.activity
 - sandbox.get
 - sandbox.sleep
+- sandbox.wake
+- sandbox.screen.open
+- sandbox.screen.control
 - sandbox.delete
 - sandbox.check_out
 - sandboxes.cost

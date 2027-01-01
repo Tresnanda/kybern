@@ -142,6 +142,9 @@ pub mod features {
     /// Lists its sandboxes themselves: `sandboxes.list`, `sandboxes.prepared.delete` and the `sandboxes.changed`
     /// notification. A daemon feature, not a network one, so it is not part of [`ALL`].
     pub const SANDBOXES_LIST_V1: &str = "sandboxes.list.v1";
+    /// Shows the screen of a thread's sandbox: `ThreadSandbox.screen`, `sandbox.screen.open`, `sandbox.screen.control` and
+    /// `sandbox.wake`. A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const SANDBOX_SCREEN_V1: &str = "sandbox.screen.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

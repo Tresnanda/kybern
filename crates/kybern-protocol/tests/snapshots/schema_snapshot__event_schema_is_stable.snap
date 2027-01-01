@@ -2800,6 +2800,17 @@ expression: schema_for!(ThreadEvent)
             }
           ]
         },
+        "screen": {
+          "description": "Its box has a screen that `sandbox.screen.open` shows. It stays while the box sleeps. Absent: it has none, the box was\nnever reached, or its daemon is older.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxScreen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "since": {
           "description": "When `stage` began.",
           "type": "string",
@@ -3084,6 +3095,21 @@ expression: schema_for!(ThreadEvent)
       "required": [
         "id",
         "label"
+      ]
+    },
+    "SandboxScreen": {
+      "description": "Whose screen a thread sees.",
+      "oneOf": [
+        {
+          "description": "The threads of the box share one.",
+          "type": "string",
+          "const": "shared"
+        },
+        {
+          "description": "Each agent session has its own (t3os).",
+          "type": "string",
+          "const": "own"
+        }
       ]
     },
     "SandboxSignInFrom": {

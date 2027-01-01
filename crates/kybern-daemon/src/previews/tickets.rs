@@ -27,6 +27,10 @@ pub enum TicketKind {
     Box { files: bool },
     /// The same ticket for a video in the box of a sandbox thread.
     BoxVideo { mime: &'static str },
+    /// Look at this machine's screen (`crate::screen`), and with `control` use it too.
+    Screen { control: bool },
+    /// The same ticket for the screen of a sandbox thread's box.
+    BoxScreen { control: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -147,14 +151,41 @@ impl PreviewTickets {
             .filter_map(|entry| match entry.info.kind {
                 TicketKind::Proxy { port } => Some(port),
                 TicketKind::Files { .. } | TicketKind::Video { .. } | TicketKind::Box { .. } | TicketKind::BoxVideo { .. } => None,
+                TicketKind::Screen { .. } | TicketKind::BoxScreen { .. } => None,
             })
             .collect()
     }
 
-    /// How many live previews of a thread's folder or servers there are, without sliding their expiry.
+    /// How many live previews of a thread's folder or servers there are, without sliding their expiry. An open screen isn't one:
+    /// by itself it keeps no box awake.
     pub fn live_of_thread(&self, thread_id: ThreadId) -> usize {
         let now = Instant::now();
-        self.lock().values().filter(|entry| entry.info.thread_id == Some(thread_id) && self.live(entry, now)).count()
+        let is_preview = |entry: &&Entry| !matches!(entry.info.kind, TicketKind::Screen { .. } | TicketKind::BoxScreen { .. });
+        let of_thread = |entry: &&Entry| entry.info.thread_id == Some(thread_id) && self.live(entry, now);
+        self.lock().values().filter(is_preview).filter(of_thread).count()
+    }
+
+    /// A live ticket, without sliding its expiry.
+    pub fn peek(&self, ticket: &str) -> Option<TicketInfo> {
+        let now = Instant::now();
+        self.lock().get(ticket).filter(|entry| self.live(entry, now)).map(|entry| entry.info.clone())
+    }
+
+    /// Let whoever has this ticket of the thread use its screen, not only look at it. `false`: it isn't one.
+    pub fn allow_control(&self, ticket: &str, thread_id: ThreadId, principal: Uuid) -> bool {
+        let now = Instant::now();
+        let mut entries = self.lock();
+        let Some(entry) = entries.get_mut(ticket).filter(|entry| self.live(entry, now)) else { return false };
+        if entry.info.thread_id != Some(thread_id) || entry.info.principal != Some(principal) {
+            return false;
+        }
+        match &mut entry.info.kind {
+            TicketKind::Screen { control } | TicketKind::BoxScreen { control } => {
+                *control = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Revoke one ticket. Idempotent; returns whether it existed.
