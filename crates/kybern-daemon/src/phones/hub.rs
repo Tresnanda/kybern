@@ -43,10 +43,13 @@ pub fn folder(data: &Path) -> Result<PathBuf> {
     {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
-        // A folder that others may rename things in protects nothing below it.
-        let mode = std::fs::metadata(data)?.permissions().mode();
-        if mode & 0o022 != 0 {
-            std::fs::set_permissions(data, std::fs::Permissions::from_mode(mode & 0o7755))?;
+        // A folder that others may rename things in protects nothing below it. In a box, the one above is Kybern's too.
+        let above = data.parent().filter(|above| above.file_name().is_some_and(|name| name == ".kybern"));
+        for ours in std::iter::once(data).chain(above) {
+            let mode = std::fs::metadata(ours)?.permissions().mode();
+            if mode & 0o022 != 0 {
+                std::fs::set_permissions(ours, std::fs::Permissions::from_mode(mode & 0o7755))?;
+            }
         }
     }
     Ok(folder)
