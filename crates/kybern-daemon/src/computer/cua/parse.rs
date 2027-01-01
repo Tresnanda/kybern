@@ -76,9 +76,45 @@ pub(super) fn parse_snapshot(structured: &Value) -> Snapshot {
     )
 }
 
+/// Linux gives the elements of the whole app for any of its windows. Those of another window would be pressed at their place in this
+/// one. A window here is a named frame without a parent, and this one has the bounds that came with the answer. Menus that are open
+/// have a frame of their own, without a name: they stay.
+fn leave_other_windows_out(structured: &mut Value) {
+    let bounds = |value: &Value, keys: [&str; 4]| keys.map(|key| value.get(key).and_then(Value::as_f64).map(f64::round));
+    let this = structured.get("window_bounds").map(|value| bounds(value, ["x", "y", "width", "height"]));
+    let elements = structured.get("elements").and_then(Value::as_array).cloned().unwrap_or_default();
+    let index = |row: &Value, key: &str| row.get(key).and_then(Value::as_u64);
+    let is_window = |row: &&Value| {
+        let name = row.get("label").and_then(Value::as_str).unwrap_or_default().replace('\u{fffc}', "");
+        row.get("role").and_then(Value::as_str) == Some("frame") && index(row, "parent_index").is_none() && !name.trim().is_empty()
+    };
+    let (mine, others): (Vec<&Value>, Vec<&Value>) =
+        elements.iter().filter(is_window).partition(|row| row.get("frame").map(|frame| bounds(frame, ["x", "y", "w", "h"])) == this);
+    // Without a window that is surely this one, all of it is better than nothing.
+    if mine.is_empty() || others.is_empty() {
+        return;
+    }
+    let mut out: std::collections::HashSet<u64> = others.into_iter().filter_map(|row| index(row, "element_index")).collect();
+    // Parents come before what is in them.
+    for row in &elements {
+        if let (Some(parent), Some(own)) = (index(row, "parent_index"), index(row, "element_index"))
+            && out.contains(&parent)
+        {
+            out.insert(own);
+        }
+    }
+    let gone = |row: &Value| ["element_index", "parent_index"].iter().filter_map(|key| index(row, key)).any(|index| out.contains(&index));
+    for list in ["elements", "observations"] {
+        if let Some(rows) = structured.get_mut(list).and_then(Value::as_array_mut) {
+            rows.retain(|row| !gone(row));
+        }
+    }
+}
+
 /// The same from Linux. Its elements carry marks for pictures in their labels, every one of them says that it has an action, and
 /// a hint for the agent stands where a description would.
 pub(super) fn parse_linux(mut structured: Value) -> Snapshot {
+    leave_other_windows_out(&mut structured);
     let clean = |value: &mut Value| {
         for key in ["label", "value", "description"] {
             let Some(text) = value.get(key).and_then(Value::as_str) else { continue };
@@ -248,6 +284,32 @@ mod tests {
                 "text \"Thank you. We sent a confirmation with your order number to ada@example.com.\""
             ]
         );
+    }
+
+    /// Two windows of one browser, as CuaDriver 0.68 gives them for either.
+    #[test]
+    fn a_window_has_no_elements_of_another_one() {
+        let row = |index: u64, parent: Option<u64>, role: &str, label: &str, x: i64| serde_json::json!({ "element_index": index, "parent_index": parent, "role": role, "label": label, "actions": ["press"], "element_token": format!("s1:{index}"), "frame": { "x": x, "y": x, "w": 1050, "h": 876 } });
+        let buttons = |x: i64, title: &str| {
+            let snapshot = parse_linux(serde_json::json!({
+                "window_title": title,
+                "window_bounds": { "x": x, "y": x, "width": 1050, "height": 876 },
+                "elements": [
+                    row(0, None, "frame", "Shop", 10), row(1, Some(0), "panel", "", 10), row(2, Some(1), "push button", "Buy", 30),
+                    row(3, None, "frame", "\u{fffc}", 40), row(4, Some(3), "push button", "Open menu", 40),
+                    row(5, None, "frame", "Shop", 20), row(6, Some(5), "push button", "Place order", 50),
+                ],
+                "observations": [
+                    { "role": "static", "label": "one", "parent_index": 1 },
+                    { "role": "static", "label": "two", "parent_index": 5 },
+                ],
+            }));
+            let named = snapshot.elements.iter().chain(&snapshot.texts).map(|(_, element)| element.label.clone());
+            named.filter(|label| !label.is_empty() && label != "Shop").collect::<Vec<_>>()
+        };
+        assert_eq!(buttons(10, "Shop"), ["Buy", "Open menu", "one"]);
+        assert_eq!(buttons(20, "Shop"), ["Open menu", "Place order", "two"]);
+        assert_eq!(buttons(99, "Shop").len(), 5, "none of them is surely the one that was asked for");
     }
 
     use crate::computer::digest::{DEFAULT_LIMIT, DigestOptions, RefTable, diff, render};
