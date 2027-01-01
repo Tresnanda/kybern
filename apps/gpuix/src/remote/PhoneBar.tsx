@@ -81,7 +81,7 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
   const live = screen?.phase === 'live', mine = !!screen && takesInput(screen), ios = phone.system === 'ios'
   const set = (patch: typeof now) => setPhone(phone.id, patch)
   const press = (button: Parameters<typeof pressPhone>[1]) => () => pressPhone(phone.id, button)
-  return <Menu align="end" testId="phone-more" minWidth={224} onOpenChange={(open) => { if (open && live) lookAtPhone(phone.id) }} trigger={() => <IconButton icon={N.ellipsis} label="Phone actions" size="sm" />}>
+  return <Menu align="end" testId="phone-more" minWidth={248} onOpenChange={(open) => { if (open && live) lookAtPhone(phone.id) }} trigger={() => <IconButton icon={N.ellipsis} label="Phone actions" size="sm" />}>
     {live && <>
       {!ios && <><MenuItem id="back" icon={REMOTE_ICONS.back} label="Back" shortcut="Esc" disabled={!mine} onSelect={press('back')} /><MenuItem id="recents" icon={REMOTE_ICONS.recents} label="Recent apps" disabled={!mine} onSelect={press('recents')} /></>}
       <MenuItem id="rotate" icon={REMOTE_ICONS.rotate} label="Rotate" disabled={!mine} onSelect={press('rotate')} />
@@ -93,7 +93,7 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
         <MenuCheckboxItem id="stillness" label="Reduce motion" checked={!!now.stillness} onCheckedChange={(stillness) => set({ stillness })} />
       </MenuSub>
       <MenuSub id="place" icon={REMOTE_ICONS.place} label="Location" disabled={!mine}>{PLACES.map((place) => <MenuItem key={place} id={place} label={place} checked={now.place === place} onSelect={() => set({ place })} />)}</MenuSub>
-      {now.app && <MenuSub id="permissions" icon={REMOTE_ICONS.permissions} label="Permissions" hint={now.app.name} disabled={!mine}>
+      {now.app && <MenuSub id="permissions" icon={REMOTE_ICONS.permissions} label="Permissions" hint={now.app.name.length > 16 ? `${now.app.name.slice(0, 15).trim()}…` : now.app.name} disabled={!mine}>
         {PERMISSIONS.map((one) => { const may = now.app!.may.includes(one); return <MenuCheckboxItem key={one} id={one} label={one} checked={may} onCheckedChange={() => set({ app: { ...now.app!, may: may ? now.app!.may.filter((other) => other !== one) : [...now.app!.may, one] } })} /> })}
       </MenuSub>}
       {now.app && ios && !phone.real && <MenuItem id="notify" icon={N.bell} label="Send a test notification" disabled={!mine} onSelect={press('notify')} />}

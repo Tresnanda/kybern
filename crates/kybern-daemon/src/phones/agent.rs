@@ -44,6 +44,8 @@ const WAITS: Duration = Duration::from_secs(48);
 const RESTS: Duration = Duration::from_secs(60);
 /// The longest a single command may run. An iPhone's test runner took two minutes on a fast Mac.
 const LONGEST: Duration = Duration::from_secs(8 * 60);
+/// agent-device's own process ends after this long without an agent. It would stay for as long as a session is open in it.
+const AGENT_DEVICE_RESTS: Duration = Duration::from_secs(10 * 60);
 const MOST_TEXT: usize = 24 * 1024;
 /// A phone that an agent elsewhere started is turned off after this long without it.
 const FORGOTTEN: Duration = Duration::from_secs(30 * 60);
@@ -443,6 +445,22 @@ impl Phones {
         }
     }
 
+    /// Ends agent-device's process once no agent has used a phone for a while. It closes what it had open on the phone, so not while
+    /// somebody looks at one.
+    pub(super) async fn rest_agent_device(&self) {
+        let state = agent_device_state(&self.root);
+        if !state.join("daemon.json").exists() || self.agents.any_recently(AGENT_DEVICE_RESTS) || !lock(&self.watched).is_empty() {
+            return;
+        }
+        let Some(tools) = super::install::installed(&self.root, self.in_box).await else { return };
+        let mut stop = self.sdk().await.command(&tools.node);
+        stop.arg(tools.agent_device()).args(["daemon", "stop", "--state-dir"]).arg(&state);
+        stop.env("AGENT_DEVICE_HOME", state.join("home")).env("NO_COLOR", "1");
+        let ended = tokio::time::timeout(Duration::from_secs(60), stop.output()).await;
+        let ended = ended.is_ok_and(|output| output.is_ok_and(|output| output.status.success()));
+        tracing::info!(target: "kybern::phones", ended, "no agent uses phones, so agent-device ends");
+    }
+
     // ---- phones that agents started ----
 
     fn remember_start(&self, phone: &str, thread: ThreadId) {
@@ -490,6 +508,10 @@ const HOW: &str = "Send commands with kybern_phone_use. open <bundle-or-package-
                    snapshot -i reads the screen again, wait text \"Saved\" and is visible 'label=\"Cart\"' check it, screenshot shows it. Also longpress, type, gesture, alert accept, \
                    settings appearance dark, orientation landscape-left, install <path>, logs start and logs show. \
                    A ref is good until the next action: then use those that --settle listed, or snapshot -i again.";
+
+fn agent_device_state(root: &Path) -> PathBuf {
+    root.join("phones").join("agent")
+}
 
 /// The commands of one call, and what they need.
 struct Batch {
@@ -577,7 +599,7 @@ impl Batch {
     }
 
     fn state(&self) -> PathBuf {
-        self.phones.root.join("phones").join("agent")
+        agent_device_state(&self.phones.root)
     }
 
     fn logs(&self) -> Result<Said> {

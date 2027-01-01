@@ -39,8 +39,12 @@ pub async fn run(client: &Client, cmd: PhonesCmd, json: bool) -> Result<()> {
                 println!("No phones. Simulators need Xcode on a Mac, emulators Android Studio.");
             }
         }
-        PhonesCmd::Start { phone } => drop(client.call::<PhonesStart>(PhoneParams { phone }).await?),
-        PhonesCmd::Stop { phone } => drop(client.call::<PhonesStop>(PhoneParams { phone }).await?),
+        PhonesCmd::Start { phone } => {
+            client.call::<PhonesStart>(PhoneParams { phone }).await?;
+        }
+        PhonesCmd::Stop { phone } => {
+            client.call::<PhonesStop>(PhoneParams { phone }).await?;
+        }
         PhonesCmd::Screenshot { phone, file } => {
             let taken = client.call::<PhonesScreenshot>(PhoneParams { phone }).await?;
             let png = base64::engine::general_purpose::STANDARD.decode(taken.png)?;

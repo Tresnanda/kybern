@@ -340,6 +340,10 @@ pub fn allows(method: &str) -> bool {
                 | ThreadsUpdate::NAME
                 | EventsSubscribe::NAME
                 | EventsUnsubscribe::NAME
+                | PhonesList::NAME
+                | PhonesScreenOpen::NAME
+                | PhonesScreenControl::NAME
+                | PhonesScreenshot::NAME
         ),
     }
 }

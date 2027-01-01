@@ -596,6 +596,7 @@ pub async fn run(state: crate::state::AppState) {
                         state.phones.release(&phone, thread).await;
                     }
                 }
+                state.phones.rest_agent_device().await;
             }
         }
     }
