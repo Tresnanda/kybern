@@ -1,5 +1,6 @@
 import { problemSentence } from './problems/sentence.ts'
 import { activeEnvironment, environmentEndpoint } from './shell/environment.ts'
+import { primaryClientOptions } from './machines/hub.ts'
 import { machineHub } from './machines/index.ts'
 import { orNullWhenAway, useMachineLive } from './machines/away.ts'
 import { OfflineError } from '../../../packages/kybern-client/src/machineClient.ts'
@@ -7,7 +8,6 @@ import { machineNameOf } from './problems/describe.ts'
 import { openOwner } from './machines/openOwner.ts'
 import { ListMerger, byPinnedThenNewest, type GoneCopy, type StateThread } from './machines/merged.ts'
 import { scopedKey } from '../../../packages/kybern-client/src/machineMerge.ts'
-import { createGpuixSocket } from './machines/socket.ts'
 import { startupMark, traceThreadClick, traceThreadContent } from './perf/startup.ts'
 import { addMemoryContext, memoryStep } from './perf/memoryLog.ts'
 import { HistoryPrefetch } from './shell/historyPrefetch.ts'
@@ -482,7 +482,7 @@ export async function connect() {
   }
   // Native sockets authenticate the upgrade with a header and use the trusted
   // app origin, like the mobile client's `createNativeSocket`.
-  client = new KybernClient(ep, { createSocket: createGpuixSocket })
+  client = new KybernClient(ep, primaryClientOptions(ep.url))
   const owner = client
   machineHub().beginPrimary(owner, { id: activeEnvironment().id, name: activeEnvironment().name })
   client.onStatus((status, detail) => {
