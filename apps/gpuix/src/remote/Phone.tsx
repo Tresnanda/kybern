@@ -12,7 +12,7 @@ import { closeTabAction, openTab } from '../tabs/open.ts'
 import { tabKey } from '../tabs/model.ts'
 import { ink, useTheme } from '../ui.tsx'
 import { REMOTE_ICONS } from './icons.ts'
-import { phoneView, pictureRect, type Phone, type Size } from './model.ts'
+import { phoneView, pickedPhone, pictureRect, type Phone, type Size } from './model.ts'
 import { phoneHome } from './open.ts'
 import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
 import { isHere, usePhones, usePhoneScreen } from './phones.ts'
@@ -42,7 +42,7 @@ export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the ri
   const shown = view.show === 'phone' ? view.phone.id : undefined
   useEffect(() => { if (shown && !tab?.id) keepPhone(key, shown) }, [shown, key, tab?.id])
   // It is in one place at a time.
-  useEffect(() => { if (shown && getRemote().floating?.phoneId === shown) landPhone() }, [shown])
+  useEffect(() => { const { floating, phones: all } = getRemote(); if (shown && pickedPhone(all, floating?.phoneId)?.id === shown) landPhone() }, [shown])
   const [ref, room] = useRoom()
   const iphone = useAddIphone(thread, key)
   const own = (phone: Phone) => { if (tab && phone.id !== tab.id) { openTab(thread.id, { kind: 'phone', id: phone.id }, { leaf: tab.leafId }); closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })) } }

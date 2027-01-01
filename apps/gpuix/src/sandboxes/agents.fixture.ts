@@ -1,7 +1,7 @@
 // Agents at work in sandboxes, for the sandboxes fixture: a chat ("Rebuild the checkout") whose five agents work in two
 // sandboxes and whose sixth ended, and the two cards such a chat asks with. Made-up data only.
 //
-// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short|phones|phone-sandbox|phone-wake` puts a card in it.
+// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short|phones|phone-sandbox|iphone-sandbox|phone-wake` puts a card in it.
 import type { SandboxAgentsSummary, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 const now = Date.now()
@@ -97,6 +97,7 @@ export const leadCards = (): unknown[] => {
   if (CARD === 'pull-short') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Fix the total when a coupon and free shipping meet', body: 'A percentage coupon no longer discounts the shipping fee.', branch: 'fix/coupon-total', base: 'main', draft: true })
   if (CARD === 'phones') return card('kybern_phones_agents', 'Let agents use phones', {})
   if (CARD === 'phone-sandbox') return card('kybern_phone_sandbox', 'Start a sandbox with an Android phone', { phone: 'android', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 34_000, currency: 'USD' })
+  if (CARD === 'iphone-sandbox') return card('kybern_phone_sandbox', 'Start a sandbox with an iPhone', { phone: 'ios', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 1_200_000, currency: 'USD' })
   if (CARD === 'phone-wake') return card('kybern_phone_sandbox', 'Let this chat use phones in sandboxes', { phone: 'android', service: 'instabox', service_name: 'instabox', existing: true, price_micros_per_hour: 34_000, currency: 'USD' })
   return []
 }

@@ -18,7 +18,7 @@ import { getState, localClient, machineOfThreadId, threadClientOrNull, useApp } 
 import { tabKey } from '../tabs/model.ts'
 import { useTheme } from '../ui.tsx'
 import { REMOTE_ICONS } from './icons.ts'
-import { floatSize, type Phone } from './model.ts'
+import { floatSize, pickedPhone, type Phone } from './model.ts'
 import { phoneIdOf, usePhones, usePhoneScreen } from './phones.ts'
 import { RemotePicture, ScreenState } from './Screen.tsx'
 import { floatPhone, keepPhone, landPhone, useRemote, useScreen } from './store.ts'
@@ -30,7 +30,7 @@ export function PhoneFloat() {
   usePhones(!!floating)
   useOpened()
   const home = useNav((s) => s.page === 'home' && !s.settingsOpen)
-  const phone = floating && phones.find((one) => one.id === floating.phoneId)
+  const phone = floating && pickedPhone(phones, floating.phoneId)
   return floating && phone && home ? <Float key={phone.id} phone={phone} threadId={floating.threadId} /> : null
 }
 
