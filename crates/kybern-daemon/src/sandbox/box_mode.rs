@@ -345,6 +345,8 @@ pub fn allows(method: &str) -> bool {
                 | EventsSubscribe::NAME
                 | EventsUnsubscribe::NAME
                 | PhonesList::NAME
+                | PhonesStart::NAME
+                | PhonesStop::NAME
                 | PhonesScreenOpen::NAME
                 | PhonesScreenControl::NAME
                 | PhonesScreenshot::NAME

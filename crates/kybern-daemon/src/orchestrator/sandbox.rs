@@ -66,7 +66,7 @@ impl Orchestrator {
     }
 
     /// Whether `service` can have sandboxes now.
-    fn sandbox_admit_service(&self, service: &str) -> Result<()> {
+    pub(crate) fn sandbox_admit_service(&self, service: &str) -> Result<()> {
         if !self.inner.settings.get().sandboxes.enabled {
             return Err(SandboxRefusal(crate::sandbox::off()).into());
         }
@@ -140,6 +140,9 @@ impl Orchestrator {
             };
             if row.project_id != project.id || row.service != request.service {
                 return refuse(box_unavailable(JoinRefusal::OtherProject));
+            }
+            if !systems::of(&row).holds_threads() {
+                return refuse(systems::no_place_to_work());
             }
         }
         Ok(())

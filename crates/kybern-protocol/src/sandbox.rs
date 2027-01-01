@@ -37,6 +37,8 @@ pub mod sandbox_subjects {
     pub const PLAN_LIMIT: &str = "sandbox_plan_limit";
     /// The service has no machine free right now.
     pub const NO_CAPACITY: &str = "sandbox_no_capacity";
+    /// The account has nothing saved that a Mac with Xcode can start from.
+    pub const NO_MAC: &str = "sandbox_no_mac";
     /// Too many requests or starts just now.
     pub const RATE_LIMITED: &str = "sandbox_rate_limited";
     /// The box no longer exists at the service.

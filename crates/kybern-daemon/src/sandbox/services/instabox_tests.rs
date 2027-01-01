@@ -328,7 +328,7 @@ async fn a_box_is_made_from_the_template_of_its_system_and_the_usual_one_names_n
     fake.on("GET /v1/machines", [(200, json!({ "machines": [], "nextCursor": null }))]);
     fake.on("POST /v1/machines", [accepted("op1", ID)]);
     fake.on(&format!("GET /v1/machines/{ID}"), [labelled("creating")]);
-    for system in SandboxSystem::ALL {
+    for system in SandboxSystem::ALL.into_iter().filter(|system| system.holds_threads()) {
         service.create(&BoxSpec { system, ..spec() }).await.unwrap();
     }
     let templates: Vec<_> = fake.seen("POST /v1/machines").iter().map(|seen| seen.body["templateId"].clone()).collect();

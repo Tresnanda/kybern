@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::phones::{agent, boxes};
-use crate::sandbox::{ahead, cost, services, systems};
+use crate::sandbox::{ahead, cost, phone_host, services, systems};
 
 const NEW: &str = "new:";
 
@@ -75,9 +75,16 @@ impl Orchestrator {
         let until = tokio::time::Instant::now() + agent::WAITS;
         let made = || ahead::made_for_phone(&self.inner.store, thread.id, service, system);
         if let Some(row) = made()? {
+            if phone_host::is_off(&row) {
+                // It was a yes to one start.
+                self.inner.phones.went_to(thread.id, Some(boxes::id_of(row.id)));
+                return self.phone_in_box(thread, turn_id, live, agent::OPEN, (row.id, None), json!({})).await;
+            }
             let state = self.inner.phones.daemon()?;
             // What failed is tried once more. Anything else stays as it is.
-            let _ = ahead::retry(&state, SandboxBoxParams { box_id: row.id });
+            if !phone_host::is(&row) {
+                let _ = ahead::retry(&state, SandboxBoxParams { box_id: row.id }).await;
+            }
             return self.wait_for_new_phone(thread, turn_id, live, row.id, until).await;
         }
         // The user is only asked about something that can happen.
@@ -209,7 +216,7 @@ impl Orchestrator {
         };
         if let [phone] = &phones[..] {
             self.inner.phones.went_to(thread.id, Some(phone.id.clone()));
-            let open = self.phone_in_box(thread, turn_id, live, agent::OPEN, box_id, json!({ "phone": phone.id }));
+            let open = self.phone_in_box(thread, turn_id, live, agent::OPEN, (box_id, Some(&phone.id)), json!({ "phone": phone.id }));
             return tokio::time::timeout_at(until, open).await.unwrap_or_else(|_| Ok(agent::still_starting()));
         }
         let named = phones.iter().map(|phone| {
@@ -236,7 +243,7 @@ impl Orchestrator {
 }
 
 fn phones_of(state: &crate::state::AppState, box_id: Uuid) -> Vec<Phone> {
-    let mut phones = boxes::list(state, true);
+    let mut phones = [boxes::list(state, true), phone_host::list(state, true)].concat();
     phones.retain(|phone| phone.sandbox.as_ref().is_some_and(|sandbox| sandbox.box_id == box_id));
     phones
 }

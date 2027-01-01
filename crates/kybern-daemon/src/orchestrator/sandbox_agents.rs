@@ -269,7 +269,7 @@ impl Orchestrator {
     pub(super) async fn phone_sandbox_size(&self, service: &str, system: &SandboxSystemInfo) -> Result<SandboxSizeInfo> {
         self.ensure_room_for_one_more("Ask the user", "Ask the user")?;
         let max_cpus = self.inner.settings.get().sandboxes.agents.max_cpus;
-        let sizes = self.inner.sandboxes.sizes(service).await.map_err(sandbox::SandboxRefusal)?;
+        let sizes = self.inner.sandboxes.sizes_for(service, Some(system.system)).await.map_err(sandbox::SandboxRefusal)?;
         let enough = |size: &&SandboxSizeInfo| {
             system.min_cpus.is_none_or(|least| size.cpus >= least) && system.min_memory_mb.is_none_or(|least| size.memory_mb >= least)
         };
@@ -278,7 +278,7 @@ impl Orchestrator {
             anyhow!(
                 "{} sandboxes need {} CPUs or more at {}, and agents may make sandboxes with at most {max_cpus}. Ask the user to raise the limit on CPUs in Settings → Sandboxes.",
                 system.system.name(),
-                system.min_cpus.unwrap_or(1),
+                system.min_cpus.or_else(|| sizes.iter().map(|size| size.cpus).min()).unwrap_or(1),
                 services::name(service)
             )
         })
@@ -324,8 +324,9 @@ impl Orchestrator {
         let (wanted, service, size) = (given(&ask.sandbox), given(&ask.service), given(&ask.size));
         let system = given(&ask.system)
             .map(|id| {
-                let all = SandboxSystem::ALL.map(SandboxSystem::id).join(", ");
-                SandboxSystem::parse(&id.to_lowercase()).ok_or_else(|| anyhow!("There is no system {id:?}. Pass one of: {all}."))
+                let all = systems::for_threads().map(SandboxSystem::id).collect::<Vec<_>>().join(", ");
+                let named = SandboxSystem::parse(&id.to_lowercase()).filter(|system| system.holds_threads());
+                named.ok_or_else(|| anyhow!("There is no system {id:?}. Pass one of: {all}."))
             })
             .transpose()?;
         self.ensure_room_in_sandboxes(caller)?;
@@ -345,7 +346,9 @@ impl Orchestrator {
         // The usual one is always the caller's own, also when the user has a sandbox that is called so.
         let by_name = wanted.is_some();
         let wanted = wanted.unwrap_or_else(|| USUAL.into());
-        let open = |row: &SandboxBoxRow| row.deleted_at.is_none() && row.closing_at.is_none() && row.project_id == project.id;
+        let open = |row: &SandboxBoxRow| {
+            row.deleted_at.is_none() && row.closing_at.is_none() && row.project_id == project.id && systems::of(row).holds_threads()
+        };
         let there = match wanted.parse::<Uuid>() {
             Ok(id) => {
                 Some(self.inner.store.sandbox_box(id)?.filter(open).ok_or_else(|| {
@@ -663,13 +666,14 @@ impl Orchestrator {
             let mut one = json!({ "service": id, "sizes": sizes });
             let systems = self.inner.sandboxes.service(&id).map(|service| service.capabilities().systems).unwrap_or_default();
             if !systems.is_empty() {
-                one["systems"] = json!(systems.iter().map(system_view).collect::<Vec<_>>());
+                let for_threads = systems.iter().filter(|one| one.system.holds_threads());
+                one["systems"] = json!(for_threads.map(system_view).collect::<Vec<_>>());
             }
             offered.push(one);
         }
         let mut there = Vec::new();
         for row in self.inner.store.sandbox_boxes()? {
-            if row.project_id != project.id || row.deleted_at.is_some() || row.closing_at.is_some() {
+            if row.project_id != project.id || row.deleted_at.is_some() || row.closing_at.is_some() || !systems::of(&row).holds_threads() {
                 continue;
             }
             let yours = row.data["caller"] == caller.id.to_string().as_str();
@@ -1133,6 +1137,7 @@ fn system_view(one: &SandboxSystemInfo) -> Value {
         SandboxSystem::Omarchy => "Arch Linux with the Omarchy desktop",
         SandboxSystem::T3os => "Ubuntu set up for agents",
         SandboxSystem::Android => "the usual one with an Android 14 phone, to test apps with adb",
+        SandboxSystem::Iphone => "no place to work in",
     };
     let mut view = json!({ "system": one.system, "what": what });
     if let Some(cpus) = one.min_cpus {

@@ -20,6 +20,7 @@ use super::boxes;
 use super::stream::{self, Wish};
 use crate::previews::tickets::TicketKind;
 use crate::rpc::{ok, parse};
+use crate::sandbox::phone_host;
 use crate::state::AppState;
 use crate::ws::ConnectionCtx;
 
@@ -37,11 +38,15 @@ pub async fn answer(state: &AppState, ctx: &ConnectionCtx, method: &str, params:
             let open = open && ctx.principal.scopes.contains(&kybern_protocol::Scope::OrchestrationOperate);
             let mut list = phones.list(open).await;
             list.phones.extend(boxes::list(state, open));
+            list.phones.extend(phone_host::list(state, open));
             ok(list)
         }
         PhonesStart::NAME => {
             let PhoneParams { phone } = parse(params)?;
             match boxes::id_in(&phone) {
+                Some(box_id) if phone_host::of_phone(&state.store, &phone).is_some() => {
+                    phone_host::start(state, box_id, boxes::own_in(&phone)).await?;
+                }
                 Some(box_id) => {
                     let state = state.clone();
                     tokio::spawn(async move { state.sandboxes.wake_box(box_id).await });
@@ -52,6 +57,10 @@ pub async fn answer(state: &AppState, ctx: &ConnectionCtx, method: &str, params:
         }
         PhonesStop::NAME => {
             let PhoneParams { phone } = parse(params)?;
+            if let Some(mac) = phone_host::of_phone(&state.store, &phone) {
+                phone_host::stop(state, &mac, &phone).await?;
+                return ok(Empty {});
+            }
             if boxes::id_in(&phone).is_some() {
                 return Err(RpcError::invalid_params("this phone is on for as long as its sandbox is"));
             }
@@ -61,7 +70,7 @@ pub async fn answer(state: &AppState, ctx: &ConnectionCtx, method: &str, params:
         PhonesScreenOpen::NAME => {
             let PhoneParams { phone } = parse(params)?;
             let ticket = match boxes::id_in(&phone) {
-                Some(box_id) => boxes::open(state, box_id, principal).await?,
+                Some(box_id) => boxes::open(state, box_id, &phone, principal).await?,
                 None => state.previews.mint_phone(TicketKind::Phone { phone, control: false }, principal),
             };
             ok(PhonesScreenOpenResult { path: format!("/phone/{ticket}"), ticket })
@@ -79,7 +88,7 @@ pub async fn answer(state: &AppState, ctx: &ConnectionCtx, method: &str, params:
         PhonesScreenshot::NAME => {
             let PhoneParams { phone } = parse(params)?;
             if let Some(box_id) = boxes::id_in(&phone) {
-                return boxes::screenshot(state, box_id).await;
+                return boxes::screenshot(state, box_id, &phone).await;
             }
             let png = phones.screenshot(&phone).await.map_err(refused)?;
             ok(PhonesScreenshotResult { png: base64::engine::general_purpose::STANDARD.encode(png) })
@@ -115,7 +124,8 @@ async fn picture(
         TicketKind::BoxPhone { box_id, .. } => {
             let path = uri.path_and_query().map(|path| path.as_str().to_owned()).unwrap_or_default();
             let Some(link) = state.sandboxes.open_link(box_id) else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
-            crate::sandbox::http::pass_on(state, link, ticket, path, socket)
+            let watching = phone_host::watches(&state, box_id);
+            crate::sandbox::http::pass_on(state, link, ticket, path, socket, watching)
         }
         _ => StatusCode::NOT_FOUND.into_response(),
     }

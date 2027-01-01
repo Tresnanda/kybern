@@ -302,6 +302,6 @@ pub async fn update(state: &AppState, params: SandboxProjectUpdateParams) -> Res
 
 /// `sandboxes.sizes`.
 pub async fn sizes(state: &AppState, params: SandboxSizesParams) -> Result<SandboxSizesResult, RpcError> {
-    let sizes = state.sandboxes.sizes(&params.service).await.map_err(|problem| refusal(&problem))?;
+    let sizes = state.sandboxes.sizes_for(&params.service, params.system).await.map_err(|problem| refusal(&problem))?;
     Ok(SandboxSizesResult { sizes })
 }

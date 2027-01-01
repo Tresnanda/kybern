@@ -10,7 +10,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use kybern_protocol::{
-    Problem, ProblemKind, ProviderKind, SandboxBoxState, SandboxSystem, SandboxSystemInfo, SecretText, sandbox_subjects as subjects,
+    Problem, ProblemAction, ProblemKind, ProviderKind, SandboxBoxState, SandboxSystem, SandboxSystemInfo, SecretText,
+    sandbox_subjects as subjects,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -18,6 +19,9 @@ use uuid::Uuid;
 /// The label every box Kybern creates carries, with Kybern's own id of the box as its value. It says which box is meant,
 /// never the name.
 pub const BOX_LABEL: &str = "kybern-box";
+
+/// How long a Mac runs at its service without hearing from Kybern. Whatever happens to this machine, none costs more.
+pub const MAC_GUARD: Duration = Duration::from_secs(10 * 60);
 
 pub type Result<T, E = ServiceError> = std::result::Result<T, E>;
 
@@ -83,8 +87,13 @@ pub trait SandboxService: Send + Sync {
 
     /// Check the key and say whose account it is.
     async fn check_account(&self) -> Result<Account>;
-    /// The sizes the account can create, with prices.
+    /// The sizes the account can create, with prices, and those of a Mac ([`SizeFacts::mac`]).
     async fn sizes(&self) -> Result<Vec<SizeFacts>>;
+    /// The Mac that a new box with [`SandboxSystem::Iphone`] is, with its price. It fails as the create would, when the
+    /// account has none to start from ([`ServiceErrorKind::NoMac`]) or may have none.
+    async fn mac(&self) -> Result<SizeFacts> {
+        Err(ServiceError::new(ServiceErrorKind::Unsupported, "the service has no Macs"))
+    }
     /// The agents of [`Capabilities::service_sign_ins`] that the account is signed in to at the service. `None`: the
     /// service doesn't tell Kybern. Never whose they are, and never a login.
     async fn agent_sign_ins(&self) -> Result<Option<BTreeSet<ProviderKind>>>;
@@ -123,6 +132,11 @@ pub trait SandboxService: Send + Sync {
     /// Ask the service not to put the box to sleep for this long. Returns until when it will not; the answer can be
     /// sooner than asked for ([`Capabilities::keep_awake`]).
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<DateTime<Utc>>;
+    /// Let a Mac run for [`MAC_GUARD`] from now. From its first moment the service ends one that long after it started, by
+    /// itself, and nothing else puts that off. Returns when it ends now.
+    async fn keep_mac(&self, _id: &str) -> Result<DateTime<Utc>> {
+        Err(ServiceError::new(ServiceErrorKind::Unsupported, "the service has no Macs"))
+    }
     /// Make the disk of an awake box `gb` large in all, without a restart ([`Capabilities::grow_disk`]). Never smaller.
     async fn grow_disk(&self, id: &str, gb: u32) -> Result<()>;
 }
@@ -192,6 +206,9 @@ pub struct SizeFacts {
     pub currency: Option<String>,
     /// The size used when none is asked for.
     pub default: bool,
+    /// Only a Mac has it ([`SandboxSystem::Iphone`]), so nobody chooses it.
+    #[serde(default)]
+    pub mac: bool,
 }
 
 /// The box to create.
@@ -322,6 +339,8 @@ pub enum ServiceErrorKind {
     SystemLimit,
     /// No machine free; the same call can work in a moment.
     NoCapacity,
+    /// The account has nothing saved that a Mac with Xcode can start from.
+    NoMac,
     /// The service has nowhere to run boxes of this account, and says that asking again won't help.
     NoPlace,
     /// Too many calls just now; the same one works after [`ServiceError::retry_after`].
@@ -439,6 +458,12 @@ impl ServiceError {
                 format!("Your {service} plan doesn't include this size"),
                 format!("Choose another size, or change your plan at {service}."),
             ),
+            K::SystemNotAllowed if self.system == Some(SandboxSystem::Iphone) => (
+                ProblemKind::Permission,
+                subjects::PLAN_LIMIT,
+                format!("Your {service} plan doesn't include Macs"),
+                format!("Change your plan at {service}, then try again."),
+            ),
             K::SystemNotAllowed => (
                 ProblemKind::Permission,
                 subjects::PLAN_LIMIT,
@@ -450,6 +475,18 @@ impl ServiceError {
                 subjects::PLAN_LIMIT,
                 format!("{service} allows no more {system} sandboxes"),
                 "Delete one you don't need, or choose another system.".to_string(),
+            ),
+            K::NoCapacity if self.system == Some(SandboxSystem::Iphone) => (
+                ProblemKind::Offline,
+                subjects::NO_CAPACITY,
+                format!("No Mac is free at {service} right now"),
+                "Try again in a few minutes.".to_string(),
+            ),
+            K::NoMac => (
+                ProblemKind::NotFound,
+                subjects::NO_MAC,
+                format!("Save a Mac with Xcode at {service} first"),
+                "Kybern starts iPhones from it.".to_string(),
             ),
             K::NoCapacity => match self.system {
                 None => (
@@ -527,6 +564,11 @@ impl ServiceError {
         let action = match self.kind {
             K::NotConnected => super::settings_action(&format!("Connect {service}")),
             K::KeyRefused | K::KeyExpired | K::KeyLimited => super::settings_action(fix),
+            // The client knows the page.
+            K::NoMac => {
+                let show = ProblemAction::new("install_tool", "Show how").with_params(serde_json::json!({ "tool": "mac-with-xcode" }));
+                return problem.with_action(show);
+            }
             _ => return problem,
         };
         // Clients open the sheet of this service.

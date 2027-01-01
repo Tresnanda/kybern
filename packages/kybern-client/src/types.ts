@@ -465,7 +465,7 @@ export const SANDBOX_AHEAD_FEATURE = "sandboxes.ahead.v1";
 /** `DaemonInfo.features`: `SandboxServiceInfo.systems`, and `system` where a sandbox is asked for. */
 export const SANDBOX_SYSTEMS_FEATURE = "sandbox.systems.v1";
 /** What a sandbox runs. It stays as it was made. Absent: `standard`, the service's usual one. */
-export type SandboxSystem = "standard" | "omarchy" | "t3os" | "android";
+export type SandboxSystem = "standard" | "omarchy" | "t3os" | "android" | "iphone";
 /** One of the two sign-ins an agent can have in a sandbox: the person's own at the service, or the one Kybern keeps. */
 export type SandboxSignInFrom = "service" | "kybern";
 /** `DaemonInfo.features`: `sandboxes.list`, `sandboxes.prepared.delete` and the notification that the list changed. */
@@ -548,7 +548,8 @@ export interface Phone {
   /** Its screen's shape, until there is a picture of it. */
   width: number;
   height: number;
-  sandbox?: { box_id: string; name: string; asleep?: boolean };
+  /** With a price it is a Mac that runs only for its phones, and starting one of them while it is off starts it. */
+  sandbox?: { box_id: string; name: string; asleep?: boolean; price_micros_per_hour?: number; currency?: string };
   /** Why it can't be used, or why its last start failed. */
   problem?: Problem;
 }
@@ -1112,6 +1113,8 @@ export const SANDBOX_SUBJECTS = {
   outOfCredit: "sandbox_out_of_credit",
   planLimit: "sandbox_plan_limit",
   noCapacity: "sandbox_no_capacity",
+  /** The account has no saved Mac with Xcode to start an iPhone from. */
+  noMac: "sandbox_no_mac",
   rateLimited: "sandbox_rate_limited",
   boxGone: "sandbox_box_gone",
   boxUnavailable: "sandbox_box_unavailable",
@@ -6850,7 +6853,7 @@ export interface Methods {
   "sandboxes.connect.cancel": [{ id: string }, SandboxConnectFlow];
   "sandboxes.project.get": [{ project_id: ProjectId; service: string }, SandboxProjectInfo];
   "sandboxes.project.update": [SandboxProjectUpdateParams, SandboxProjectInfo];
-  "sandboxes.sizes": [{ service: string }, { sizes: SandboxSizeInfo[] }];
+  "sandboxes.sizes": [{ service: string; /** The sizes of this system alone, as an iPhone has its own. */ system?: SandboxSystem }, { sizes: SandboxSizeInfo[] }];
   "sandboxes.cost": [SandboxesCostParams, SandboxesCostResult];
   /** The machine's own sandboxes. `time_zone`: where the month begins. Needs {@link SANDBOXES_LIST_FEATURE}. */
   "sandboxes.list": [{ time_zone?: string }, { sandboxes: SandboxListItem[] }];

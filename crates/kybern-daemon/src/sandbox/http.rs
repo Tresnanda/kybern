@@ -16,6 +16,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as BoxMessage;
 
 use super::link::Link;
+use super::phone_host::Watching;
 use crate::previews::tickets::TicketKind;
 use crate::previews::{files, proxy};
 use crate::state::AppState;
@@ -155,11 +156,18 @@ async fn websocket(link: std::sync::Arc<Link>, target: String, headers: HeaderMa
 pub async fn screen(state: AppState, thread_id: ThreadId, ticket: String, path: String, socket: WebSocketUpgrade) -> Response {
     // Never wakes it. A client tells a sleeping sandbox from the thread itself.
     let Some(link) = link(&state, thread_id).await else { return (StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response() };
-    pass_on(state, link, ticket, path, socket)
+    pass_on(state, link, ticket, path, socket, None)
 }
 
 /// A live picture as it comes from a box, for as long as its ticket lasts.
-pub fn pass_on(state: AppState, link: std::sync::Arc<Link>, ticket: String, path: String, socket: WebSocketUpgrade) -> Response {
+pub fn pass_on(
+    state: AppState,
+    link: std::sync::Arc<Link>,
+    ticket: String,
+    path: String,
+    socket: WebSocketUpgrade,
+    watching: Option<Watching>,
+) -> Response {
     socket.on_upgrade(move |client| async move {
         let Some(upstream) = link.websocket(&path, &HeaderMap::new(), None, &[]).await else { return };
         let (up_tx, up_rx) = upstream.split();
@@ -172,7 +180,7 @@ pub fn pass_on(state: AppState, link: std::sync::Arc<Link>, ticket: String, path
             }
         };
         tokio::select! {
-            () = to_box(down_rx, up_tx) => {}
+            () = to_box(down_rx, up_tx, watching) => {}
             () = to_client(up_rx, down_tx) => {}
             () = allowed => {}
             () = link.closed() => {}
@@ -180,8 +188,15 @@ pub fn pass_on(state: AppState, link: std::sync::Arc<Link>, ticket: String, path
     })
 }
 
-async fn to_box<S: AsyncRead + AsyncWrite + Unpin>(mut from: SplitStream<WebSocket>, mut to: SplitSink<WebSocketStream<S>, BoxMessage>) {
+async fn to_box<S: AsyncRead + AsyncWrite + Unpin>(
+    mut from: SplitStream<WebSocket>,
+    mut to: SplitSink<WebSocketStream<S>, BoxMessage>,
+    watching: Option<Watching>,
+) {
     while let Some(Ok(message)) = from.next().await {
+        if let Some(watching) = watching.as_ref().filter(|_| crate::phones::stream::is_touch(&message)) {
+            watching.touches();
+        }
         let message = match message {
             Message::Text(text) => BoxMessage::text(text.as_str()),
             Message::Binary(bytes) => BoxMessage::Binary(bytes),

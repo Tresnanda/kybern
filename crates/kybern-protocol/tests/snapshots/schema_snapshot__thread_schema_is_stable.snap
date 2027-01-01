@@ -1254,6 +1254,11 @@ expression: schema_for!(Thread)
           "description": "The standard one with an Android phone to test apps on.",
           "type": "string",
           "const": "android"
+        },
+        {
+          "description": "A Mac that only runs iPhone simulators. No thread works in it ([`SandboxSystem::holds_threads`]).",
+          "type": "string",
+          "const": "iphone"
         }
       ]
     },

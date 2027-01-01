@@ -3,7 +3,7 @@
 // named: `docs/design/sandboxes.md`.
 import { addSandboxSpend } from "./sandboxCost.ts";
 import { sandboxServiceName, sandboxSpecs } from "./sandboxes.ts";
-import { unusualSystem } from "./sandboxSystems.ts";
+import { holdsThreads, unusualSystem } from "./sandboxSystems.ts";
 import { PROVIDER_DISPLAY_NAME } from "./types.ts";
 import type { SandboxBoxCost, SandboxDayCost, SandboxListItem, SandboxListState, SandboxSpend, SandboxUse, Thread, ThreadId } from "./types.ts";
 
@@ -19,7 +19,7 @@ const WORDS: Readonly<Record<SandboxListState, string>> = {
 /** What a sandbox does, in a word. */
 export const sandboxListWord = (state: SandboxListState): string => WORDS[state] ?? "On";
 /** The same for one in the list. Making one ahead of its threads takes minutes: the project is copied and its setup runs. */
-export const listedWord = ({ state, ahead }: Pick<SandboxListItem, "state" | "ahead">): string => (ahead && state === "starting" ? "Setting up" : sandboxListWord(state));
+export const listedWord = ({ state, ahead, system }: Pick<SandboxListItem, "state" | "ahead" | "system">): string => (ahead && state === "starting" && holdsThreads(system) ? "Setting up" : sandboxListWord(state));
 
 /** The person has to act. */
 export const sandboxNeedsYou = (state: SandboxListState): boolean => state === "waiting" || state === "failed";

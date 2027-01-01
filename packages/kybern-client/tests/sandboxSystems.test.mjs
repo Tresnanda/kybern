@@ -8,7 +8,7 @@ const size = (id, cpus, gb) => ({ id, cpus, memory_mb: gb * 1024 });
 const instabox = { id: "instabox", systems: [{ system: "standard", in_chats: true }, { system: "omarchy", in_chats: true, without_service_sign_ins: true }, { system: "android", min_cpus: 4, min_memory_mb: 8192 }] };
 
 test("there is a choice only between systems this version knows", () => {
-  assert.deepEqual(systemsToChoose({ ...instabox, systems: [...instabox.systems, { system: "templeos" }] }).map((info) => info.system), ["standard", "omarchy", "android"]);
+  assert.deepEqual(systemsToChoose({ ...instabox, systems: [...instabox.systems, { system: "iphone" }, { system: "templeos" }] }).map((info) => info.system), ["standard", "omarchy", "android"]);
   for (const systems of [undefined, [], [{ system: "standard" }], [{ system: "standard" }, { system: "templeos" }]]) assert.deepEqual(systemsToChoose({ systems }), []);
 });
 

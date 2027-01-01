@@ -28,9 +28,12 @@ use super::{
 };
 use crate::sandbox::names;
 use crate::sandbox::service::{
-    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, DiskGrowth, PrivateLink,
+    Account, BOX_LABEL, BoxCommand, BoxInfo, BoxSpec, BrowserConnect, Capabilities, CommandOutput, DiskGrowth, MAC_GUARD, PrivateLink,
     Result as ServiceResult, SandboxService, SandboxServiceKind, ServiceError, ServiceErrorKind, SizeFacts,
 };
+
+#[path = "instabox_macs.rs"]
+pub mod macs;
 
 pub const BASE: &str = "https://api.instabox.sh";
 /// Between polls of a box that is changing without naming an operation to wait for.
@@ -77,11 +80,12 @@ fn login_name(agent: ProviderKind) -> Option<&'static str> {
 /// Omarchy comes without agents, and instabox signs in only those that a template has
 /// (https://instabox.sh/docs/integrations/coding-agent-accounts.md). Android wants the default size, 4 CPUs and 8 GB, or a
 /// larger one (https://instabox.sh/docs/use-cases/android.md).
-const SYSTEMS: [SandboxSystemInfo; 4] = [
+const SYSTEMS: [SandboxSystemInfo; 5] = [
     system(SandboxSystem::Standard, true),
     SandboxSystemInfo { without_service_sign_ins: true, ..system(SandboxSystem::Omarchy, true) },
     system(SandboxSystem::T3os, true),
     SandboxSystemInfo { min_cpus: Some(4), min_memory_mb: Some(8192), ..system(SandboxSystem::Android, false) },
+    SandboxSystemInfo { without_service_sign_ins: true, ..system(SandboxSystem::Iphone, false) },
 ];
 
 const fn system(system: SandboxSystem, in_chats: bool) -> SandboxSystemInfo {
@@ -91,7 +95,8 @@ const fn system(system: SandboxSystem, in_chats: bool) -> SandboxSystemInfo {
 /// `None` where instabox chooses: the usual one.
 fn template(system: SandboxSystem) -> Option<&'static str> {
     match system {
-        SandboxSystem::Standard => None,
+        // A Mac starts from a snapshot ([`macs`]).
+        SandboxSystem::Standard | SandboxSystem::Iphone => None,
         SandboxSystem::Omarchy => Some("omarchy"),
         SandboxSystem::T3os => Some("t3os"),
         SandboxSystem::Android => Some("android"),
@@ -206,6 +211,17 @@ pub struct Machine {
     /// When instabox paused it by itself, for some of the reasons it has. Its next start clears it.
     pub auto_suspended_at: Option<DateTime<Utc>>,
     pub metadata: BTreeMap<String, String>,
+    pub template: Template,
+    pub guest_user: Option<String>,
+    /// For a Mac: whether it is billed by the minute, and after how many of them its run ends.
+    pub mac_per_minute: bool,
+    pub max_run_minutes: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Template {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -559,7 +575,11 @@ impl InstaboxClient {
                 }
                 _ => return self.ready(id).await,
             };
-            match self.lifecycle(id, verb).await {
+            let started = match verb {
+                "start" if macs::is_mac(&machine.template) => self.start_mac(id).await,
+                _ => self.lifecycle(id, verb).await,
+            };
+            match started {
                 Ok(()) => return self.ready(id).await,
                 // The paused memory is lost and the files are kept: the box is stopped now, and starts afresh.
                 Err(failure) if failure.code == "restore_failed" => {}
@@ -569,12 +589,13 @@ impl InstaboxClient {
         Err(Failure::new(FailureKind::Conflict, "", "instabox: the sandbox kept going back to sleep."))
     }
 
-    /// Pause a box: its memory and files are kept, and nothing runs.
+    /// Pause a box: its memory and files are kept, and nothing runs. A Mac is stopped.
     pub async fn suspend(&self, id: &str) -> Result<(), Failure> {
         let machine = self.get(id).await?;
         match machine.state.as_str() {
             "suspended" | "stopped" => Ok(()),
             "deleting" | "deleted" => Err(self.gone()),
+            _ if macs::is_mac(&machine.template) => self.stop_mac(&machine).await,
             _ => self.lifecycle(id, "suspend").await,
         }
     }
@@ -765,8 +786,12 @@ impl Instabox {
 
     /// The box an earlier call made for `spec`.
     async fn made_before(&self, spec: &BoxSpec) -> ServiceResult<Option<BoxInfo>> {
+        Ok(self.labelled(spec).await?.map(info))
+    }
+
+    async fn labelled(&self, spec: &BoxSpec) -> ServiceResult<Option<Machine>> {
         let found = self.client.list(Some((BOX_LABEL, &spec.id.to_string()))).await?;
-        Ok(found.into_iter().find(|machine| !machine.is_gone() && label_of(&machine.metadata) == Some(spec.id)).map(info))
+        Ok(found.into_iter().find(|machine| !machine.is_gone() && label_of(&machine.metadata) == Some(spec.id)))
     }
 
     fn new_box(spec: &BoxSpec) -> ServiceResult<NewMachine> {
@@ -883,15 +908,16 @@ fn info(machine: Machine) -> BoxInfo {
         _ if machine.is_up() => SandboxBoxState::Awake,
         _ => SandboxBoxState::Starting,
     };
+    let is_mac = macs::is_mac(&machine.template);
     BoxInfo {
+        work_dir: if is_mac { macs::work_dir(&machine) } else { WORK_DIR.into() },
         kybern_id: label_of(&machine.metadata),
         service_sign_ins: sign_ins_of(&machine.metadata),
         id: machine.id,
         name: machine.name,
         running_since: machine.run_started_at.filter(|_| state == SandboxBoxState::Awake),
         state,
-        size: (machine.spec.vcpus > 0).then(|| machine.spec.id()),
-        work_dir: WORK_DIR.into(),
+        size: (machine.spec.vcpus > 0).then(|| if is_mac { macs::size_id(&machine.spec) } else { machine.spec.id() }),
     }
 }
 
@@ -942,8 +968,13 @@ impl SandboxService for Instabox {
             price_micros_per_hour: Some((spec.dollars_per_hour() * 1e6).round() as i64),
             currency: Some("USD".into()),
             default: index == 0,
+            mac: false,
         };
-        Ok(allowed.iter().enumerate().map(fact).collect())
+        Ok(allowed.iter().enumerate().map(fact).chain(macs::sizes()).collect())
+    }
+
+    async fn mac(&self) -> ServiceResult<SizeFacts> {
+        self.mac_facts().await
     }
 
     /// None for a key known to be a shared workspace's. Of any other key instabox can't list them: a create that names
@@ -954,6 +985,9 @@ impl SandboxService for Instabox {
     }
 
     async fn create(&self, spec: &BoxSpec) -> ServiceResult<BoxInfo> {
+        if spec.system == SandboxSystem::Iphone {
+            return self.new_mac(spec).await;
+        }
         let new = Self::new_box(spec)?;
         if let Some(made) = self.made_before(spec).await? {
             return Ok(made);
@@ -1055,6 +1089,10 @@ impl SandboxService for Instabox {
         self.known(id).await?;
         let until = self.client.hold(id, LEASE, wanted).await?;
         Ok(until.unwrap_or_else(|| Utc::now() + wanted.min(LONGEST_LEASE)))
+    }
+
+    async fn keep_mac(&self, id: &str) -> ServiceResult<DateTime<Utc>> {
+        Instabox::keep_mac(self, id).await
     }
 
     async fn grow_disk(&self, id: &str, gb: u32) -> ServiceResult<()> {

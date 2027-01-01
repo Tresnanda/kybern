@@ -92,6 +92,10 @@ impl SandboxService for KnownBoxes {
         self.inner.sizes().await
     }
 
+    async fn mac(&self) -> Result<SizeFacts> {
+        self.inner.mac().await
+    }
+
     async fn agent_sign_ins(&self) -> Result<Option<BTreeSet<ProviderKind>>> {
         self.inner.agent_sign_ins().await
     }
@@ -158,6 +162,11 @@ impl SandboxService for KnownBoxes {
     async fn keep_awake(&self, id: &str, wanted: Duration) -> Result<DateTime<Utc>> {
         self.known(id).await?;
         self.inner.keep_awake(id, wanted).await
+    }
+
+    async fn keep_mac(&self, id: &str) -> Result<DateTime<Utc>> {
+        self.known(id).await?;
+        self.inner.keep_mac(id).await
     }
 
     async fn grow_disk(&self, id: &str, gb: u32) -> Result<()> {

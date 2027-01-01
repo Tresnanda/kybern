@@ -396,18 +396,19 @@ impl From<ServiceError> for NoBox {
 pub async fn install(
     state: &AppState,
     service: &dyn SandboxService,
-    (box_id, info): (Uuid, &BoxInfo),
+    (box_id, info, system): (Uuid, &BoxInfo, SandboxSystem),
     mark: Option<&str>,
     begins: impl FnOnce(),
 ) -> Result<Option<String>, Box<Problem>> {
     let Some(source) = state.sandboxes.preparing.source().await.map_err(|error| Box::new(super::unreachable(format!("{error:#}"))))? else {
         return Ok(None);
     };
-    if mark == Some(source.mark().as_str()) {
+    let wanted = source.mark(system);
+    if mark == Some(wanted.as_str()) {
         return Ok(None);
     }
     begins();
-    let command = install::install_command(&info.work_dir, &source);
+    let command = install::install_command(&info.work_dir, &source, system);
     let installing = async {
         let output = service.run(&info.id, &command).await.map_err(|error| Box::new(error.problem(service.name())))?;
         if output.status != 0 {
@@ -417,7 +418,7 @@ pub async fn install(
                     .with_copy("Kybern couldn't set up this sandbox", "Kybern keeps trying, and your messages are kept."),
             ));
         }
-        Ok(Some(source.mark()))
+        Ok(Some(wanted))
     };
     logged(box_id, "install Kybern's program", installing).await
 }
@@ -1130,7 +1131,7 @@ async fn build(
         service.keep_awake(&info.id, FILLING).await?;
     }
     let told = |problem: Box<Problem>| anyhow!(problem.detail.or(problem.title).unwrap_or_default());
-    let daemon = install(state, service, (row.id, &info), None, || {}).await.map_err(told)?;
+    let daemon = install(state, service, (row.id, &info, SandboxSystem::Standard), None, || {}).await.map_err(told)?;
     let agents = agent_apps::wanted(&state.store, project.id, &row.service)?;
     let project_dir = project_dir(project);
     let mut info = info;

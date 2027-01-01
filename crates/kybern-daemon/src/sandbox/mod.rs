@@ -40,6 +40,7 @@ pub mod models;
 pub mod names;
 mod patrol;
 mod paused;
+pub mod phone_host;
 pub mod place;
 mod power_loss;
 pub mod prepare;
@@ -244,6 +245,8 @@ pub struct Sandboxes {
     pub shared: shared::Shared,
     /// What agents in boxes have this machine do.
     pub calls: calls::Calls,
+    /// What the Macs that run are used for.
+    pub macs: phone_host::Macs,
     timing: RwLock<SandboxTiming>,
     /// Opens the account connected at a service, with the key this machine has now.
     open: OnceLock<OpenService>,
@@ -309,6 +312,7 @@ impl Default for Sandboxes {
             patrol: Default::default(),
             shared: Default::default(),
             calls: Default::default(),
+            macs: Default::default(),
             timing: RwLock::default(),
             open: OnceLock::new(),
             has_sign_ins: OnceLock::new(),
@@ -486,6 +490,16 @@ impl Sandboxes {
         let told = |error: ServiceError| error.problem(services::name(service));
         let facts = self.service(service).map_err(told)?.sizes().await.map_err(told)?;
         Ok(sizes::offered(&facts))
+    }
+
+    /// The same for a new one with this system: an iPhone's Mac is none of the usual ones.
+    pub async fn sizes_for(&self, service: &str, system: Option<SandboxSystem>) -> Result<Vec<SandboxSizeInfo>, Problem> {
+        if system != Some(SandboxSystem::Iphone) {
+            return self.sizes(service).await;
+        }
+        let told = |error: ServiceError| error.about(SandboxSystem::Iphone).problem(services::name(service));
+        let mac = self.service(service).map_err(told)?.mac().await.map_err(told)?;
+        Ok(vec![sizes::info(&mac, true)])
     }
 
     /// An account was connected: boxes that waited for it carry on.
@@ -737,6 +751,7 @@ pub async fn run(state: AppState) {
             for row in boxes {
                 names::fill_in(&state, &row);
                 if ahead::is_ahead(&row) {
+                    phone_host::forget_start(&state, &row);
                     state.sandboxes.add_alone(row.id, ahead::is_making(&state.store, row.id));
                 }
                 for place in state.store.sandbox_box_threads(row.id).unwrap_or_default() {

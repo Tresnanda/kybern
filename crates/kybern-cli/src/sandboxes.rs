@@ -193,8 +193,9 @@ fn show_cost(result: &SandboxesCostResult) {
 
 /// A system by its id, for clap.
 pub fn system(id: &str) -> Result<SandboxSystem, String> {
-    let all = SandboxSystem::ALL.map(SandboxSystem::id).join(", ");
-    SandboxSystem::parse(&id.to_lowercase()).ok_or_else(|| format!("use one of: {all}"))
+    let for_threads = SandboxSystem::ALL.into_iter().filter(|system| system.holds_threads());
+    let all = for_threads.map(SandboxSystem::id).collect::<Vec<_>>().join(", ");
+    SandboxSystem::parse(&id.to_lowercase()).filter(|system| system.holds_threads()).ok_or_else(|| format!("use one of: {all}"))
 }
 
 /// A daemon that doesn't know systems would make a standard sandbox and say nothing.
@@ -549,7 +550,7 @@ pub async fn run(client: &Client, cmd: SandboxesCmd, json: bool) -> Result<()> {
             }
         }
         SandboxesCmd::Sizes { service } => {
-            let result = client.call::<SandboxSizes>(SandboxSizesParams { service }).await?;
+            let result = client.call::<SandboxSizes>(SandboxSizesParams { service, system: None }).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
                 return Ok(());

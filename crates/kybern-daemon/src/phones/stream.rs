@@ -346,6 +346,15 @@ impl Shown {
     }
 }
 
+/// Whether a client's message is something that a person does on the phone, and not only how its picture gets on.
+pub fn is_touch(message: &Message) -> bool {
+    match message {
+        Message::Binary(bytes) => kind(bytes) == Some(INPUT),
+        Message::Text(text) => !matches!(serde_json::from_str(text), Err(_) | Ok(Asked::Look | Asked::Retry)),
+        _ => false,
+    }
+}
+
 /// One client that looks at a phone, until it leaves.
 pub async fn serve(state: AppState, id: String, ticket: String, wish: Wish, socket: WebSocket) {
     let phones = state.phones.clone();

@@ -77,7 +77,8 @@ impl Sdk {
         let adb = in_home("platform-tools", "adb").or_else(|| which::which("adb").ok());
         let emulator = in_home("emulator", "emulator").or_else(|| which::which("emulator").ok());
         let mut sdk = Self { adb, emulator, android_home, xcrun: None, developer: None, in_box };
-        if in_box {
+        // A sandbox that is a Mac is there for its simulators. Any other has one phone, whatever else is installed.
+        if in_box && !cfg!(target_os = "macos") {
             return sdk;
         }
         if let Some(fake) = std::env::var_os(FAKE_XCRUN) {

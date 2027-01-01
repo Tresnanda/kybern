@@ -41,6 +41,9 @@ mod crashes;
 #[cfg(unix)]
 #[path = "group_tests.rs"]
 mod groups;
+#[cfg(unix)]
+#[path = "phone_host_tests.rs"]
+mod iphones;
 #[path = "keep_tests.rs"]
 mod kept;
 #[path = "left_tests.rs"]

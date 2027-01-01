@@ -213,7 +213,7 @@ async fn an_approval_connects_the_account_and_no_secret_shows() {
     let asked = &world.fake.seen(ASK)[0];
     let name = asked.body["name"].as_str().unwrap();
     assert!(name.starts_with("Kybern on ") && name.len() > "Kybern on ".len(), "{name}");
-    assert_eq!(asked.body, json!({ "name": name, "scopes": ["machines:read", "machines:write", "machines:delete"] }));
+    assert_eq!(asked.body, json!({ "name": name, "scopes": ["machines:read", "machines:write", "machines:delete", "images:read"] }));
     let polls = world.fake.seen(POLL);
     assert_eq!(polls.len(), 3);
     assert!(polls.iter().all(|poll| poll.body == json!({ "claimToken": CLAIM }) && poll.header("authorization").is_empty()));

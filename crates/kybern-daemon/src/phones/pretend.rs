@@ -60,9 +60,10 @@ impl Mac {
         std::fs::write(at("list.json"), list.to_string()).unwrap();
         image::RgbImage::new(40, 87).save(at("screen.png")).unwrap();
         // A "-" isn't the standard output for the real one, so it gets no picture.
+        let listed = at("list.json").display().to_string();
         let xcrun = format!(
-            "#!/bin/sh\n[ \"$2\" = list ] && exec cat '{}'\n[ \"$2 $4\" = 'io screenshot' ] && [ \"$6\" != - ] && exec cp '{}' \"$6\"\nexit 0\n",
-            at("list.json").display(),
+            "#!/bin/sh\n[ \"$2\" = list ] && exec cat '{listed}'\n\
+             [ \"$2\" = shutdown ] && sed 's/Booted/Shutdown/' '{listed}' > '{listed}.new' && exec mv '{listed}.new' '{listed}'\n[ \"$2 $4\" = 'io screenshot' ] && [ \"$6\" != - ] && exec cp '{}' \"$6\"\nexit 0\n",
             at("screen.png").display()
         );
         write_executable(&at("xcrun"), &xcrun).unwrap();
@@ -74,6 +75,7 @@ impl Mac {
         let busy = Arc::new(tokio::sync::Mutex::new(()));
         let app = Router::new()
             .route("/readyz", get(|| async { "ok" }))
+            .route("/api/devices/boot", post(move || boot(listed.clone().into())))
             .route("/vendor/serve-sim/grid/api/start", post(move || start(busy.clone())))
             .route("/vendor/serve-sim/appstate", get(|| async { "data: {\"bundleId\":\"com.acme.shop\",\"label\":\"Acme Shop\"}\n\n" }))
             .route("/vendor/serve-sim/helper/{udid}/stream.mjpeg", get(|| async { "" }))
@@ -89,9 +91,25 @@ impl Mac {
         Self { got, folder }
     }
 
+    /// Its simulator is off.
+    pub fn is_off(&self) {
+        let list = self.folder().join("list.json");
+        std::fs::write(&list, std::fs::read_to_string(&list).unwrap().replace("Booted", "Shutdown")).unwrap();
+    }
+
+    /// Its Xcode has nothing to run.
+    pub fn has_no_ios(&self) {
+        std::fs::write(self.folder().join("list.json"), r#"{"runtimes":[],"devices":{}}"#).unwrap();
+    }
+
     pub fn folder(&self) -> &std::path::Path {
         self.folder.path()
     }
+}
+
+async fn boot(list: PathBuf) -> axum::Json<Value> {
+    std::fs::write(&list, std::fs::read_to_string(&list).unwrap().replace("Shutdown", "Booted")).unwrap();
+    axum::Json(json!({ "ok": true }))
 }
 
 /// It refuses one of two at a time, as the real one does.

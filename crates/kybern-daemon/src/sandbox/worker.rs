@@ -22,8 +22,8 @@ use super::sign_in::at_service;
 use super::sign_in::give::Told;
 use super::stages::logged;
 use super::{
-    BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, paused, place, prepare, probe, recover, set_stage, systems,
-    unreachable,
+    BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, paused, phone_host, place, prepare, probe, recover, set_stage,
+    systems, unreachable,
 };
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
@@ -194,6 +194,7 @@ fn give_up_on(state: &AppState, handle: &BoxHandle, problem: &Problem, paused: O
 
 /// Nobody will ask again for a box that failed before a thread was in it, so it doesn't stay awake for it.
 async fn rest_alone(state: &AppState, handle: &BoxHandle) {
+    phone_host::find_left(state, handle.id).await;
     if handle.places().is_empty()
         && let Err(problem) = put_to_sleep(state, handle).await
     {
@@ -215,6 +216,9 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
     let service = left::service_of(state, &row.service, &row.data).map_err(Down::Stop)?;
     let system = systems::of(&row);
     let asked = |error: ServiceError| down(service.as_ref(), error.about(system));
+    if wake {
+        phone_host::may_run(state, &row).map_err(Down::Stop)?;
+    }
     // One that is only asked for to let its agent go on says that it is paused until it runs.
     let quiet = |row: &SandboxBoxRow| {
         paused::of(row).is_some_and(|paused| !paused.asked)
@@ -305,8 +309,11 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
         }
     };
     awake(state, &row, &info, began).map_err(store)?;
+    if phone_host::is(&row) {
+        phone_host::keep(state, row.id).await;
+    }
     let begins = || step(SandboxStep::PreparingBox);
-    let installed = prepare::install(state, service.as_ref(), (row.id, &info), row.data["daemon"].as_str(), begins).await;
+    let installed = prepare::install(state, service.as_ref(), (row.id, &info, system), row.data["daemon"].as_str(), begins).await;
     if let Some(mark) = installed.map_err(|problem| Down::Again { problem, wait: None })? {
         state.store.sandbox_box_update(row.id, |row| row.data["daemon"] = mark.into()).map_err(store)?;
     }
@@ -319,7 +326,7 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
     step(SandboxStep::Connecting);
     // Programs may be gone after a sleep, and the address may be another one: ask for both every time.
     let mut start = box_mode::start_command(&info.work_dir, row.id);
-    if let Some(folder) = service.capabilities().activity_probe {
+    if let Some(folder) = service.capabilities().activity_probe.filter(|_| system.holds_threads()) {
         start.argv.extend(["--box-probe".into(), folder.into()]);
     }
     let output = logged(row.id, "start Kybern's program", service.run(&info.id, &start)).await.map_err(asked)?;
@@ -336,6 +343,8 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
 fn down(service: &dyn SandboxService, error: ServiceError) -> Down {
     match error.kind {
         ServiceErrorKind::BoxGone => Down::Gone,
+        // Somebody waits for it, and would rather know.
+        ServiceErrorKind::NoCapacity if error.system == Some(SandboxSystem::Iphone) => Down::Stop(error.problem(service.name()).into()),
         kind if kind.passes() => Down::Again { problem: error.problem(service.name()).into(), wait: error.retry_after },
         _ => Down::Stop(error.problem(service.name()).into()),
     }

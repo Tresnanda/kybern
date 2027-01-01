@@ -1,4 +1,5 @@
 //! The phones of Android sandboxes, as their home machine tells of them. A box has one, which is on for as long as the box is awake.
+//! A Mac with iPhones has several ([`phone_host`]); what goes to them and comes from them takes the same way.
 //! Its picture and everything done on it pass through here to the box, and looking never wakes one.
 //!
 //! **Agents of chats outside the box** use its phone with the same tools: who may is decided here at home, and the rest happens in the
@@ -51,7 +52,7 @@ use crate::sandbox::calls::Told;
 use crate::sandbox::life::{self, Event};
 use crate::sandbox::link::Link;
 use crate::sandbox::project_files::Target;
-use crate::sandbox::{fill, names, systems};
+use crate::sandbox::{fill, names, phone_host, systems};
 use crate::state::AppState;
 
 const BOX: &str = "box:";
@@ -116,8 +117,22 @@ struct Said {
     list: Option<PhonesListResult>,
 }
 
+/// The sandbox of a phone: `box:<id>`, or `box:<id>:<what the sandbox calls it>` where it has several.
 pub fn id_in(phone: &str) -> Option<Uuid> {
-    phone.strip_prefix(BOX)?.parse().ok()
+    phone.strip_prefix(BOX)?.split(':').next()?.parse().ok()
+}
+
+pub fn own_in(phone: &str) -> Option<&str> {
+    phone.strip_prefix(BOX)?.split_once(':').map(|(_, own)| own)
+}
+
+pub fn id_of(box_id: Uuid) -> String {
+    format!("{BOX}{box_id}")
+}
+
+/// Every box with phones.
+pub fn all(store: &Store) -> Vec<SandboxBoxRow> {
+    [androids(store), phone_host::all(store)].concat()
 }
 
 /// The boxes that have a phone, without those that are on their way out.
@@ -156,12 +171,14 @@ fn phone(row: &SandboxBoxRow, said: Option<PhonesListResult>) -> Phone {
             box_id: row.id,
             name: names::shown(&row.name).unwrap_or_else(|| "Android sandbox".into()),
             asleep: row.state == SandboxBoxState::Asleep,
+            price_micros_per_hour: None,
+            currency: None,
         }),
         problem: said.as_ref().and_then(|list| list.problem.clone()).or_else(|| theirs.and_then(|phone| phone.problem.clone())),
     }
 }
 
-fn ask(state: &AppState, box_id: Uuid, open: bool) -> Option<PhonesListResult> {
+pub fn ask(state: &AppState, box_id: Uuid, open: bool) -> Option<PhonesListResult> {
     let mut boxes = lock(&state.phone_boxes.said);
     let said = boxes.entry(box_id).or_insert(Said { at: Instant::now(), asking: false, list: None });
     if !said.asking && (said.list.is_none() || said.at.elapsed() >= FRESH) {
@@ -176,6 +193,11 @@ fn ask(state: &AppState, box_id: Uuid, open: bool) -> Option<PhonesListResult> {
     said.list.clone()
 }
 
+/// What it said before it was off says nothing about its phones now.
+pub fn starts_anew(state: &AppState, box_id: Uuid) {
+    lock(&state.phone_boxes.said).remove(&box_id);
+}
+
 /// Ask an awake box. One that is asleep stays asleep.
 pub async fn call(state: &AppState, box_id: Uuid, method: &str, params: &impl Serialize) -> Result<Value, RpcError> {
     let link = state.sandboxes.open_link(box_id).ok_or_else(|| crate::sandbox::refusal(&crate::sandbox::asleep()))?;
@@ -183,7 +205,10 @@ pub async fn call(state: &AppState, box_id: Uuid, method: &str, params: &impl Se
     link.call(method, params).await.map_err(crate::sandbox::forward::answer_of)
 }
 
-async fn theirs(state: &AppState, box_id: Uuid) -> Result<PhoneParams, RpcError> {
+async fn theirs(state: &AppState, box_id: Uuid, phone: &str) -> Result<PhoneParams, RpcError> {
+    if let Some(mac) = phone_host::of_phone(&state.store, phone) {
+        return phone_host::theirs(&mac, phone);
+    }
     let list = call(state, box_id, PhonesList::NAME, &PhonesListParams { open: true }).await?;
     let list: PhonesListResult = serde_json::from_value(list).map_err(RpcError::internal)?;
     let phone = list.phones.into_iter().next().ok_or_else(|| RpcError::not_found("the sandbox's phone"))?;
@@ -191,8 +216,8 @@ async fn theirs(state: &AppState, box_id: Uuid) -> Result<PhoneParams, RpcError>
 }
 
 /// A ticket for the picture, which works on both sides.
-pub async fn open(state: &AppState, box_id: Uuid, principal: Uuid) -> Result<String, RpcError> {
-    let phone = theirs(state, box_id).await?;
+pub async fn open(state: &AppState, box_id: Uuid, phone: &str, principal: Uuid) -> Result<String, RpcError> {
+    let phone = theirs(state, box_id, phone).await?;
     let opened = call(state, box_id, PhonesScreenOpen::NAME, &phone).await?;
     let opened: PhonesScreenOpenResult = serde_json::from_value(opened).map_err(RpcError::internal)?;
     if !state.previews.adopt_phone(&opened.ticket, TicketKind::BoxPhone { box_id, control: false }, principal) {
@@ -201,8 +226,8 @@ pub async fn open(state: &AppState, box_id: Uuid, principal: Uuid) -> Result<Str
     Ok(opened.ticket)
 }
 
-pub async fn screenshot(state: &AppState, box_id: Uuid) -> Result<Value, RpcError> {
-    let phone = theirs(state, box_id).await?;
+pub async fn screenshot(state: &AppState, box_id: Uuid, phone: &str) -> Result<Value, RpcError> {
+    let phone = theirs(state, box_id, phone).await?;
     let taken = call(state, box_id, PhonesScreenshot::NAME, &phone).await?;
     let taken: PhonesScreenshotResult = serde_json::from_value(taken).map_err(RpcError::internal)?;
     crate::rpc::ok(taken)
@@ -254,20 +279,25 @@ async fn pass(state: AppState, ticket: String, mut request: axum::extract::Reque
 // ---- agents outside the box ----
 
 /// The phone of a box as `kybern_phone_list` tells it.
-pub async fn for_agent(state: &AppState, row: &SandboxBoxRow) -> Value {
-    let said = async {
-        let asked = call(state, row.id, PhonesList::NAME, &PhonesListParams { open: false });
-        let list = tokio::time::timeout(SAYS, asked).await.ok()?.ok()?;
-        serde_json::from_value(list).ok()
-    };
-    let phone = phone(row, if row.state == SandboxBoxState::Awake { said.await } else { None });
+pub async fn for_agent(state: &AppState, row: &SandboxBoxRow) -> Vec<Value> {
+    if phone_host::is(row) {
+        return phone_host::for_agent(state, row).await;
+    }
+    let phone = phone(row, if row.state == SandboxBoxState::Awake { says(state, row.id).await } else { None });
     let sandbox = phone.sandbox.map(|sandbox| sandbox.name);
     let mut told =
         json!({ "id": phone.id, "name": phone.name, "machine": sandbox, "system": phone.version, "state": agent::state_of(phone.state) });
     if row.state == SandboxBoxState::Asleep {
         told["asleep"] = "Its sandbox sleeps. kybern_phone_open wakes it, which costs the user money while it runs.".into();
     }
-    told
+    vec![told]
+}
+
+/// What an awake box has now.
+pub async fn says(state: &AppState, box_id: Uuid) -> Option<PhonesListResult> {
+    let asked = call(state, box_id, PhonesList::NAME, &PhonesListParams { open: false });
+    let list = tokio::time::timeout(SAYS, asked).await.ok()?.ok()?;
+    serde_json::from_value(list).ok()
 }
 
 impl Boxes {
@@ -294,7 +324,10 @@ impl Boxes {
 
 /// The box rests no sooner after this than after the end of a turn in it. Each call says so, and nothing else does for a box without a
 /// thread.
-pub fn is_used(state: &AppState, box_id: Uuid) {
+pub fn is_used(state: &AppState, (thread, box_id): Guest, row: &SandboxBoxRow) {
+    if phone_host::is(row) {
+        phone_host::is_used(state, box_id, thread);
+    }
     // As if a person had been there, who gets a longer time.
     let at = state.sandboxes.now() - (life::VISITOR_IDLE - life::IDLE);
     state.sandboxes.tell(box_id, Event::Visited(at));
@@ -306,6 +339,9 @@ pub struct Asked {
     pub thread: ThreadId,
     pub provider: ProviderKind,
     pub name: String,
+    /// Where the box has several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
     pub arguments: Value,
 }
 
@@ -514,10 +550,13 @@ async fn guest(State(state): State<AppState>, Json(asked): Json<Asked>) -> Json<
 }
 
 async fn run_for_guest(state: &AppState, asked: Asked) -> Result<Value> {
-    let Asked { thread, provider, name, mut arguments } = asked;
+    let Asked { thread, provider, name, phone, mut arguments } = asked;
     let phones = &state.phones;
     let until = Instant::now() + agent::WAITS;
     let phone = loop {
+        if let Some(phone) = phone {
+            break phone;
+        }
         let found = phones.look(Duration::from_secs(1)).await;
         if let Some(phone) = phones.phones(&found).into_iter().next() {
             break phone.id;

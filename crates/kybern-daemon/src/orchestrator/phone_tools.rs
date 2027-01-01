@@ -5,7 +5,7 @@
 //!                        ── peer.tool.call ─> its machine > phone there      localhost, files: a port of ours, forwarded
 //!   either of them ─> home machine of an Android sandbox ─> phone in the box  localhost, files: through the box's link
 //! agent in a sandbox ─> its home machine ─ as above                           localhost, files: through the box's link
-//!                     └> the sandbox's own phone, and no other sandbox's
+//!                     └> the sandbox's own phone, and of other sandboxes only the iPhones
 //! ```
 //!
 //! A phone of another machine is named with it, `Mac Studio/sim:…`, so an agent never says a machine on its own. One of a sandbox is
@@ -26,6 +26,7 @@ use crate::phones::boxes;
 use crate::sandbox::ahead;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
+use crate::sandbox::phone_host;
 
 /// A machine that is slow to say what it has holds nobody up for longer.
 const SAYS: Duration = Duration::from_secs(8);
@@ -97,15 +98,19 @@ fn place(list: &mut Value, called: &str, name: &str) {
 
 impl Orchestrator {
     /// The sandboxes of this machine whose phone the agent of this thread may use, once the person allowed it where they have to: those
-    /// it could put another agent into. One that is in a sandbox itself gets only what was made for it.
+    /// it could put another agent into. One that is in a sandbox itself gets what was made for it, and the Macs with iPhones
+    /// ([`phone_host`]), which are there for every agent of their project and need no repository for it.
     pub(super) fn phones_in_boxes(&self, thread: &Thread) -> Vec<SandboxBoxRow> {
         let project = self.inner.store.project_get(thread.project_id).ok().flatten();
-        if !project.is_some_and(|project| matches!(self.sandboxes_unusable(&project), Ok(None))) {
-            return Vec::new();
-        }
-        let mut androids = boxes::androids(&self.inner.store);
-        androids.retain(|row| row.project_id == thread.project_id && (thread.sandbox.is_none() || ahead::is_phone_of(row, thread.id)));
-        androids
+        let may_enter = project.is_some_and(|project| matches!(self.sandboxes_unusable(&project), Ok(None)));
+        let may_spend = self.inner.settings.get().sandboxes.enabled
+            && crate::sandbox::project::agents(&self.inner.store, thread.project_id).is_ok_and(|may| may != SandboxAgentsPermission::Off);
+        let may_use = |row: &SandboxBoxRow| {
+            if phone_host::is(row) { may_spend } else { may_enter && (thread.sandbox.is_none() || ahead::is_phone_of(row, thread.id)) }
+        };
+        let mut there = boxes::all(&self.inner.store);
+        there.retain(|row| row.project_id == thread.project_id && may_use(row));
+        there
     }
 
     /// Run one of the tools for an agent of this machine, one that another machine sent, or one in a sandbox that asked home.
@@ -158,9 +163,9 @@ impl Orchestrator {
         }
         self.inner.phones.went_to(thread.id, away.clone());
         let box_id = away.as_deref().and_then(boxes::id_in);
-        let machine = away.filter(|_| box_id.is_none());
+        let (phone, machine) = if box_id.is_some() { (away, None) } else { (None, away) };
         let done = match (box_id, &machine) {
-            (Some(box_id), _) => self.phone_in_box(thread, turn_id, live, name, box_id, arguments).await?,
+            (Some(box_id), _) => self.phone_in_box(thread, turn_id, live, name, (box_id, phone.as_deref()), arguments).await?,
             (None, None) => self.phone_here(thread, turn_id, live, name, arguments).await?,
             (None, Some(machine)) => {
                 ensure!(thread.inbound.is_none(), "This phone is on a third machine.");
@@ -194,7 +199,7 @@ impl Orchestrator {
         let in_boxes = async {
             let (rows, daemon) = (self.phones_in_boxes(thread), self.inner.phones.daemon().ok());
             let Some(state) = daemon.filter(|_| !rows.is_empty()) else { return Vec::new() };
-            futures::future::join_all(rows.iter().map(|row| boxes::for_agent(&state, row))).await
+            futures::future::join_all(rows.iter().map(|row| boxes::for_agent(&state, row))).await.into_iter().flatten().collect::<Vec<_>>()
         };
         let here = async {
             if !self.inner.phones.agents_may() {
@@ -205,7 +210,7 @@ impl Orchestrator {
             list["phones"].as_array_mut()?.extend(in_boxes);
             if thread.sandbox.is_some() {
                 // The sandbox has one of its own, perhaps, and tells them apart by this.
-                let name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(|| "home".into());
+                let name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(|| HOME.into());
                 place(&mut list, &name, &name);
             }
             Some(list)
@@ -316,7 +321,7 @@ impl Orchestrator {
         turn_id: TurnId,
         live: &Arc<LiveSession>,
         name: &str,
-        box_id: Uuid,
+        (box_id, phone): (Uuid, Option<&str>),
         mut arguments: Value,
     ) -> Result<Value> {
         ensure!(self.inner.phones.agents_may(), "{}", agent::TURNED_OFF);
@@ -325,24 +330,34 @@ impl Orchestrator {
         let row = row.with_context(|| format!("There is no phone \"box:{box_id}\" for this chat. kybern_phone_list has the ids."))?;
         let (guest, guests) = ((thread.id, box_id), &state.phone_boxes);
         let until = tokio::time::Instant::now() + agent::WAITS;
-        if !guests.stays(guest) {
+        // A Mac that stopped meanwhile costs as much as a new one.
+        if !guests.stays(guest) || name == agent::OPEN && phone_host::is_off(&row) {
             ensure!(name == agent::OPEN, "Open this phone first, with kybern_phone_open.");
             self.may_have_phone_of(thread, turn_id, live, &row).await?;
             guests.welcome(guest);
         }
-        boxes::is_used(&state, box_id);
-        let provider = agent_of(thread, &arguments);
+        boxes::is_used(&state, guest, &row);
+        let (provider, is_mac) = (agent_of(thread, &arguments), phone_host::is(&row));
+        let phone = phone.filter(|_| is_mac).and_then(boxes::own_in).map(str::to_owned);
+        // The one it shows, where the agent opened it before it was known which ones there are.
+        let called = || phone.clone().or_else(|| phone_host::own_id(&state.store.sandbox_box(box_id).ok()??, "")).filter(|_| is_mac);
         if name == agent::OPEN {
             let opened = async {
                 let link = match state.sandboxes.open_link(box_id) {
                     Some(link) => link,
                     None => {
                         self.sandbox_may_spend_or("wake the sandbox of this phone", "Use another phone, or ask the user")?;
-                        let Some(link) = state.sandboxes.wake_box(box_id).await else { return Ok(agent::still_starting()) };
+                        let link = if is_mac {
+                            phone_host::link_for_agent(&state, box_id, phone.as_deref()).await?
+                        } else {
+                            state.sandboxes.wake_box(box_id).await
+                        };
+                        let Some(link) = link else { return Ok(agent::still_starting()) };
                         link
                     }
                 };
-                boxes::ask_guest(&link, &boxes::Asked { thread: thread.id, provider, name: name.into(), arguments: json!({}) }).await
+                let asked = boxes::Asked { thread: thread.id, provider, name: name.into(), phone: called(), arguments: json!({}) };
+                boxes::ask_guest(&link, &asked).await
             };
             return tokio::time::timeout_at(until, opened).await.unwrap_or_else(|_| Ok(agent::still_starting()));
         }
@@ -366,13 +381,24 @@ impl Orchestrator {
             drop(fetched);
             asked = json!({ "commands": arguments["commands"], agent::OWN: own });
         }
-        let done = boxes::ask_guest(&link, &boxes::Asked { thread: thread.id, provider, name: name.into(), arguments: asked }).await;
-        boxes::is_used(&state, box_id);
+        let turns_off = name == agent::CLOSE && arguments["turn_off"] == true;
+        if turns_off && is_mac {
+            asked["turn_off"] = true.into();
+        }
+        let asked = boxes::Asked { thread: thread.id, provider, name: name.into(), phone: called(), arguments: asked };
+        let done = boxes::ask_guest(&link, &asked).await;
+        boxes::is_used(&state, guest, &row);
         if name == agent::CLOSE {
             guests.leaves(guest);
             self.inner.phones.went_to(thread.id, None);
             let mut done = done?;
-            if arguments["turn_off"] == true {
+            if is_mac {
+                if turns_off && let Err(error) = phone_host::rest(&state, box_id).await {
+                    tracing::info!(target: "kybern::phones", %box_id, error = error.message, "could not tell whether a Mac can stop");
+                }
+                return Ok(done);
+            }
+            if turns_off {
                 done["note"] = "This phone is on for as long as its sandbox is, which goes to sleep by itself.".into();
             }
             return Ok(done);
@@ -383,8 +409,8 @@ impl Orchestrator {
     /// The phone runs in a sandbox, so agents may use it where they may use sandboxes. Otherwise, and in the mode that asks before
     /// everything, this chat asks once.
     async fn may_have_phone_of(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, row: &SandboxBoxRow) -> Result<()> {
-        // The person said yes to this very one, for this chat.
-        if ahead::is_phone_of(row, thread.id) {
+        // The person said yes to this very one, for this chat. To a Mac they said yes for one start.
+        if ahead::is_phone_of(row, thread.id) && !phone_host::is_off(row) {
             return Ok(());
         }
         let may = crate::sandbox::project::agents(&self.inner.store, thread.project_id)?;

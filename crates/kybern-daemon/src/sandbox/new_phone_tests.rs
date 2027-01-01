@@ -37,7 +37,7 @@ fn agent(world: &World, in_box: bool) -> &Script {
     if in_box { &world.service.script } else { world.here.as_ref().unwrap() }
 }
 
-async fn answers(world: &World, id: ThreadId, tool: &str, decision: &str) -> Value {
+pub(super) async fn answers(world: &World, id: ThreadId, tool: &str, decision: &str) -> Value {
     let got = world.until(tool, id, |got| got.pending_approvals.iter().any(|card| card.tool_name == tool)).await;
     let card = got.pending_approvals.into_iter().find(|card| card.tool_name == tool).unwrap();
     world.call("approvals.respond", json!({ "approval_id": card.id, "decision": decision })).await;

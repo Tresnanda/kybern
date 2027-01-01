@@ -614,7 +614,7 @@ impl Phones {
 fn tell(state: &AppState, told: &mut HashMap<String, kybern_protocol::SettingsStamp>) {
     use kybern_protocol::features;
     // The phones of its sandboxes count as its own.
-    let has_some = state.phones.can_have_some() || !boxes::androids(&state.store).is_empty();
+    let has_some = state.phones.can_have_some() || !boxes::all(&state.store).is_empty();
     state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, has_some && state.phones.agents_may());
     state.network.set_dynamic_feature(features::PHONES_ASK_V1, has_some && state.phones.answer().is_none());
     if state.phones.in_box || state.phones.answer().is_none() {
@@ -674,7 +674,9 @@ pub async fn run(state: AppState) {
                 }
                 tell(&state, &mut told);
                 for (phone, thread) in state.phones.started() {
-                    if state.phones.is_forgotten(thread) || crate::settle::is_settled(&state, thread).await {
+                    // A Mac with iPhones doesn't know the threads that use them.
+                    let known = state.box_home.is_none() || matches!(state.store.thread_get(thread), Ok(Some(_)));
+                    if state.phones.is_forgotten(thread) || known && crate::settle::is_settled(&state, thread).await {
                         state.phones.release(&phone, thread).await;
                     }
                 }

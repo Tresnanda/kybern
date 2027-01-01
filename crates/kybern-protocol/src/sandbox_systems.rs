@@ -20,10 +20,17 @@ pub enum SandboxSystem {
     T3os,
     /// The standard one with an Android phone to test apps on.
     Android,
+    /// A Mac that only runs iPhone simulators. No thread works in it ([`SandboxSystem::holds_threads`]).
+    Iphone,
 }
 
 impl SandboxSystem {
-    pub const ALL: [Self; 4] = [Self::Standard, Self::Omarchy, Self::T3os, Self::Android];
+    pub const ALL: [Self; 5] = [Self::Standard, Self::Omarchy, Self::T3os, Self::Android, Self::Iphone];
+
+    /// Whether threads work in it. The other kind is only looked after, and made for its phones.
+    pub fn holds_threads(self) -> bool {
+        self != Self::Iphone
+    }
 
     /// As on the wire.
     pub fn id(self) -> &'static str {
@@ -32,6 +39,7 @@ impl SandboxSystem {
             Self::Omarchy => "omarchy",
             Self::T3os => "t3os",
             Self::Android => "android",
+            Self::Iphone => "iphone",
         }
     }
 
@@ -42,6 +50,7 @@ impl SandboxSystem {
             Self::Omarchy => "Omarchy",
             Self::T3os => "t3os",
             Self::Android => "Android",
+            Self::Iphone => "iPhone",
         }
     }
 
@@ -53,6 +62,7 @@ impl SandboxSystem {
     pub fn phone(self) -> Option<PhoneSystem> {
         match self {
             Self::Android => Some(PhoneSystem::Android),
+            Self::Iphone => Some(PhoneSystem::Ios),
             Self::Standard | Self::Omarchy | Self::T3os => None,
         }
     }

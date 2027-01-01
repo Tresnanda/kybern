@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::model::{ProjectId, ThreadId};
 use crate::rpc::Problem;
+use crate::sandbox_systems::SandboxSystem;
 
 /// The `tool_name` of the card that asks which env files may be copied to a sandbox service. Its input is a
 /// [`SandboxEnvCardInput`]. Answer with `Submit { response: {"env_files": ["<path>", …]} }`, or `Deny` for none.
@@ -186,6 +187,9 @@ pub struct SandboxProjectUpdateParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxSizesParams {
     pub service: String,
+    /// The sizes that this system has there, when it has its own. Refused when none can be made now.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox_systems::known_system")]
+    pub system: Option<SandboxSystem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

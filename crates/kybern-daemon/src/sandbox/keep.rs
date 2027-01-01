@@ -34,7 +34,9 @@ use super::life::{Action, Activity, BoxLife, Event};
 use super::link::{Link, LinkError};
 use super::save::{AcceptError, Continues, Home, Known, Manifest, Repos};
 use super::service::ServiceError;
-use super::{Place, Sandboxes, ahead, cost, leave_out, left, lock, patrol, prepare, refusal, set_stage, worker, working_or_idle};
+use super::{
+    Place, Sandboxes, ahead, cost, leave_out, left, lock, patrol, phone_host, prepare, refusal, set_stage, worker, working_or_idle,
+};
 use crate::orchestrator::sandbox::SandboxRefusal;
 use crate::state::AppState;
 
@@ -148,7 +150,7 @@ impl Keeper {
         let now = self.state.sandboxes.now();
         let life = self.lives.entry(box_id).or_insert_with(|| read(&row).unwrap_or_else(|| BoxLife::new(now)));
         life.members(&threads, now);
-        life.alone(ahead::alone(&self.state.store, &row)?);
+        life.alone(phone_host::in_use(&self.state, &row, ahead::alone(&self.state.store, &row)?));
         Ok(Some(life))
     }
 
@@ -685,6 +687,9 @@ async fn upload(link: &Link, from: &Path, to: &str) -> Result<(), LinkError> {
 }
 
 async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
+    if let Some(row) = state.store.sandbox_box(box_id).ok()?.filter(phone_host::is) {
+        return phone_host::look(state, &row).then(|| Seen { threads: Vec::new(), visited: None });
+    }
     // One without a thread can run for its phone.
     let thread = state.store.sandbox_box_threads(box_id).ok()?.first().map(|place| place.thread_id);
     let handle = lock(&state.sandboxes.boxes).get(&box_id).cloned()?;
@@ -712,6 +717,9 @@ async fn activity(state: &AppState, box_id: Uuid) -> Option<Seen> {
 /// Something runs in the box: the service must not end it.
 async fn keep_awake(state: &AppState, box_id: Uuid) {
     let Ok(Some(row)) = state.store.sandbox_box(box_id) else { return };
+    if phone_host::is(&row) {
+        return phone_host::keep(state, box_id).await;
+    }
     let (Some(id), Ok(service)) = (&row.service_box_id, state.sandboxes.service(&row.service)) else { return };
     let can = service.capabilities();
     let Some(longest) = can.keep_awake else { return };

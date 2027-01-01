@@ -91,6 +91,11 @@ pub struct PhoneSandbox {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asleep: bool,
+    /// What an hour of it costs, for a Mac that runs only for its phones: starting a phone of one that is off starts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_micros_per_hour: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

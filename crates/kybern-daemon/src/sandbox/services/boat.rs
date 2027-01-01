@@ -817,6 +817,7 @@ impl SandboxService for Boat {
                 price_micros_per_hour: Some((hour * size.hours * 1e6).round() as i64),
                 currency: Some("USD".into()),
                 default: size.name == "default",
+                mac: false,
             })
             .collect())
     }

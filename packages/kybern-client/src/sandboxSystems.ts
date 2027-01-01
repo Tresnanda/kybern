@@ -2,7 +2,7 @@
 // goes without saying, so nothing names it except the choice itself.
 import type { SandboxServiceInfo, SandboxSignIn, SandboxSizeInfo, SandboxSystem, SandboxSystemInfo } from "./types.ts";
 
-const NAMES: Readonly<Record<SandboxSystem, string>> = { standard: "Standard", omarchy: "Omarchy", t3os: "t3os", android: "Android" };
+const NAMES: Readonly<Record<SandboxSystem, string>> = { standard: "Standard", omarchy: "Omarchy", t3os: "t3os", android: "Android", iphone: "iPhone" };
 
 const isKnown = (system: string): system is SandboxSystem => Object.hasOwn(NAMES, system);
 
@@ -14,9 +14,12 @@ export const unusualSystem = (system: SandboxSystem | null | undefined): string 
 /** Absent is the standard one. */
 export const sameSystem = (a: SandboxSystem | null | undefined, b: SandboxSystem | null | undefined): boolean => (a ?? "standard") === (b ?? "standard");
 
+/** A thread can work in it. An iPhone runs on a Mac that is there for its phones alone, and is made from the Phone panel. */
+export const holdsThreads = (system: SandboxSystem | null | undefined): boolean => system !== "iphone";
+
 /** What a person can choose at a service, in its order; none where there is nothing to choose. One a newer daemon names is left out. */
 export function systemsToChoose(service: Pick<SandboxServiceInfo, "systems"> | undefined): readonly SandboxSystemInfo[] {
-  const known = (service?.systems ?? []).filter((info) => isKnown(info.system));
+  const known = (service?.systems ?? []).filter((info) => isKnown(info.system) && holdsThreads(info.system));
   return known.length > 1 ? known : [];
 }
 

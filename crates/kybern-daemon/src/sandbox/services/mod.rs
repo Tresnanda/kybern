@@ -21,6 +21,8 @@ mod connect_tests;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod instabox_macs_tests;
+#[cfg(test)]
 mod instabox_tests;
 #[cfg(test)]
 mod live_tests;

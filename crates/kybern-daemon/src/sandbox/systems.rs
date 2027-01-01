@@ -41,6 +41,16 @@ pub fn set(row: &mut SandboxBoxRow, system: Option<SandboxSystem>) {
     }
 }
 
+/// The systems that a thread can have.
+pub fn for_threads() -> impl Iterator<Item = SandboxSystem> {
+    SandboxSystem::ALL.into_iter().filter(|system| system.holds_threads())
+}
+
+pub fn no_place_to_work() -> Problem {
+    super::unsupported("a Mac that runs iPhones takes no threads")
+        .with_copy("No thread can work in an iPhone sandbox", "Start it somewhere else. Its agent can use the iPhone from there.")
+}
+
 /// A thread's next box runs what its last one did.
 pub fn go_on(from: &SandboxBoxRow, to: &mut SandboxBoxRow) {
     if !from.data[SYSTEM].is_null() {
@@ -68,6 +78,9 @@ pub fn refusal(
             "This sandbox already has a system".into(),
             "Leave the system out, or start a new sandbox.".into(),
         );
+    }
+    if !system.holds_threads() {
+        return Err(no_place_to_work());
     }
     let name = system.name();
     let Some(facts) = offered.iter().find(|one| one.system == system) else {
@@ -114,7 +127,7 @@ const GH_SUMS: [&str; 2] = [
 /// What brings the tools that Kybern and agents expect into a box, and what marks one that has them. `None`: its system comes
 /// with them. t3os should too; there this mostly finds that nothing is missing.
 pub fn tools_command(system: SandboxSystem) -> Option<(String, BoxCommand)> {
-    if matches!(system, SandboxSystem::Standard | SandboxSystem::Android) {
+    if matches!(system, SandboxSystem::Standard | SandboxSystem::Android | SandboxSystem::Iphone) {
         return None;
     }
     let args = [NODE_VERSION, NODE_SUMS[0], NODE_SUMS[1], GH_VERSION, GH_SUMS[0], GH_SUMS[1]];
@@ -153,7 +166,7 @@ pub fn told(system: SandboxSystem, left: &[SandboxSetupStep]) -> Option<String> 
     let mut text = String::from("This is a message from Kybern, not from the user. ");
     match system {
         // Its agents read `/etc/t3os/AGENTS.md`.
-        SandboxSystem::Standard | SandboxSystem::T3os => return None,
+        SandboxSystem::Standard | SandboxSystem::T3os | SandboxSystem::Iphone => return None,
         SandboxSystem::Omarchy => text.push_str(
             "This sandbox runs Omarchy: Arch Linux with the Hyprland desktop. There is no apt. Install packages with \
              `sudo pacman -S --needed --noconfirm <package>`. A full upgrade (`pacman -Syu`) is blocked here.",

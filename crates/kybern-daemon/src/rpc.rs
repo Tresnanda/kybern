@@ -1817,7 +1817,7 @@ async fn dispatch_part_17(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         SandboxRunHere::NAME => ok(crate::sandbox::recover::run_here(state, parse(params)?).await?),
         SandboxesCreate::NAME => ok(crate::sandbox::ahead::create(state, parse(params)?).await?),
         SandboxesAhead::NAME => ok(crate::sandbox::ahead::list(state, parse(params)?)?),
-        SandboxesRetry::NAME => ok(crate::sandbox::ahead::retry(state, parse(params)?)?),
+        SandboxesRetry::NAME => ok(crate::sandbox::ahead::retry(state, parse(params)?).await?),
         SandboxesDelete::NAME => ok(crate::sandbox::ahead::delete(state, parse(params)?)?),
         SandboxesRename::NAME => ok(crate::sandbox::names::rename(state, parse(params)?)?),
         _ => Err(RpcError::method_not_found(method)),
