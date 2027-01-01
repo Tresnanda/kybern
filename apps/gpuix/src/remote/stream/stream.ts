@@ -11,6 +11,8 @@
 //            {type:'cursor', name}         the pointer's shape by its CSS name, for a web view that can't show pictures of one
 //            {type:'clipboard', text}      something was copied there
 //            {type:'failed', problem}      there will be no picture; `retry` tries again
+//            a phone's own (`../phones.ts`): {type:'touch', x, y} where the agent touched it, as shares of the picture,
+//            {type:'turn', quarters} how far to turn the pictures, and what goes to `StreamEvents.told`
 //     goes   {type:'take'} {type:'give'} {type:'resize', width, height} {type:'clipboard', text} {type:'retry'}
 //   <address>/file?name=   POST, the bytes of a file that was dropped on the screen. It answers {name}: what it is called there.
 //
@@ -63,11 +65,17 @@ export interface StreamEvents {
   dropped(file: DroppedFile): void
   /** ⌘. or Ctrl+. was pressed in the picture while an agent uses the screen. It never goes there. */
   control(): void
+  /** What only this kind of screen says. */
+  told?(data: { type: string } & Record<string, unknown>): void
 }
 export interface Stream {
   readonly id: string
   readonly view: StreamView
   show(on: boolean): void
+  /** While it is only watched, a click doesn't take it from an agent. */
+  watch(on: boolean): void
+  /** What only this kind of screen is asked. */
+  say(data: { type: string } & Record<string, unknown>): void
   take(): void
   give(): void
   mute(on: boolean): void
@@ -105,9 +113,9 @@ async function documentFor(url: string): Promise<string> {
   return page.replace('WASM_BASE64', await decoderBytes).replace('CONNECT', `${origin} ${origin.replace(/^http/, 'ws')}`)
 }
 
-export function openStream(id: string, source: StreamSource, events: StreamEvents, options: { /** What a screen reader calls it. */ name: string; /** A click doesn't take it from an agent. */ watch?: boolean }): Stream {
-  let view: StreamView = { phase: 'connecting', size: { width: 1280, height: 800 }, mine: false, resizable: false, first: false }
-  let closed = false, ready = false, generation = 0, tries = 0, shown = true, muted = false, origin = ''
+export function openStream(id: string, source: StreamSource, events: StreamEvents, options: { /** What a screen reader calls it. */ name: string; /** A phone: fingers, not a pointer. */ touch?: boolean; /** What it has until a picture says so. */ size?: Size }): Stream {
+  let view: StreamView = { phase: 'connecting', size: options.size ?? { width: 1280, height: 800 }, mine: false, resizable: false, first: false }
+  let closed = false, ready = false, generation = 0, tries = 0, shown = true, watched = false, muted = false, origin = ''
   let seen = false, live = false, downSince = Date.now(), faults = 0, faultAt = 0
   let address: { url: string; close(): void } | null = null
   let again: ReturnType<typeof setTimeout> | undefined, clock: ReturnType<typeof setInterval> | undefined
@@ -176,7 +184,8 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
     if (!ready || !address) return
     post({ kind: 'show', on: shown })
     post({ kind: 'sound', on: !muted })
-    post({ kind: 'watch', on: !!options.watch })
+    post({ kind: 'watch', on: watched })
+    post({ kind: 'touch', on: !!options.touch })
     post({ kind: 'name', name: options.name })
     dress()
     post({ kind: 'shade', box: shaded() })
@@ -224,7 +233,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
       case 'file': events.dropped(data as unknown as DroppedFile); break
     }
   }
-  type Told = { type: 'state'; live: boolean; first?: boolean; agent?: StreamAgent; mine: boolean; resizable: boolean } | { type: 'clipboard'; text: string } | { type: 'failed'; problem: unknown } | { type: 'pointer' | 'cursor' }
+  type Told = { type: 'state'; live: boolean; first?: boolean; agent?: StreamAgent; mine: boolean; resizable: boolean } | { type: 'clipboard'; text: string } | { type: 'failed'; problem: unknown } | { type: 'pointer' | 'cursor' | 'settings' | 'refused' }
   function told(data: Told) {
     if (data.type === 'state') {
       const { agent } = view
@@ -233,7 +242,8 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
       change({ agent: same ? agent : data.agent, mine: data.mine, resizable: data.resizable, first: !!data.first })
       if (!data.live) down()
     } else if (data.type === 'clipboard') void writeClipboardText(data.text).catch(() => {})
-    else if (data.type === 'failed') { clearInterval(clock); clock = undefined; change({ phase: 'failed', error: { data: { problem: data.problem } }, first: false }) }
+    else if (data.type !== 'failed') events.told?.(data as { type: string })
+    else { clearInterval(clock); clock = undefined; change({ phase: 'failed', error: { data: { problem: data.problem } }, first: false }) }
   }
   const stop = webHost.subscribe(hear)
   down()
@@ -243,6 +253,8 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
     id,
     get view() { return view },
     show(on) { if (on === shown) return; shown = on; post({ kind: 'show', on }); if (!on && keyboard === stream) keyboard = null },
+    watch(on) { if (on === watched) return; watched = on; post({ kind: 'watch', on }) },
+    say,
     take() { say({ type: 'take' }) },
     give() { say({ type: 'give' }) },
     mute(on) { muted = on; if (on) speaker.stop(); post({ kind: 'sound', on: !on }); change({ sound: on ? 'muted' : 'on' }) },

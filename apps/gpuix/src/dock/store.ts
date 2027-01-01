@@ -5,7 +5,6 @@ import { useSyncExternalStore } from 'react'
 import { FRAME_INSET, RAIL } from '../shell/layout.ts'
 import { getState, localClient, subscribe as subscribeApp, requireThreadClient } from '../state.ts'
 import { openTab } from '../tabs/open.ts'
-import { REMOTE_SCREENS } from '../remote/flag.ts'
 
 export type DockTab = 'agents' | 'activity' | 'changes' | 'explorer' | 'project' | 'map' | 'notes' | 'tasks' | 'review' | 'artifacts' | 'terminal' | 'preview' | 'phone'
 export interface DockState {
@@ -17,7 +16,7 @@ export interface DockState {
 }
 const DEFAULT: DockState = { open: false, tabs: [], tab: null, width: 538, instant: false }
 // Terminal, preview and review were viewer panels; since ADE-54 they open as tabs beside the chat, so saved choices drop them.
-const TABS: DockTab[] = ['agents', 'activity', 'changes', 'explorer', 'project', 'map', 'notes', 'tasks', 'artifacts', ...(REMOTE_SCREENS ? ['phone' as const] : [])]
+const TABS: DockTab[] = ['agents', 'activity', 'changes', 'explorer', 'project', 'map', 'notes', 'tasks', 'artifacts', 'phone']
 export function restoreDockChoices(value: unknown): Map<string, DockState> {
   const restored = new Map<string, DockState>()
   if (!Array.isArray(value)) return restored

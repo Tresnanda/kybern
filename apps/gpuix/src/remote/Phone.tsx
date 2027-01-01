@@ -1,6 +1,8 @@
 // A phone beside the chat: an iPhone simulator on one of the person's Macs, or Android in a sandbox, an emulator or on a cable. The
 // same view stands in the right sidebar and in a tab, where every phone has a tab of its own. Leaving it never turns the phone off.
 import { useEffect } from 'react'
+import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
+import { problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { closeTab as closePanel, getDock, setDock } from '../dock/store.ts'
 import { ProblemState } from '../kit/Problem.tsx'
@@ -11,14 +13,15 @@ import { REMOTE_ICONS } from './icons.ts'
 import { phoneView, pictureRect, type Phone, type Size } from './model.ts'
 import { phoneHome } from './open.ts'
 import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
-import { PhoneSetup } from './PhoneSetup.tsx'
+import { usePhones, usePhoneScreen } from './phones.ts'
+import { AgentsQuestion, PhoneSetup } from './PhoneSetup.tsx'
 import { RemotePicture, ScreenState, useRoom } from './Screen.tsx'
-import { askSetup, floatPhone, keepPhone, pickPhone, reconnect, startPhone, useRemote, useScreen } from './store.ts'
+import { askSetup, floatPhone, keepPhone, pickPhone, reconnect, shootPhone, startPhone, useRemote, useScreen } from './store.ts'
 
 /** Around the phone, which would otherwise touch the line above and the edges of the panel. */
 const MARGIN = 16
-/** A phone's rounded corner, as a share of its width. */
-const CORNER = 0.13
+/** A phone's rounded corner, as a share of its width. An emulator draws up to its corners, and a round one would cut off its clock. */
+const CORNER = { ios: 0.13, android: 0.05 }
 
 /** The phone left the sidebar: a panel with nothing else in it closes. */
 function leavePanel(threadId: string) {
@@ -28,18 +31,20 @@ function leavePanel(threadId: string) {
 
 export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the right sidebar. */ tab?: { leafId: string; id?: string } }) {
   const t = useTheme()
+  usePhones()
   const { phones, hosts, picked, asked } = useRemote()
   const here = phoneHome(thread)
   // A tab has its own phone, so what it is asked to set up is its own too.
   const key = tab ? `${thread.id}:${tab.id ?? ''}` : thread.id
   const view = phoneView({ phones, hosts, picked: tab?.id ?? picked[key], need: asked[key], here })
   const shown = view.show === 'phone' ? view.phone.id : undefined
-  useEffect(() => { if (shown && !tab) keepPhone(key, shown) }, [shown, key, !!tab])
+  useEffect(() => { if (shown && !tab?.id) keepPhone(key, shown) }, [shown, key, tab?.id])
   const [ref, room] = useRoom()
   const own = (phone: Phone) => { if (tab && phone.id !== tab.id) { openTab(thread.id, { kind: 'phone', id: phone.id }, { leaf: tab.leafId }); closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })) } }
   const moves: PhoneMoves = {
     pick: (phone) => { pickPhone(key, phone); own(phone) },
     ask: (host, need) => askSetup(key, host.id, need),
+    shoot: (phone) => shootPhone(phone.id, thread.id),
     ...(shown ? { float: () => { floatPhone(thread.id, shown); if (tab) closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })); else leavePanel(thread.id) } } : {}),
     ...(shown && !tab ? { tab: () => { openTab(thread.id, { kind: 'phone', id: shown }); leavePanel(thread.id) } } : {}),
   }
@@ -49,14 +54,16 @@ export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the ri
     <div ref={ref} style={{ display: 'flex', flexGrow: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>
       {view.show !== 'phone' ? <PhoneSetup view={view} /> : room && <PhoneScreen phone={view.phone} room={room} color={ink(t, 0.12)} />}
     </div>
+    {view.show === 'phone' && !view.phone.place.sandbox && <AgentsQuestion />}
   </div>
 }
 
 function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: string }) {
+  usePhoneScreen(phone)
   const screen = useScreen(phone.id)
   const inner = { width: Math.max(1, room.width - 2 * MARGIN), height: Math.max(1, room.height - 2 * MARGIN + 8) }
   const rect = pictureRect(inner, screen?.size ?? phone.size)
-  const radius = Math.round(rect.width * CORNER)
+  const radius = Math.round(rect.width * CORNER[phone.system])
   const phase = screen?.phase ?? 'off'
   const shown = phase === 'live' || phase === 'reconnecting' || phase === 'lost'
   const again = { label: 'Try again', onClick: () => reconnect(phone.id) }
@@ -68,7 +75,15 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
     {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={`Starting ${phone.name}`} body={phone.fresh ? 'The first start takes longer.' : undefined} busy />}
     {phase === 'connecting' && <ScreenState testId="phone-connecting" icon={REMOTE_ICONS.phone} title="Connecting" busy />}
     {phase === 'reconnecting' && <ScreenState testId="phone-reconnecting" icon={REMOTE_ICONS.phone} title="Reconnecting" busy />}
+    {phase === 'failed' && <FailedPhone phone={phone} error={screen?.error} />}
     {phase === 'blank' && <ProblemState testId="phone-blank" tone="neutral" icon="alert" title="The picture isn’t arriving" body={`${phone.name} is still running.`} primary={again} detail={screen?.detail} />}
     {phase === 'lost' && <ProblemState testId="phone-lost" tone="neutral" icon="offline" title={`${phone.name} can’t be reached`} body={`Check that ${phone.place.name} is on.`} primary={again} detail={screen?.detail} />}
   </div>
+}
+
+/** It didn't start, or can't be used. A phone somebody holds has to allow this computer itself, so there is nothing to press here. */
+function FailedPhone({ phone, error }: { phone: Phone; error: unknown }) {
+  const { title, body, detail } = describeProblem(error, { action: `use ${phone.name}` })
+  const waits = problemOf(error)?.subject === 'phone_not_allowed'
+  return <ProblemState testId="phone-problem" tone="neutral" icon={waits ? REMOTE_ICONS.phone : 'alert'} title={title} body={body} {...(waits ? {} : { primary: { label: 'Try again', onClick: () => reconnect(phone.id) }, detail })} />
 }

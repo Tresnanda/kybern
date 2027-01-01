@@ -394,6 +394,13 @@ export function computerConsent(approval: ApprovalRequest): { app: string; foreg
   return { app: string(input.app) || "this app", foreground: string(input.mode) === "foreground" }
 }
 
+/** Kybern's own question before an agent uses a phone. `real`: one that somebody holds, with their own data on it. */
+export function phoneConsent(approval: ApprovalRequest): { phone: string; real: boolean } | null {
+  if (approval.tool_name !== "kybern_phone_use_real") return null
+  const input = record(approval.input)
+  return { phone: string(input.phone) || "this phone", real: input.real === true }
+}
+
 /** The accept reply for a connector approval; `persist` asks the harness not to ask again in that scope. */
 export function connectorApprovalResponse(persist: "session" | null): unknown {
   return persist ? { action: "accept", content: {}, _meta: { persist } } : { action: "accept", content: {} }

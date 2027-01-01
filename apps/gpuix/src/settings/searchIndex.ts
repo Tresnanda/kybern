@@ -34,6 +34,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { tab: 'projects', title: 'Stop what finished threads left running', words: 'dev server port process' },
   { tab: 'projects', title: 'Clean build output when archiving', words: 'target node_modules disk space' },
   { tab: 'projects', title: 'Worktrees', words: 'disk space clean' },
+  { tab: 'computer', title: 'Let agents use phones', words: 'iphone simulator android emulator' },
   { tab: 'computer', title: 'App notes' },
   { tab: 'machines', title: 'Phones and tablets', words: 'pair iphone ipad android qr' },
   { tab: 'machines', title: 'Let your machines find each other', words: 'network tailscale' },

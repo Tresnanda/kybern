@@ -5,7 +5,6 @@
 // What a thread had open is remembered per thread (`memory`), so leaving and coming back, or a restart, restores it.
 // Nothing here touches React, the daemon or disk: `split/store.ts` owns the state and persistence, and calls these.
 
-import { REMOTE_SCREENS } from '../remote/flag.ts'
 
 export type Tab =
   | { kind: 'chat' }
@@ -281,7 +280,7 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   preview: () => true,
   review: () => true,
   desktop: () => true,
-  phone: (t) => REMOTE_SCREENS && (t.id === undefined || typeof t.id === 'string'),
+  phone: (t) => (t.id === undefined || typeof t.id === 'string'),
   file: (t) => typeof t.path === 'string' && (t.root === 'project' || t.root === 'thread') && (t.line === undefined || Number.isInteger(t.line)),
   diff: (t) => (t.path === undefined || typeof t.path === 'string') && (t.range === undefined || validRange(t.range)),
   terminal: (t) => typeof t.id === 'string' && (t.machineId === undefined || typeof t.machineId === 'string'),

@@ -128,6 +128,7 @@ import {
   launchNewChat,
   ensureLoaded,
   onComposerRestore,
+  onComposerAttach,
   onComposerInsertChip,
   rememberSentDraft,
   getData,
@@ -1187,6 +1188,10 @@ export function ComposerView(input: ComposerViewProps) {
     setError(null)
     await uploads.addImage(props.draftKey, { name, mediaType: image.mediaType, data: image.data, hash }, uploadTarget)
   }
+
+  const attachLatest = useRef(addClipboardImage)
+  attachLatest.current = addClipboardImage
+  useEffect(() => onComposerAttach(props.draftKey, (image) => void attachLatest.current(image)), [props.draftKey])
 
   const addFiles = async (picked?: string[]) => {
     const paths = picked ?? (await renderer.promptForPaths?.({ files: true, multiple: true, prompt: 'Attach' }))

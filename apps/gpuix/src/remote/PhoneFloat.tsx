@@ -13,9 +13,9 @@ import { useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
 import { load, save } from '../shell/persist.ts'
 import { useApp } from '../state.ts'
 import { useTheme } from '../ui.tsx'
-import { REMOTE_SCREENS } from './flag.ts'
 import { REMOTE_ICONS } from './icons.ts'
 import { floatSize, type Phone } from './model.ts'
+import { usePhones, usePhoneScreen } from './phones.ts'
 import { RemotePicture, ScreenState } from './Screen.tsx'
 import { keepPhone, landPhone, useRemote, useScreen } from './store.ts'
 
@@ -23,9 +23,10 @@ const HEIGHT = 'kybern.phone.height', CORNER = 'kybern.phone.corner'
 
 export function PhoneFloat() {
   const { floating, phones } = useRemote()
+  usePhones(!!floating)
   const home = useNav((s) => s.page === 'home' && !s.settingsOpen)
   const phone = floating && phones.find((one) => one.id === floating.phoneId)
-  return REMOTE_SCREENS && floating && phone && home ? <Float key={phone.id} phone={phone} threadId={floating.threadId} /> : null
+  return floating && phone && home ? <Float key={phone.id} phone={phone} threadId={floating.threadId} /> : null
 }
 
 function Float({ phone, threadId }: { phone: Phone; threadId: string }) {
@@ -34,6 +35,7 @@ function Float({ phone, threadId }: { phone: Phone; threadId: string }) {
   const dock = useDock(selected), windowWidth = useWindowWidth(), sidebarWidth = useSidebarWidth(), sidebarOpen = useApp((s) => s.sidebarOpen)
   const insetEnd = dock.open ? dockGeometry(windowWidth, sidebarOpen ? sidebarWidth : 0, dock.width).width : 0
   const bounds = useElementBounds('phone-mini-bounds')?.rect
+  usePhoneScreen(phone, true)
   const screen = useScreen(phone.id)
   const [corner, setCorner] = useState<MiniCorner>(() => load<MiniCorner>(CORNER, 'bottom-end'))
   const [height, setHeight] = useState(() => { const saved = load<number>(HEIGHT, 0); return Number.isFinite(saved) && saved > 0 ? saved : 400 })
