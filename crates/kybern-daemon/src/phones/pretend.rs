@@ -122,6 +122,10 @@ async fn control(State(got): State<Got>, headers: HeaderMap, upgrade: WebSocketU
         while let Some(Ok(message)) = socket.recv().await {
             let Message::Binary(bytes) = message else { continue };
             let body: Value = serde_json::from_slice(&bytes[1..]).unwrap();
+            // What the real one refuses.
+            if bytes[0] == 0x12 && !body["requestId"].as_u64().is_some_and(|number| number > 0) {
+                continue;
+            }
             let way = body["orientation"].as_str().map(str::to_owned);
             lock(&got.0).push((bytes[0], body));
             if let Some(way) = way {

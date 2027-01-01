@@ -83,6 +83,15 @@ its phones. A Mac with an older Kybern is a line in the picker that says it need
 `scripts/phones/try-on-mac.sh` from the checkout. It needs Xcode with an iOS runtime, pnpm, Bun and Rust. The simulators are the
 Mac's own. Each line says what has to happen; anything else is a finding, with the log that the script names at the end.
 
+Done on 2027-01-02 on a rented Mac (macOS 26.6.2, Xcode 27.0, iOS 27.0, an iPhone 18 Pro): lines 1 to 5, 7 and 8, and floating. An
+agent's first command took under a minute with the building of the runner. Not done there: an iPad, text size and the other settings
+of the menu, an installed app, and lines 10 to 13. What serve-sim 0.14.6 wants, found there:
+
+- Of two `start` requests for one simulator at a time it refuses one. `Hub::attach` has them take turns.
+- It keeps its way to a simulator that is turned off by anything else, and touches go nowhere once that is on again. `Hub::forget`.
+- The `requestId` of a paste is a whole number.
+- `simctl io … screenshot -` of Xcode 27 writes a file named `-`, and `simctl` says "Booted" long before the phone shows anything.
+
 What the pinned versions say of Xcode 27 and iOS 27, read in their source on 2027-01-01:
 
 - **serve-sim 0.14.6** (in Device Hub 0.26.1) "supports Xcode 26 and Xcode 27" (its LLP 0014). The npm build is tested on iOS 27.0

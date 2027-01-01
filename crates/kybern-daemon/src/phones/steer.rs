@@ -3,6 +3,7 @@
 //! Plain characters go as keys, by serve-emu or serve-sim. Everything else that is written is pasted, because neither has keys for it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -289,6 +290,12 @@ async fn iphone(phones: &Arc<Phones>, watched: &Arc<Watched>, udid: &str, acts: 
                             watched.turned(Turned::read(name));
                         }
                     }
+                    Message::Binary(bytes) if bytes.first() == Some(&0x92) => {
+                        let said: Value = serde_json::from_slice(&bytes[1..]).unwrap_or_default();
+                        if said["ok"] != true {
+                            tracing::warn!(target: "kybern::phones", error = said["error"].as_str(), "an iphone took no text");
+                        }
+                    }
                     Message::Close(_) => bail!("serve-sim closed the connection"),
                     _ => {}
                 }
@@ -382,7 +389,9 @@ fn touch(watched: &Watched, what: Finger, at: Point) -> Vec<u8> {
 }
 
 fn paste(text: &str) -> Vec<u8> {
-    wire::to_iphone(0x12, &json!({ "requestId": uuid::Uuid::new_v4().to_string(), "text": text }))
+    // serve-sim takes nothing but a whole number.
+    static NUMBER: AtomicU32 = AtomicU32::new(1);
+    wire::to_iphone(0x12, &json!({ "requestId": NUMBER.fetch_add(1, Ordering::Relaxed), "text": text }))
 }
 
 /// serve-sim takes input for a simulator only once somebody has asked for its pictures.

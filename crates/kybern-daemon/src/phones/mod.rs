@@ -212,6 +212,15 @@ impl Phones {
         }
         let found = self.sdk().await.look(&mut androids).await;
         *lock(&self.seen) = Some((found.clone(), Instant::now()));
+        if let Ok(hub) = self.hub.try_lock()
+            && let Some(hub) = &*hub
+        {
+            for seen in &found.phones {
+                if let (At::Simulator(udid), PhoneState::Off) = (&seen.at, seen.phone.state) {
+                    hub.forget_soon(udid);
+                }
+            }
+        }
         self.looked.notify_waiters();
         found
     }
@@ -423,6 +432,7 @@ impl Phones {
                 let asked = match &seen.at {
                     At::Simulator(udid) => {
                         async {
+                            hub.forget(udid).await?;
                             hub.boot("ios", udid).await?;
                             hub.attach(udid).await
                         }
@@ -470,22 +480,26 @@ impl Phones {
         let seen = self.find(id).await?;
         let sdk = self.sdk().await;
         let taken = async {
-            let mut command = match &seen.at {
+            let png = match &seen.at {
                 At::Android(serial) => {
                     let mut command = sdk.command(sdk.adb.as_ref().context("this machine has no adb")?);
                     command.args(["-s", serial, "exec-out", "screencap", "-p"]);
-                    command
+                    let output = tokio::time::timeout(Duration::from_secs(30), command.output()).await.context("it took too long")??;
+                    anyhow::ensure!(output.stdout.starts_with(b"\x89PNG"), "{}", String::from_utf8_lossy(&output.stderr).trim());
+                    output.stdout
                 }
                 At::Simulator(udid) => {
-                    let mut command = sdk.command(sdk.xcrun.as_ref().context("this machine has no Xcode")?);
-                    command.args(["simctl", "io", udid, "screenshot", "--type=png", "-"]);
-                    command
+                    // Xcode 27 takes "-" for the name of a file.
+                    let file = hub::folder(&self.root)?.join(format!("{}.png", uuid::Uuid::new_v4()));
+                    let taken = sdk.simctl(&["io", udid, "screenshot", "--type=png", &file.to_string_lossy()]).await;
+                    let png = tokio::fs::read(&file).await;
+                    let _ = tokio::fs::remove_file(&file).await;
+                    taken?;
+                    png?
                 }
                 At::Avd(_) => anyhow::bail!("it is off"),
             };
-            let output = tokio::time::timeout(Duration::from_secs(30), command.output()).await.context("it took too long")??;
-            anyhow::ensure!(output.stdout.starts_with(b"\x89PNG"), "{}", String::from_utf8_lossy(&output.stderr).trim());
-            Ok(output.stdout)
+            Ok(png)
         };
         taken.await.map_err(|error| {
             let problem = Problem::new(ProblemKind::Internal, format!("{error:#}")).with_subject(phone_subjects::NO_PICTURE);

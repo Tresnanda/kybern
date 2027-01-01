@@ -31,7 +31,8 @@ pub struct Hub {
     gone: Arc<AtomicBool>,
     stop: CancellationToken,
     client: reqwest::Client,
-    attaching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Whether serve-sim knows each of them. Held by the one that changes it.
+    simulators: Mutex<HashMap<String, Arc<tokio::sync::Mutex<bool>>>>,
 }
 
 /// `<data>/phones`: what the helpers keep. Only this user gets at it, and agent-device refuses anything else.
@@ -124,7 +125,7 @@ impl Hub {
             }
         });
         let client = reqwest::Client::builder().no_proxy().build()?;
-        let mut hub = Self { port, token: String::new(), gone, stop, client, attaching: Default::default() };
+        let mut hub = Self { port, token: String::new(), gone, stop, client, simulators: Default::default() };
         let ready = async {
             hub.token = token.recv().await.context("the device hub didn't say its token")?;
             while hub.client.get(hub.url("/readyz")).send().await.and_then(reqwest::Response::error_for_status).is_err() {
@@ -152,7 +153,7 @@ impl Hub {
     pub fn at(port: u16, token: &str) -> Self {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let (gone, stop) = (Default::default(), CancellationToken::new());
-        Self { port, token: token.into(), gone, stop, client, attaching: Default::default() }
+        Self { port, token: token.into(), gone, stop, client, simulators: Default::default() }
     }
 
     pub fn port(&self) -> u16 {
@@ -201,17 +202,45 @@ impl Hub {
         self.ask(reqwest::Method::POST, "/api/devices/boot", Some(body), Duration::from_secs(120)).await.map(drop)
     }
 
+    fn simulator(&self, udid: &str) -> Arc<tokio::sync::Mutex<bool>> {
+        self.simulators.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(udid.to_owned()).or_default().clone()
+    }
+
     /// serve-sim has to know a simulator before it shows or steers it, and answers once the simulator has booted. Of two at a time for
     /// one simulator it refuses one, so they take turns, and one that nobody waits for any more still gets to its end.
     pub async fn attach(self: &Arc<Self>, udid: &str) -> Result<()> {
-        let turn = self.attaching.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(udid.to_owned()).or_default().clone();
-        let mine = turn.lock_owned().await;
+        let mut known = self.simulator(udid).lock_owned().await;
         let (hub, body) = (self.clone(), json!({ "udid": udid }));
         let attaching = tokio::spawn(async move {
-            let _mine = mine;
-            hub.ask(reqwest::Method::POST, "/vendor/serve-sim/grid/api/start", Some(body), Duration::from_secs(120)).await
+            hub.ask(reqwest::Method::POST, "/vendor/serve-sim/grid/api/start", Some(body), Duration::from_secs(120)).await?;
+            *known = true;
+            Ok(())
         });
-        attaching.await?.map(drop)
+        attaching.await?
+    }
+
+    /// For a simulator that is off. serve-sim would go on sending touches to the one that it knew, so nothing of them would arrive once
+    /// it is on again.
+    pub async fn forget(&self, udid: &str) -> Result<()> {
+        self.let_go(udid, self.simulator(udid).lock_owned().await).await
+    }
+
+    /// The same in the background, unless somebody is at it.
+    pub fn forget_soon(self: &Arc<Self>, udid: &str) {
+        if let Ok(known) = self.simulator(udid).try_lock_owned()
+            && *known
+        {
+            let (hub, udid) = (self.clone(), udid.to_owned());
+            tokio::spawn(async move { hub.let_go(&udid, known).await });
+        }
+    }
+
+    async fn let_go(&self, udid: &str, mut known: tokio::sync::OwnedMutexGuard<bool>) -> Result<()> {
+        if !std::mem::take(&mut *known) {
+            return Ok(());
+        }
+        let body = json!({ "udid": udid });
+        self.ask(reqwest::Method::POST, "/vendor/serve-sim/grid/api/shutdown", Some(body), Duration::from_secs(30)).await.map(drop)
     }
 }
 
