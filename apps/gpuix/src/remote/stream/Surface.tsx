@@ -1,6 +1,7 @@
 // Where a stream's web view is. It is moved, never made or thrown away here (`stream.ts`).
 import { useEffect, useRef, useState } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
+import { wakePointer } from '../../native/fileDrag.ts'
 import { observeElementBounds, type ElementBoundsEvent } from '../../native/layout.ts'
 import { useWebLayer } from '../../native/web-occlusion.ts'
 import { WebSurface } from '../../native/WebSurface.tsx'
@@ -28,6 +29,7 @@ export function StreamSurface({ id, width, height, radius = 0, still }: { id: st
   }, [renderer, node, live, id, radius, layer])
   return <div
     ref={setNode} testId="stream-surface"
+    onFileDragChange={(event) => wakePointer(renderer, event)}
     onFileDrop={(event) => { if (event.paths?.length) streamOf(id)?.drop(event.paths) }}
     style={{ position: 'relative', display: 'flex', width, height, flexShrink: 0 }}
   >
