@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.36.0-dev.9
+
+<!-- kybern-release-title: Settings you can find your way in -->
+<!-- kybern-release-summary: Settings has 13 pages instead of 16, search finds the setting itself, and adding a machine or a server happens in one place. -->
+
+- **Simpler Settings.** 13 pages instead of 16, and each one shows less at once. Notifications are in General, phones are in Machines, and skills and plugins share a page. Settings few people change are behind **Advanced**.
+- **Search finds settings.** Type "worktree" and the setting itself is listed. Click it and the page opens there.
+- **An agent's settings are under its name.** In Settings → Agents, click an agent for its own settings, its program and its updates. Agents you don't have are under **Add an agent**. For updates, choose Automatic, Tell me or Off.
+- **Machines update on their own row.** A machine that is behind shows **Update** next to its name. Every way to add one is behind **Add machine**.
+- **Add a server from one box.** In Settings → Tools, search the services or paste a link, a command or JSON.
+- **Accounts** lists the machines where an account is signed in, with the others behind one row. Its name and color are behind the pencil.
+- **Skills you already added** to a message leave the list.
+- **Fixed:** the project menu in Tasks opens again, the plan price on Usage stays inside the page, a thread that only did some thinking opens straight to it, and machines on an older dev build show that they can update.
+
 ## 0.36.0-dev.8
 
 <!-- kybern-release-title: Drop files anywhere, and logos for your projects -->
