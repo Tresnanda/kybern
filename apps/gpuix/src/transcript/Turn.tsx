@@ -219,7 +219,8 @@ export const Turn = memo(function Turn({ group, threadId, isLast, threadRunning,
   const children = useChildThreads(threadId, launches)
   const cards = useMemo(() => itemCards(group), [group.work, group.answer?.text])
   const signIn = useMemo(() => signInRows(group.work), [group.work])
-  const ctx = useMemo<RowContext>(() => ({ threadId, tasksByToolCall, childrenByParent: hierarchy.childrenByParent, children, inlineItemIds: running ? undefined : cards.inlineCallIds, signIn }), [threadId, tasksByToolCall, hierarchy, children, cards, running, signIn])
+  const inSandbox = useApp(s => !!s.open.thread?.sandbox && s.open.thread.id === threadId)
+  const ctx = useMemo<RowContext>(() => ({ threadId, sandbox: inSandbox, tasksByToolCall, childrenByParent: hierarchy.childrenByParent, children, inlineItemIds: running ? undefined : cards.inlineCallIds, signIn }), [threadId, inSandbox, tasksByToolCall, hierarchy, children, cards, running, signIn])
   const settled = useMemo(() => {
     const agentBlocks: Block[] = []
     const disclosureBlocks: Block[] = []

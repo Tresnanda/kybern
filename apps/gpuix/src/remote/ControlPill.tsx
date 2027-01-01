@@ -4,8 +4,8 @@
 // A web view lies over everything the app draws on macOS and Windows, so the pill is cut out of it, as a notice is (`WebCover`). The
 // cut ends at the pill's edge, and the page draws the shadow around it.
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { callInFlight } from '../../../../packages/kybern-client/src/workRun.ts'
-import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
+import { callInFlight, screenAction } from '../../../../packages/kybern-client/src/workRun.ts'
+import type { Thread, ToolCall } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
 import { WebCover } from '../native/WebCover.tsx'
 import { addWindowKeyHandler } from '../nav/keys.ts'
@@ -17,8 +17,9 @@ import { controlAction, type Rect, type RemoteScreen, type Size } from './model.
 import { getRemote, handBack, takeControl, useRemote } from './store.ts'
 
 const HEIGHT = 46, RADIUS = 14, INSET = 5, GAP = 16
-/** One width for every line, so that nothing moves when the words change. */
-const WIDTH = 440
+/** One width for every line, so that nothing moves when the words change. The agent of another thread has its title before them. */
+const WIDTH = 440, WIDTH_OTHER = 560
+const LINE = { minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } as const
 const KEYS = ['⌘', '.'] as const
 /** Between two calls the last line stays for a moment: "Working" in between would only flicker. */
 const IDLE_AFTER = 1000
@@ -31,16 +32,22 @@ export function toggleControl(id: string) {
   return !!action
 }
 
-function useLine(thread: Thread, agent: NonNullable<RemoteScreen['agent']>): string {
-  // Another thread of the same sandbox may be the one at work. What that one does isn't known here.
-  const doing = useApp((s) => (s.selectedId === thread.id && (!agent.thread || agent.thread === thread.id) ? callInFlight(s.open.blocks) : null))
+/** What the agent does now. An agent of another thread comes with that thread's title, which is who it is. */
+function useLine(thread: Thread, agent: NonNullable<RemoteScreen['agent']>, mine: boolean): { title: string | null; doing: string | null } {
+  const other = agent.thread && agent.thread !== thread.id ? agent.thread : null
+  const words = (call: ToolCall) => screenAction(call, mine)
+  const title = useApp((s) => (other ? s.threads.find((one) => one.id === other)?.title || agent.name : null))
+  const here = useApp((s) => (!other && s.selectedId === thread.id ? callInFlight(s.open.blocks, words) : null))
+  const doing = other ? agent.call ? words(agent.call) : null : here
   const [line, setLine] = useState(doing)
   useEffect(() => {
     if (doing) return setLine(doing)
     const timer = setTimeout(() => setLine(null), IDLE_AFTER)
     return () => clearTimeout(timer)
   }, [doing])
-  return doing ?? line ?? 'Working'
+  // The one before it may have been another agent's.
+  useEffect(() => setLine(null), [agent.thread])
+  return { title, doing: doing ?? line ?? (other ? null : 'Working') }
 }
 
 export function ControlPill({ id, thread, screen, room, picture }: { id: string; thread: Thread; screen: RemoteScreen; room: Size; picture: Rect }) {
@@ -50,9 +57,9 @@ export function ControlPill({ id, thread, screen, room, picture }: { id: string;
 }
 
 function Pill({ id, thread, agent, mine, room, picture }: { id: string; thread: Thread; agent: NonNullable<RemoteScreen['agent']>; mine: boolean; room: Size; picture: Rect }) {
-  const t = THEMES.dark, line = useLine(thread, agent)
+  const t = THEMES.dark, { title, doing } = useLine(thread, agent, mine)
   const stream = useRemote().pictures[id]?.stream
-  const width = Math.min(WIDTH, Math.round(room.width) - 2 * GAP), left = Math.round((room.width - width) / 2), top = Math.round(room.height) - GAP - HEIGHT
+  const width = Math.min(title ? WIDTH_OTHER : WIDTH, Math.round(room.width) - 2 * GAP), left = Math.round((room.width - width) / 2), top = Math.round(room.height) - GAP - HEIGHT
   const x = left - picture.x, y = top - picture.y
   useLayoutEffect(() => { stream?.shade({ x, y, width, height: HEIGHT, radius: RADIUS }) }, [stream, x, y, width])
   useEffect(() => () => stream?.shade(null), [stream])
@@ -61,7 +68,10 @@ function Pill({ id, thread, agent, mine, room, picture }: { id: string; thread: 
       <WebCover stack="floating" radius={RADIUS}>
         <div testId="control-pill" style={{ display: 'flex', alignItems: 'center', gap: 10, width, height: HEIGHT, paddingLeft: 15, paddingRight: INSET - 1, borderRadius: RADIUS, backgroundColor: '#1c1c1e', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.1)', boxShadow: { offsetX: 0, offsetY: 8, blurRadius: 24, spreadRadius: -4, color: 'rgba(0, 0, 0, 0.36)' }, cursor: 'default' }}>
           <ProviderMark kind={agent.provider} size={16} />
-          <div testId="control-line" style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0 }}><Label color={t.text} size={14} lineHeight={20} style={{ minWidth: 0, flexShrink: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{line}</Label></div>
+          <div testId="control-line" style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 8 }}>
+            {title && <Label color={t.text} size={14} lineHeight={20} style={{ ...LINE, maxWidth: doing ? '60%' : '100%', flexShrink: 0 }}>{title}</Label>}
+            {doing && <Label color={title ? t.textSecondary : t.text} size={14} lineHeight={20} style={LINE}>{doing}</Label>}
+          </div>
           <Button testId={mine ? 'remote-hand-back' : 'remote-take-control'} size="lg" label={mine ? 'Hand back' : 'Take over'} onClick={() => toggleControl(id)} style={{ borderRadius: RADIUS - INSET, paddingRight: 8 }} trailing={<Keys />}>{mine ? 'Hand back' : 'Take over'}</Button>
         </div>
       </WebCover>

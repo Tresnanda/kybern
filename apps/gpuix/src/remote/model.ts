@@ -1,5 +1,6 @@
 // Screens that run somewhere else, as plain data: a sandbox's desktop and phones. Who has the mouse, how large the screen should
 // be for the room it has, and which phone opens first. The views are `Desktop.tsx` and `Phone.tsx`.
+import type { ToolCall } from '../../../../packages/kybern-client/src/types.ts'
 
 export interface Size { width: number; height: number }
 export interface Rect extends Size { x: number; y: number }
@@ -13,7 +14,7 @@ export interface RemoteScreen {
   /** The remote screen's own resolution. */
   size: Size
   /** The agent that uses the screen now, whichever of its threads that is. It waits while the person has control. */
-  agent?: { provider: string; name: string; thread?: string }
+  agent?: { provider: string; name: string; thread?: string; /** What it does now, for an agent of another thread. */ call?: ToolCall }
   /** The person has the mouse and keyboard. */
   mine: boolean
   /** Where the remote pointer is, in the screen's own pixels. */

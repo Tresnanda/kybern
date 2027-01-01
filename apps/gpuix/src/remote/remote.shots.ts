@@ -66,6 +66,8 @@ const SCENES: Record<string, Scene> = {
     assert.equal(await a.getByTestId('remote-hand-back').count(), 0)
   }],
   'desktop-you': desktop('mine', 'desktop-you'),
+  'desktop-other': desktop('other'),
+  'desktop-other-rests': desktop('other-rests'),
   'desktop-free': [{ ...THREAD, REMOTE_DESKTOP: 'free' }, async (tools) => {
     await openDesktop(tools)
     assert.equal(await tools.a.getByTestId('remote-take-control').count() + await tools.a.getByTestId('remote-hand-back').count(), 0, 'nobody to take it from')

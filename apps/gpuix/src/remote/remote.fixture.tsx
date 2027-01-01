@@ -1,7 +1,7 @@
 // Remote screens on the made-up daemon of `sandboxes.fixture.tsx`: still pictures instead of video, and the screens' states from the
 // environment. Run by `remote.shots.ts`.
 //
-// `REMOTE_DESKTOP`: `watching`, `mine`, `free` (nobody uses it), `sound`, `asleep`, `reconnecting` or `lost`, for the sandbox of the
+// `REMOTE_DESKTOP`: `watching`, `mine`, `other` and `other-rests` (the agent of another thread has it), `free` (nobody uses it), `sound`, `asleep`, `reconnecting` or `lost`, for the sandbox of the
 // thread `shared-1`, or of `asleep-pay`. `REMOTE_DOCK` is the width of the right sidebar. `REMOTE_PHONES`: `mac` (several machines, two
 // phones on), `android` (the one that is on is Android), `off`, `one` (a single Mac), or a machine without phones: see `HOSTS`.
 // `REMOTE_PHONE`: the phase of the phone that opens. `REMOTE_AGENT`: `works`, `waits` or `none`, with an app in front.
@@ -11,6 +11,9 @@ import type { Phone, PhoneHost, RemoteScreen } from './model.ts'
 import { getRemote, setRemote, type RemoteState } from './store.ts'
 
 const CLAUDE = { provider: 'claude-code', name: 'Claude Code' }
+/** The agent of `shared-2`, in the same sandbox. */
+const OTHER = { provider: 'codex', name: 'Codex', thread: 'shared-2' }
+const SAVE = { id: 'c1', name: 'kybern_computer_act', input: { window: 'w7', steps: [{ set: '@4', value: 'Acme' }, { press: '@9' }] } }
 /** The tab's size at 1440 x 900, which a desktop takes while no agent uses it. */
 const TAB = { width: 1122, height: 844 }
 const DETAIL = 'WebSocket closed: 1006 (no close frame)\nlast frame 41 s ago, 5 attempts'
@@ -18,6 +21,8 @@ const desktop = (patch: Partial<RemoteScreen>): RemoteScreen => ({ phase: 'live'
 const DESKTOPS: Record<string, RemoteScreen> = {
   watching: desktop({ agent: CLAUDE, pointer: { x: 432, y: 330 } }),
   mine: desktop({ agent: CLAUDE, mine: true, pointer: { x: 262, y: 452 } }),
+  other: desktop({ agent: { ...OTHER, call: SAVE }, pointer: { x: 262, y: 452 } }),
+  'other-rests': desktop({ agent: OTHER, pointer: { x: 262, y: 452 } }),
   free: desktop({}),
   sound: desktop({ sound: 'on' }),
   asleep: desktop({ phase: 'off', price: '$0.042 an hour' }),

@@ -952,7 +952,7 @@ export function summarizeToolCalls(
  * "edited 2 files", "ran 3 commands", … for the given calls, in `SUMMARY_ORDER`, lower case. Reads and edits count
  * distinct files. Every call counts, whatever its state: callers pass the calls they want named (settled ones, say).
  */
-export function toolSummaryPhrases(items: readonly ToolSummaryItem[]): string[] {
+export function toolSummaryPhrases(items: readonly ToolSummaryItem[], sandbox = false): string[] {
   const counts = new Map<SummaryCategory, number>()
   const fileKeys = new Map<SummaryCategory, Set<string>>()
   for (const item of items) {
@@ -976,6 +976,7 @@ export function toolSummaryPhrases(items: readonly ToolSummaryItem[]): string[] 
 
   return SUMMARY_ORDER.flatMap((category) => {
     const count = counts.get(category) ?? 0
+    if (category === "computer" && sandbox && count > 0) return [`used the sandbox's screen ${count} ${count === 1 ? "time" : "times"}`]
     return count > 0 ? [summaryPhrase(category, count)] : []
   })
 }

@@ -6,7 +6,7 @@
 //   <address>/stream   a WebSocket. Binary messages are screen-relay's `nsl1`: pictures (H.264 Constrained Baseline, Annex B; the
 //                      first of a connection, and of each new number in a header, is a key picture), the pointer's shape and sound
 //                      come; acknowledgements, input records and the choice of tracks go. Text messages are JSON:
-//     comes  {type:'state', live, first?, agent?: {provider, name, thread}, mine, resizable}   before the first picture and after a change
+//     comes  {type:'state', live, first?, agent?: {provider, name, thread, call?}, mine, resizable}   before the first picture and after a change
 //            {type:'pointer', x, y}        where the agent's pointer is, in the screen's pixels
 //            {type:'cursor', name}         the pointer's shape by its CSS name, for a web view that can't show pictures of one
 //            {type:'clipboard', text}      something was copied there
@@ -23,6 +23,7 @@
 // THE VIEW is `StreamSurface` (`Surface.tsx`): it only says where the web view is. A stream outlives it, so that a tab that is not
 // in front keeps what the person has; `show(false)` stops the pictures meanwhile.
 import { errorMessage } from '../../../../../packages/kybern-client/src/problem.ts'
+import type { ToolCall } from '../../../../../packages/kybern-client/src/types.ts'
 import { webHost, type WebEvent } from '../../native/webview.ts'
 import { readClipboardText, writeClipboardText } from '../../platform/os.ts'
 import type { Size } from '../model.ts'
@@ -37,7 +38,7 @@ export interface StreamSource {
   /** An address that works now. What it rejects with is shown once nothing has come for a while. */
   open(): Promise<{ url: string; close(): void }>
 }
-export interface StreamAgent { provider: string; name: string; /** Whose agent it is. */ thread?: string }
+export interface StreamAgent { provider: string; name: string; /** Whose agent it is. */ thread?: string; /** What it does now. */ call?: ToolCall }
 export interface StreamView {
   /** `reconnecting` and `lost` keep the last picture in `still`. `failed`: the other side said why. */
   phase: 'connecting' | 'live' | 'reconnecting' | 'lost' | 'failed'
@@ -227,7 +228,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
   function told(data: Told) {
     if (data.type === 'state') {
       const { agent } = view
-      const same = agent && data.agent && agent.provider === data.agent.provider && agent.name === data.agent.name && agent.thread === data.agent.thread
+      const same = agent && data.agent && agent.provider === data.agent.provider && agent.name === data.agent.name && agent.thread === data.agent.thread && agent.call?.id === data.agent.call?.id
       if (view.phase === 'failed') { downSince = Date.now(); change({ phase: seen ? 'reconnecting' : 'connecting', error: undefined }) }
       change({ agent: same ? agent : data.agent, mine: data.mine, resizable: data.resizable, first: !!data.first })
       if (!data.live) down()

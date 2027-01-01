@@ -73,6 +73,8 @@ import type { PublicInstance } from '@gpuix/react'
 
 export interface RowContext {
   threadId: ThreadId
+  /** The thread runs in a sandbox, whose screen is not the reader's computer. */
+  sandbox?: boolean
   inlineItemIds?: ReadonlySet<string>
   tasksByToolCall: ReadonlyMap<string, RuntimeTask>
   childrenByParent: ReadonlyMap<string, ToolBlock[]>
@@ -157,10 +159,10 @@ function workLabel({ verb, detail, kind }: ReturnType<typeof toolLine>, name: st
   return verb === name ? `Used ${name}` : verb
 }
 
-function surfaceLabel(surface: ToolSurface, input: JsonValue, complete: boolean, isError: boolean): string {
+function surfaceLabel(surface: ToolSurface, input: JsonValue, complete: boolean, isError: boolean, sandbox = false): string {
   const rawTitle = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>).title : undefined
   const title = typeof rawTitle === 'string' ? rawTitle.trim() : ''
-  const target = surface.app ?? (surface.kind === 'browser' ? 'the browser' : 'your computer')
+  const target = surface.app ?? (surface.kind === 'browser' ? 'the browser' : sandbox ? 'the screen' : 'your computer')
   if (isError) return title ? `Failed to ${title.charAt(0).toLowerCase()}${title.slice(1)}` : `Failed to use ${target}`
   if (title) return title
   const app = surface.app
@@ -481,7 +483,7 @@ export const WorkRow = memo(function WorkRow({
 // ---- tool rows ----
 
 /** What a tool row shows: its activity, glyph, surface, Kybern item, screenshots and label, and whether it has output. */
-export function toolView(block: ToolBlock, active: boolean) {
+export function toolView(block: ToolBlock, active: boolean, sandbox = false) {
   const complete = block.complete && !active
   const activity = toolLine(block.call, complete)
   const visual = toolVisualKind(block.call, activity)
@@ -498,7 +500,7 @@ export function toolView(block: ToolBlock, active: boolean) {
       : item
         ? agentItemLabel(item, block.call.input, itemResult, complete, block.isError)
         : surface
-          ? surfaceLabel(surface, block.call.input, complete, block.isError)
+          ? surfaceLabel(surface, block.call.input, complete, block.isError, sandbox)
           : workLabel(activity, block.call.name, complete, block.isError)
   const hasOutput = hasText || screenshots.length > 0 || !!block.outputOmitted || !!block.streamOmitted
   return { activity, visual, surface, item, itemResult, screenshots, label, hasOutput }
@@ -510,7 +512,7 @@ const ToolRow = memo(function ToolRow({ block, ctx }: { block: ToolBlock; ctx: R
   useLaunchResults(ctx.threadId, useMemo(() => [block], [block]))
   const task = ctx.tasksByToolCall.get(block.call.id)
   const active = !!task && isTaskActive(task)
-  const view = useMemo(() => toolView(block, active), [block, active])
+  const view = useMemo(() => toolView(block, active, ctx.sandbox), [block, active, ctx.sandbox])
   const children = ctx.childrenByParent.get(block.call.id) ?? []
   // A launch whose child thread is known opens it (`SubagentLaunchRow`, `DelegationLaunchRow`).
   const child = isAgentLaunchBlock(block, task) || isDelegationLaunchBlock(block) ? launchThread(block, ctx) : undefined
