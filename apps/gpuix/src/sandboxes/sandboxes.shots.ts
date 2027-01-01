@@ -212,7 +212,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await a.getByTestId('sandbox-account-save').waitFor()
     await shot('sign-in-codex')
     await click('sandbox-account-cancel')
-    await openSignIn({ a, click }, 'pi')
+    await openSignIn({ click }, 'pi')
     await a.getByTestId('sandbox-agent-key-field').waitFor()
     await shot('sign-in-key')
   }),

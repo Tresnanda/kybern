@@ -25,12 +25,7 @@ const settings = async ({ click, a }: Tools) => {
   })
 }
 
-/** An agent that isn't set up yet is under Add agent; one whose sign-in ended keeps its button. */
-export const openSignIn = async ({ a, click }: Pick<Tools, 'a' | 'click'>, agent: string) => {
-  if (await a.getByTestId(`sandbox-agent-${agent}-sign-in`).count()) return click(`sandbox-agent-${agent}-sign-in`)
-  await click('sandbox-agents-add')
-  await click(`sandbox-agent-${agent}-add`)
-}
+export const openSignIn = ({ click }: Pick<Tools, 'click'>, agent: string) => click(`sandbox-agent-${agent}-sign-in`)
 
 export const signInScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
   /** Every way a row can read, and the choice in its menu. */
@@ -161,8 +156,6 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
   'codex-key': (theme) => run(theme, { SANDBOX_DEMO: 'service' }, async (tools) => {
     const { a, click, shot, text, type, gone } = tools
     await settings(tools)
-    await a.mouse.wheel({ x: 700, y: 400 }, 0, -500)
-    await Bun.sleep(300)
     await openSignIn(tools, 'codex')
     await a.getByTestId('sandbox-account-save').waitFor()
     await shot('codex-account')
