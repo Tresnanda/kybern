@@ -54,6 +54,10 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
   const [open, setOpen] = useRowState(`group:${first.id}`, false)
   // Find in thread: a match in one of its members opens the run.
   useOpenForFind(useFindInside(blocks), open, setOpen)
+  // Nothing but reasoning: the row is already its "Thought" line, so it opens to the text. The text stays open once a call joins it.
+  const thoughts = blocks.every(isThought) ? blocks : null
+  const [, setThoughtOpen] = useRowState(`thinking:${first.id}`, false)
+  const toggle = () => { if (!open && !thoughts) markTreeOpen(); if (thoughts) setThoughtOpen(!open); setOpen(!open) }
   const summary = useMemo(() => runSummary(blocks, liveThinkingId, waiting), [blocks, liveThinkingId, waiting])
   const tree = useTreeSlot()
   // Its own entrance only outside an opening group (whose stagger it then follows), and only when it just arrived.
@@ -62,8 +66,8 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
   const tone = muted(t)
   return (
     <div paintTransform={tree.rise ?? enter} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingTop: PAD, paddingBottom: PAD, minWidth: 0 }}>
-      <div testId={`work-run-${first.id}`} onClick={() => { if (!open) markTreeOpen(); setOpen(!open) }} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}>
-        {open && <TreeLines shape={RUN_STEM} />}
+      <div testId={`work-run-${first.id}`} onClick={toggle} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}>
+        {open && !thoughts && <TreeLines shape={RUN_STEM} />}
         <div style={{ display: 'flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Chevron open={open} size={12} color={muted(t, 0.7)} />
         </div>
@@ -92,11 +96,13 @@ export const WorkRunRow = memo(function WorkRunRow({ blocks, ctx, liveThinkingId
       </div>
       <Collapse open={open} testId={`work-run-panel-${first.id}`}>
         <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 2, marginLeft: MEMBER_INSET }}>
-          <TreeGroup x={8 - MEMBER_INSET} indent={MEMBER_INDENT} tickEnd={-TICK_GAP} inset={2} open={open} arrive>
-            {blocks.map((block, i) => (
-              <RunMember key={block.id} block={block} ctx={ctx} index={i} count={blocks.length} live={block.id === liveThinkingId} />
-            ))}
-          </TreeGroup>
+          {thoughts ? thoughts.map((block) => <ThoughtText key={block.id} block={block} />) : (
+            <TreeGroup x={8 - MEMBER_INSET} indent={MEMBER_INDENT} tickEnd={-TICK_GAP} inset={2} open={open} arrive>
+              {blocks.map((block, i) => (
+                <RunMember key={block.id} block={block} ctx={ctx} index={i} count={blocks.length} live={block.id === liveThinkingId} />
+              ))}
+            </TreeGroup>
+          )}
         </div>
       </Collapse>
       {tree.lines}
@@ -242,13 +248,26 @@ function Chip({ text, mono = false, failed, onClick, testId }: { text: string; m
   )
 }
 
+const isThought = (block: Block): block is Extract<Block, { kind: 'assistant' }> => block.kind === 'assistant'
+
+/** What was thought, where Find in thread marks its match. */
+function ThoughtText({ block }: { block: Extract<Block, { kind: 'assistant' }> }) {
+  const t = useTheme()
+  const target = useFindTarget(block.seq, 'reasoning')
+  const mark = useFindMark(target, target?.occurrence ?? null)
+  return (
+    <div testId={`thought-text-${block.id}`} ref={mark.ref} highlight={mark.highlight} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 4 }}>
+      <text style={{ color: muted(t), fontSize: 13, lineHeight: TEXT.lineHeight - 1.5, fontFamily: FONT_UI, userSelect: 'text' }}>{block.thinking}</text>
+    </div>
+  )
+}
+
 /** Reasoning inside a run: "Thought" (or "Thinking" while it streams); the text opens below. */
 const ThoughtRow = memo(function ThoughtRow({ block, live }: { block: Extract<Block, { kind: 'assistant' }>; live: boolean }) {
   const t = useTheme()
   const [open, setOpen] = useRowState(`thinking:${block.id}`, false)
   const target = useFindTarget(block.seq, 'reasoning')
   useOpenForFind(target?.generation ?? 0, open, setOpen)
-  const mark = useFindMark(target, target?.occurrence ?? null)
   const tree = useTreeSlot()
   return (
     <div paintTransform={tree.rise} style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingTop: 1, paddingBottom: 1, minWidth: 0 }}>
@@ -257,9 +276,7 @@ const ThoughtRow = memo(function ThoughtRow({ block, live }: { block: Extract<Bl
         <Chevron open={open} size={12} color={muted(t, 0.55)} />
       </div>
       <Collapse open={open}>
-        <div ref={mark.ref} highlight={mark.highlight} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingTop: 4, paddingBottom: 4 }}>
-          <text style={{ color: muted(t), fontSize: 13, lineHeight: TEXT.lineHeight - 1.5, fontFamily: FONT_UI, userSelect: 'text' }}>{block.thinking}</text>
-        </div>
+        <ThoughtText block={block} />
       </Collapse>
       {tree.lines}
     </div>
