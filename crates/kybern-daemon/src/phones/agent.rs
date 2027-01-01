@@ -489,7 +489,7 @@ const HOW: &str = "Send commands with kybern_phone_use. open <bundle-or-package-
                    apps lists ids. Act on refs with --settle, which returns what changed: press @e4 --settle, fill @e5 \"text\" --settle, scroll down --settle, back. \
                    snapshot -i reads the screen again, wait text \"Saved\" and is visible 'label=\"Cart\"' check it, screenshot shows it. Also longpress, type, gesture, alert accept, \
                    settings appearance dark, orientation landscape-left, install <path>, logs start and logs show. \
-                   After --settle only the refs it lists are good: take snapshot -i for others.";
+                   A ref is good until the next action: then use those that --settle listed, or snapshot -i again.";
 
 /// The commands of one call, and what they need.
 struct Batch {
@@ -532,16 +532,23 @@ impl Batch {
             let stale = waited || looked.is_some_and(|looked| phones.line.others_since(&id, looked));
             ensure!(!(stale && command.kind == Kind::Acts), line::look_again::<Phones>());
             let file = if command.kind == Kind::Install { Some(files.next().context("the file is missing")?) } else { None };
+            // What somebody else does while it runs isn't what the agent did.
+            let began = Instant::now();
             let (said, went_well) = self.one(&sdk, &tools, &command, file).await;
             if let Some(using) = lock(&phones.agents.threads).get_mut(&self.who.thread) {
                 using.last = Instant::now();
-                using.looked.insert(id.clone(), Instant::now());
+                using.looked.insert(id.clone(), began);
             }
             let several = at > 0 || !lock(&job.told).is_empty();
             lock(&job.told).push(match said {
                 Said::Text(text) if several => Said::Text(format!("> {}\n{text}", command.text)),
                 said => said,
             });
+            if phones.line.others_since(&id, began) {
+                lock(&job.told).push(Said::Text(
+                    "The user used the phone while this ran, so some of what changed is theirs. Look again before you act.".into(),
+                ));
+            }
             ensure!(went_well, "The commands after this one didn't run.");
         }
         Ok(())
@@ -597,8 +604,26 @@ impl Batch {
             }
             None => None,
         };
+        let ahead = command.kind == Kind::Acts && self.show_ahead(sdk, tools, &words).await;
+        let mut run = self.program(sdk, tools, &command.name, &words)?;
+        let output = tokio::time::timeout(LONGEST, run.output()).await.context("It took longer than eight minutes.")??;
+        drop(unpacked);
+        let (said, errors) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let text = said_once(&said, &errors);
+        ensure!(output.status.success(), "{}", if text.is_empty() { "It failed." } else { &text });
+        if command.kind == Kind::Acts
+            && !ahead
+            && let Some(at) = commands::touched(&said)
+        {
+            self.show_touch(at);
+        }
+        Ok(Said::Text(if text.is_empty() { "Done.".into() } else { shortened(&text) }))
+    }
+
+    fn program(&self, sdk: &Sdk, tools: &Tools, name: &str, words: &[String]) -> Result<tokio::process::Command> {
+        let state = self.state();
         let mut run = sdk.command(&tools.node);
-        run.arg(tools.agent_device()).arg(&command.name).args(&words).args(["--session", &self.session()]);
+        run.arg(tools.agent_device()).arg(name).args(words).args(["--session", &self.session()]);
         match &self.seen.at {
             At::Android(serial) => run.args(["--platform", "android", "--serial", serial]),
             At::Simulator(udid) => run.args(["--platform", "ios", "--udid", udid]),
@@ -606,17 +631,26 @@ impl Batch {
         };
         run.env("AGENT_DEVICE_STATE_DIR", &state).env("AGENT_DEVICE_HOME", state.join("home"));
         run.env("AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1").current_dir(self.phones.root.join("phones"));
-        let output = tokio::time::timeout(LONGEST, run.output()).await.context("It took longer than eight minutes.")??;
-        drop(unpacked);
-        let (said, errors) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        let text = said_once(&said, &errors);
-        ensure!(output.status.success(), "{}", if text.is_empty() { "It failed." } else { &text });
-        if command.kind == Kind::Acts
-            && let Some(at) = commands::touched(&said)
-        {
-            self.show_touch(at);
+        Ok(run)
+    }
+
+    /// Whoever watches sees where a finger goes down, and not only once everything has settled after it.
+    async fn show_ahead(&self, sdk: &Sdk, tools: &Tools, words: &[String]) -> bool {
+        let Some(place) = words.first().filter(|word| word.starts_with('@')) else { return false };
+        if self.phones.watched(&self.seen.phone.id).is_none() {
+            return false;
         }
-        Ok(Said::Text(if text.is_empty() { "Done.".into() } else { shortened(&text) }))
+        let asked = async {
+            let mut ask = self.program(sdk, tools, "get", &["attrs".into(), place.clone(), "--json".into()]).ok()?;
+            let output = tokio::time::timeout(Duration::from_secs(2), ask.output()).await.ok()?.ok()?;
+            let said: Value = serde_json::from_slice(&output.stdout).ok()?;
+            let rect = &said["data"]["node"]["rect"];
+            let part = |name: &str| rect[name].as_f64();
+            Some((part("x")? + part("width")? / 2.0, part("y")? + part("height")? / 2.0))
+        };
+        let Some(at) = asked.await else { return false };
+        self.show_touch(at);
+        true
     }
 
     /// Whoever watches sees where.

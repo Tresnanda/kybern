@@ -395,6 +395,10 @@ async fn read(
         };
         if passes {
             phones.person_was_here();
+            if input.is_deliberate() {
+                // What an agent saw before may be gone.
+                phones.line.another_was_here(&watched.id);
+            }
         }
         if took {
             watched.tell();

@@ -16,7 +16,7 @@ import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
 import { usePhones, usePhoneScreen } from './phones.ts'
 import { AgentsQuestion, PhoneSetup } from './PhoneSetup.tsx'
 import { RemotePicture, ScreenState, useRoom } from './Screen.tsx'
-import { askSetup, floatPhone, keepPhone, pickPhone, reconnect, shootPhone, startPhone, useRemote, useScreen } from './store.ts'
+import { askSetup, floatPhone, getRemote, keepPhone, landPhone, pickPhone, reconnect, shootPhone, startPhone, useRemote, useScreen } from './store.ts'
 
 /** Around the phone, which would otherwise touch the line above and the edges of the panel. */
 const MARGIN = 16
@@ -39,6 +39,8 @@ export function PhonePane({ thread, tab }: { thread: Thread; /** Unset in the ri
   const view = phoneView({ phones, hosts, picked: tab?.id ?? picked[key], need: asked[key], here })
   const shown = view.show === 'phone' ? view.phone.id : undefined
   useEffect(() => { if (shown && !tab?.id) keepPhone(key, shown) }, [shown, key, tab?.id])
+  // It is in one place at a time.
+  useEffect(() => { if (shown && getRemote().floating?.phoneId === shown) landPhone() }, [shown])
   const [ref, room] = useRoom()
   const own = (phone: Phone) => { if (tab && phone.id !== tab.id) { openTab(thread.id, { kind: 'phone', id: phone.id }, { leaf: tab.leafId }); closeTabAction(tab.leafId, tabKey({ kind: 'phone', id: tab.id })) } }
   const moves: PhoneMoves = {
