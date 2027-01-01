@@ -20,11 +20,15 @@ pub mod commands;
 pub mod hub;
 pub mod install;
 mod pictures;
+#[cfg(all(test, unix))]
+pub mod pretend;
 pub mod rpc;
 mod scrcpy;
 pub mod sdk;
 mod steer;
 pub mod stream;
+#[cfg(all(test, unix))]
+mod stream_tests;
 mod wire;
 
 use std::collections::HashMap;
@@ -34,7 +38,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use kybern_protocol::{Phone, PhoneNeed, PhoneState, PhonesListResult, PhonesState, Problem, ProblemKind, phone_subjects};
+use kybern_protocol::{
+    Phone, PhoneNeed, PhoneOpenedNotification, PhoneState, PhonesListResult, PhonesState, Problem, ProblemKind, phone_subjects,
+};
 use kybern_store::Store;
 
 use self::hub::Hub;
@@ -101,6 +107,7 @@ pub struct Phones {
     agents: agent::Agents,
     away: Mutex<HashMap<kybern_protocol::ThreadId, String>>,
     person: Mutex<Option<Instant>>,
+    opened: tokio::sync::broadcast::Sender<PhoneOpenedNotification>,
 }
 
 impl Shared for Phones {
@@ -140,7 +147,17 @@ impl Phones {
             agents: Default::default(),
             away: Default::default(),
             person: Default::default(),
+            opened: tokio::sync::broadcast::channel(8).0,
         }
+    }
+
+    /// Phones that agents open, here and elsewhere, for the clients that are connected.
+    pub fn subscribe_opened(&self) -> tokio::sync::broadcast::Receiver<PhoneOpenedNotification> {
+        self.opened.subscribe()
+    }
+
+    pub fn tell_opened(&self, opened: PhoneOpenedNotification) {
+        let _ = self.opened.send(opened);
     }
 
     fn person_was_here(&self) {

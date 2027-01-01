@@ -564,6 +564,13 @@ export interface PhonesListResult {
   /** Whether agents may use the phones of this machine. Unset: nobody was asked yet, and they may not. */
   agents?: boolean;
 }
+/** An agent opened a phone: it can be watched beside the chat. Without `machine_id` it is one of the machine that says so. */
+export const PHONE_OPENED_NOTIFICATION = "phones.opened";
+export interface PhoneOpenedNotification {
+  thread_id: ThreadId;
+  machine_id?: string;
+  phone: string;
+}
 export interface PhoneSettings {
   agents?: boolean;
 }

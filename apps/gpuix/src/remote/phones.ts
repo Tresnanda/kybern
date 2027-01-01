@@ -5,7 +5,7 @@ import { useEffect } from 'react'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { asError, problemOf } from '../../../../packages/kybern-client/src/problem.ts'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
-import { PHONES_FEATURE, type PhonesListResult, type Problem } from '../../../../packages/kybern-client/src/types.ts'
+import { PHONES_FEATURE, type PhoneOpenedNotification, type PhonesListResult, type Problem } from '../../../../packages/kybern-client/src/types.ts'
 import { attachToComposer } from '../composer/store.ts'
 import { isMachineAway, machineLive } from '../machines/away.ts'
 import { machineHub } from '../machines/index.ts'
@@ -96,6 +96,9 @@ function meet() {
   }
   publish()
 }
+
+/** What the app calls a phone of the machine behind `client`, or of the one it names. */
+export function phoneIdOf({ machine_id, phone }: PhoneOpenedNotification, from: string | undefined): string { return `${machine_id ?? from ?? localId()}/${phone}` }
 
 /** Keeps the phones of every machine known for as long as something shows them. */
 export function usePhones(on = true) {

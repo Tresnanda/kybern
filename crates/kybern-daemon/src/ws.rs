@@ -687,6 +687,7 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     let mut workspace_progress = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_workspace_progress());
     let mut spaces = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_spaces());
     let mut preview_requests = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_preview_requests());
+    let mut phones_opened = ctx.principal.has(Scope::OrchestrationRead).then(|| state.phones.subscribe_opened());
     let mut request_progress = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.requests().subscribe());
     let mut remote_children = ctx.principal.has(Scope::OrchestrationRead).then(|| state.orchestrator.subscribe_remote_children());
     // Only the local desktop app attaches as the updater of this machine's app (ADE-125); the notice names one connection.
@@ -904,6 +905,18 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
                     Ok(request) => { let _ = ctx.out.notify(kybern_protocol::methods::PREVIEW_OPEN_REQUESTED_NOTIFICATION, request).await; }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => preview_requests = None,
+                }
+            }
+            opened = async {
+                match phones_opened.as_mut() {
+                    Some(opened) => opened.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match opened {
+                    Ok(opened) => { let _ = ctx.out.notify(kybern_protocol::PHONE_OPENED_NOTIFICATION, opened).await; }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => phones_opened = None,
                 }
             }
             updated = async {

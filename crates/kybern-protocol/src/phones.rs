@@ -162,6 +162,17 @@ pub struct PhonesFixResult {
     pub url: Option<String>,
 }
 
+/// Pushed to clients when an agent opens a phone, so that it can be watched beside the chat. Not persisted.
+pub const PHONE_OPENED_NOTIFICATION: &str = "phones.opened";
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PhoneOpenedNotification {
+    pub thread_id: crate::ThreadId,
+    /// The machine that has the phone. Unset: this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
+    pub phone: String,
+}
+
 /// Phones beside the chat.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]

@@ -89,6 +89,11 @@ impl Sdk {
         sdk
     }
 
+    #[cfg(test)]
+    pub fn with_xcrun(xcrun: PathBuf) -> Self {
+        Self { developer: xcrun.parent().map(Into::into), xcrun: Some(xcrun), ..Self::default() }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.adb.is_none() && self.xcrun.is_none()
     }

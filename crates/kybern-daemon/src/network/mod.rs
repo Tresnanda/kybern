@@ -506,15 +506,24 @@ impl Network {
         list
     }
 
-    /// List or drop a feature that depends on this machine's state right now. Presence carries the
-    /// change at its next heartbeat.
+    /// List or drop a feature that depends on this machine's state right now, and tell the machines that are connected.
     pub fn set_dynamic_feature(&self, feature: &'static str, on: bool) {
         let changed = {
             let mut list = self.lock(&self.dynamic_features);
             if on { list.insert(feature) } else { list.remove(feature) }
         };
         if changed {
+            self.tell_presence();
             self.wake();
+        }
+    }
+
+    fn tell_presence(&self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let presence = serde_json::to_value(self.presence()).unwrap_or_default();
+        for link in self.peers.links() {
+            let presence = presence.clone();
+            runtime.spawn(async move { link.notify("peer.presence", presence).await });
         }
     }
 

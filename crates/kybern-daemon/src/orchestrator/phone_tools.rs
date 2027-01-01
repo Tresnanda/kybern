@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use futures::future::BoxFuture;
-use kybern_protocol::features;
+use kybern_protocol::{PhoneOpenedNotification, features};
 use serde_json::{Value, json};
 
 use super::*;
@@ -70,11 +70,12 @@ fn placed(phone: &str) -> (Option<&str>, &str) {
     }
 }
 
-fn place(list: &mut Value, machine: &str) {
+/// `called`: what an id says for the machine, which has this name.
+fn place(list: &mut Value, called: &str, name: &str) {
     for phone in list["phones"].as_array_mut().into_iter().flatten() {
         if let Some(id) = phone["id"].as_str() {
-            phone["id"] = format!("{machine}/{id}").into();
-            phone["machine"] = machine.into();
+            phone["id"] = format!("{called}/{id}").into();
+            phone["machine"] = name.into();
         }
     }
 }
@@ -121,6 +122,9 @@ impl Orchestrator {
             // The one it opened last, wherever that is.
             None => self.inner.phones.away(thread.id),
         };
+        if let (agent::OPEN, Some(phone), None) = (name, arguments["phone"].as_str(), &thread.inbound) {
+            self.show_phone(thread, machine.as_deref(), phone);
+        }
         let Some(machine) = machine else {
             self.inner.phones.went_to(thread.id, None);
             return self.phone_here(thread, turn_id, live, name, arguments).await;
@@ -128,6 +132,22 @@ impl Orchestrator {
         ensure!(thread.inbound.is_none(), "This phone is on a third machine.");
         self.inner.phones.went_to(thread.id, Some(machine.clone()));
         self.phone_there(thread, &machine, name, arguments).await
+    }
+
+    /// The person can watch the phone that an agent opens, beside the chat. One that they have to allow first isn't shown yet.
+    fn show_phone(&self, thread: &Thread, machine: Option<&str>, phone: &str) {
+        if phone.starts_with("adb:") {
+            return;
+        }
+        let id = |name: &str| {
+            let targets = self.remote_hub()?.targets();
+            targets.into_iter().find(|target| target.id == name || target.name.eq_ignore_ascii_case(name)).map(|target| target.id)
+        };
+        let machine_id = match machine.map(id) {
+            Some(None) => return,
+            machine => machine.flatten(),
+        };
+        self.inner.phones.tell_opened(PhoneOpenedNotification { thread_id: thread.id, machine_id, phone: phone.to_owned() });
     }
 
     async fn phone_list(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, arguments: Value) -> Result<Value> {
@@ -139,15 +159,22 @@ impl Orchestrator {
             if thread.sandbox.is_some() {
                 // The sandbox has one of its own, perhaps, and tells them apart by this.
                 let name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_else(|| "home".into());
-                place(&mut list, &name);
+                place(&mut list, &name, &name);
             }
             Some(list)
         };
         let machines = self.phone_machines(thread);
+        let own = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_default();
+        // By its name, unless another one has it too.
+        let called = |target: &remote_delegation::RemoteTarget| {
+            let same = machines.iter().filter(|one| one.name.eq_ignore_ascii_case(&target.name)).count();
+            let clear = same == 1 && !target.name.eq_ignore_ascii_case(&own) && !target.name.contains(['/', ':']);
+            if clear { target.name.clone() } else { target.id.clone() }
+        };
         let there = machines.iter().map(|target| async move {
-            let asked = self.phone_there(thread, &target.name, agent::LIST, json!({}));
+            let asked = self.phone_there(thread, &target.id, agent::LIST, json!({}));
             let mut list = tokio::time::timeout(SAYS, asked).await.ok()?.ok()?;
-            place(&mut list, &target.name);
+            place(&mut list, &called(target), &target.name);
             Some(list)
         });
         let (here, there) = tokio::join!(here, futures::future::join_all(there));
@@ -397,7 +424,7 @@ mod tests {
         assert_eq!(placed("avd:Pixel_6"), (None, "avd:Pixel_6"));
         assert_eq!(placed("adb:10.0.0.2:5555/x"), (None, "adb:10.0.0.2:5555/x"), "a phone's own id");
         let mut list = json!({ "phones": [{ "id": "sim:A" }] });
-        place(&mut list, "Mac Studio");
+        place(&mut list, "Mac Studio", "Mac Studio");
         assert_eq!(list["phones"][0]["id"], "Mac Studio/sim:A");
     }
 

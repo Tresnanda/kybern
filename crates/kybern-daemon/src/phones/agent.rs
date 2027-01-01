@@ -489,7 +489,7 @@ const HOW: &str = "Send commands with kybern_phone_use. open <bundle-or-package-
                    apps lists ids. Act on refs with --settle, which returns what changed: press @e4 --settle, fill @e5 \"text\" --settle, scroll down --settle, back. \
                    snapshot -i reads the screen again, wait text \"Saved\" and is visible 'label=\"Cart\"' check it, screenshot shows it. Also longpress, type, gesture, alert accept, \
                    settings appearance dark, orientation landscape-left, install <path>, logs start and logs show. \
-                   Refs change with the screen: use those of the last answer.";
+                   After --settle only the refs it lists are good: take snapshot -i for others.";
 
 /// The commands of one call, and what they need.
 struct Batch {
@@ -609,7 +609,7 @@ impl Batch {
         let output = tokio::time::timeout(LONGEST, run.output()).await.context("It took longer than eight minutes.")??;
         drop(unpacked);
         let (said, errors) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        let text = [said.trim(), errors.trim()].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
+        let text = said_once(&said, &errors);
         ensure!(output.status.success(), "{}", if text.is_empty() { "It failed." } else { &text });
         if command.kind == Kind::Acts
             && let Some(at) = commands::touched(&said)
@@ -645,6 +645,13 @@ impl Batch {
         }
         Ok(())
     }
+}
+
+/// What the program said, which it says twice when it fails, without the files it keeps for itself.
+fn said_once(said: &str, errors: &str) -> String {
+    let more = errors.lines().filter(|line| !said.lines().any(|known| known == *line));
+    let lines = said.lines().chain(more).filter(|line| !["Log: ", "Session state: "].iter().any(|own| line.starts_with(own)));
+    lines.collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 fn shortened(text: &str) -> String {

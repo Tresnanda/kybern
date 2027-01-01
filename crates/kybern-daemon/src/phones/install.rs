@@ -59,6 +59,11 @@ pub struct Tools {
 }
 
 impl Tools {
+    #[cfg(test)]
+    pub fn at(node: PathBuf, home: PathBuf) -> Self {
+        Self { node, home }
+    }
+
     pub fn hub(&self) -> PathBuf {
         self.home.join("node_modules/expo-device-hub/dist/server/cli.mjs")
     }

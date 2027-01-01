@@ -774,3 +774,72 @@ async fn settings_and_messages_aimed_at_an_inbound_thread_are_refused_with_a_pro
     let after = p.b.state.store.thread_get(inbound).unwrap().unwrap();
     assert_eq!((after.permission_mode, after.model), (before.permission_mode, before.model));
 }
+
+/// Machine b becomes a Mac with a simulator, and its person let agents use phones or not.
+#[cfg(unix)]
+async fn b_has_an_iphone(p: &Pair, agents: Option<bool>) -> crate::phones::pretend::Mac {
+    let mac = crate::phones::pretend::Mac::for_daemon(&p.b.state.phones).await;
+    let mut settings = p.b.state.settings.get();
+    settings.phones.agents = agents;
+    p.b.state.settings.set(settings).unwrap();
+    let offers = p.b.state.phones.offers_agents();
+    p.b.state.network.set_dynamic_feature(kybern_protocol::features::PHONES_AGENTS_V1, offers);
+    mac
+}
+
+fn told(answer: &serde_json::Value) -> String {
+    crate::computer::content_blocks(answer).iter().filter_map(|block| block["text"].as_str().map(str::to_owned)).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_uses_the_phone_of_another_machine_with_what_runs_on_its_own() {
+    let Some(mut p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    let mac = b_has_an_iphone(&p, Some(true)).await;
+    let began = std::time::Instant::now();
+    let phone = loop {
+        let list = p.tool("kybern_phone_list", json!({})).await.unwrap();
+        if let Some(phone) = list["phones"].as_array().and_then(|phones| phones.first()) {
+            break phone["id"].as_str().unwrap().to_owned();
+        }
+        assert!(began.elapsed() < WAIT, "{list} {:?}", p.a.state.network.peers.status(&p.b.id()).presence);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(phone.ends_with(crate::phones::pretend::PHONE) && phone.contains('/'), "it says its machine: {phone}");
+
+    // A page that only a serves, on a's own loopback, and a file that only a has.
+    let page = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = page.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(page, axum::Router::new().fallback(|| async { "the shop of a" })).await });
+    std::fs::write(std::path::Path::new(&p.parent.cwd).join("shop.apk"), "an app that was built on a").unwrap();
+
+    let opened = p.tool("kybern_phone_open", json!({ "phone": phone })).await.unwrap();
+    assert_eq!(opened["state"], "on", "{opened}");
+    let commands = json!({ "commands": [format!("open http://localhost:{port}/cart"), "snapshot -i", "press @e4 --settle"] });
+    let said = told(&p.tool("kybern_phone_use", commands).await.unwrap());
+    assert!(said.contains("the shop of a"), "{said}");
+    assert!(!said.contains("didn't run"), "{said}");
+    let installed = told(&p.tool("kybern_phone_use", json!({ "commands": ["install shop.apk"] })).await.unwrap());
+    assert!(installed.contains("an app that was built on a"), "{installed}");
+    assert!(std::fs::read_dir(mac.folder()).is_ok());
+
+    // b goes away in the middle: the agent hears it, and doesn't wait for ever.
+    p.b.stop();
+    let gone = tokio::time::timeout(Duration::from_secs(40), p.tool("kybern_phone_use", json!({ "commands": ["snapshot -i"] }))).await;
+    let gone = gone.expect("it ends").unwrap_err().to_string();
+    assert!(!gone.contains("panicked") && gone.len() > 10, "{gone}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phones_are_kept_from_agents_until_the_person_allows_it() {
+    let Some(p) = Pair::new().await else { return };
+    p.set_mode(PermissionMode::FullAccess);
+    for answer in [None, Some(false)] {
+        let _mac = b_has_an_iphone(&p, answer).await;
+        let no = p.on_b("kybern_phone_open", json!({ "phone": crate::phones::pretend::PHONE })).await.unwrap_err().to_string();
+        assert!(no.contains("Agents may not use phones"), "{no}");
+        assert_eq!(p.tool("kybern_phone_list", json!({})).await.unwrap()["phones"], json!([]));
+    }
+}
