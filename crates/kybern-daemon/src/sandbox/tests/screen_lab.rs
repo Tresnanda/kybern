@@ -8,6 +8,8 @@
 //! KYBERN_DATA_DIR=/tmp/lab … pnpm dev
 //! ```
 //!
+//! Without `KYBERN_SCREEN_DISPLAY` the box has the screen of this machine, where that is a sandbox itself: the real one.
+//!
 //! A message is a script for the agent ([`crate::sandbox::fake`]): `runs xdotool …` makes it one that uses the screen, and
 //! `running …`, then `wait forever`, keeps a command and its turn going until it is stopped.
 //!

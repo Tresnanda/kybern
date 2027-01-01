@@ -69,6 +69,11 @@ fn overridden() -> Option<String> {
     std::env::var(OVERRIDE).ok().filter(|display| is_display(display))
 }
 
+/// The machine that runs the tests may have a screen, and it isn't theirs. Only the lab (`sandbox/tests/screen_lab.rs`) asks for it.
+fn in_tests() -> bool {
+    cfg!(test) && overridden().is_none() && std::env::var_os("KYBERN_SCREEN_LAB").is_none()
+}
+
 fn is_display(display: &str) -> bool {
     display.strip_prefix(':').is_some_and(|number| (1..=5).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit()))
 }
@@ -88,8 +93,7 @@ fn runs(display: &str) -> bool {
 
 /// Whose screen the threads of this box see, without starting anything.
 pub fn kind() -> Option<SandboxScreen> {
-    // The machine that runs the tests may have a screen, and it isn't theirs.
-    if cfg!(test) {
+    if in_tests() {
         return Some(SandboxScreen::Shared);
     }
     if !cfg!(target_os = "linux") {
@@ -117,7 +121,7 @@ pub enum Driver {
 /// computer-use agents"), and CuaDriver can't click into one window under Wayland. t3os gives Claude Code and Codex a server of its own,
 /// `desktop`, with a screen for each session.
 pub fn driver() -> Option<Driver> {
-    if cfg!(test) && overridden().is_none() || !cfg!(target_os = "linux") {
+    if in_tests() || !cfg!(target_os = "linux") {
         return None;
     }
     let direct = |display: String| Path::new(CUA_DRIVER).exists().then_some(Driver::Direct { display });
@@ -161,7 +165,7 @@ pub fn shared() -> Option<String> {
     if let Some(display) = overridden() {
         return Some(display);
     }
-    if cfg!(test) {
+    if in_tests() {
         return Some(":0".into());
     }
     if Path::new(INSTABOX_WAYLAND).exists() {
@@ -178,7 +182,7 @@ pub fn shared() -> Option<String> {
 
 /// A person took control of this screen in instabox's own viewer, or here.
 pub fn person_at_instabox(key: &str) -> bool {
-    if overridden().is_some() || cfg!(test) || !matches!(key, ":1" | "wayland") || !Path::new(INSTABOX).exists() {
+    if overridden().is_some() || in_tests() || !matches!(key, ":1" | "wayland") || !Path::new(INSTABOX).exists() {
         return false;
     }
     let lock = std::fs::read_to_string(runtime_dir().join("instabox-control")).unwrap_or_default();
@@ -235,7 +239,7 @@ fn own_in(root: &Path, session: &str) -> Option<String> {
 
 /// The screen a thread sees, running. `size` is how large a new one should be.
 pub async fn find(session: Option<&str>, size: Option<(u16, u16)>) -> Result<Target> {
-    if cfg!(test) && overridden().is_none() {
+    if in_tests() {
         bail!("tests have no screen");
     }
     if let Some(display) = overridden() {
