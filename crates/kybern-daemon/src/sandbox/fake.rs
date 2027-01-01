@@ -1041,6 +1041,9 @@ fn text_frame(text: &str) -> Vec<u8> {
 
 // ---- the agent ----
 
+/// A steered message by its id, and where its agent says what became of it.
+type UnreadSteer = (String, mpsc::Sender<DriverEvent>);
+
 /// The agent of every fake box. A message is a script, one step in each line:
 ///
 /// - `say <text>`: a message with it, streamed in pieces.
@@ -1062,7 +1065,7 @@ pub struct Script {
     logins: Arc<Mutex<Vec<Option<Login>>>>,
     forgetful: Arc<AtomicBool>,
     /// The messages put into a running turn that its agent hasn't read, while it keeps them.
-    unread: Arc<Mutex<Option<Vec<(String, mpsc::Sender<DriverEvent>)>>>>,
+    unread: Arc<Mutex<Option<Vec<UnreadSteer>>>>,
     /// Boxes come without agents. Holds the programs an installer finds there.
     missing: Arc<Mutex<Option<PathBuf>>>,
 }
