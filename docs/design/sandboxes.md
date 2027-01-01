@@ -670,7 +670,8 @@ web view ──loopback relay (another machine's page only)──> home daemon �
   tools is the CuaDriver that the box came with (`computer/cua/sandbox.rs`), one for the box, started by the first call and stopped after
   ten minutes; in an instabox through instabox's wrapper. Kybern installs none. The set leaves out `help` and `note`, the `mode` and
   the `menu` step: 4 KB instead of 6, where CuaDriver's own 66 tools are 229 KB. An agent's calls run one after the other, because models send several at once
-  and each tells what changed in the window. Where Codex and OpenCode have instabox's `computer-use`, it is switched off for the session, so nobody has two.
+  and each tells what changed in the window. On Linux CuaDriver acts where an element was when the window was last read, and it lists the elements
+  of all windows of an app for each of them, so the window is read again before a step that names an element, and the other windows' elements are left out. Where Codex and OpenCode have instabox's `computer-use`, it is switched off for the session, so nobody has two.
 
   | Box | The tools |
   | --- | --- |
@@ -682,9 +683,10 @@ web view ──loopback relay (another machine's page only)──> home daemon �
 - **One agent at a time** (`turns.rs`, a value without a clock). An agent that acts has the screen; the others wait for 45 seconds and
   are then told who has it. It is free when that agent's turn ends or after a minute without an action, and who waited first is next.
   A person comes before all of them, also between two steps of one call, and the agent that they interrupted goes on first. Who had to
-  wait does nothing and looks again, because its picture is old. Looking needs no turn. Nothing of this is stored, so after a crash or a
+  wait does nothing and looks again, because its picture is old; so does an action that it decided on before somebody else used the
+  screen. Looking needs no turn, and opening a page needs no second look. Nothing of this is stored, so after a crash or a
   restart the screen is free. Claude Code says which call of the conversation a tool call is, so its subagents take turns too;
-  their shell commands can't be told apart and count as the main agent's.
+  their shell commands can't be told apart and count as the main agent's. They run in the background, and one lets go when its task ends.
 - **Agents wait** (`hold.rs`): commands such as `xdotool` come first on the `PATH` of every session in a box as a script that asks
   the box daemon (`kybern screen-turn`), and does nothing and says why when it isn't their turn. instabox's own tools are held through
   its lock, and who takes control in instabox's viewer holds Kybern's agents too. A program that talks to X11 or the compositor itself,
@@ -701,7 +703,8 @@ web view ──loopback relay (another machine's page only)──> home daemon �
 - **The client** (`remote/stream/stream.ts` has the contract) is one page in a web view. It decodes with the web view's own decoder
   on macOS and Windows, and with `decoder/h264.wasm` on Linux and wherever the other one fails. It knows nothing of sandboxes.
 
-`sandbox/tests/screen_lab.rs` runs a home machine and a box around a real display, for the desktop app to connect to.
+`sandbox/tests/screen_lab.rs` runs a home machine and a box around a real display, for the desktop app to connect to. In a
+sandbox, without `KYBERN_SCREEN_DISPLAY`, that is the sandbox's own.
 
 ## What a box may send
 
