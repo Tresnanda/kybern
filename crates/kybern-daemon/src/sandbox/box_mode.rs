@@ -222,6 +222,8 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
     let queue = tokio::spawn(crate::drain_queues(state.clone()));
     let storage = tokio::spawn(crate::storage::run(state.clone()));
     let agents = tokio::spawn(crate::screen::watch_agents(state.clone()));
+    // Finds the phone of an Android box, without which its agents get no phone tools.
+    let phones = tokio::spawn(crate::phones::run(state.clone()));
     let app = router(state.clone());
     let shutdown = state.shutdown.clone();
     let server = tokio::spawn(async move {
@@ -238,6 +240,7 @@ pub async fn serve(state: &AppState, listener: tokio::net::TcpListener) -> Resul
         queue.abort();
         storage.abort();
         agents.abort();
+        phones.abort();
     });
     let started =
         BoxStarted { port: addr.port(), token: state.bootstrap_token.clone(), identity: state.environment_id.clone(), older: None };

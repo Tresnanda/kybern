@@ -83,8 +83,9 @@ try() {
   case "$system" in omarchy) wants='ID=arch' ;; t3os) wants='ID=ubuntu' ;; *) wants='ID=debian' ;; esac
   local look='. /etc/os-release; echo "ID=$ID"; for t in git gh node npm curl jq unzip python3; do command -v $t >/dev/null && echo "has-$t" || echo "LACKS-$t"; done; echo kept > proof.txt'
   [ "$system" != android ] || look="$look; sleep 25; adb connect 127.0.0.1:5555 >/dev/null; adb shell getprop ro.build.version.release | sed 's/^/ANDROID=/'"
+  local tools=''; [ "$system" != android ] || tools=' Before that word, write PHONE-TOOLS=yes if you have a tool whose name ends in phone_open, else PHONE-TOOLS=no.'
   id="$(k new -p "$project" --sandbox instabox --new-sandbox --size "$size" --system "$system" --mode full-access --detach \
-    "Run this one command in a shell and answer with exactly what it prints, then the word FINISHED: $look")" || return 1
+    "Run this one command in a shell and answer with exactly what it prints, then the word FINISHED.$tools The command: $look")" || return 1
   id="$(grep -oE '[0-9a-f]{8}-[0-9a-f-]{27}' <<<"$id" | head -1)"
   echo "$system: thread $id"
   until_stage "$id" working 900 && answered "$id" FINISHED 300 || return 1
@@ -93,6 +94,7 @@ try() {
   grep -q "$wants" <<<"$said" || { echo "  expected $wants"; return 1; }
   ! grep -q LACKS- <<<"$said" || return 1
   [ "$system" != android ] || grep -q 'ANDROID=[0-9]' <<<"$said" || { echo "  no phone"; return 1; }
+  [ "$system" != android ] || grep -q 'PHONE-TOOLS=yes' <<<"$said" || { echo "  the agent has no phone tools"; return 1; }
   local stored; stored="$(box "$id" system)"
   [ "${stored:-standard}" = "$system" ] || { echo "  Kybern has it as ${stored:-standard}"; return 1; }
   for _ in $(seq 1 60); do [ "$(box "$id" status)" = idle ] && break; sleep 1; done
