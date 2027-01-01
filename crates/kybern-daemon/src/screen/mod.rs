@@ -22,6 +22,7 @@
 //!
 //! Nothing here writes to the log what a person typed, copied or sees.
 
+mod awake;
 pub mod control;
 pub mod display;
 mod engine;
@@ -47,6 +48,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message as EngineMessage;
 
+use self::awake::Awake;
 use self::control::{Agent, Control, Viewer};
 use self::display::{Looks, Target};
 use self::engine::{Engine, Stream};
@@ -374,7 +376,7 @@ impl Screens {
         let alone = one.lock_owned().await;
         // Somebody used the screen after the agent decided on this.
         anyhow::ensure!(does != Does::Acts || !self.others_since(&key, since), LOOK_AGAIN);
-        Ok(MyTurn { screens: self, store, key, who, _alone: alone })
+        Ok(MyTurn { screens: self, store, _awake: Awake::of(&key), key, who, _alone: alone })
     }
 
     /// The call as the conversation has it: since when, and the subagent that it is from, by the call that started that. Only Claude
@@ -410,6 +412,7 @@ pub struct MyTurn<'a> {
     key: String,
     who: Who,
     _alone: tokio::sync::OwnedMutexGuard<()>,
+    _awake: Awake,
 }
 
 impl MyTurn<'_> {
@@ -554,6 +557,7 @@ impl Screen {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut changed = self.changed.subscribe();
         let mut kept: Option<Instant> = None;
+        let _awake = Awake::of(self.target.key());
         loop {
             tokio::select! {
                 _ = state.shutdown.cancelled() => break,

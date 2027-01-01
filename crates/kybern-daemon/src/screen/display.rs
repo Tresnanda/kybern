@@ -70,7 +70,7 @@ fn overridden() -> Option<String> {
 }
 
 /// The machine that runs the tests may have a screen, and it isn't theirs. Only the lab (`sandbox/tests/screen_lab.rs`) asks for it.
-fn in_tests() -> bool {
+pub(super) fn in_tests() -> bool {
     cfg!(test) && overridden().is_none() && std::env::var_os("KYBERN_SCREEN_LAB").is_none()
 }
 

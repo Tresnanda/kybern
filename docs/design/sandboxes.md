@@ -651,6 +651,7 @@ web view ──loopback relay (another machine's page only)──> home daemon �
 
 - **`ThreadSandbox.screen`** says that the box has one: `shared` by its threads, or each agent session's `own` (t3os). Without
   it a client offers no Desktop. `display.rs` has the table of systems.
+  instabox's Xvnc redraws about twice a second while it has no viewer, so `awake.rs` is one, without pictures or input.
 - **Tickets.** `sandbox.screen.open` (read) gives one to watch with; `sandbox.screen.control` (operate) lets that ticket use the
   mouse, the keyboard, the clipboard and drop files. The home daemon looks at it again every 2 seconds, so a revoked device
   or a closed thread stops seeing the screen. A ticket reaches the stream and `/file` and no other address or port of the box.
