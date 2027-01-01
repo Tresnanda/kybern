@@ -148,6 +148,12 @@ export function phoneGroups(phones: readonly Phone[], hosts: readonly PhoneHost[
   return [...(running.length ? [{ id: 'running', label: 'Running', phones: running }] : []), ...rest]
 }
 
+/** What to say while a phone starts. One on a cloud Mac waits for that first. */
+export const startWords = (phone: Phone): { title: string; body?: string } => ({
+  title: `Starting ${phone.name}`,
+  ...(phone.place.asleep && phone.place.price ? { body: 'Its Mac takes a few minutes.' } : phone.fresh ? { body: 'The first start takes longer.' } : {}),
+})
+
 /** The machines that have no phones to show yet: they stand at the end of the list, so nothing above moves when one answers. */
 export const waitingHosts = (hosts: readonly PhoneHost[]): readonly PhoneHost[] => hosts.filter((host) => host.state !== 'ready')
 

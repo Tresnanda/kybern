@@ -18,7 +18,7 @@ import { getState, localClient, machineOfThreadId, threadClientOrNull, useApp } 
 import { tabKey } from '../tabs/model.ts'
 import { useTheme } from '../ui.tsx'
 import { REMOTE_ICONS } from './icons.ts'
-import { floatSize, pickedPhone, type Phone } from './model.ts'
+import { floatSize, pickedPhone, startWords, type Phone } from './model.ts'
 import { phoneIdOf, usePhones, usePhoneScreen } from './phones.ts'
 import { RemotePicture, ScreenState } from './Screen.tsx'
 import { floatPhone, keepPhone, landPhone, useRemote, useScreen } from './store.ts'
@@ -77,7 +77,7 @@ function Float({ phone, threadId }: { phone: Phone; threadId: string }) {
   return <Floating insetEnd={insetEnd} defaultCorner="bottom-end" onCornerChange={setCorner} storageKey={CORNER} testId="phone-mini" width={size.width} height={size.height} overlayDrag radius={12} cardStyle={MINI_CARD(t)}>
     <div onMouseEnter={() => setOverBody(true)} onMouseLeave={() => setOverBody(false)} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0, position: 'relative' }}>
       {live ? <RemotePicture id={phone.id} screen={screen} name={phone.name} room={{ width: size.width - 2, height: size.height - 2 }} radius={11} touch watch />
-        : <ScreenState testId="phone-mini-state" icon={REMOTE_ICONS.phone} title={!screen || screen.phase === 'off' ? 'Off' : screen.phase === 'lost' || screen.phase === 'blank' ? 'No picture' : 'Connecting'} busy={screen?.phase === 'starting' || screen?.phase === 'connecting'} />}
+        : <ScreenState testId="phone-mini-state" icon={REMOTE_ICONS.phone} {...(screen?.phase === 'starting' ? startWords(phone) : { title: !screen || screen.phase === 'off' ? 'Off' : screen.phase === 'lost' || screen.phase === 'blank' ? 'No picture' : 'Connecting' })} busy={screen?.phase === 'starting' || screen?.phase === 'connecting'} />}
       {(hover || shown) && <MiniChrome title={phone.name} otherThread={selected === threadId ? undefined : title} revealed={hover} onHover={setOverHeader}>
         <IconButton icon={N.panelRight} size="sm" testId="phone-mini-return" label="Return to panel" onClick={back} />
         <IconButton icon={N.x} size="sm" testId="phone-mini-close" label="Close phone" onClick={landPhone} />

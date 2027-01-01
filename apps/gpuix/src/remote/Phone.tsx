@@ -12,7 +12,7 @@ import { closeTabAction, openTab } from '../tabs/open.ts'
 import { tabKey } from '../tabs/model.ts'
 import { ink, useTheme } from '../ui.tsx'
 import { REMOTE_ICONS } from './icons.ts'
-import { phoneView, pickedPhone, pictureRect, type Phone, type Size } from './model.ts'
+import { phoneView, pickedPhone, pictureRect, startWords, type Phone, type Size } from './model.ts'
 import { phoneHome } from './open.ts'
 import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
 import { isHere, usePhones, usePhoneScreen } from './phones.ts'
@@ -78,7 +78,7 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
     <div style={{ position: 'absolute', left: -1, top: -1, width: rect.width + 2, height: rect.height + 2, borderRadius: radius + 1, borderWidth: 1, borderColor: color, pointerEvents: 'none' }} />
     {shown && screen && <RemotePicture id={phone.id} screen={screen} name={phone.name} room={rect} radius={radius} touch />}
     {phase === 'off' && <ScreenState testId="phone-off" icon={REMOTE_ICONS.phone} title={`${phone.name} is off`} body={phone.place.asleep && phone.place.price ? `It costs ${phone.place.price} while it’s on.` : undefined} action={{ label: 'Start', onClick: () => startPhone(phone.id) }} />}
-    {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} title={`Starting ${phone.name}`} body={phone.place.asleep && phone.place.price ? 'Its Mac takes a few minutes.' : phone.fresh ? 'The first start takes longer.' : undefined} busy />}
+    {phase === 'starting' && <ScreenState testId="phone-starting" icon={REMOTE_ICONS.phone} {...startWords(phone)} busy />}
     {phase === 'connecting' && <ScreenState testId="phone-connecting" icon={REMOTE_ICONS.phone} title="Connecting" busy />}
     {phase === 'reconnecting' && <ScreenState testId="phone-reconnecting" icon={REMOTE_ICONS.phone} title="Reconnecting" busy />}
     {phase === 'failed' && <FailedPhone phone={phone} error={screen?.error} />}

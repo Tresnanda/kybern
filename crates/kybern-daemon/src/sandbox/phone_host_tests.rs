@@ -151,7 +151,12 @@ async fn a_mac_that_nobody_uses_stops() {
     world.call("phones.start", json!({ "phone": phone })).await;
     world.iphone_is(box_id, "on").await;
     let _open = world.watches(&client, &phone).await;
+    let stopping = world.service.hold(Op::Sleep);
     world.call("phones.stop", json!({ "phone": phone })).await;
+    stopping.reached().await;
+    world.eventually("its daemon is gone", async || world.home.state.sandboxes.open_link(box_id).is_none()).await;
+    assert_eq!(world.iphones(box_id).await[0]["state"], "off", "it doesn't start again");
+    stopping.go();
     world.mac_stops(box_id).await;
     let spent = world.call("sandboxes.cost", json!({})).await;
     assert!(spent["sandboxes"][0]["cost"]["running_seconds"].as_i64().unwrap() > 50 * 60, "its time is counted: {spent}");

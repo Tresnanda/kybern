@@ -67,11 +67,13 @@ struct Use {
     agents: HashMap<ThreadId, DateTime<Utc>>,
     /// Its last phone was turned off.
     over: bool,
+    /// It was needed no more when it was looked at last, so it is on its way off.
+    ends: bool,
 }
 
 impl Use {
     fn new(now: DateTime<Utc>) -> Self {
-        Self { watching: 0, left: now, touched: now, agents: HashMap::new(), over: false }
+        Self { watching: 0, left: now, touched: now, agents: HashMap::new(), over: false, ends: false }
     }
 
     fn is_needed(&self, now: DateTime<Utc>, works: impl Fn(ThreadId) -> bool) -> bool {
@@ -293,7 +295,9 @@ pub fn in_use(state: &AppState, row: &SandboxBoxRow, alone: Option<Alone>) -> Op
                 thread
                     .is_none_or(|one| one.inbound.is_some() || matches!(one.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval))
             };
-            macs.change(row.id, now, |used| used.clone()).is_needed(now, works)
+            let needed = macs.change(row.id, now, |used| used.clone()).is_needed(now, works);
+            macs.change(row.id, now, |used| used.ends = !needed);
+            needed
         }
         _ => {
             lock(&macs.0).remove(&row.id);
@@ -399,11 +403,16 @@ pub fn list(state: &AppState, open: bool) -> Vec<Phone> {
     }
     let runs = |row: &SandboxBoxRow| row.state == SandboxBoxState::Awake && ahead::stage(row) == Some(SandboxAheadStage::Ready);
     let said = |row: &SandboxBoxRow| if runs(row) { boxes::ask(state, row.id, open) } else { None };
-    all(&state.store).iter().flat_map(|row| phones(row, said(row).as_ref())).collect()
+    all(&state.store).iter().flat_map(|row| phones(row, said(row).as_ref(), goes_off(state, row.id))).collect()
+}
+
+/// It still runs, and is being stopped.
+fn goes_off(state: &AppState, box_id: Uuid) -> bool {
+    lock(&state.sandboxes.macs.0).get(&box_id).is_some_and(|used| used.over || used.ends)
 }
 
 /// As it says now, or as they were when it ran last. One that never ran has one that stands for them all.
-fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>) -> Vec<Phone> {
+fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>, goes_off: bool) -> Vec<Phone> {
     let Some(stage) = ahead::stage(row) else { return Vec::new() };
     let known = said.map(|list| list.phones.iter().filter(|phone| phone.system == PhoneSystem::Ios).cloned().collect::<Vec<_>>());
     let known = known.filter(|phones| !phones.is_empty()).or_else(|| serde_json::from_value(row.data[PHONES].clone()).ok());
@@ -439,6 +448,7 @@ fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>) -> Vec<Phone> {
             _ if !runs => PhoneState::Off,
             Some(list) if list.state == PhonesState::Installing => starts,
             Some(_) => phone.state,
+            None if goes_off => PhoneState::Off,
             None => starts,
         };
         let problem = match said {
@@ -457,7 +467,7 @@ pub async fn for_agent(state: &AppState, row: &SandboxBoxRow) -> Vec<Value> {
     let said = if row.state == SandboxBoxState::Awake { boxes::says(state, row.id).await } else { None };
     let price =
         row.data["price"]["micros"].as_i64().map(|micros| format!(" about ${:.2} an hour", micros as f64 / 1e6)).unwrap_or_default();
-    let told = phones(row, said.as_ref()).into_iter().map(|phone| {
+    let told = phones(row, said.as_ref(), goes_off(state, row.id)).into_iter().map(|phone| {
         let sandbox = phone.sandbox.as_ref();
         let mut told = json!({
             "id": phone.id, "name": phone.name, "machine": sandbox.map(|sandbox| &sandbox.name), "system": phone.version,
