@@ -65,7 +65,7 @@ async fn refusals_become_their_own_kinds_with_instaboxs_words() {
         (403, "template_not_allowed", FailureKind::SystemNotAllowed),
         (403, "template_limit", FailureKind::SystemLimit),
         (404, "not_found", FailureKind::BoxGone),
-        (409, "machine_cooldown", FailureKind::RateLimited),
+        (409, "machine_cooldown", FailureKind::RunLimit),
         (503, "host_unavailable", FailureKind::Unreachable),
     ];
     for (status, code, kind) in cases {
@@ -461,4 +461,51 @@ async fn a_box_that_runs_says_since_when_and_one_that_was_paused_does_not() {
     assert_eq!(service.state(ID).await.unwrap().running_since, Some(since.parse().unwrap()));
     assert_eq!(service.state(ID).await.unwrap().running_since, None);
     assert_eq!(service.state(ID).await.unwrap().running_since, None);
+}
+
+#[tokio::test]
+async fn a_pause_of_instaboxs_own_is_told_apart_from_one_that_was_asked_for() {
+    use ServiceErrorKind as K;
+    let paused = async |state: &str, auto: Option<&str>, logs: (u16, Value)| {
+        let fake = Fake::start().await;
+        let (status, mut answer) = labelled(state);
+        answer["autoSuspendedAt"] = json!(auto);
+        fake.on(&format!("GET /v1/machines/{ID}"), [(status, answer)]);
+        fake.on(&format!("GET /v1/machines/{ID}/logs"), [logs]);
+        let why = InstaboxKind::at(&fake.base).connect(KEY).paused(ID).await;
+        assert!(fake.changes().is_empty());
+        why.map(|why| why.map(|why| why.kind)).map_err(|error| error.kind)
+    };
+    let did = |kind: &str, state: &str, trigger: Option<&str>| {
+        let mut operation = json!({ "id": "op", "machineId": ID, "type": kind, "state": state, "error": null });
+        if let Some(trigger) = trigger {
+            operation["trigger"] = json!(trigger);
+        }
+        operation
+    };
+    let logs = |operations: &[Value]| (200, json!({ "console": "", "cursor": "0", "state": "suspended", "operations": operations }));
+    let began = did("resume", "succeeded", None);
+    for (trigger, kind) in [
+        ("downgrade", K::PlanLimit),
+        ("early_allowance_ended", K::PlanLimit),
+        ("credit", K::OutOfCredit),
+        ("max_run", K::RunLimit),
+        ("idle", K::Paused),
+        ("something_new", K::Paused),
+    ] {
+        let why = paused("suspended", None, logs(&[began.clone(), did("suspend", "succeeded", Some(trigger))])).await;
+        assert_eq!(why, Ok(Some(kind)), "{trigger}");
+    }
+    // A client asked for the last one, which another machine's Kybern is too.
+    let earlier = did("suspend", "succeeded", Some("downgrade"));
+    let asked = [earlier.clone(), began.clone(), did("suspend", "succeeded", None)];
+    assert_eq!(paused("suspended", None, logs(&asked)).await, Ok(None));
+    // A try to wake it that failed changed nothing.
+    assert_eq!(paused("suspended", None, logs(&[earlier.clone(), did("resume", "failed", None)])).await, Ok(Some(K::PlanLimit)));
+    // It doesn't sleep.
+    assert_eq!(paused("running", None, logs(&[earlier])).await, Ok(None));
+    // Without the operations only its own mark counts.
+    let broken = || refusal(500, "internal", "Sorry.");
+    assert_eq!(paused("suspended", None, broken()).await, Err(K::Unreachable));
+    assert_eq!(paused("suspended", Some("2026-12-30T07:49:02Z"), broken()).await, Ok(Some(K::Paused)));
 }

@@ -203,6 +203,8 @@ pub struct Machine {
     pub last_error: Option<Value>,
     /// The start of the run it is in. It can stay after the box went to sleep.
     pub run_started_at: Option<DateTime<Utc>>,
+    /// When instabox paused it by itself, for some of the reasons it has. Its next start clears it.
+    pub auto_suspended_at: Option<DateTime<Utc>>,
     pub metadata: BTreeMap<String, String>,
 }
 
@@ -227,7 +229,11 @@ impl Machine {
 pub struct Operation {
     pub id: String,
     pub machine_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
     pub state: String,
+    /// Why instabox did it by itself. Absent: a client asked for it.
+    pub trigger: Option<String>,
     pub error: Option<Value>,
 }
 
@@ -344,6 +350,12 @@ impl InstaboxClient {
 
     pub async fn get(&self, id: &str) -> Result<Machine, Failure> {
         self.read(self.http.send(Call::get(format!("/v1/machines/{}", segment(id)?))).await?)
+    }
+
+    /// The last changes to a box, the oldest first. Reading them never wakes it.
+    async fn operations(&self, id: &str) -> Result<Vec<Operation>, Failure> {
+        let mut answer = self.http.send(Call::get(format!("/v1/machines/{}/logs", segment(id)?)).query("tail", "1")).await?;
+        self.read(answer["operations"].take())
     }
 
     /// Every box of the workspace, sleeping ones too; only those with the label when one is given.
@@ -661,7 +673,10 @@ pub(super) fn read_error(status: StatusCode, body: &Value) -> Failure {
         "spec_not_allowed" => FailureKind::SizeNotAllowed,
         "template_not_allowed" => FailureKind::SystemNotAllowed,
         "template_limit" => FailureKind::SystemLimit,
-        "rate_limited" | "machine_cooldown" => FailureKind::RateLimited,
+        "rate_limited" => FailureKind::RateLimited,
+        // With a reason it is a check for abuse that paused the box.
+        "machine_cooldown" if reason.is_empty() => FailureKind::RunLimit,
+        "machine_cooldown" => FailureKind::Paused,
         // An account that is bound to machines the service doesn't have.
         "no_capacity" if error["retryable"].as_bool() == Some(false) => FailureKind::NoPlace,
         "no_capacity" | "template_unavailable" | "kernel_unavailable" => FailureKind::NoCapacity,
@@ -849,6 +864,18 @@ fn fewer_and_fewer(wanted: &BTreeSet<ProviderKind>, needed: &BTreeSet<ProviderKi
     sets
 }
 
+/// What instabox's reasons for a pause of its own mean (https://instabox.sh/docs/api-reference, `Operation.trigger`), as
+/// [`read_error`] has it for the refusals that follow them.
+fn paused_for(trigger: &str) -> ServiceError {
+    let kind = match trigger {
+        "credit" | "spend_cap" | "subscription_ended" | "payment_method" => ServiceErrorKind::OutOfCredit,
+        "downgrade" | "members" | "early_allowance_ended" => ServiceErrorKind::PlanLimit,
+        "max_run" => ServiceErrorKind::RunLimit,
+        _ => ServiceErrorKind::Paused,
+    };
+    ServiceError::new(kind, format!("instabox paused the sandbox by itself ({trigger})."))
+}
+
 fn info(machine: Machine) -> BoxInfo {
     let state = match machine.state.as_str() {
         _ if machine.is_gone() => SandboxBoxState::Gone,
@@ -959,6 +986,26 @@ impl SandboxService for Instabox {
             Err(failure) if failure.kind == FailureKind::BoxGone => Ok(super::gone(id, WORK_DIR)),
             Err(failure) => Err(failure.into()),
         }
+    }
+
+    async fn paused(&self, id: &str) -> ServiceResult<Option<ServiceError>> {
+        let machine = self.client.get(id).await?;
+        if !matches!(machine.state.as_str(), "suspended" | "suspending" | "stopped" | "stopping") {
+            return Ok(None);
+        }
+        let by_itself = machine.auto_suspended_at.is_some();
+        let operations = match self.client.operations(id).await {
+            Err(failure) if !by_itself => return Err(failure.into()),
+            operations => operations.unwrap_or_default(),
+        };
+        let power =
+            |one: &&Operation| one.state != "failed" && matches!(one.kind.as_str(), "create" | "start" | "resume" | "stop" | "suspend");
+        let why = match operations.iter().rev().find(power) {
+            Some(last) if matches!(last.kind.as_str(), "stop" | "suspend") => last.trigger.as_deref().filter(|trigger| !trigger.is_empty()),
+            Some(_) => None,
+            None => by_itself.then_some("idle"),
+        };
+        Ok(why.map(paused_for))
     }
 
     async fn list(&self) -> ServiceResult<Vec<BoxInfo>> {

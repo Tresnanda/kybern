@@ -245,6 +245,27 @@ on for long:
   visit counts as use for the 14 days.
 - **An older box daemon** doesn't tell of people, so such a box sleeps 15 minutes after it was found.
 
+### A box its service paused
+
+A service can pause a box while an agent works in it: the plan ended, the credit is used up, the longest run is reached.
+Nothing in the box can say so. `paused.rs` has the words, `worker.rs` acts.
+
+| What is known | What happens |
+| --- | --- |
+| The service says that the box sleeps, and that it did that by itself (`SandboxService::paused`) | The turn is over here at once. The box is asked for again. When it runs, the turn goes on. When that is refused, its threads are `failed` with "… paused this sandbox" and the service's reason, or none, and the agent's parent hears of it. |
+| It sleeps, and somebody asked for that or nobody tells who | `asleep`, as ever. Kybern on another machine or a person can have done it. |
+| The service refuses to say how the box is (a key, a plan) | The thread says what is wrong. Its turn stays: the agent may be at work. |
+| No answer, or no connection | Nothing is said and no turn ends. It is tried again. |
+
+- **Who did it:** instabox keeps its last operations, each with the reason when it was its own (`trigger`); one without was
+  asked for with its API, as by any Kybern. Boat only tells of its stop timer.
+- **When it is found:** when the connection ends, about a minute after the pause. When the service gave no answer then, or a
+  gateway keeps the connection of a paused box open, `patrol.rs` finds it in its next round: it also asks about boxes that
+  didn't answer the last look (`BoxHandle::silent`), and has the worker look at one that should run and doesn't.
+- **Going on:** by Try again, by a message, when somebody wakes the box at its service, or when one of the keeper's tries to
+  save the work is let through (after 1 minute, doubling up to 12 hours; at the end of a cooldown that the service names).
+- **The parent** gets the result after all when the turn it was told is over goes on (`sandbox_works_again`).
+
 ### A way out
 
 Every box costs money while it exists, so there is always a way to get rid of it, and nothing automatic loses work.

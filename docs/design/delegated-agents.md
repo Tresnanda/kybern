@@ -52,7 +52,8 @@ its own agents is not kept. A report the parent has not read yet is joined with 
 ## Sandboxes and other machines
 
 An agent in a sandbox is judged on the home machine, from the events its box sends, and also only when its work is saved
-there. The box's daemon finds the servers. An agent on another machine is judged there; its parent's machine follows
+there. The box's daemon finds the servers. When its box is paused in the middle of a turn and doesn't come back, its parent is
+told so, and gets the result after all when the turn goes on later. An agent on another machine is judged there; its parent's machine follows
 `peer.delegation.get` and takes the first end it hears, so an agent that goes on after the 30 minutes reports only there.
 
 ## Waiting for the user

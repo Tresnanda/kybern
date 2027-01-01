@@ -227,6 +227,9 @@ async fn follow(state: &AppState, place: &Place, link: &Arc<Link>, signed_in: &g
     if lost {
         state.orchestrator.sandbox_lost_events(place.thread_id).map_err(local)?;
     }
+    if matches!(opened.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval) {
+        state.orchestrator.sandbox_works_again(place.thread_id);
+    }
     place.show(state, |sandbox| {
         if sandbox.stage == SandboxStage::Starting {
             sandbox.step = Some(SandboxStep::SigningIn);

@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[cfg(unix)]
+#[path = "paused_tests.rs"]
+mod paused_boxes;
 #[path = "steer_tests.rs"]
 mod steered;
 

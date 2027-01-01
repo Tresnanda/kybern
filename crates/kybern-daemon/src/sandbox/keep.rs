@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -247,6 +248,9 @@ impl Keeper {
             }
             Finished::Saw(box_id, seen) => {
                 self.looking.remove(&box_id);
+                if let Some(handle) = lock(&self.state.sandboxes.boxes).get(&box_id) {
+                    handle.silent.store(seen.is_none(), Ordering::SeqCst);
+                }
                 if seen.is_some() {
                     cost::seen(&self.state, box_id);
                 }

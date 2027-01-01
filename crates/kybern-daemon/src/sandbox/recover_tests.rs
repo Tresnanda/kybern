@@ -146,6 +146,8 @@ fn sandbox_subjects_of_kinds() -> Vec<(ServiceErrorKind, &'static str)> {
         (K::PlanLimit, subjects::PLAN_LIMIT),
         (K::NoCapacity, subjects::NO_CAPACITY),
         (K::RateLimited, subjects::RATE_LIMITED),
+        (K::Paused, subjects::ASLEEP),
+        (K::RunLimit, subjects::RATE_LIMITED),
         (K::NotOurs, subjects::BOX_UNAVAILABLE),
         (K::Unsupported, subjects::UNSUPPORTED),
         (K::Unreachable, subjects::UNREACHABLE),

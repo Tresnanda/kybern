@@ -850,6 +850,15 @@ impl SandboxService for Boat {
         }
     }
 
+    /// Boat names no reason in a form to rely on, and doesn't say who stopped a box. Only its own stop timer is certain
+    /// (https://docs.boat.dev/troubleshooting.md): then `archiveAfter` is in the past.
+    async fn paused(&self, id: &str) -> ServiceResult<Option<ServiceError>> {
+        let sandbox = self.client.get(id).await?;
+        let by_timer =
+            matches!(sandbox.state.as_str(), "archived" | "archiving") && sandbox.archive_after.is_some_and(|at| at <= Utc::now());
+        Ok(by_timer.then(|| ServiceError::new(ServiceErrorKind::Paused, "Boat: the sandbox's stop timer ran out.")))
+    }
+
     async fn list(&self) -> ServiceResult<Vec<BoxInfo>> {
         // Boat finds a label by its value only, and each box has its own.
         Ok(self.client.list(None).await?.into_iter().map(info).filter(|found| found.kybern_id.is_some()).collect())

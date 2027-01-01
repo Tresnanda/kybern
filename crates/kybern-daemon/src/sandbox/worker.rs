@@ -22,7 +22,8 @@ use super::sign_in::at_service;
 use super::sign_in::give::Told;
 use super::stages::logged;
 use super::{
-    BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, place, prepare, probe, recover, set_stage, systems, unreachable,
+    BoxHandle, Ready, ahead, box_mode, cost, keep, left, lock, names, paused, place, prepare, probe, recover, set_stage, systems,
+    unreachable,
 };
 use crate::orchestrator::Orchestrator;
 use crate::state::AppState;
@@ -83,6 +84,11 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
             _ = state.shutdown.cancelled() => return,
             attempt = bring_up(&state, &handle, owed, show) => attempt,
         };
+        // Asked for because its agent isn't done, whoever else needs it.
+        let paused = match &attempt {
+            Err(Down::Again { .. } | Down::Stop(_)) => paused::of_box(&state, handle.id),
+            _ => None,
+        };
         let (problem, wait) = match attempt {
             Ok((link, inbox)) => match serve(&state, &handle, link, inbox).await {
                 After::Shutdown => return,
@@ -125,10 +131,13 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
             Err(Down::Stop(problem)) => {
                 tracing::warn!(target: "kybern::sandbox", box_id = %handle.id, problem = ?problem.detail, "a box can't be used");
                 handle.look.store(false, Ordering::SeqCst);
-                if std::mem::take(&mut owed) {
-                    fail(&state.orchestrator, &handle, &problem);
+                if std::mem::take(&mut owed) || paused.is_some() {
+                    give_up_on(&state, &handle, &problem, paused.as_ref());
                     rest_alone(&state, &handle).await;
                     cost::release(&state.orchestrator, handle.id);
+                } else if works(&state, &handle) {
+                    // Nobody knows whether the agent goes on there, so its turn stays. What keeps it out of reach is said.
+                    fail(&state.orchestrator, &handle, &problem);
                 }
                 continue;
             }
@@ -138,8 +147,11 @@ pub async fn work(state: AppState, handle: Arc<BoxHandle>) {
         if let Some(problem) = problem {
             tracing::info!(target: "kybern::sandbox", box_id = %handle.id, tries, problem = ?problem.detail, "could not reach a box");
             let timing = state.sandboxes.timing();
-            if tries >= timing.tries && owed {
-                fail(&state.orchestrator, &handle, &problem);
+            owed |= paused.is_some();
+            // A service that names the time for the next try has decided already.
+            let rests = paused.is_some() && wait.is_some_and(|wait| wait > timing.longest_retry);
+            if (tries >= timing.tries || rests) && owed {
+                give_up_on(&state, &handle, &problem, paused.as_ref());
                 rest_alone(&state, &handle).await;
                 // A box that exists comes back by itself. One that was never made would cost money when nobody looks.
                 if !matches!(state.store.sandbox_box(handle.id), Ok(Some(row)) if row.service_box_id.is_some()) {
@@ -165,6 +177,21 @@ pub(super) fn is_needed(state: &AppState, handle: &BoxHandle) -> bool {
         || handle.places().iter().any(|place| place::has_waiting(&state.store, place.thread_id))
 }
 
+/// Whether an agent works in the box, as far as is known here.
+fn works(state: &AppState, handle: &BoxHandle) -> bool {
+    let working = |thread: Thread| matches!(thread.status, ThreadStatus::Running | ThreadStatus::AwaitingApproval);
+    handle.places().iter().any(|place| state.store.thread_get(place.thread_id).ok().flatten().is_some_and(working))
+}
+
+/// What needs the box doesn't get it for now.
+fn give_up_on(state: &AppState, handle: &BoxHandle, problem: &Problem, paused: Option<&paused::Paused>) {
+    let Some(paused) = paused else { return fail(&state.orchestrator, handle, problem) };
+    let problem = paused.refused(problem);
+    fail(&state.orchestrator, handle, &problem);
+    paused.tell(state, &problem);
+    paused::asked(state, handle.id, false);
+}
+
 /// Nobody will ask again for a box that failed before a thread was in it, so it doesn't stay awake for it.
 async fn rest_alone(state: &AppState, handle: &BoxHandle) {
     if handle.places().is_empty()
@@ -188,6 +215,12 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
     let service = left::service_of(state, &row.service, &row.data).map_err(Down::Stop)?;
     let system = systems::of(&row);
     let asked = |error: ServiceError| down(service.as_ref(), error.about(system));
+    // One that is only asked for to let its agent go on says that it is paused until it runs.
+    let quiet = |row: &SandboxBoxRow| {
+        paused::of(row).is_some_and(|paused| !paused.asked)
+            && handle.places().iter().all(|place| !place::has_waiting(&state.store, place.thread_id))
+    };
+    let show = show && !quiet(&row);
     let step = |step| {
         if show {
             show_step(&state.orchestrator, handle, step);
@@ -241,6 +274,15 @@ async fn bring_up(state: &AppState, handle: &BoxHandle, wake: bool, show: bool) 
         return Err(down(service.as_ref(), ServiceError::new(ServiceErrorKind::NotOurs, "the box belongs to something else")));
     }
     names::note(state, row.id, &info.name).map_err(store)?;
+    let mut wake = wake;
+    if info.state == SandboxBoxState::Asleep && row.state == SandboxBoxState::Awake {
+        let paused = paused::look(state, service.as_ref(), &row, &info.id).await.map_err(store)?;
+        if paused || wake {
+            // Waking it can take minutes, or be refused.
+            asleep(state, handle, if paused { Slept::Paused } else { Slept::Found });
+        }
+        wake |= paused;
+    }
     let info = match info.state {
         SandboxBoxState::Gone => return Err(Down::Gone),
         SandboxBoxState::Asleep if !wake => return Err(Down::Asleep),
@@ -333,6 +375,7 @@ async fn serve(state: &AppState, handle: &Arc<BoxHandle>, link: Arc<Link>, mut i
     let calls = Arc::new(Semaphore::new(CALLS));
     state.sandboxes.tell(handle.id, Event::Awake);
     *lock(&handle.link) = Some(link.clone());
+    handle.silent.store(false, Ordering::SeqCst);
     answers.spawn(recover::clear_left(state.clone(), handle.id, link.clone()));
     let after = loop {
         if handle.ended.load(Ordering::SeqCst) {
@@ -427,6 +470,7 @@ fn awake(state: &AppState, row: &SandboxBoxRow, info: &BoxInfo, began: Option<Da
     state.store.sandbox_box_update(row.id, |row| {
         row.state = SandboxBoxState::Awake;
         row.used_at = now;
+        paused::forget(row);
         row.data["work_dir"] = work_dir.clone().into();
         // Whatever cut a deletion short: it didn't happen, and new work can begin.
         if row.data["deleting"] == true {
@@ -521,6 +565,9 @@ enum Slept {
     Told,
     /// It was found asleep.
     Found,
+    /// The same, and the service says that it did that by itself. Who waits for its agents hears of it when the box
+    /// doesn't come back ([`give_up_on`]).
+    Paused,
 }
 
 /// The box sleeps, so nothing runs in any of its threads.
@@ -537,9 +584,9 @@ fn asleep(state: &AppState, handle: &BoxHandle, slept: Slept) {
     }
     match slept {
         Slept::Told => cost::stopped(state, handle.id),
-        Slept::Found => cost::found_stopped(state, handle.id),
+        Slept::Found | Slept::Paused => cost::found_stopped(state, handle.id),
     }
-    rest(state, handle, |sandbox| {
+    rest(state, handle, !matches!(slept, Slept::Paused), |sandbox| {
         sandbox.state = SandboxBoxState::Asleep;
         set_stage(sandbox, SandboxStage::Asleep);
     });
@@ -613,10 +660,10 @@ pub fn no_box(sandbox: &mut ThreadSandbox) {
     set_stage(sandbox, SandboxStage::Deleted);
 }
 
-/// Every thread of the box stops, and its sandbox record changes with it.
-fn rest(state: &AppState, handle: &BoxHandle, change: impl Fn(&mut ThreadSandbox)) {
+/// Every thread of the box stops, and its sandbox record changes with it. `tell`: who waits for its agents hears that now.
+fn rest(state: &AppState, handle: &BoxHandle, tell: bool, change: impl Fn(&mut ThreadSandbox)) {
     let threads: Vec<_> = handle.places().iter().map(|place| place.thread_id).collect();
-    for thread in stop(state, handle.id, &threads, change) {
+    for thread in stop(state, handle.id, &threads, change).into_iter().filter(|_| tell) {
         let why = "The sandbox went to sleep before the agent finished. Send it a message to go on.";
         state.orchestrator.sandbox_child_stopped(thread, why.into(), false);
     }

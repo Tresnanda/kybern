@@ -1603,7 +1603,12 @@ impl Orchestrator {
 
     /// A finished child went on by itself. Its result is taken back if its parent has not been handed it yet.
     pub(super) fn delegation_reopen_resumed(&self, child_id: ThreadId) -> Result<()> {
-        let finished = |info: &&DelegationInfo| info.status == DelegationStatus::Completed;
+        self.delegation_reopen_from(child_id, DelegationStatus::Completed)
+    }
+
+    /// The same for a child whose delegation ended as `ended`.
+    pub(super) fn delegation_reopen_from(&self, child_id: ThreadId, ended: DelegationStatus) -> Result<()> {
+        let finished = |info: &&DelegationInfo| info.status == ended;
         let Some(child) = self.inner.store.thread_get(child_id)? else { return Ok(()) };
         let Some(info) = child.delegation.as_ref().filter(finished) else { return Ok(()) };
         let taken_back = {

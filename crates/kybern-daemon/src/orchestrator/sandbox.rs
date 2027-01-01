@@ -410,6 +410,7 @@ impl Orchestrator {
                     None
                 }
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {
+                    self.sandbox_works_again(event.thread_id);
                     Some(TurnOutcome::Completed { stop_reason: *stop_reason, terminal_message_id: *terminal_message_id })
                 }
                 EventPayload::TurnFailed { error, problem, .. } => {

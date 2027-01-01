@@ -115,6 +115,10 @@ impl SandboxService for KnownBoxes {
         self.inner.state(id).await
     }
 
+    async fn paused(&self, id: &str) -> Result<Option<ServiceError>> {
+        self.inner.paused(id).await
+    }
+
     async fn list(&self) -> Result<Vec<BoxInfo>> {
         self.inner.list().await
     }

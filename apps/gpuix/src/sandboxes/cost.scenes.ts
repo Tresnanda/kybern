@@ -95,6 +95,13 @@ export const costScenes = (run: Run): Record<string, (theme: string) => Promise<
     await Bun.sleep(600)
     await shot('failed-gone')
   }),
+  /** Its service paused it under the agent. */
+  'failed-paused': (theme) => run(theme, { ...USED, SANDBOX_THREAD: 'failed', SANDBOX_PROBLEM: 'paused' }, async ({ a, shot, text }) => {
+    await a.getByTestId('sandbox-failure').waitFor({ timeoutMs: 15_000 })
+    assert.match(await text('sandbox-failure'), /instabox paused this sandbox/)
+    await Bun.sleep(600)
+    await shot('failed-paused')
+  }),
   lost: (theme) => run(theme, { ...USED, SANDBOX_THREAD: 'lost' }, async ({ a, shot, text }) => {
     await a.getByTestId('sandbox-vanished').waitFor({ timeoutMs: 15_000 })
     assert.match(await text('sandbox-vanished'), /after 28 December at 14:03 is lost/)

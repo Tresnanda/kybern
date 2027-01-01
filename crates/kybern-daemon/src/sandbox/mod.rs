@@ -39,6 +39,7 @@ pub mod list;
 pub mod models;
 pub mod names;
 mod patrol;
+mod paused;
 pub mod place;
 mod power_loss;
 pub mod prepare;
@@ -169,6 +170,8 @@ pub struct BoxHandle {
     sleep: Mutex<Option<oneshot::Sender<Slept>>>,
     /// The connection to it, while there is one. A place has it only once its thread is open in the box.
     link: Mutex<Option<Arc<Link>>>,
+    /// The last look at the box got no answer. Its connection can stay open after the box stopped.
+    silent: AtomicBool,
     /// Its daemon is older than the program installed in it.
     older: Mutex<Option<renew::Older>>,
     /// Connect to it again, so that such a daemon gives way.
@@ -532,6 +535,7 @@ impl Sandboxes {
                 ended: AtomicBool::new(false),
                 sleep: Mutex::default(),
                 link: Mutex::default(),
+                silent: AtomicBool::new(false),
                 older: Mutex::default(),
                 renew: AtomicBool::new(false),
             });

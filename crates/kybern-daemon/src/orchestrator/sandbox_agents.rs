@@ -97,6 +97,11 @@ pub(super) fn settled_key(thread_id: ThreadId) -> String {
     format!("sandbox_settled:{thread_id}")
 }
 
+/// The turn that had not ended when the parent was told that its agent stopped.
+fn cut_key(thread_id: ThreadId) -> String {
+    format!("sandbox_cut:{thread_id}")
+}
+
 fn in_sandbox(thread: &Thread) -> bool {
     thread.delegation.as_ref().is_some_and(|info| info.workspace == DelegationWorkspace::Sandbox)
 }
@@ -1020,13 +1025,45 @@ impl Orchestrator {
         self.fail_sandbox_child(thread_id, why).await
     }
 
+    /// The box runs again, and the turn in it that the parent was told is over goes on, or got to its end: its parent gets the result after all.
+    pub(crate) fn sandbox_works_again(&self, thread_id: ThreadId) {
+        let cut = move |this: &Self| this.inner.store.meta_get(&cut_key(thread_id)).ok().flatten().filter(|cut| !cut.is_empty());
+        if cut(self).is_none() {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            let reopened = async {
+                {
+                    // After its end was told, if that is still under way.
+                    let _one = this.inner.sandboxes.settling.lock().await;
+                    let (Some(cut), Some((turn_id, _, outcome))) = (cut(&this), this.last_turn(thread_id)?) else { return Ok(()) };
+                    if cut != turn_id.to_string() || outcome.is_some_and(|outcome| !still_working::ended_well(&outcome)) {
+                        return Ok(());
+                    }
+                    this.inner.store.meta_set(&cut_key(thread_id), "")?;
+                    this.delegation_reopen_from(thread_id, DelegationStatus::Failed)?;
+                }
+                // Its work can have been saved meanwhile.
+                this.settle_sandbox_child(thread_id, true).await
+            };
+            if let Err(error) = reopened.await {
+                tracing::warn!(%thread_id, error = format!("{error:#}"), "could not take an agent up again whose sandbox slept");
+            }
+        });
+    }
+
     /// Tell the parent that its agent failed. The caller holds `settling`.
     async fn fail_sandbox_child(&self, thread_id: ThreadId, why: String) -> Result<()> {
         let Some(child) = self.inner.store.thread_get(thread_id)?.filter(|child| in_sandbox(child) && is_running(child)) else {
             return Ok(());
         };
-        let turn_id = self.last_turn(thread_id)?.map_or_else(Uuid::nil, |(turn_id, ..)| turn_id);
+        let last = self.last_turn(thread_id)?;
+        let turn_id = last.as_ref().map_or_else(Uuid::nil, |(turn_id, ..)| *turn_id);
         self.inner.store.meta_set(&settled_key(thread_id), &turn_id.to_string())?;
+        if matches!(last, Some((.., None))) {
+            self.inner.store.meta_set(&cut_key(thread_id), &turn_id.to_string())?;
+        }
         self.delegation_complete_child(&child, turn_id, TurnOutcome::Failed(why), None, Finished::default()).await
     }
 

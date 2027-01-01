@@ -104,6 +104,9 @@ pub trait SandboxService: Send + Sync {
     /// What the service says about a box now. Never wakes it. A box that is gone is an answer
     /// ([`SandboxBoxState::Gone`]), not an error.
     async fn state(&self, id: &str) -> Result<BoxInfo>;
+    /// Why the service itself put a box to sleep: the reason it gives, or [`ServiceErrorKind::Paused`] when it gives none.
+    /// `None`: somebody asked for it, with whatever program, or the service doesn't tell who it was. Never wakes the box.
+    async fn paused(&self, id: &str) -> Result<Option<ServiceError>>;
     /// Every box of the account that carries [`BOX_LABEL`], so leftovers can be found.
     async fn list(&self) -> Result<Vec<BoxInfo>>;
     /// Wake a box and wait until commands run in it. One that is awake is left as it is.
@@ -323,6 +326,10 @@ pub enum ServiceErrorKind {
     NoPlace,
     /// Too many calls just now; the same one works after [`ServiceError::retry_after`].
     RateLimited,
+    /// The service put the box to sleep by itself and gives no reason that Kybern knows.
+    Paused,
+    /// The box ran for as long as it may at a time, and rests until [`ServiceError::retry_after`].
+    RunLimit,
     BoxGone,
     /// The box exists but wasn't created by Kybern.
     NotOurs,
@@ -341,7 +348,7 @@ pub enum ServiceErrorKind {
 impl ServiceErrorKind {
     /// Whether the same call can work soon without the person doing anything.
     pub fn passes(self) -> bool {
-        matches!(self, Self::NoCapacity | Self::RateLimited | Self::Unreachable)
+        matches!(self, Self::NoCapacity | Self::RateLimited | Self::Paused | Self::RunLimit | Self::Unreachable)
     }
 }
 
@@ -469,6 +476,13 @@ impl ServiceError {
                 subjects::RATE_LIMITED,
                 format!("{service} is limiting requests right now"),
                 "Wait a few minutes, then try again.".to_string(),
+            ),
+            K::Paused => (ProblemKind::Offline, subjects::ASLEEP, super::paused::title(service), "Send a message to wake it.".to_string()),
+            K::RunLimit => (
+                ProblemKind::Offline,
+                subjects::RATE_LIMITED,
+                super::paused::title(service),
+                "It reached its longest run time, so try again later.".to_string(),
             ),
             K::BoxGone => (
                 ProblemKind::NotFound,

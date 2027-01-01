@@ -778,8 +778,11 @@ async fn a_box_that_the_service_puts_to_sleep_shows_as_asleep() {
     world.service.script.reached("never").await;
     let box_id = world.box_of(id).await;
     world.service.falls_asleep(box_id).await;
-    let got = world.until("it shows", id, |got| got.thread.sandbox.as_ref().unwrap().stage == SandboxStage::Asleep).await;
-    assert_eq!(got.thread.status, ThreadStatus::Idle, "nothing runs in a box that sleeps");
+    // Nothing runs in a box that sleeps.
+    let rests = |got: &ThreadsGetResult| {
+        (got.thread.sandbox.as_ref().unwrap().stage, got.thread.status) == (SandboxStage::Asleep, ThreadStatus::Idle)
+    };
+    world.until("it shows", id, rests).await;
     assert_eq!(world.service.calls(Op::Wake), 1, "only the new box was waited for");
     world.send(id, "say two").await;
     world.says(id, "two").await;

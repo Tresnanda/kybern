@@ -71,6 +71,8 @@ impl From<Failure> for ServiceError {
             FailureKind::NoCapacity => Kind::NoCapacity,
             FailureKind::NoPlace => Kind::NoPlace,
             FailureKind::RateLimited => Kind::RateLimited,
+            FailureKind::Paused => Kind::Paused,
+            FailureKind::RunLimit => Kind::RunLimit,
             FailureKind::BoxGone => Kind::BoxGone,
             FailureKind::Unreachable => Kind::Unreachable,
             FailureKind::Conflict | FailureKind::Rejected => Kind::Other,

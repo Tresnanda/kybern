@@ -108,6 +108,8 @@ struct FakeBox {
     wire: Arc<Wire>,
     /// All that its disk has after the next kill ([`FakeService::has_written`]).
     written: Option<PathBuf>,
+    /// Why the service put it to sleep by itself ([`FakeService::pauses`]).
+    paused: Option<ServiceErrorKind>,
     /// Until when the home machine asked the service to leave it awake.
     lease: Option<chrono::DateTime<chrono::Utc>>,
     /// How often it was given what its system lacks.
@@ -284,6 +286,7 @@ impl FakeService {
             links: HashMap::new(),
             wire: Default::default(),
             written: None,
+            paused: None,
             tools: 0,
             lease: None,
             running_since: None,
@@ -387,6 +390,21 @@ impl FakeService {
         self.rest(one).await;
     }
 
+    /// The service puts the box to sleep by itself, and says why. Unlike after [`Self::falls_asleep`], it is known that
+    /// nobody asked for it.
+    pub async fn pauses(&self, box_id: Uuid, why: ServiceErrorKind) {
+        self.falls_asleep(box_id).await;
+        self.boxes.lock().await.values_mut().find(|one| one.spec.id == box_id).expect("a box").paused = Some(why);
+    }
+
+    /// The same behind a gateway that keeps the connection open: nothing ends, and nothing is answered.
+    pub async fn pauses_in_silence(&self, box_id: Uuid, why: ServiceErrorKind) {
+        let mut boxes = self.boxes.lock().await;
+        let one = boxes.values_mut().find(|one| one.spec.id == box_id).expect("a box");
+        one.wire.tamper(|_| Vec::new());
+        (one.state, one.paused) = (SandboxBoxState::Asleep, Some(why));
+    }
+
     /// Somebody wakes the box at the service itself. `since`: when, as the service says it.
     #[cfg(unix)]
     pub async fn woken_elsewhere(&self, id: &str, since: Option<chrono::DateTime<chrono::Utc>>) {
@@ -464,7 +482,7 @@ impl FakeService {
     }
 
     async fn rest(&self, one: &mut FakeBox) {
-        one.state = SandboxBoxState::Asleep;
+        (one.state, one.paused) = (SandboxBoxState::Asleep, None);
         // As a service does with what it was asked for before.
         (one.lease, one.running_since) = (None, None);
         for (_, (_, open)) in one.links.drain() {
@@ -519,6 +537,7 @@ impl FakeService {
             links: HashMap::new(),
             wire: self.wire(spec.id),
             written: None,
+            paused: None,
             tools: 0,
             lease: None,
             running_since: None,
@@ -700,6 +719,12 @@ impl SandboxService for FakeService {
                 running_since: None,
             },
         })
+    }
+
+    async fn paused(&self, id: &str) -> Result<Option<ServiceError>> {
+        let boxes = self.boxes.lock().await;
+        let why = boxes.get(id).filter(|one| one.state == SandboxBoxState::Asleep).and_then(|one| one.paused);
+        Ok(why.map(|kind| ServiceError::new(kind, "the test paused it")))
     }
 
     async fn list(&self) -> Result<Vec<BoxInfo>> {
