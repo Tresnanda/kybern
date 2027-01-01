@@ -320,8 +320,8 @@ addEventListener('pointerup', (event) => {
   input(() => record(5, button, 0, at))
 })
 addEventListener('contextmenu', (event) => event.preventDefault())
-/** One step of a wheel moves most apps by about this much, so a trackpad scrolls there as far as it does here. */
-const STEP = 50
+/** One step of a wheel moves Chromium on Linux by this much (measured), so a trackpad scrolls there as far as it does here. */
+const STEP = 120
 // Without a scroll area of its own a page on Linux gets no wheel (`native/webview-linux.c`): this one takes every one of them.
 tell('kybern-visual-scrollers', { rects: [[0, 0, 100000, 100000, 15]] })
 /** A wheel event in steps of a wheel there: a step of a mouse is one, and a trackpad goes by its distance. WPE WebKit takes the points
