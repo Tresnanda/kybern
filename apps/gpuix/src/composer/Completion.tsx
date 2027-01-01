@@ -5,8 +5,8 @@ import { useTasks, refreshTasks } from '../tasks/store.ts'
 // opaque list floating 8px above the card at its full width, rows at 36px
 // with a 16px icon, the title in full ink and the description muted on one
 // line, section labels between kinds. ↑/↓ move, Enter or Tab pick, Escape
-// dismisses that trigger. An item already in the draft stays in the list with a check, a tinted row and an "Attached" hint, and
-// picking it again removes it (`attached.ts`; the draft's own tokens are the source of truth). Native key interception handles key-down and repeat;
+// dismisses that trigger. A skill already in the draft leaves the / and $ lists. In the @ list what the draft carries leads as one
+// group, and picking it again removes it (`attached.ts`; the draft's own tokens are the source of truth). Native key interception handles key-down and repeat;
 // ⌃N/⌃P remain additional shortcuts.
 //
 // Completion uses the native UTF-16 selection and one undoable edit.
@@ -447,7 +447,8 @@ export function useCompletion({
 
   // The @ list leads with what the draft already carries, as one group (#246). The highlight still starts where it did: on the
   // first row of the unsorted list, wherever that row moved to.
-  const items = useMemo<Item[]>(() => (mention ? [...listed.filter((item) => attachedIds.has(item.id)), ...listed.filter((item) => !attachedIds.has(item.id))] : listed), [listed, attachedIds, mention !== null])
+  // The / and $ lists leave out a skill the draft already has: its chip is in the text, and deleting the chip brings it back.
+  const items = useMemo<Item[]>(() => { const rest = listed.filter((item) => !attachedIds.has(item.id)); return mention ? [...listed.filter((item) => attachedIds.has(item.id)), ...rest] : rest }, [listed, attachedIds, mention !== null])
   const attachedCount = mention ? attachedIds.size : 0
   const open = !composing && !!menuKey && dismissed !== menuKey
   const signature = `${menuKey}:${mention ? filter : ''}:${items.map((item) => item.id).join('|')}`

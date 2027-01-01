@@ -45,7 +45,7 @@ try {
     if (afterEvent.worktrees_default === before.worktrees_default) throw new Error('UI did not adopt settings.changed')
     console.log('PASS: settings.changed updates the UI')
   }
-  for (const tab of ['appearance', 'agents', 'accounts', 'integrations', 'computer', 'background', 'notifications', 'about']) {
+  for (const tab of ['appearance', 'agents', 'delegation', 'accounts', 'integrations', 'skills', 'computer', 'storage', 'about']) {
     await app.getByTestId(`settings-tab-${tab}`).click()
     await wait(650)
     await app.screenshot({ path: path.join(out, `${tab}-${mode}.png`) })

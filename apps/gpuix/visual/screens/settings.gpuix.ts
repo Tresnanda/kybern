@@ -1,6 +1,6 @@
 import { waitForPainted } from '../../src/requests/harness.ts'
 import { type Step, click, settle, park } from '../screens.gpuix.ts'
-const tabs = ['general', 'appearance', 'notifications', 'agents', 'accounts', 'integrations', 'computer', 'background', 'about']
+const tabs = ['general', 'appearance', 'agents', 'delegation', 'accounts', 'integrations', 'skills', 'projects', 'computer', 'machines', 'storage', 'about']
 export const screens: Record<string, Step> = Object.fromEntries(tabs.map(tab => [`settings-${tab}`, async (app) => { await click(app, 'rail-settings'); await click(app, `settings-tab-${tab}`); await settle(1200); await park(app) }]))
 screens['settings-search'] = async app => { await click(app, 'rail-settings'); await app.getByTestId('settings-search').fill('theme'); await settle(); await park(app) }
 screens['settings-search-empty'] = async app => { await click(app, 'rail-settings'); await app.getByTestId('settings-search').fill('zzzz'); await settle(); await park(app) }

@@ -917,7 +917,7 @@ async function main(mode) {
       try {
         if (line.length > 32 * 1024 * 1024) throw new Error("Cursor SDK request exceeds the 32 MB limit.");
         request = JSON.parse(line);
-        if (request.type === "open" && !apiKey) throw new Error("Sign in to Grok Build in Settings → Agent providers.");
+        if (request.type === "open" && !apiKey) throw new Error("Sign in to Grok Build in Settings → Agents.");
         const result = await host.request(request);
         await emit({ id: request.id, result });
         if (request.type === "shutdown") await stop();

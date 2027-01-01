@@ -1,4 +1,4 @@
-// Settings › Agent providers: "More agents" and "Agents you can add" (#297 item 7; the agents speak the Agent Client
+// Settings › Agents: "More agents" and "Agents you can add" (#297 item 7; the agents speak the Agent Client
 // Protocol, a word the page doesn't use). Each added agent is one row: its name, where it stands in a few words, and at most one
 // fix (Update, Add key, Sign in, Install again, Fix command, Check again). Everything else (its command, every key, a sign-in
 // terminal, removing it) is in the row's ··· menu and opens under the row. The agents you can add list popular ones first,
@@ -7,11 +7,13 @@
 import { pickProgramDialog } from '../platform/os.ts'
 import { CommandField } from './CommandField.tsx'
 import { useState } from 'react'
-import { ACP_AGENTS_FEATURE, type AcpAgentSummary, type AcpAuthEnvVar, type AcpRegistryAgent, type TerminalInfo } from '../../../../packages/kybern-client/src/types.ts'
+import { ACP_AGENTS_FEATURE, type AcpAgentSummary, type AcpAuthEnvVar, type AcpRegistryAgent, type ProviderKind, type ProviderStatus, type TerminalInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { describe } from '../problems/describe.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { requireClient } from '../state.ts'
 import { loadProviders } from '../nav/live.ts'
+import { setUpAgent } from '../problems/actions.ts'
+import { agentPlan } from '../problems/install.ts'
 import { toast } from '../shell/toasts.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
 import { Label, useTheme } from '../ui.tsx'
@@ -35,25 +37,27 @@ import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { PageBlock, Row, Section, SectionHeading } from './controls.tsx'
 import { useAcpIcons } from './acpIcons.ts'
 import { useResource } from './resource.ts'
-import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder, shortDescription } from './acpAgentsModel.ts'
+import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder } from './acpAgentsModel.ts'
 import { RowDetail, RowTitle, RowValue } from './type.tsx'
 
-/** How many agents "Agents you can add" shows before "Show all". */
-const FIRST_PAGE = 6
+/** How many agents "Add an agent" shows before "Show all". */
+const FIRST_PAGE = 3
 /** How the daemon writes a value it keeps in the secret store (`kybern-secret:<name>`). */
 const SECRET_REFERENCE = 'kybern-secret:'
 
 /** "this computer", or the connected machine's name in a sentence. */
 const where = () => (activeEnvironment().local ? 'this computer' : 'the connected computer')
 
-export function AcpAgents() {
+/** `missing`: the agents Kybern knows itself that aren't on this machine. They lead what can be added. */
+export function AcpAgents({ missing }: { missing: ProviderStatus[] }) {
   const info = useResource('daemon.info', {})
   const supported = !!info.data?.features?.includes(ACP_AGENTS_FEATURE)
   const list = useResource('acp.agents.list', { probe: true }, supported)
   const icons = useAcpIcons((list.data?.agents ?? []).map((agent) => agent.agent.registry_id))
-  if (!info.data) return null
+  const alone = missing.length > 0 && <Section title="Add an agent">{missing.map((provider) => <MissingRow key={provider.kind} provider={provider} />)}</Section>
+  if (!info.data) return alone || null
   if (!supported) {
-    return <Section title="More agents"><Row title="Update Kybern on this machine to add more agents" description="It runs an older Kybern that can't install or run them." /></Section>
+    return <>{alone}<Section title="More agents"><Row title="Update Kybern on this machine to add more agents" description="It runs an older Kybern that can't install or run them." /></Section></>
   }
   const agents = list.data?.agents ?? []
   const changed = () => { list.refresh(); void loadProviders(true) }
@@ -61,8 +65,17 @@ export function AcpAgents() {
     {agents.length > 0 && <Section id="acp-agents" title="More agents">
       {agents.flatMap((agent) => [<AgentRow key={agent.instance} agent={agent} icon={icons[agent.agent.registry_id ?? '']} changed={changed} />])}
     </Section>}
-    <Registry installed={agents} onInstalled={changed} anchor={agents.length === 0} />
+    <Registry missing={missing} installed={agents} onInstalled={changed} anchor={agents.length === 0} />
   </>
+}
+
+function InstallMissing({ kind }: { kind: ProviderKind }) {
+  if (!agentPlan(kind, 'install', true)) return <RowValue>Not installed</RowValue>
+  return <Button testId={`agent-setup-${kind}`} size="sm" onClick={() => void setUpAgent(kind, 'install', { done: () => void loadProviders(true) }).catch(() => {})}>Install</Button>
+}
+
+function MissingRow({ provider }: { provider: ProviderStatus }) {
+  return <Row testId={`agent-row-${provider.kind}`} title={provider.display_name} lead={<div style={{ display: 'flex', paddingRight: 4 }}><AgentTile name={provider.display_name} kind={provider.kind} size={36} /></div>}><InstallMissing kind={provider.kind} /></Row>
 }
 
 type Panel = 'key' | 'keys' | 'command' | 'terminal' | 'details' | null
@@ -320,7 +333,7 @@ function LocalCommand({ onDone }: { onDone: (added: boolean) => void }) {
 /** Cards per row in the popular agents grid. */
 const GRID_COLUMNS = 3
 
-function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSummary[]; onInstalled: () => void; anchor: boolean }) {
+function Registry({ missing, installed, onInstalled, anchor }: { missing: ProviderStatus[]; installed: AcpAgentSummary[]; onInstalled: () => void; anchor: boolean }) {
   const t = useTheme()
   const g = useGlass()
   const registry = useResource('acp.registry.list', {})
@@ -340,7 +353,9 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   const ordered = registryOrder(registry.data?.agents ?? [], query).filter((agent) => searching || !added.has(agent.id))
   // The popular ones as a grid of cards; a search or "Show all" lists every match with its logo.
   const grid = !all && !searching
-  const shown = grid ? ordered.slice(0, FIRST_PAGE) : ordered
+  const known = missing.filter((provider) => provider.display_name.toLowerCase().includes(query.trim().toLowerCase()))
+  // Popular ones fill the last line of cards.
+  const shown = grid ? ordered.slice(0, Math.max(FIRST_PAGE, Math.ceil(known.length / GRID_COLUMNS) * GRID_COLUMNS) - known.length) : ordered
   const icons = useAcpIcons(shown.map((agent) => agent.id))
   const install = async (agent: AcpRegistryAgent, program?: string) => {
     setBusy(agent.id)
@@ -369,11 +384,12 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
     {adding && <LocalCommand onDone={(ok) => { setAdding(false); if (ok) onInstalled() }} />}
   </div>
 
-  if (!grid || !registry.data || view) {
-    return <Section id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={search}>
+  if (!grid || (!registry.data && !known.length) || view) {
+    return <Section id={anchor ? 'acp-agents' : undefined} title="Add an agent" accessory={search}>
       {view && <div key="problem" style={{ padding: 18 }}><ProblemRow tone="warning" title={view.title} body={view.body} detail={view.detail} primary={{ label: 'Try again', onClick: () => registry.refresh() }} testId="acp-registry-problem" /></div>}
       {!registry.data && <Row key="loading" title="Loading agents…" />}
-      {registry.data && ordered.length === 0 && <Row key="none" title={searching ? `No agents match “${query.trim()}”` : 'No agents run on this computer yet'} />}
+      {registry.data && !ordered.length && !known.length && <Row key="none" title={searching ? `No agents match “${query.trim()}”` : 'No agents run on this computer yet'} />}
+      {known.map((provider) => <MissingRow key={provider.kind} provider={provider} />)}
       {shown.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
         <Row title={agent.name} lead={<div style={{ display: 'flex', paddingRight: 4 }}><AgentTile name={agent.name} svg={icons[agent.id]} size={36} testId={`acp-registry-logo-${agent.id}`} /></div>} description={<RegistryLines agent={agent} />}>
           {action(agent)}
@@ -386,29 +402,39 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
     </Section>
   }
 
-  const rows: AcpRegistryAgent[][] = []
-  for (let i = 0; i < shown.length; i += GRID_COLUMNS) rows.push(shown.slice(i, i + GRID_COLUMNS))
   const card = { ...settingsCardStyle(t, g), borderRadius: 13 }
+  const cell = { ...card, display: 'flex', flexDirection: 'column', gap: 0, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 13 } as const
+  const cells = [
+    ...known.map((provider) => <div key={provider.kind} testId={`agent-row-${provider.kind}`} style={cell}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+        <AgentTile name={provider.display_name} kind={provider.kind} size={44} />
+        <InstallMissing kind={provider.kind} />
+      </div>
+      <div style={{ paddingTop: 10 }}><RowTitle truncate>{provider.display_name}</RowTitle></div>
+    </div>),
+    ...shown.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={cell}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+        <AgentTile name={agent.name} svg={icons[agent.id]} size={44} testId={`acp-registry-logo-${agent.id}`} />
+        {action(agent)}
+      </div>
+      <div style={{ paddingTop: 10 }}><RowTitle truncate>{agent.name}</RowTitle></div>
+      {publisherName(agent) && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{publisherName(agent)!}</Label>}
+      {(agent.looks_like || !agent.install) && <div style={{ paddingTop: 5 }}><RegistryLines agent={agent} compact /></div>}
+      {own?.id === agent.id && <div style={{ paddingTop: 8 }}>{ownForm(agent)}</div>}
+      {shownPending?.agent.id === agent.id && confirm}
+    </div>),
+  ]
+  const lines = Array.from({ length: Math.ceil(cells.length / GRID_COLUMNS) }, (_, i) => cells.slice(i * GRID_COLUMNS, (i + 1) * GRID_COLUMNS))
   return <>
-    <SectionHeading id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={search} />
-    {ordered.length === 0 && <PageBlock key="none"><div style={{ ...card, padding: 18, marginBottom: 30 }}><RowValue>No agents run on this computer yet</RowValue></div></PageBlock>}
-    {rows.map((row, r) => <PageBlock key={`row-${r}`}><div style={{ display: 'flex', gap: 10, paddingBottom: 10 }}>
-      {row.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={{ ...card, display: 'flex', flexDirection: 'column', gap: 0, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 13 }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-          <AgentTile name={agent.name} svg={icons[agent.id]} size={44} testId={`acp-registry-logo-${agent.id}`} />
-          {action(agent)}
-        </div>
-        <div style={{ paddingTop: 10 }}><RowTitle truncate>{agent.name}</RowTitle></div>
-        {publisherName(agent) && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{publisherName(agent)!}</Label>}
-        <div style={{ paddingTop: 5, minHeight: 37 }}><RegistryLines agent={agent} compact /></div>
-        {own?.id === agent.id && <div style={{ paddingTop: 8 }}>{ownForm(agent)}</div>}
-        {shownPending?.agent.id === agent.id && confirm}
-      </div>)}
-      {Array.from({ length: GRID_COLUMNS - row.length }, (_, i) => <div key={`gap-${i}`} style={{ flexGrow: 1, flexBasis: 0 }} />)}
+    <SectionHeading id={anchor ? 'acp-agents' : undefined} title="Add an agent" accessory={search} />
+    {cells.length === 0 && <PageBlock key="none"><div style={{ ...card, padding: 18, marginBottom: 30 }}><RowValue>No agents run on this computer yet</RowValue></div></PageBlock>}
+    {lines.map((line, r) => <PageBlock key={`row-${r}`}><div style={{ display: 'flex', gap: 10, paddingBottom: 10 }}>
+      {line}
+      {Array.from({ length: GRID_COLUMNS - line.length }, (_, i) => <div key={`gap-${i}`} style={{ flexGrow: 1, flexBasis: 0 }} />)}
     </div></PageBlock>)}
     <PageBlock key="footer"><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: 30 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        {ordered.length > FIRST_PAGE ? <Button testId="acp-registry-all" variant="ghost" size="sm" onClick={() => setAll(true)}>{`Show all ${ordered.length} agents`}</Button> : <div />}
+        {ordered.length > shown.length ? <Button testId="acp-registry-all" variant="ghost" size="sm" onClick={() => setAll(true)}>{`Show all ${known.length + ordered.length} agents`}</Button> : <div />}
         {!adding && <Button testId="acp-add-local" variant="ghost" size="sm" icon="plus" onClick={() => setAdding(true)}>Add your own</Button>}
       </div>
       {adding && <div style={{ ...card, display: 'flex', flexDirection: 'column', paddingTop: 16, marginTop: 8 }}><LocalCommand onDone={(ok) => { setAdding(false); if (ok) onInstalled() }} /></div>}
@@ -420,7 +446,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
 function RegistryLines({ agent, compact }: { agent: AcpRegistryAgent; compact?: boolean }) {
   const t = useTheme()
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-    {agent.description && <RowDetail truncate={!compact} style={compact ? { lineClamp: 2 } : undefined}>{compact ? shortDescription(agent.description) : agent.description}</RowDetail>}
+    {agent.description && !compact && <RowDetail truncate>{agent.description}</RowDetail>}
     {agent.looks_like && <Label color={t.warning} size={12} lineHeight={16}>{`Not ${agent.looks_like}: only its name is similar. Check who publishes it.`}</Label>}
     {!agent.install && agent.unavailable_reason && <Label color={t.textTertiary} size={12} lineHeight={16}>{agent.allows_override ? 'Install it yourself first, then choose its program.' : agent.unavailable_reason}</Label>}
   </div>

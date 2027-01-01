@@ -1,8 +1,9 @@
 // What a machine card says (Settings → Machines, design §5.2), from the machine set's row, the member card the network
 // reported and the machine's own `machines.info`. Pure, so the words are tested without a window.
+import { compareVersions } from '../../../../packages/kybern-client/src/updateRun.ts'
 import { looksGeneratedName, shortMachineName } from '../../../../packages/kybern-client/src/forkMachine.ts'
 import { harnessChips, machineSpecs, osKind, type HarnessChip, type MachineSpecs, type OsKind } from '../../../../packages/kybern-client/src/machineSpecs.ts'
-import type { KeepReachableStatus, MachineCard, MachineId, MachineInfo } from '../../../../packages/kybern-client/src/types.ts'
+import type { KeepReachableStatus, MachineCard, MachineInfo } from '../../../../packages/kybern-client/src/types.ts'
 import type { MachineRow } from '../machines/index.ts'
 import { daemonLinkDown, LINK_DOWN_TEXT, reachText, shownStatus, statusText, statusTone, type Tone } from '../machines/format.ts'
 
@@ -40,14 +41,8 @@ export interface MachineCardModel {
 const OS_NAME: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 export const osName = (os: string | undefined | null) => (os ? OS_NAME[os.toLowerCase()] ?? os : null)
 
-/** Version numbers compared by their numeric parts; a missing or odd one is never "behind". */
-export function isBehind(version: string | undefined | null, latest: string | undefined | null): boolean {
-  const parse = (v: string | undefined | null) => (v ?? '').split('-')[0]!.split('.').map((n) => Number.parseInt(n, 10))
-  const a = parse(version), b = parse(latest)
-  if (!a.length || !b.length || a.some(Number.isNaN) || b.some(Number.isNaN)) return false
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
-  return false
-}
+/** An older version than `latest`, dev builds included; a missing or odd one is never "behind". */
+export const isBehind = (version: string | undefined | null, latest: string | undefined | null) => (compareVersions(version, latest) ?? 0) < 0
 
 export function buildCards(input: {
   rows: readonly MachineRow[]

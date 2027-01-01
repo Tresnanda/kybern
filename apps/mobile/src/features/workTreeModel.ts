@@ -93,7 +93,9 @@ export function chunkFolded(rows: readonly BlockRow[]): Chunk[] {
   const chunks: Chunk[] = [];
   let run: Member[] = [];
   const flush = () => {
-    if (run.length) chunks.push({ kind: "run", members: run });
+    // Nothing but reasoning: its "Thought" row opens to the text by itself, with no run around it.
+    if (run.every((member) => member.row.block.kind === "assistant")) chunks.push(...run.map((member) => ({ kind: "single" as const, member })));
+    else chunks.push({ kind: "run", members: run });
     run = [];
   };
   for (const row of rows) {

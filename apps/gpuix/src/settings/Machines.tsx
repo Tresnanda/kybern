@@ -1,13 +1,16 @@
-import { UpdatesSection } from './Updates.tsx'
+import { PairedDevices } from './PairedDevices.tsx'
+import { AddMachineSheet, closeAddMachine, openAddMachine, useAddMachine } from './AddMachine.tsx'
 import { useUpdateRun, retryMachineUpdate } from '../machines/network.ts'
-import { isUpdating, updateRunSummary } from '../../../../packages/kybern-client/src/updateRun.ts'
+import { isUpdating, type UpdateRow } from '../../../../packages/kybern-client/src/updateRun.ts'
 import { writeClipboardText } from '../platform/os.ts'
 import { useSettings, updateSettings } from './store.ts'
-// Settings › Machines (design §5.2): your network. It replaces the environment switcher. One card per machine: its
-// status, system and version, its hardware, and the agents it has (the Tailscale name is a tooltip), with Rename, Pause and Remove in its menu; machines found on the tailnet; Add by
-// code; Update all machines. Everything goes through the `network.*` RPCs of the machine the user is at, which any member
+// Settings › Machines (design §5.2): your network. One list: each machine with its status, system and version, its hardware, the
+// agents it has (the Tailscale name is a tooltip) and its own update, with Rename, Pause and Remove in its menu. Every way to add
+// one is in the Add machine sheet (`AddMachine.tsx`); machines found on the tailnet stand on the page while there are any. Then
+// phones, and one group of switches. Everything goes through the `network.*` RPCs of the machine the user is at, which any member
 // answers for the rest. Words come from `machinesModel.ts`.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from '@gpuix/react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DoctorReport, FoundMachine, NetworkStatus, OutboxItem } from '../../../../packages/kybern-client/src/types.ts'
 import { Dialog, Menu, MenuItem, Tip } from '../nav/overlay.tsx'
 import { N } from '../nav/glyphs.ts'
@@ -15,14 +18,12 @@ import { toastProblem } from '../problems/toast.ts'
 import { problemLine } from '../problems/describe.ts'
 import { toast } from '../shell/toasts.tsx'
 import { machineHub, useMachines } from '../machines/index.ts'
-import { addFound, doctor, joinByCode, cancelOutbox, loadMachineInfo, mergeFound, pauseMachine, removeFromNetwork, renameMachine, retryOutbox, setFollowUpdates, setKeepReachable, setNetworkEnabled, showCode, updateAllMachines, useNetwork } from '../machines/network.ts'
-import { showEnvironmentDialog } from '../environments/Dialogs.tsx'
+import { addFound, doctor, cancelOutbox, loadMachineInfo, mergeFound, pauseMachine, removeFromNetwork, renameMachine, retryOutbox, setFollowUpdates, setKeepReachable, setNetworkEnabled, updateAllMachines, useNetwork } from '../machines/network.ts'
 import { stopSshTunnel } from '../environments/ssh.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { StatusDot } from '../sidebar/MachineFilter.tsx'
 import { DialogBody, DialogFooter, DialogHeader, ErrorText, Field, Hint } from '../kit/Dialog.tsx'
-import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
-import { FONT_MONO } from '../theme.ts'
+import { ink, Label, ProviderMark, useTheme } from '../ui.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Checkbox } from '../kit/Checkbox.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -30,6 +31,7 @@ import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { readClipboardAuto, setClipboardAuto } from '../machines/clipboard.ts'
 import { S } from './glyphs.ts'
+import { SettingsLayer } from './anchor.ts'
 import { Row, Section } from './controls.tsx'
 import { buildCards, doctorRows, doctorSummary, outboxRows, reachableRow, unnamedMachines, type MachineCardModel } from './machinesModel.ts'
 import { dismissNamesHint, namesHintDismissed } from '../machines/notice.ts'
@@ -38,8 +40,14 @@ import { machineGlyph } from '../../../../packages/kybern-client/src/machineMerg
 import { openIntro, tailscaleNote } from '../machines/intro.ts'
 import { TAILSCALE_DOWNLOAD } from '../machines/NetworkIntro.tsx'
 import { openUrl } from '../pulls/PrStates.tsx'
-import { MachineSetupSection } from '../machines/MachineSetup.tsx'
 import { RowDetail, RowTitle } from './type.tsx'
+
+/** The one way in to adding a machine. With the network off the page offers turning it on first. */
+export function MachinesHeaderAction() {
+  const net = useNetwork()
+  if (net.unavailable || (net.status && !net.status.enabled)) return null
+  return <Button testId="machines-add-open" icon={N.plus} onClick={openAddMachine}>Add machine</Button>
+}
 
 export function Machines() {
   const t = useTheme()
@@ -48,6 +56,9 @@ export function Machines() {
   const settingsState = useSettings()
   const machines = useMachines()
   const [removing, setRemoving] = useState<MachineCardModel | null>(null)
+  const adding = useAddMachine()
+  const layer = useContext(SettingsLayer)
+  useEffect(() => closeAddMachine, [])
   const status = net.status
   // Each connected machine says what it has; the page asks once per machine each time it connects (one that could not
   // answer before is asked again when it comes back).
@@ -55,6 +66,7 @@ export function Machines() {
   useEffect(() => { for (const id of online.split(',').filter(Boolean)) if (!net.infos[id]) void loadMachineInfo(id) }, [online])
   const latest = machines.find((machine) => machine.isLocal)?.version
   const cards = useMemo(() => buildCards({ rows: machines, members: status?.members ?? [], infos: net.infos, latest }).map(card => updateRun[card.machineId]?.phase === 'restarting' ? { ...card, status: 'Restarting…', tone: 'warn' as const, row: { ...card.row, offline: false } } : card), [machines, status, net.infos, latest, updateRun])
+  const behind = cards.filter((card) => card.behind && !card.row.offline).length
   // A machine the daemon reports online and this app has not reached: open the page, and it is dialed now instead of
   // after its backoff, once per visit (ADE-124).
   const reaching = cards.filter((card) => card.reaching && !card.row.connecting).map((card) => card.machineId).join(',')
@@ -73,26 +85,26 @@ export function Machines() {
     {cards.length > 1 && <Section title="Saved machines">
       {cards.filter((card) => !card.row.isLocal).map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
     </Section>}
+    <PairedDevices />
     {net.error && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
     {removing && <RemoveDialog card={removing} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />}
   </>
   return <>
     <NameYourMachines cards={cards} />
-    <Section note={machines.length < 2 ? 'This is your only machine. Machines on your Tailscale network show up below, and you can add one with a code.' : undefined}>
-      {cards.map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
+    <Section accessory={behind > 1 && <Button testId="machines-update-all" size="sm" busy={net.busy === 'update'} disabled={cards.some((card) => { const run = updateRun[card.machineId]; return !!run && isUpdating(run) })} onClick={() => void updateAllMachines().catch((e) => toastProblem(e, { action: 'update your machines' }))}>Update all machines</Button>}>
+      {cards.map((card) => <MachineCardRow key={card.machineId} card={card} run={updateRun[card.machineId]} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
     </Section>
-    {!net.unavailable && machines.length > 1 && <ClipboardAuto machineId={machines.find((machine) => machine.isLocal)?.machineId} />}
-    {net.unavailable && <Section title="Your network"><Row title="Update this machine's daemon" description="It is older than your network features, so other machines can't be found from here yet. Update Kybern, then come back." /></Section>}
-    {!net.unavailable && status?.enabled && <MachineSetupSection />}
     {!net.unavailable && <TailnetSection found={found} tailscale={status?.tailscale} busy={net.busy} />}
-    {!net.unavailable && <AddByCode busy={net.busy === 'join'} />}
     {!net.unavailable && <Outbox items={net.outbox} machines={cards} />}
-    {!net.unavailable && <Updates busy={net.busy === 'update'} following={status ? !!status.follow_updates : undefined} machines={cards} />}
+    <PairedDevices />
+    {net.unavailable && <Section title="Your network"><Row title="Update this machine's daemon" description="It is older than your network features, so other machines can't be found from here yet. Update Kybern, then come back." /></Section>}
     {!net.unavailable && status && <Section title="Your network" accessory={<Button testId="machines-intro" size="sm" variant="ghost" onClick={() => openIntro(true)}>What is this?</Button>}>
       <Row title="Let your machines find each other" description="Machines on the same Tailscale account join without a code."><Switch aria-label="Use your network" testId="machines-enabled" checked={status.enabled} disabled={net.busy === 'enabled'} onCheckedChange={(enabled) => void setNetworkEnabled(enabled).catch((e) => toastProblem(e, { action: 'change the network' }))} /></Row>
-      <KeepReachable status={status.keep_reachable} busy={net.busy === 'reachable'} />
-      {settingsState.settings?.network && <Row title="Keep network data">
-        <Switch aria-label="Keep network data" testId="machines-keep-network-data" checked={settingsState.settings.network.keep_network_data !== false}
+      {reachableRow(status.keep_reachable) && <KeepReachable status={status.keep_reachable} busy={net.busy === 'reachable'} />}
+      {machines.length > 1 && <ClipboardAuto machineId={machines.find((machine) => machine.isLocal)?.machineId} />}
+      {machines.length > 1 && <Row title="Keep all machines on the same version" description="Each updates once it is idle."><Switch aria-label="Keep all machines on the same version" testId="machines-follow-updates" checked={!!status.follow_updates} disabled={net.busy === 'follow'} onCheckedChange={(enabled) => void setFollowUpdates(enabled).catch((e) => toastProblem(e, { action: 'change the setting' }))} /></Row>}
+      {settingsState.settings?.network && machines.length > 1 && <Row title="Remember the threads of offline machines">
+        <Switch aria-label="Remember the threads of offline machines" testId="machines-keep-network-data" checked={settingsState.settings.network.keep_network_data !== false}
           onCheckedChange={(enabled) => void updateSettings({ network: { ...settingsState.settings!.network!, keep_network_data: enabled } })} />
       </Row>}
       <Row title="Check the network"><Button testId="machines-doctor" busy={net.busy === 'doctor'} onClick={() => void runDoctor()}>Run check</Button></Row>
@@ -100,6 +112,7 @@ export function Machines() {
     </Section>}
     {net.error && !net.unavailable && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
     {removing && <RemoveDialog card={removing} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />}
+    {adding && (layer ? createPortal(<AddMachineSheet />, layer) : <AddMachineSheet />)}
   </>
 }
 
@@ -148,9 +161,7 @@ function ClipboardAuto({ machineId }: { machineId: string | undefined }) {
     setBusy(true)
     void setClipboardAuto(machineId, next).then(() => setOn(next), (e) => toastProblem(e, { action: 'change the clipboard setting' })).finally(() => setBusy(false))
   }
-  return <Section title="This machine">
-    <Row title="Share clipboard automatically" description="Passwords and keys are never shared."><Switch aria-label="Share clipboard automatically" testId="machines-clipboard-auto" checked={!!on} disabled={on === null || busy} onCheckedChange={change} /></Row>
-  </Section>
+  return <Row title="Share clipboard automatically" description="Passwords and keys are never shared."><Switch aria-label="Share clipboard automatically" testId="machines-clipboard-auto" checked={!!on} disabled={on === null || busy} onCheckedChange={change} /></Row>
 }
 
 function runDoctor() {
@@ -200,8 +211,8 @@ function NameYourMachines({ cards }: { cards: MachineCardModel[] }) {
   </Section>
 }
 
-/** One machine: its name, then one line of what matters now, then what it is. What you can do with it is in its menu. */
-export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardModel; busy: boolean; onRemove: () => void }) {
+/** One machine: its name, then one line of what matters now, a running update included, then what it is. What you can do with it is in its menu. */
+export function MachineCardRow({ card, run, busy, onRemove }: { card: MachineCardModel; run?: UpdateRow; busy: boolean; onRemove: () => void }) {
   const t = useTheme()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState(card.name)
@@ -216,6 +227,13 @@ export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardMode
   const hardware = [specs.cpu && (specs.cores ? `${specs.cpu}, ${specs.cores}` : specs.cpu), specs.memory, ...specs.gpus].filter(Boolean).join(' · ')
   const signedOut = card.harnesses.filter((harness) => harness.signedOut).map((harness) => harness.label)
   const ready = card.harnesses.filter((harness) => !harness.signedOut)
+  const updating = !!run && isUpdating(run)
+  const failed = run?.phase === 'failed'
+  const said = run && !updating && !failed && !run.text.startsWith('Already on') ? run.text : null
+  const fetching = run?.phase === 'downloading' || run?.phase === 'installing'
+  const version = !updating ? card.version : fetching && run.targetVersion ? `${run.text} ${run.targetVersion}` : run.text === card.status ? null : run.text
+  const canUpdate = !updating && !row.offline && (card.behind || failed)
+  const update = () => void retryMachineUpdate(card.machineId).catch((e) => toastProblem(e, { action: `update ${card.name}`, machine: card.name }))
   const line = (text: string, color = t.textTertiary) => <RowDetail color={color}>{text}</RowDetail>
   return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12, opacity: row.offline && !row.paused ? 0.78 : 1 }}>
     <div style={{ display: 'flex', flexShrink: 0 }}><MachineBadge glyph={row.glyph} size={20} /></div>
@@ -226,7 +244,10 @@ export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardMode
           : card.tsName ? <Tip label={card.tsName} side="bottom" size={Math.min(240, [...card.name].length * 8)}><div style={{ display: 'flex', flexShrink: 1, minWidth: 0 }}>{nameLabel}</div></Tip> : nameLabel}
         {row.isLocal && <RowDetail style={{ flexShrink: 0, paddingTop: 2 }}>This computer</RowDetail>}
       </div>
-      <div testId={`machine-specs-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}><StatusDot tone={card.tone} />{line([card.status.replace(' · last seen unknown', ''), card.osLabel, card.version, card.behind && 'Needs an update'].filter(Boolean).join(' · '))}</div>
+      <div testId={`machine-specs-${card.machineId}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6 }}><StatusDot tone={updating ? 'warn' : card.tone} busy={updating} />{line([card.status.replace(' · last seen unknown', ''), card.osLabel, version, said && said.length < 20 ? said : null, card.behind && row.offline && 'Needs an update'].filter(Boolean).join(' · '))}</div>
+      {run?.phase === 'downloading' && run.progress !== undefined && <div aria-label={`Downloaded ${run.progress}%`} style={{ height: 3, borderRadius: 2, marginTop: 3, marginBottom: 3, backgroundColor: ink(t, 0.1), width: 160 }}><div style={{ height: 3, borderRadius: 2, width: `${run.progress}%`, backgroundColor: t.textSecondary }} /></div>}
+      {failed && line(run.text.replace(' Retry the update.', ''), t.red)}
+      {said && said.length >= 20 && line(said)}
       {hardware && line(hardware)}
       {signedOut.length > 0 && line(`Signed out of ${signedOut.join(', ')}`, t.warning)}
       {card.harnessesKnown && card.harnesses.length === 0 && line('No agents installed')}
@@ -235,9 +256,11 @@ export function MachineCardRow({ card, busy, onRemove }: { card: MachineCardMode
     {ready.length > 0 && <div testId={`machine-harnesses-${card.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, flexShrink: 0 }}>
       {ready.map((harness) => <Tip key={harness.kind} label={harness.label} size={14}><div aria-label={harness.label} style={{ display: 'flex' }}><ProviderMark kind={harness.kind} size={14} quiet /></div></Tip>)}
     </div>}
+    {canUpdate && <Button testId={`machine-update-${card.machineId}`} size="sm" label={`Update ${card.name}`} onClick={update}>{failed ? 'Try again' : 'Update'}</Button>}
     {(card.canRename || card.canPause || !row.isLocal) && <Menu testId={`machine-more-${card.machineId}`} align="end" minWidth={176} trigger={() => <IconButton label={`More for ${card.name}`} icon={N.ellipsis} size="md" disabled={busy} />}>
       {card.canRename && <MenuItem id="rename" testId={`machine-rename-${card.machineId}`} label="Rename" onSelect={() => { setName(card.name); setRenaming(true) }} />}
       {card.canPause && <MenuItem id="pause" testId={`machine-pause-${card.machineId}`} label={row.paused ? 'Resume' : 'Pause'} onSelect={() => void pauseMachine(card.machineId, !row.paused).catch((e) => toastProblem(e, { action: 'change the machine' }))} />}
+      {card.member && !row.offline && !canUpdate && <MenuItem id="check" testId={`machine-check-${card.machineId}`} label="Check for updates" disabled={updating} onSelect={update} />}
       {!row.isLocal && <MenuItem id="remove" testId={`machine-remove-${card.machineId}`} label="Remove…" destructive onSelect={onRemove} />}
     </Menu>}
   </div>
@@ -250,76 +273,11 @@ function TailnetSection({ found, tailscale, busy }: { found: FoundMachine[]; tai
   return <Section title="Found on your tailnet">
     {found.map((item) => <Row key={item.found_id} title={item.name} description={[item.os, item.ts_name, item.version ? `Version ${item.version}` : null].filter(Boolean).join(' · ') || 'Running Kybern'}>
       {item.action === 'code'
-        ? <Label color={tone(t, 0.6)} size={13} lineHeight={20}>Enter the code shown on {item.name} below</Label>
-        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) toast.info(`Enter the code shown on ${item.name}`, { description: 'It could not be verified from here. Enter it under Add a machine, With a code.' }) })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
+        ? <Button testId={`found-${item.found_id}`} size="sm" onClick={openAddMachine}>Enter its code…</Button>
+        : <Button testId={`found-${item.found_id}`} size="sm" busy={busy === `found:${item.found_id}`} onClick={() => void (item.action === 'merge' ? mergeFound(item.found_id) : addFound(item.found_id).then((r) => { if (r.needs_code) { openAddMachine(); toast.info(`Enter the code shown on ${item.name}`) } })).catch((e) => toastProblem(e, { action: `add ${item.name}`, machine: item.name }))}>{item.action === 'merge' ? 'Merge' : 'Add'}</Button>}
     </Row>)}
     {away && <Row title="" description={<Hint>{!tailscale!.installed ? "Tailscale isn't installed on this computer, so other machines can't be found. Add one with a code instead." : tailscale!.detail || "Tailscale isn't running. Start it to find your other machines."}</Hint>} />}
   </Section>
-}
-
-function AddByCode({ busy }: { busy: boolean }) {
-  const t = useTheme()
-  const [code, setCode] = useState('')
-  const [address, setAddress] = useState('')
-  const [error, setError] = useState('')
-  const [shown, setShown] = useState<{ code: string; endpoints: string[] } | null>(null)
-  const ready = /^\d{6}$/.test(code.trim()) && !!address.trim()
-  /** Both copied together from the other machine: pasting into either field fills both. */
-  const fill = (text: string, own: (value: string) => void) => {
-    const digits = /(?:^|\D)(\d{6})(?!\d)/.exec(text)?.[1], link = /https?:\/\/\S+/.exec(text)?.[0]
-    if (digits && link) { setCode(digits); setAddress(link) } else own(text)
-  }
-  const add = async () => {
-    setError('')
-    try { const card = await joinByCode(code, address); toast.success(`Added ${card.name}`); setCode(''); setAddress('') } catch (e) { setError(problemLine(e, { action: 'add that machine' })) }
-  }
-  const show = async () => {
-    setError('')
-    try { const result = await showCode(); setShown({ code: result.code, endpoints: result.endpoints }) } catch (e) { setError(problemLine(e, { action: 'make a code' })) }
-  }
-  return <Section title="Add a machine">
-    <Row title="With a code" description="Show a code on the other machine, or run kybern machines code there. Then enter it with its address." />
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 14 }}>
-      <TextField testId="machines-code" label="Code" width={110} mono value={code} onChange={(value) => fill(value, setCode)} placeholder="123456" onSubmit={() => void add()} />
-      <TextField testId="machines-address" label="Address" width="100%" shell={{ flexGrow: 1 }} value={address} onChange={(value) => fill(value, setAddress)} placeholder="https://machine.ts.net" onSubmit={() => void add()} />
-      <Button testId="machines-add" variant="primary" disabled={!ready} busy={busy} onClick={() => void add()}>Add</Button>
-    </div>
-    <Row title="Over SSH or an address" description="For a machine outside your Tailscale network. Kybern can set it up there."><Button testId="machines-add-ssh" label="Add a machine over SSH or an address" onClick={() => showEnvironmentDialog({ kind: 'add' })}>Add…</Button></Row>
-    <Row title="Show a code for this machine"><Button testId="machines-show-code" onClick={() => void show()}>Show a code</Button></Row>
-    {shown && <Row title="" description={<div testId="machines-shown-code" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><Label color={t.text} size={22} lineHeight={28} weight={600} font={FONT_MONO}>{shown.code}</Label><Hint>{shown.endpoints.length ? `Address: ${shown.endpoints.join(' · ')}` : 'No reachable address yet.'} The code works for ten minutes.</Hint></div>} />}
-    {error && <Row title="" description={<ErrorText testId="machines-error">{error}</ErrorText>} />}
-  </Section>
-}
-
-function Updates({ busy, following, machines }: { busy: boolean; following: boolean | undefined; machines: MachineCardModel[] }) {
-  const net = useNetwork()
-  const [error, setError] = useState('')
-  const behind = machines.filter((card) => card.behind).length
-  const updates = useUpdateRun()
-  const rows = machines.map(m => {
-    const row = updates[m.machineId]
-    if (row && (!m.row.offline || row.phase === 'restarting')) {
-      return m.version && row.currentVersion !== m.version && !isUpdating(row) ? { ...row, currentVersion: m.version } : row
-    }
-    return {
-      machineId: m.machineId,
-      name: m.name,
-      phase: 'skipped' as const,
-      currentVersion: m.version ?? '',
-      startedAt: 0,
-      text: m.row.offline ? 'Offline' : m.behind ? 'Ready to update' : 'Check for updates',
-    }
-  })
-  const hasRun = machines.some(m => { const row = updates[m.machineId]; return !!row && (!m.row.offline || row.phase === 'restarting') })
-  const active = rows.some(isUpdating)
-  const [now, setNow] = useState(Date.now)
-  const slowAt = Math.min(...rows.filter(isUpdating).map(r => r.startedAt)) + 180_000
-  useEffect(() => { if (!active) return; const timer = setTimeout(() => setNow(Date.now()), Math.max(0, slowAt - Date.now())); return () => clearTimeout(timer) }, [active, slowAt])
-  const run = async () => {
-    setError('')
-    try { await updateAllMachines() } catch (e) { setError(problemLine(e, { action: 'update your machines' })) }
-  }
-  return <UpdatesSection rows={rows} summary={error || (hasRun ? updateRunSummary(Object.fromEntries(rows.map(r => [r.machineId, r])), now) : behind ? `${behind} machines can update` : 'Check for updates on your machines.')} busy={busy} following={following} followBusy={net.busy === 'follow'} onUpdate={() => void run()} onRetry={id => void retryMachineUpdate(id).catch(e => toastProblem(e, { action: 'retry the update' }))} onFollow={enabled => void setFollowUpdates(enabled).catch(e => toastProblem(e, { action: 'change the setting' }))} />
 }
 
 /** "Keep this machine reachable when Kybern is closed" (ADE-119): the daemon starts at login while this machine is in a network. */

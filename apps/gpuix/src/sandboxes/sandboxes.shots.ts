@@ -8,7 +8,7 @@ import path from 'node:path'
 import { launchFixture } from '../requests/harness.ts'
 import { agentScenes } from './agents.scenes.ts'
 import { costScenes } from './cost.scenes.ts'
-import { signInScenes } from './signIns.scenes.ts'
+import { openSignIn, signInScenes } from './signIns.scenes.ts'
 import { modelScenes } from './models.scenes.ts'
 import { workScenes } from './work.scenes.ts'
 import { ownerScenes } from './owner.scenes.ts'
@@ -213,7 +213,7 @@ const SCENES: Record<string, (theme: string) => Promise<void>> = {
     await a.getByTestId('sandbox-account-save').waitFor()
     await shot('sign-in-codex')
     await click('sandbox-account-cancel')
-    await click('sandbox-agent-pi-sign-in')
+    await openSignIn({ a, click }, 'pi')
     await a.getByTestId('sandbox-agent-key-field').waitFor()
     await shot('sign-in-key')
   }),

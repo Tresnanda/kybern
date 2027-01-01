@@ -165,7 +165,7 @@ function PlanValue({ view, known }: { view: UsageReportView; known: Partial<Reco
           ? <div style={row}><TextField label={`${agentName(editing)} monthly plan cost`} testId="usage-plan-input" autoFocus value={draft} onChange={v => setDraft(v.replace(/[^0-9.]/g, ''))} onSubmit={save} onKeyDown={e => { if (e.key === 'escape') setEditing(null) }} placeholder={editingPlan?.source === 'account' && editingPlan.monthly ? String(editingPlan.monthly) : '20'} width={96} /><Button variant="primary" onClick={save}>Save</Button></div>
           : plans.length === 1
             ? <Button testId="usage-plan-edit" size="sm" variant="ghost" style={{ marginRight: -8 }} onClick={() => edit(plans[0]!.provider)}>{total ? perMonth(total) : 'Set plan cost'}</Button>
-            : <Menu testId="usage-plan-menu" align="end" trigger={() => <Button testId="usage-plan-edit" size="sm" variant="ghost" style={{ marginRight: -8 }} chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
+            : <Menu testId="usage-plan-menu" align="end" rootStyle={{ marginRight: -8 }} trigger={() => <Button testId="usage-plan-edit" size="sm" variant="ghost" chevron>{total ? perMonth(total) : 'Set plan cost'}</Button>}>
                 {plans.map(p => <MenuItem key={p.provider} id={p.provider} testId={`usage-plan-${p.provider}`} iconNode={<ProviderMark kind={p.provider} size={14} />} label={agentName(p.provider)} {...(p.name ? { description: p.name } : {})} detail={p.monthly ? perMonth(p.monthly) : 'Not set'} onSelect={() => edit(p.provider)} />)}
               </Menu>}
       </div>

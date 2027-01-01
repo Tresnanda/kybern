@@ -19,7 +19,7 @@ export interface UpdateRow {
   failed: boolean
 }
 
-/** What a failed row says; the technical text stays in Settings › Agent providers. */
+/** What a failed row says; the technical text stays in Settings › Agents. */
 export const FAILED_UPDATE_LINE = 'The last update didn’t finish. Try again, or run the updater in your terminal.'
 
 const waiting = (record: HarnessUpdate) => record.status === 'waiting' || record.status === 'updating'

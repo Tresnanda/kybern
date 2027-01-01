@@ -18,14 +18,6 @@ export function publisherName(agent: AcpRegistryAgent): string | null {
   return names.length ? list(names) : null
 }
 
-/** A registry description short enough for two lines of a card: cut at a word and closed with an ellipsis. */
-export function shortDescription(text: string, max = 64): string {
-  const clean = text.replace(/\s+/g, ' ').trim()
-  if (clean.length <= max) return clean
-  const cut = clean.slice(0, max)
-  return `${cut.slice(0, cut.lastIndexOf(' ') > max * 0.6 ? cut.lastIndexOf(' ') : max).replace(/[\s,.;:–—-]+$/, '')}…`
-}
-
 /** The install sheet's chips: the version, the license, and how it arrives ("npm", "uv", "Download", "Your copy"). */
 export function installFacts(agent: AcpRegistryAgent, program?: string): string[] {
   const how = program ? 'Your copy' : agent.install === 'npm' ? 'npm' : agent.install === 'uv' ? 'uv' : 'Download'

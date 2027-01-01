@@ -1,4 +1,4 @@
-// Pure rules for Settings › Agent providers › Installed agents (no React), so tests load them directly.
+// Pure rules for Settings › Agents (no React), so tests load them directly.
 import type { HarnessUpdate, ProviderStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { relativeTime } from '../shared/lib/format.ts'
 import { FAILED_UPDATE_LINE } from '../harnessUpdates/model.ts'
@@ -50,3 +50,5 @@ export function canCheckForUpdates(provider: ProviderStatus, record: HarnessUpda
   return provider.available && !customBinary && record?.status !== 'unsupported'
 }
 
+/** An agent Kybern knows and didn't find: it stands under "Add an agent". A program the user named themselves stays with the installed ones, to be fixed there. */
+export const isMissing = (provider: Pick<ProviderStatus, 'available' | 'binary_path'>, customBinary: boolean) => !provider.available && !provider.binary_path && !customBinary

@@ -11,7 +11,7 @@ import { count, noun } from './model.ts'
 import { getImportSummary, projectsStore, type ImportSummary } from './projectsStore.ts'
 
 /** "Set up later": nothing was set up, and the place to do it is Settings. */
-export const LATER_TOAST = { title: 'You can finish setup later', description: 'Set up an agent anytime in Settings › Agent providers.' }
+export const LATER_TOAST = { title: 'You can finish setup later', description: 'Set up an agent anytime in Settings › Agents.' }
 
 /** A frame later than this is a hitch: the app is still drawing its first content (text shaped for the first time, lists landing). */
 const HITCH_MS = 24

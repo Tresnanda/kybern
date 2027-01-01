@@ -161,9 +161,7 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
       description = secondary(`Needs about ${formatBytes(view.need)} free to run, and ${here} has ${formatBytes(view.free)}. Free up some space, then try again.`)
       if (process.platform === 'darwin') action = <Button testId="storage-open-settings" onClick={() => void openSystemSettings('x-apple.systempreferences:com.apple.settings.Storage').catch((error) => toastProblem(error, { action: 'open System Settings' }))}>Open storage settings</Button>
       break
-    case 'nothing':
-      description = secondary('Nothing to reclaim.')
-      break
+    case 'nothing': break
     case 'failed':
       // GPUIX text has one colour per label: the red first sentence sits on its own line.
       description = <div style={{ display: 'flex', flexDirection: 'column', maxWidth: METER, width: '100%' }}>
@@ -177,13 +175,13 @@ export function StorageView({ stats, error = false, starting = false, onReclaim 
   const movingLine = rewrite && !rewrite.done
     ? rewrite.total > 0 ? `Moving images out of the database · ${counts.format(Math.min(rewrite.processed, rewrite.total))} of ${counts.format(rewrite.total)}` : 'Moving images out of the database'
     : null
-  return <Section>
-    <Row title="Database" description="Threads, their history and settings."><Value bytes={database} /></Row>
+  return <Section title="Storage">
+    <Row title="Threads and settings"><Value bytes={database} /></Row>
     <Row title="Images and files" description={movingLine
-      ? <Described extra={<Progress testId="storage-move-meter" value={rewrite!.total ? rewrite!.processed / rewrite!.total : 0} line={movingLine} />}>{secondary('Screenshots, pasted images and documents agents read.')}</Described>
-      : 'Screenshots, pasted images and documents agents read.'}><Value bytes={stats?.files_bytes ?? null} /></Row>
-    <div testId={`storage-reclaim-${view.kind}`} style={{ display: 'flex', flexDirection: 'column' }}>
+      ? <Described extra={<Progress testId="storage-move-meter" value={rewrite!.total ? rewrite!.processed / rewrite!.total : 0} line={movingLine} />}>{null}</Described>
+      : undefined}><Value bytes={stats?.files_bytes ?? null} /></Row>
+    {view.kind !== 'nothing' && <div key="reclaim" testId={`storage-reclaim-${view.kind}`} style={{ display: 'flex', flexDirection: 'column' }}>
       <Row title="Reclaim space" description={description}>{action}</Row>
-    </div>
+    </div>}
   </Section>
 }

@@ -1,5 +1,5 @@
 // This machine's harness update records (`harness_updates.list`, then `harness_updates.changed`), what the person
-// dismissed, and the actions behind the rail's update card and Settings › Agent providers. Rules live in `model.ts`.
+// dismissed, and the actions behind the rail's update card and Settings › Agents. Rules live in `model.ts`.
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { HARNESS_UPDATES_CHANGED_NOTIFICATION, type HarnessUpdate, type HarnessUpdatesRunAllResult, type ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { getClient, requireClient, useApp } from '../state.ts'
