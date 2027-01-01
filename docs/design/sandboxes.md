@@ -89,6 +89,8 @@ client ──ws──> home daemon ───────────────
   counted in; a machine that is older sends none, so its part of the total is on no day.
 - `sandboxes.list` and `sandboxes.prepared.delete` (`sandbox_list.rs`, feature `sandboxes.list.v1`): the sandboxes this
   machine keeps ("The Sandboxes page"). `sandboxes.changed` says that the answer is another one now, at most every 300 ms.
+- `sandbox.screen.open`, `sandbox.screen.control` and `sandbox.wake` (feature `sandbox.screen.v1`), and `ThreadSandbox.screen`:
+  see "The screen".
 - `SandboxSettings.monthly_limit`, and the card `kybern_sandbox_limit` that asks when it is reached.
 - `SandboxStep`: `preparing_box` while the box daemon is downloaded and installed, `installing_agent` while the thread's
   agent is, `updating` while the thread waits for the box daemon to be replaced ("An older box daemon").
@@ -625,6 +627,46 @@ What is refused is offered nowhere. `packages/kybern-client/tests/sandbox-refuse
 files of the apps call it and what keeps a sandbox thread away from it. A test here holds its methods to `REFUSED`, and one
 in the client's tests holds its callers to the apps' code, so a new refusal or a new caller has to be looked at.
 
+## The screen
+
+`crates/kybern-daemon/src/screen/`, `apps/gpuix/src/remote/`. The Desktop tab shows the screen of a thread's box and lets a
+person use it.
+
+```text
+web view ──loopback relay (another machine's page only)──> home daemon ──the box connection──> box daemon ──loopback──> screen-relay
+   pictures, sound, state <──  /screen/<ticket>/stream, one WebSocket  ──> input, acknowledgements
+```
+
+- **`ThreadSandbox.screen`** says that the box has one: `shared` by its threads, or each agent session's `own` (t3os). Without
+  it a client offers no Desktop. `display.rs` has the table of systems.
+- **Tickets.** `sandbox.screen.open` (read) gives one to watch with; `sandbox.screen.control` (operate) lets that ticket use the
+  mouse, the keyboard, the clipboard and drop files. The home daemon looks at it again every 2 seconds, so a revoked device
+  or a closed thread stops seeing the screen. A ticket reaches the stream and `/file` and no other address or port of the box.
+- **The engine** is [screen-relay](https://github.com/vercel-labs/screen-relay) 0.2.0. It links x264 (GPL), so it is never part of
+  Kybern: the box fetches its source from npm the first time somebody looks, checks it against the SHA-512 in `engine.rs`, builds
+  it (libraries come from the system's packages, never with an upgrade of the whole system; `CHANGES` has the two lines that
+  are different in our build) and runs it as a program of its own, on loopback, with a secret of its own. It ends 60 seconds after the last person left. A new size needs a new engine,
+  which the client only sees as a picture of another size.
+- **Who has control** is `control.rs`, a value without a clock. A person watches while an agent uses the screen; the first
+  click takes it and goes no further. It goes back when they hand it back, when their connection ends, or after a minute
+  without input. Without an agent nothing about control is shown, and a person's input holds the screen just the same. The
+  desktop app shows it in a pill at the bottom of the tab: what the agent does now, and Take over or Hand back (⌘. or Ctrl+.,
+  which never reach the box while an agent uses the screen).
+- **Agents wait** (`hold.rs`): commands such as `xdotool` come first on the `PATH` of every session in a box as a script that
+  waits, does nothing and says why; instabox's own tools are held through its lock. A program that talks to X11 or the
+  compositor itself, and a browser driven over its debugging port, are **not** held.
+- **Nothing piles up.** Every hop has one message in hand. The engine takes the next picture only when the client's
+  acknowledgements say that the line is free, and always of what the screen shows then. Pictures have a connection of their own,
+  so they never stand in front of a call in a queue here; they do share the line. Where the line carries much less than the
+  engine expects, another engine starts slower (`Screen::slower`), down to 250 kbit/s.
+- **Sleep.** Opening the tab never wakes a box, and an open tab doesn't keep one awake: only input counts as a sign of a person.
+  `sandbox.wake` is the Wake button.
+- **Never in the log:** what is typed, copied or shown.
+- **The client** (`remote/stream/stream.ts` has the contract) is one page in a web view. It decodes with the web view's own decoder
+  on macOS and Windows, and with `decoder/h264.wasm` on Linux and wherever the other one fails. It knows nothing of sandboxes.
+
+`sandbox/tests/screen_lab.rs` runs a home machine and a box around a real display, for the desktop app to connect to.
+
 ## What a box may send
 
 Three things reach the home machine, each through one gate:
@@ -1061,3 +1103,5 @@ separate commits.
 - **3g, cost, limit, problems:** `cost.rs`, `recover.rs`, and the sandbox subjects in
   `packages/kybern-client/src/problems.ts`.
 - **3h, phone:** `apps/mobile/src/features/`, using the wording from `packages/kybern-client/src/sandboxes.ts`.
+- **The screen:** `crates/kybern-daemon/src/screen/`, `sandbox/tests/screen_lab.rs`, `apps/gpuix/src/remote/desktops.ts` and
+  `apps/gpuix/src/remote/stream/`.
