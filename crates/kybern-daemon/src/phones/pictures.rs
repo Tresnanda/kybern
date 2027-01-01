@@ -202,15 +202,8 @@ fn jpeg_of(png: &[u8], largest: u32) -> Result<((u16, u16), Vec<u8>)> {
 
 // ---- iPhone simulators ----
 
-/// serve-sim has to know the simulator before it shows it.
-pub async fn attach(hub: &Hub, udid: &str) -> Result<()> {
-    hub.ask(reqwest::Method::POST, "/vendor/serve-sim/grid/api/start", Some(json!({ "udid": udid })), Duration::from_secs(120))
-        .await
-        .map(drop)
-}
-
-async fn iphone(hub: &Hub, udid: &str, send: &Send, again: &Notify) -> Result<()> {
-    attach(hub, udid).await?;
+async fn iphone(hub: &Arc<Hub>, udid: &str, send: &Send, again: &Notify) -> Result<()> {
+    hub.attach(udid).await?;
     loop {
         let answer = hub.request(reqwest::Method::GET, &format!("/vendor/serve-sim/helper/{udid}/stream.avcc")).send().await?;
         let mut stream = answer.error_for_status()?.bytes_stream();
@@ -238,8 +231,8 @@ async fn iphone(hub: &Hub, udid: &str, send: &Send, again: &Notify) -> Result<()
     }
 }
 
-async fn iphone_stills(hub: &Hub, udid: &str, send: &Send) -> Result<()> {
-    attach(hub, udid).await?;
+async fn iphone_stills(hub: &Arc<Hub>, udid: &str, send: &Send) -> Result<()> {
+    hub.attach(udid).await?;
     let answer = hub.request(reqwest::Method::GET, &format!("/vendor/serve-sim/helper/{udid}/stream.mjpeg")).send().await?;
     let mut stream = answer.error_for_status()?.bytes_stream();
     let mut buffer = Vec::new();

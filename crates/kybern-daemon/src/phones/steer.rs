@@ -16,7 +16,7 @@ use super::scrcpy::{FromPhone, Scrcpy, Take};
 use super::sdk::{At, Sdk};
 use super::stream::Watched;
 use super::wire::{self, Act, Finger, Point, Turned};
-use super::{Phones, actions, pictures};
+use super::{Phones, actions};
 
 /// Not a thing serve-emu knows. See [`listens`].
 const LISTENS: &str = "listens";
@@ -386,8 +386,8 @@ fn paste(text: &str) -> Vec<u8> {
 }
 
 /// serve-sim takes input for a simulator only once somebody has asked for its pictures.
-async fn iphone_socket(hub: &Hub, udid: &str) -> Result<Socket> {
-    pictures::attach(hub, udid).await?;
+async fn iphone_socket(hub: &Arc<Hub>, udid: &str) -> Result<Socket> {
+    hub.attach(udid).await?;
     let prime = hub.request(reqwest::Method::GET, &format!("/vendor/serve-sim/helper/{udid}/stream.mjpeg")).send().await?;
     drop(prime);
     hub.socket(&format!("/vendor/serve-sim/helper/ws?device={udid}")).await

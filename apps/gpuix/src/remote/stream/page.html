@@ -166,7 +166,8 @@ async function decode(unit, picture) {
     stopDecoder()
     if (!only && typeof VideoDecoder === 'function') {
       const config = { codec: codecNow, optimizeForLatency: true, codedWidth: picture.width, codedHeight: picture.height }
-      const answer = await VideoDecoder.isConfigSupported(config).catch(() => null)
+      // It is asked in another process, which may hang. No answer counts as no, or every later picture would wait behind this one.
+      const answer = await Promise.race([VideoDecoder.isConfigSupported(config).catch(() => null), new Promise((done) => setTimeout(done, 5000))])
       if (picture.generation !== generation) return
       if (answer && answer.supported) {
         const mine = decoder = new VideoDecoder({

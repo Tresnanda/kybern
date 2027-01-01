@@ -99,6 +99,8 @@ export interface Stream {
 const SAID_AFTER = 2000
 /** From here on it isn't likely to come back by itself, though it is still tried. */
 const LOST_AFTER = 20_000
+/** The other side is there and has no picture yet: a phone that still starts takes this long on a busy computer. */
+const SLOW_AFTER = 75_000
 const PAUSES = [0, 300, 700, 1500, 3000, 5000]
 /** Pictures that can't be read come from a new connection only so often, or it would go round and round. */
 const FAULT_FORGOTTEN = 30_000
@@ -119,7 +121,7 @@ async function documentFor(url: string): Promise<string> {
 export function openStream(id: string, source: StreamSource, events: StreamEvents, options: { /** What a screen reader calls it. */ name: string; /** A phone: fingers, not a pointer. */ touch?: boolean; /** What it has until a picture says so. */ size?: Size }): Stream {
   let view: StreamView = { phase: 'connecting', size: options.size ?? { width: 1280, height: 800 }, mine: false, resizable: false, first: false }
   let closed = false, ready = false, generation = 0, tries = 0, shown = true, watched = false, muted = false, origin = ''
-  let seen = false, live = false, downSince = Date.now(), faults = 0, faultAt = 0
+  let seen = false, live = false, there = false, downSince = Date.now(), faults = 0, faultAt = 0
   let address: { url: string; close(): void } | null = null
   let again: ReturnType<typeof setTimeout> | undefined, clock: ReturnType<typeof setInterval> | undefined
   let look: Parameters<Stream['look']>[0] | null = null
@@ -142,7 +144,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
   function wait() {
     if (live || view.phase === 'failed') return
     const gone = Date.now() - downSince
-    if (gone >= LOST_AFTER && !view.first) change({ phase: 'lost' })
+    if (gone >= (there ? SLOW_AFTER : LOST_AFTER) && !view.first) change({ phase: 'lost' })
     else if (seen && gone >= SAID_AFTER && view.phase !== 'lost') change({ phase: 'reconnecting' })
   }
   function down() {
@@ -229,6 +231,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
         change({ error: new Error(String(data.reason)) })
         break
       case 'ended':
+        there = false
         if (Date.now() - faultAt > FAULT_FORGOTTEN) faults = 0
         speaker.stop()
         change({ mine: false, agent: undefined, resizable: false, sound: undefined })
@@ -250,6 +253,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
       const same = agent && data.agent && agent.provider === data.agent.provider && agent.name === data.agent.name && agent.thread === data.agent.thread && agent.call?.id === data.agent.call?.id
       if (view.phase === 'failed') { downSince = Date.now(); change({ phase: seen ? 'reconnecting' : 'connecting', error: undefined }) }
       change({ agent: same ? agent : data.agent, mine: data.mine, resizable: data.resizable, first: !!data.first })
+      there = data.live
       if (!data.live) down()
     } else if (data.type === 'clipboard') void writeClipboardText(data.text).catch(() => {})
     else if (data.type !== 'failed') events.told?.(data as { type: string })

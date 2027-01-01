@@ -42,7 +42,7 @@ let watchers = 0, stopListening: (() => void) | undefined
 /** What this computer is called in an id while the app doesn't know it yet. */
 const HERE = 'here'
 const localId = () => machineHub().localMachineId ?? HERE
-const isHere = (id: string) => id === localId()
+export const isHere = (id: string) => id === localId()
 const clientOf = (id: string): KybernClient => (isHere(id) ? getClient() : null) ?? machineHub().clientFor(id)
 const reaches = (id: string) => (isHere(id) ? getClient()?.status === 'open' : machineLive(id))
 /** `<machine>/<its own id>`: two machines can have the same simulator. */

@@ -31,7 +31,7 @@ const AUDIO_STATE: u8 = 10;
 /// Clients at one phone. Each has pictures of its own from the hub.
 const MOST_VIEWERS: usize = 6;
 /// A phone shows something as soon as it is asked. A slow emulator took nine seconds.
-const NO_PICTURE: Duration = Duration::from_secs(30);
+const NO_PICTURE: Duration = Duration::from_secs(60);
 /// A client is behind when it hasn't drawn this many, or one that is this old.
 const MOST_UNDRAWN: usize = 24;
 const OLDEST_UNDRAWN: Duration = Duration::from_millis(1200);
@@ -412,7 +412,10 @@ async fn read(
                 Some(ACK) if generation(&bytes) == Some(shown.generation.load(Ordering::Acquire)) => {
                     shown.drawn(u32::from_be_bytes(bytes[12..16].try_into().expect("a whole header")));
                 }
-                Some(TRACKS) => drop(looks.send_replace(bytes.get(20).is_some_and(|wanted| wanted & 1 == 1))),
+                Some(TRACKS) => {
+                    let wanted = bytes.get(20).is_some_and(|wanted| wanted & 1 == 1);
+                    looks.send_if_modified(|now| std::mem::replace(now, wanted) != wanted);
+                }
                 Some(INPUT) => {
                     let (Some(watched), Some((input, record))) = (watched, Input::read(&bytes)) else { continue };
                     if passes(&watched, input)
@@ -520,7 +523,7 @@ async fn write(
                         }
                         no_picture(why)
                     }
-                    End::Nothing => no_picture("no picture came for 30 seconds".into()),
+                    End::Nothing => no_picture("no picture came for a minute".into()),
                 }
             }
         };

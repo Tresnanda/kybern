@@ -222,7 +222,7 @@ impl Phones {
         let told = found.phones.iter().map(|seen| {
             let mut phone = seen.phone.clone();
             match starts.get(&phone.id) {
-                Some(Start::Since(since)) if phone.state != PhoneState::On => {
+                Some(Start::Since(since)) if phone.state != PhoneState::On || boots_on(&seen.at) => {
                     if since.elapsed() < LONGEST_START {
                         phone.state = PhoneState::Starting;
                     } else {
@@ -290,7 +290,10 @@ impl Phones {
         let find = |found: Found| found.phones.into_iter().find(|seen| seen.phone.id == id);
         // Nothing that was seen a moment ago is asked for again.
         for fresh in [Duration::from_secs(5), Duration::ZERO] {
-            if let Some(seen) = find(self.look(fresh).await) {
+            if let Some(mut seen) = find(self.look(fresh).await) {
+                if boots_on(&seen.at) && matches!(lock(&self.starts).get(id), Some(Start::Since(_))) {
+                    seen.phone.state = PhoneState::Starting;
+                }
                 return Ok(seen);
             }
         }
@@ -418,15 +421,25 @@ impl Phones {
             let started = async {
                 let hub = phones.hub().await?;
                 let asked = match &seen.at {
-                    At::Simulator(udid) => hub.boot("ios", udid).await,
+                    At::Simulator(udid) => {
+                        async {
+                            hub.boot("ios", udid).await?;
+                            hub.attach(udid).await
+                        }
+                        .await
+                    }
                     At::Avd(name) => hub.boot("android", name).await,
                     At::Android(_) => Ok(()),
                 };
                 asked.map_err(|error| Box::new(not_started(&seen.phone.name, format!("{error:#}"))))
             };
-            if let Err(problem) = started.await {
-                tracing::warn!(target: "kybern::phones", detail = problem.detail.as_deref(), "a phone didn't start");
-                lock(&phones.starts).insert(id, Start::Failed(problem));
+            match started.await {
+                Err(problem) => {
+                    tracing::warn!(target: "kybern::phones", detail = problem.detail.as_deref(), "a phone didn't start");
+                    lock(&phones.starts).insert(id, Start::Failed(problem));
+                }
+                Ok(()) if boots_on(&seen.at) => drop(lock(&phones.starts).remove(&id)),
+                Ok(()) => {}
             }
             phones.look(Duration::ZERO).await;
         });
@@ -609,6 +622,11 @@ fn progress(said: &str) -> Option<String> {
     let (done, all) = last.split_once(')')?.0.split_once(" of ")?;
     let (number, unit) = done.split_once(' ')?;
     Some(if all.ends_with(unit) { format!("{number} of {all}") } else { format!("{done} of {all}") })
+}
+
+/// Xcode calls a simulator booted long before it shows anything, so its start ends when that is over.
+fn boots_on(at: &At) -> bool {
+    matches!(at, At::Simulator(_))
 }
 
 fn not_started(name: &str, why: impl Into<String>) -> Problem {

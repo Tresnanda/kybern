@@ -9,7 +9,7 @@ use kybern_protocol::{PhoneParams, PhoneState, PhonesListParams, PhonesScreenCon
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::pretend::{Mac, PHONE};
+use super::pretend::{Mac, PHONE, UDID};
 use crate::network::harness::{Cluster, Node, WAIT, eventually};
 use crate::screen::wire::{ACK, INPUT, TRACKS, generation, kind, message};
 
@@ -93,6 +93,15 @@ async fn mac() -> (Cluster, Node, Mac, Client) {
     (cluster, node, mac, client)
 }
 
+#[tokio::test]
+async fn the_picture_and_the_touches_of_an_iphone_attach_one_after_the_other() {
+    let (_cluster, node, _mac, _client) = mac().await;
+    let hub = node.state.phones.hub().await.unwrap();
+    let (picture, touches) = tokio::join!(hub.attach(UDID), hub.attach(UDID));
+    picture.unwrap();
+    touches.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_iphone_is_listed_shown_and_used_the_way_serve_sim_speaks() {
     let (_cluster, node, mac, client) = mac().await;
@@ -107,13 +116,18 @@ async fn an_iphone_is_listed_shown_and_used_the_way_serve_sim_speaks() {
     assert_eq!(listed.phones[0].state, PhoneState::On);
 
     let mut page = Page::open(&node, &client, true).await;
-    let first = page.until("a picture", |_, picture| picture.map(<[u8]>::to_vec)).await;
+    let (mut first, mut app) = (None, None);
+    let (first, app) = page
+        .until("a picture, and the app in front", |said, picture| {
+            first = first.take().or(picture.map(<[u8]>::to_vec));
+            let settings = said.filter(|said| said["type"] == "settings");
+            app = app.take().or(settings.map(|said| said["settings"]["app"]["name"].clone()));
+            first.clone().zip(app.clone())
+        })
+        .await;
     assert_eq!((&first[20..24], &first[32..37]), (&[1, 0x92, 3, 0x6a][..], &[0, 0, 0, 1, 0x67][..]), "402 x 874, with its parameters");
     assert!(first.windows(5).any(|five| five == [0, 0, 0, 1, 0x65]), "and it is a key picture");
-    let app = page.until("the app in front", |said, _| {
-        said.filter(|said| said["type"] == "settings").map(|said| said["settings"]["app"]["name"].clone())
-    });
-    assert_eq!(app.await, "Acme Shop");
+    assert_eq!(app, "Acme Shop");
 
     page.tap((0.25, 0.5)).await;
     for character in "Hé".chars() {

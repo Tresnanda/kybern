@@ -13,7 +13,7 @@ import { REMOTE_ICONS } from './icons.ts'
 import { phoneView, pictureRect, type Phone, type Size } from './model.ts'
 import { phoneHome } from './open.ts'
 import { PhoneBar, type PhoneMoves } from './PhoneBar.tsx'
-import { usePhones, usePhoneScreen } from './phones.ts'
+import { isHere, usePhones, usePhoneScreen } from './phones.ts'
 import { AgentsQuestion, PhoneSetup } from './PhoneSetup.tsx'
 import { RemotePicture, ScreenState, useRoom } from './Screen.tsx'
 import { askSetup, floatPhone, getRemote, keepPhone, landPhone, pickPhone, reconnect, shootPhone, startPhone, useRemote, useScreen } from './store.ts'
@@ -79,7 +79,7 @@ function PhoneScreen({ phone, room, color }: { phone: Phone; room: Size; color: 
     {phase === 'reconnecting' && <ScreenState testId="phone-reconnecting" icon={REMOTE_ICONS.phone} title="Reconnecting" busy />}
     {phase === 'failed' && <FailedPhone phone={phone} error={screen?.error} />}
     {phase === 'blank' && <ProblemState testId="phone-blank" tone="neutral" icon="alert" title="The picture isn’t arriving" body={`${phone.name} is still running.`} primary={again} detail={screen?.detail} />}
-    {phase === 'lost' && <ProblemState testId="phone-lost" tone="neutral" icon="offline" title={`${phone.name} can’t be reached`} body={`Check that ${phone.place.name} is on.`} primary={again} detail={screen?.detail} />}
+    {phase === 'lost' && <ProblemState testId="phone-lost" tone="neutral" icon="offline" title={`${phone.name} can’t be reached`} body={isHere(phone.place.id) ? undefined : `Check that ${phone.place.name} is on.`} primary={again} detail={screen?.detail} />}
   </div>
 }
 

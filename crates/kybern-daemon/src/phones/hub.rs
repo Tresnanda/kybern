@@ -2,9 +2,11 @@
 //! this machine, on loopback, with a token that only this daemon has. It starts with the first phone that somebody looks at or an agent
 //! uses, and ends a while after the last.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -26,9 +28,10 @@ const LARGEST: usize = 16 * 1024 * 1024;
 pub struct Hub {
     port: u16,
     token: String,
-    gone: std::sync::Arc<AtomicBool>,
+    gone: Arc<AtomicBool>,
     stop: CancellationToken,
     client: reqwest::Client,
+    attaching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// `<data>/phones`: what the helpers keep. Only this user gets at it, and agent-device refuses anything else.
@@ -121,7 +124,7 @@ impl Hub {
             }
         });
         let client = reqwest::Client::builder().no_proxy().build()?;
-        let mut hub = Self { port, token: String::new(), gone, stop, client };
+        let mut hub = Self { port, token: String::new(), gone, stop, client, attaching: Default::default() };
         let ready = async {
             hub.token = token.recv().await.context("the device hub didn't say its token")?;
             while hub.client.get(hub.url("/readyz")).send().await.and_then(reqwest::Response::error_for_status).is_err() {
@@ -148,7 +151,8 @@ impl Hub {
     #[cfg(test)]
     pub fn at(port: u16, token: &str) -> Self {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        Self { port, token: token.into(), gone: Default::default(), stop: CancellationToken::new(), client }
+        let (gone, stop) = (Default::default(), CancellationToken::new());
+        Self { port, token: token.into(), gone, stop, client, attaching: Default::default() }
     }
 
     pub fn port(&self) -> u16 {
@@ -195,6 +199,19 @@ impl Hub {
     pub async fn boot(&self, system: &str, id: &str) -> Result<()> {
         let body = json!({ "platform": system, "id": id, "name": id });
         self.ask(reqwest::Method::POST, "/api/devices/boot", Some(body), Duration::from_secs(120)).await.map(drop)
+    }
+
+    /// serve-sim has to know a simulator before it shows or steers it, and answers once the simulator has booted. Of two at a time for
+    /// one simulator it refuses one, so they take turns, and one that nobody waits for any more still gets to its end.
+    pub async fn attach(self: &Arc<Self>, udid: &str) -> Result<()> {
+        let turn = self.attaching.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(udid.to_owned()).or_default().clone();
+        let mine = turn.lock_owned().await;
+        let (hub, body) = (self.clone(), json!({ "udid": udid }));
+        let attaching = tokio::spawn(async move {
+            let _mine = mine;
+            hub.ask(reqwest::Method::POST, "/vendor/serve-sim/grid/api/start", Some(body), Duration::from_secs(120)).await
+        });
+        attaching.await?.map(drop)
     }
 }
 

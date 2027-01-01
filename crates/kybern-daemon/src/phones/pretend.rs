@@ -9,7 +9,7 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocketUpgrade};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use futures::StreamExt as _;
 use kybern_protocol::process::write_executable;
@@ -65,9 +65,10 @@ impl Mac {
                     [ \"$1\" = install ] && exec cat \"$2\"\necho \"$@\"\n";
         write_executable(&at("node"), node).unwrap();
         let got = Got::default();
+        let busy = Arc::new(tokio::sync::Mutex::new(()));
         let app = Router::new()
             .route("/readyz", get(|| async { "ok" }))
-            .route("/vendor/serve-sim/grid/api/start", post(|| async { axum::Json(json!({ "ok": true })) }))
+            .route("/vendor/serve-sim/grid/api/start", post(move || start(busy.clone())))
             .route("/vendor/serve-sim/appstate", get(|| async { "data: {\"bundleId\":\"com.acme.shop\",\"label\":\"Acme Shop\"}\n\n" }))
             .route("/vendor/serve-sim/helper/{udid}/stream.mjpeg", get(|| async { "" }))
             .route("/vendor/serve-sim/helper/{udid}/stream.avcc", get(|| async { Body::from_stream(pictures()) }))
@@ -85,6 +86,16 @@ impl Mac {
     pub fn folder(&self) -> &std::path::Path {
         self.folder.path()
     }
+}
+
+/// It refuses one of two at a time, as the real one does.
+async fn start(busy: Arc<tokio::sync::Mutex<()>>) -> (StatusCode, axum::Json<Value>) {
+    let Ok(_busy) = busy.try_lock() else {
+        let why = "Cannot release launch state while this process is updating it.";
+        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "ok": false, "error": why })));
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    (StatusCode::OK, axum::Json(json!({ "ok": true })))
 }
 
 /// serve-sim's stream: the parameters, a key picture, then others.

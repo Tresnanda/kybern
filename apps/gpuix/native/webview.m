@@ -403,6 +403,8 @@ void kybern_web_command(const char *json) {
       config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
       // A remote screen is heard like the picture is seen: its mute button is Kybern's, not in the page.
       if ([cmd[@"category"] isEqual:@"screen"]) config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+      // It is hidden until its first picture, and a phone that still starts takes longer for that than macOS lets a hidden page run.
+      if (@available(macOS 14.0, *)) if ([cmd[@"category"] isEqual:@"screen"]) config.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
       // Element fullscreen (a video's full-screen button, a Preview page's own): off by default in WKWebView (macOS 12.3+).
       if (@available(macOS 12.3, *)) config.preferences.elementFullscreenEnabled = YES;
       [config.userContentController addScriptMessageHandler:host name:@"kybern"];
