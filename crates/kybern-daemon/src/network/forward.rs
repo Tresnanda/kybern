@@ -7,12 +7,12 @@
 //!
 //! **Narrowing.** The caller's permission mode travels with the call. On the target it maps per class:
 //!
-//! | mode | read | operate (send, interrupt, preview) | note and task writes | terminal commands | computer use |
-//! | --- | --- | --- | --- | --- | --- |
-//! | supervised | run | ask | ask | ask | ask per app |
-//! | accept-edits | run | ask | ask | ask | ask per app |
-//! | auto | run | run | run | ask | ask per app |
-//! | full-access | run | run | run | run | ask per app |
+//! | mode | read | operate (send, interrupt, preview) | note and task writes | terminal commands | computer use | phones |
+//! | --- | --- | --- | --- | --- | --- | --- |
+//! | supervised | run | ask | ask | ask | ask per app | ask per phone |
+//! | accept-edits | run | ask | ask | ask | ask per app | run |
+//! | auto | run | run | run | ask | ask per app | run |
+//! | full-access | run | run | run | run | ask per app | run |
 //!
 //! The design says accept-edits "runs file and note writes". No forwarded tool writes files, and the
 //! existing rule that notes and tasks ask for consent outside Full access/Auto applies on the target in
@@ -74,6 +74,8 @@ pub enum ToolClass {
     Operate,
     /// `kybern_computer_*`. Per-app consent is always asked on the target.
     Computer,
+    /// `kybern_phone_*`. The phone's machine has a switch for agents, and never gives a person's own phone to another machine's.
+    Phone,
     /// `kybern_machines`.
     Machines,
     /// `kybern_agent_*`: forwarded by remote delegation (`machine:delegate`), not by `peer.tool.call`.
@@ -121,6 +123,7 @@ pub fn classify(tool: &str) -> ToolClass {
         MACHINES_TOOL => ToolClass::Machines,
         "kybern_agent_delegate" | "kybern_agent_status" | "kybern_agent_cancel" | "kybern_agent_wait" => ToolClass::Delegation,
         name if name.starts_with("kybern_computer_") => ToolClass::Computer,
+        name if name.starts_with("kybern_phone_") => ToolClass::Phone,
         _ => ToolClass::NotForwarded,
     }
 }
@@ -155,6 +158,14 @@ pub fn decide(cap: PermissionMode, class: ToolClass) -> Decision {
     use PermissionMode::*;
     match class {
         ToolClass::Read | ToolClass::FileRead | ToolClass::TerminalRead | ToolClass::Machines => Decision::Run,
+        // It has rules of its own (`phones::agent`), which ask below Accept edits.
+        ToolClass::Phone => {
+            if cap == Supervised {
+                Decision::Ask
+            } else {
+                Decision::Run
+            }
+        }
         ToolClass::Operate | ToolClass::NoteWrite => match cap {
             Auto | FullAccess => Decision::Run,
             Supervised | AcceptEdits => Decision::Ask,
@@ -214,7 +225,8 @@ const PROJECT_ARG_HELP: &str =
 /// can reach. Without it they behave exactly as before.
 pub fn offer_machine_args(tools: &mut [NativeToolDefinition]) {
     for tool in tools {
-        if !classify(&tool.name).is_forwardable() || classify(&tool.name) == ToolClass::Machines {
+        // A phone's id says its machine.
+        if !classify(&tool.name).is_forwardable() || matches!(classify(&tool.name), ToolClass::Machines | ToolClass::Phone) {
             continue;
         }
         let Some(properties) = tool.input_schema.get_mut("properties").and_then(Value::as_object_mut) else { continue };
@@ -272,7 +284,8 @@ mod tests {
         use Decision::*;
         use ToolClass::*;
         // (class, [supervised, accept-edits, auto, full-access])
-        let table: [(ToolClass, [Decision; 4]); 7] = [
+        let table: [(ToolClass, [Decision; 4]); 8] = [
+            (Phone, [Ask, Run, Run, Run]),
             (Read, [Run, Run, Run, Run]),
             (FileRead, [Run, Run, Run, Run]),
             (TerminalRead, [Run, Run, Run, Run]),

@@ -67,6 +67,10 @@ pub struct Inner {
     pub previews: Arc<crate::previews::tickets::PreviewTickets>,
     /// In a box: its screen, for the people who look at it.
     pub screens: Arc<crate::screen::Screens>,
+    /// iPhone simulators and Android phones of this machine.
+    pub phones: Arc<crate::phones::Phones>,
+    /// The phones of Android sandboxes that this machine keeps.
+    pub phone_boxes: crate::phones::boxes::Boxes,
     /// Started by the desktop app, whose bundle owns this binary.
     pub desktop_managed: std::sync::atomic::AtomicBool,
     /// This state belongs to a `kybernd` process (`run`), not to a test harness: the process may be
@@ -190,6 +194,7 @@ impl AppState {
         let native_tools = crate::native_tools_mcp::NativeToolsGateway::default();
         let previews = Arc::new(crate::previews::tickets::PreviewTickets::new());
         let screens = Arc::<crate::screen::Screens>::default();
+        let phones = Arc::new(crate::phones::Phones::new(paths.root.clone(), in_box, settings.clone(), store.clone()));
         // The network comes first: remote delegation reaches other machines through it.
         let network = Arc::new(crate::network::Network::new(&paths.root, &store, &environment_id, tailscale, timing));
         native_tools.mcp().attach_network(network.clone());
@@ -206,6 +211,7 @@ impl AppState {
             .with_terminal_manager(terminals.clone())
             .with_previews(previews.clone())
             .with_screens(screens.clone())
+            .with_phones(phones.clone())
             .with_remote_hub(hub)
             .with_login_broker(login_broker.clone());
         let box_home = in_box.then(Arc::<crate::sandbox::box_mode::HomeLine>::default);
@@ -265,6 +271,8 @@ impl AppState {
                 plugin_runtime: Default::default(),
                 previews,
                 screens,
+                phones,
+                phone_boxes: Default::default(),
                 desktop_managed: std::sync::atomic::AtomicBool::new(false),
                 process_owned: std::sync::atomic::AtomicBool::new(false),
                 restart_pending: std::sync::atomic::AtomicBool::new(false),

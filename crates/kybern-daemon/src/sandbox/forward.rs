@@ -186,6 +186,13 @@ const HOME: &[&str] = &[
     "cleanup.thread.stop",
     "previews.close",
     "terminals.unsubscribe",
+    "phones.list",
+    "phones.start",
+    "phones.stop",
+    "phones.screen.open",
+    "phones.screen.control",
+    "phones.screenshot",
+    "phones.fix",
     "sandboxes.project.get",
     "sandboxes.project.update",
     "sandboxes.sizes",
@@ -748,7 +755,7 @@ pub(super) fn unreadable() -> RpcError {
 }
 
 /// A failed call to a box, for the client that asked.
-pub(super) fn answer_of(error: LinkError) -> RpcError {
+pub fn answer_of(error: LinkError) -> RpcError {
     match error {
         LinkError::Lost(reason) => refusal(&unreachable(reason)),
         LinkError::Refused(error) => their_error(error),

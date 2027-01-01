@@ -60,6 +60,7 @@ mod note_tidy;
 mod notes;
 mod older;
 mod omp_recovery;
+mod phone_tools;
 mod pick_request;
 mod project_map;
 pub(crate) mod provision;
@@ -294,6 +295,9 @@ impl Orchestrator {
                 .owns_app_tool_turn(thread_id, &live, None)
                 .await
                 .ok_or_else(|| anyhow!("native tool request has no active owning turn"))?;
+            if crate::phones::agent::is_tool(name) {
+                crate::phones::agent::without_own(&mut arguments);
+            }
             if let Some(home) = self.inner.home_line.clone() {
                 return self.tool_from_box(&home, thread_id, &live, turn_id, call_id, name, arguments).await;
             }
@@ -436,6 +440,9 @@ impl Orchestrator {
                     let _ = self.inner.preview_requests.send(notification);
                 }
                 return Ok(outcome.result);
+            }
+            if crate::phones::agent::is_tool(name) {
+                return self.phone_call(thread, turn_id, &live, name, arguments).await;
             }
             if crate::computer::ComputerUse::is_tool(name) {
                 return self.computer_call(thread, turn_id, &live, session_instance_id, name, arguments, None).await;
@@ -657,6 +664,7 @@ struct Inner {
     previews: Arc<crate::previews::tickets::PreviewTickets>,
     /// In a box: its screen, and which agent's turn it is there.
     screens: Arc<crate::screen::Screens>,
+    phones: Arc<crate::phones::Phones>,
     /// Account plan limits per provider, forwarded as `usage.limits.changed`.
     usage: crate::usage::UsageMonitor,
     /// Serializes task writes, including the run tracker that `emit` calls.
@@ -1246,6 +1254,7 @@ impl Orchestrator {
             HashSet::new()
         });
         let kept_images = crate::kept_images::KeptImages::new(store.clone());
+        let phones = Arc::new(crate::phones::Phones::new(paths.root.clone(), false, settings.clone(), store.clone()));
         Self {
             inner: Arc::new(Inner {
                 commands: std::sync::Mutex::new(()),
@@ -1288,6 +1297,7 @@ impl Orchestrator {
                 requests: Default::default(),
                 previews: Arc::default(),
                 screens: Arc::default(),
+                phones,
                 usage,
                 task_writes: std::sync::Mutex::new(()),
                 task_threads: std::sync::Mutex::new(task_threads),
@@ -1321,6 +1331,11 @@ impl Orchestrator {
         let store = self.inner.store.clone();
         Arc::get_mut(&mut self.inner).expect("terminal manager must be installed before cloning the orchestrator").app_tools =
             crate::app_tools::AppTools::new(store, terminals);
+        self
+    }
+
+    pub fn with_phones(mut self, phones: Arc<crate::phones::Phones>) -> Self {
+        Arc::get_mut(&mut self.inner).expect("the phones must be installed before cloning the orchestrator").phones = phones;
         self
     }
 
@@ -5216,7 +5231,10 @@ impl Orchestrator {
                 restrictions: restrictions.clone(),
             })
         } else if let (Some(gateway), Some(from_home)) = (&self.inner.native_tools, &from_home) {
-            let tools = box_tools::definitions(from_home.guide);
+            let mut tools = box_tools::definitions(from_home.guide);
+            if from_home.phones || self.inner.phones.offers_agents() {
+                tools.extend(crate::phones::agent::definitions());
+            }
             let guide = from_home.guide.then(|| self.guide_text(&tools, &restrictions, crate::agent_guide::Place::Sandbox));
             Some(gateway.register_coordinator(thread.id, session_instance_id, tools, restrictions, coordinator_instructions, guide)?)
         } else {
@@ -5250,6 +5268,9 @@ impl Orchestrator {
                     }
                     if thread.coordinator_project_id.is_some() {
                         tools.extend(lead_proposals::tool_definitions());
+                    }
+                    if self.phone_tools_offered(thread) {
+                        tools.extend(crate::phones::agent::definitions());
                     }
                     self.offer_machine_tools(thread, &mut tools);
                     let place = if sandboxes { crate::agent_guide::Place::HomeWithSandboxes } else { crate::agent_guide::Place::Home };

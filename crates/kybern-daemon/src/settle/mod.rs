@@ -122,6 +122,15 @@ async fn settled_now(state: &AppState, thread: &Thread) -> Result<Option<Settled
     Ok(settled_reason(row.status, Some(&row), busy))
 }
 
+/// Whether nothing is left to do in this thread: it is archived, done, or gone.
+pub async fn is_settled(state: &AppState, thread_id: ThreadId) -> bool {
+    match state.store.thread_get(thread_id) {
+        Ok(Some(thread)) => matches!(settled_now(state, &thread).await, Ok(Some(_))),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
 /// `cleanup.thread`: what a thread started that still runs.
 pub async fn thread_cleanup(state: &AppState, thread_id: ThreadId) -> Result<ThreadCleanup> {
     let thread = thread(state, thread_id)?;

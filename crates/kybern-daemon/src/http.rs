@@ -31,6 +31,7 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/threads/{id}/file", get(get_thread_file).options(asset_preflight))
         .route("/threads/{id}/image", get(get_thread_image).options(asset_preflight))
         .merge(crate::screen::files::routes())
+        .merge(crate::phones::rpc::routes())
 }
 
 pub fn routes() -> Router<AppState> {

@@ -10,6 +10,7 @@ mod machines;
 mod mcp_bridge;
 mod open_url;
 mod outbox;
+mod phones;
 mod plugin_sync;
 mod render;
 mod requests;
@@ -810,6 +811,11 @@ enum Cmd {
     Sandbox {
         #[command(subcommand)]
         cmd: sandbox::SandboxCmd,
+    },
+    /// iPhone simulators and Android phones of this machine.
+    Phones {
+        #[command(subcommand)]
+        cmd: phones::PhonesCmd,
     },
     /// Forward ports of your other machines to this one.
     Ports {
@@ -3136,6 +3142,7 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Ports { cmd } => utilities::run_ports(&client, cmd, json).await?,
         Cmd::Cleanup { cmd } => cleanup::run(&client, cmd, json).await?,
+        Cmd::Phones { cmd } => phones::run(&client, cmd, json).await?,
         Cmd::Sandbox { cmd } => sandbox::run(&client, cmd, json).await?,
         Cmd::Sandboxes { cmd } => sandboxes::run(&client, cmd, json).await?,
         Cmd::Files { cmd: Some(cmd), .. } => utilities::run_files(&client, cmd, json).await?,

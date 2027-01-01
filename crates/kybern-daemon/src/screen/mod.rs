@@ -52,7 +52,9 @@ use self::control::{Agent, Control, Viewer};
 use self::display::{Looks, Target};
 use self::engine::{Engine, Stream};
 use self::line::{Line, Shared};
-use self::turns::{InTheWay, Who};
+#[cfg(test)]
+use self::turns::InTheWay;
+use self::turns::Who;
 use crate::previews::tickets::TicketKind;
 use crate::state::AppState;
 
@@ -234,6 +236,7 @@ impl Screens {
         }
     }
 
+    #[cfg(test)]
     async fn turn(&self, key: &str, who: &Who, patience: Duration) -> Result<bool, InTheWay> {
         self.line.turn(self, key, who, patience).await
     }

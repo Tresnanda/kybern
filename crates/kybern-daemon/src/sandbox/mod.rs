@@ -651,6 +651,13 @@ impl Sandboxes {
         lock(&self.boxes).get(&box_id)?.link()
     }
 
+    /// Wake a box for somebody who wants to see its phone.
+    pub fn wake_box(&self, box_id: Uuid) {
+        if let Some(handle) = lock(&self.boxes).get(&box_id) {
+            handle.want();
+        }
+    }
+
     /// The connection for a request about `thread_id`. With `wake` a sleeping box is woken for it; without, a box that
     /// isn't awake is an answer, given at once.
     pub async fn link(&self, store: &Store, thread_id: ThreadId, wake: bool) -> Result<Arc<Link>, Box<Problem>> {

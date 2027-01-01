@@ -271,7 +271,13 @@ impl Orchestrator {
 
     /// A tool call that names a machine: run it there, or (when the name is this machine) hand the
     /// arguments back to run here.
-    async fn forward_native_tool(&self, thread: &Thread, name: &str, mut arguments: Value, operation_id: Uuid) -> Result<Forwarded> {
+    pub(super) async fn forward_native_tool(
+        &self,
+        thread: &Thread,
+        name: &str,
+        mut arguments: Value,
+        operation_id: Uuid,
+    ) -> Result<Forwarded> {
         let machine = named_machine(&arguments).unwrap_or_default();
         let project =
             arguments.get(forward::PROJECT_ARG).and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned);

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use base64::Engine as _;
-use futures::{StreamExt as _, TryStreamExt as _};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _};
 use kybern_protocol::process::NoWindow as _;
 use serde::Deserialize;
 use sha2::Digest as _;
@@ -180,15 +180,17 @@ pub async fn install(data: &Path, in_box: bool) -> Result<Tools> {
     Ok(Tools { node, home })
 }
 
+async fn install_package(client: &reqwest::Client, package: &Package, into: &Path) -> Result<()> {
+    let bytes = fetch(client, &package.url).await?;
+    let found = base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&bytes));
+    ensure!(found == package.sha512, "{} isn't the file that Kybern knows", package.url);
+    let at = into.join(&package.at);
+    std::fs::create_dir_all(&at)?;
+    extract(&bytes, &at, 1).await.with_context(|| format!("unpack {}", package.url))
+}
+
 async fn install_packages(client: &reqwest::Client, into: &Path) -> Result<()> {
-    let jobs = packages().map(|package| async move {
-        let bytes = fetch(client, &package.url).await?;
-        let found = base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&bytes));
-        ensure!(found == package.sha512, "{} isn't the file that Kybern knows", package.url);
-        let at = into.join(&package.at);
-        std::fs::create_dir_all(&at)?;
-        extract(&bytes, &at, 1).await.with_context(|| format!("unpack {}", package.url))
-    });
+    let jobs: Vec<_> = packages().map(|package| install_package(client, package, into).boxed()).collect();
     futures::stream::iter(jobs).buffer_unordered(6).try_collect::<Vec<()>>().await?;
     let server = fetch(client, SCRCPY.0).await?;
     ensure!(sha256(&server) == SCRCPY.1, "scrcpy's server isn't the file that Kybern knows");
@@ -209,17 +211,21 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// `tar` comes with macOS, Linux and Windows 10, where it reads zip files too.
+/// Unpack. `tar` comes with macOS, Linux and Windows 10, where it reads zip files too.
 async fn extract(archive: &[u8], into: &Path, strip: usize) -> Result<()> {
     let file = Temporary::new(into);
     std::fs::write(&file.0, archive)?;
+    extract_file(&file.0, into, strip).await
+}
+
+pub async fn extract_file(archive: &Path, into: &Path, strip: usize) -> Result<()> {
     let tar = match std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
         // Git brings one that takes `C:` for another computer.
         Some(root) => PathBuf::from(root).join("System32").join("tar.exe"),
         None => "tar".into(),
     };
     let mut command = tokio::process::Command::new(tar).no_window();
-    command.arg("-xf").arg(&file.0).arg("-C").arg(into).arg(format!("--strip-components={strip}")).kill_on_drop(true);
+    command.arg("-xf").arg(archive).arg("-C").arg(into).arg(format!("--strip-components={strip}")).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(120), command.output()).await.context("it took too long")??;
     ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
     Ok(())

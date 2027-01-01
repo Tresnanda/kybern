@@ -59,6 +59,13 @@ pub async fn image(state: &AppState, thread_id: ThreadId, reference: &str) -> Re
     read.await.unwrap_or(Err(ImageError::Unreadable))
 }
 
+/// A file of the thread's box, whole.
+pub async fn fetch_file(state: &AppState, thread_id: ThreadId, path: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
+    let link = link(state, thread_id).await.ok_or_else(|| anyhow::anyhow!("the sandbox can't be reached"))?;
+    let fetched = link.fetch(&thread_route(thread_id, "file", path), limit).await.map_err(|error| anyhow::anyhow!("{error}"))?;
+    fetched.ok_or_else(|| anyhow::anyhow!("there is no such file"))
+}
+
 /// `GET /threads/{id}/file` for a sandbox thread: a download, whatever it is.
 pub async fn file(state: &AppState, thread_id: ThreadId, path: &str, headers: &HeaderMap) -> Response {
     let Some(link) = link(state, thread_id).await else { return (StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response() };
@@ -148,6 +155,11 @@ async fn websocket(link: std::sync::Arc<Link>, target: String, headers: HeaderMa
 pub async fn screen(state: AppState, thread_id: ThreadId, ticket: String, path: String, socket: WebSocketUpgrade) -> Response {
     // Never wakes it. A client tells a sleeping sandbox from the thread itself.
     let Some(link) = link(&state, thread_id).await else { return (StatusCode::SERVICE_UNAVAILABLE, AWAY).into_response() };
+    pass_on(state, link, ticket, path, socket)
+}
+
+/// A live picture as it comes from a box, for as long as its ticket lasts.
+pub fn pass_on(state: AppState, link: std::sync::Arc<Link>, ticket: String, path: String, socket: WebSocketUpgrade) -> Response {
     socket.on_upgrade(move |client| async move {
         let Some(upstream) = link.websocket(&path, &HeaderMap::new(), None, &[]).await else { return };
         let (up_tx, up_rx) = upstream.split();
