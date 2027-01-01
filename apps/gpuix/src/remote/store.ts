@@ -1,12 +1,13 @@
-// The screens the app shows and what a person does with them. What fills it is a `RemoteSource`: made-up data now, the daemon once
-// there is a stream. Threads that share a sandbox share one screen, so a desktop is kept by its box.
+// The screens the app shows and what a person does with them. What fills it is a `RemoteSource`: `desktops.ts` for the desktops of
+// sandboxes, and made-up data for phones until they have a stream. Threads that share a sandbox share one screen, so a desktop is kept
+// by its box, and by its thread where each agent has a screen of its own.
 import { useSyncExternalStore, type ComponentType } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { REMOTE_SCREENS } from './flag.ts'
-import type { Need, Phone, PhoneButton, PhoneHost, PhoneSettings, RemoteScreen, Size } from './model.ts'
+import type { Need, Phone, PhoneButton, PhoneHost, PhoneSettings, Rect, RemoteScreen, Size } from './model.ts'
 
-/** Draws the newest frame of a screen in a box of this size: a still picture now, the video once there is a stream. */
-export type Picture = ComponentType<{ width: number; height: number; screen: Size }>
+/** Draws the newest frame of a screen in a box of this size: a stream's web view, or a still picture of a fixture. */
+export type Picture = ComponentType<{ width: number; height: number; screen: Size }> & { /** It takes clicks and keys itself, and draws the pointers. */ stream?: { focus(): void; /** Something of the app lies on the picture: the page draws the shadow around it. */ shade(box: Rect & { radius: number } | null): void } }
 
 export interface RemoteState {
   desktops: Readonly<Record<string, RemoteScreen>>
@@ -35,10 +36,16 @@ export interface RemoteSource {
   reconnect(id: string): void
   /** Give a desktop another resolution. */
   resize(id: string, size: Size): void
+  take?(id: string): void
+  give?(id: string): void
+  mute?(id: string, on: boolean): void
 }
 
 let state: RemoteState = { desktops: {}, phones: [], hosts: [], phoneScreens: {}, phoneSettings: {}, picked: {}, asked: {}, floating: null, pictures: {} }
-let source: RemoteSource | null = null
+let source: RemoteSource | null = null, desktops: RemoteSource | null = null
+/** Whoever keeps this screen. A fixture keeps them all. */
+const keeper = (id: string) => (state.desktops[id] && !REMOTE_SCREENS ? desktops : null) ?? source
+export const setDesktops = (keeps: RemoteSource) => { desktops = keeps }
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
@@ -52,9 +59,13 @@ export const useRemote = () => useSyncExternalStore(subscribe, getRemote)
 
 const boxOf = (thread: Pick<Thread, 'sandbox'> | null | undefined) => thread?.sandbox?.box_id ?? null
 
-/** The sandbox has a screen: t3os has none, and without the fixture nothing has. */
-export const hasDesktop = (thread: Pick<Thread, 'sandbox'> | null | undefined): boolean => { const id = boxOf(thread); return REMOTE_SCREENS && !!id && !!state.desktops[id] }
-export const desktopId = boxOf
+/** The sandbox has a screen. Its daemon says so, and one without says nothing. */
+export const hasDesktop = (thread: Pick<Thread, 'sandbox'> | null | undefined): boolean => {
+  const id = boxOf(thread)
+  return !!id && (REMOTE_SCREENS ? !!state.desktops[id] : !!thread?.sandbox?.screen)
+}
+/** What its screen is kept by. */
+export const desktopId = (thread: Pick<Thread, 'id' | 'sandbox'> | null | undefined): string | null => (thread?.sandbox?.screen === 'own' ? thread.id : boxOf(thread))
 
 export const useScreen = (id: string | null): RemoteScreen | undefined => { const remote = useRemote(); return id ? remote.desktops[id] ?? remote.phoneScreens[id] : undefined }
 
@@ -63,12 +74,12 @@ function change(id: string, patch: Partial<RemoteScreen>) {
   const screen = state[key][id]
   if (screen) setRemote({ [key]: { ...state[key], [id]: { ...screen, ...patch } } })
 }
-export const takeControl = (id: string) => change(id, { mine: true })
-export const handBack = (id: string) => change(id, { mine: false })
-export const toggleSound = (id: string) => change(id, { sound: getRemote().desktops[id]?.sound === 'muted' ? 'on' : 'muted' })
-export const resizeScreen = (id: string, size: Size) => source?.resize(id, size)
-export const wake = (id: string) => source?.wake(id)
-export const reconnect = (id: string) => source?.reconnect(id)
+export const takeControl = (id: string) => { change(id, { mine: true }); keeper(id)?.take?.(id) }
+export const handBack = (id: string) => { change(id, { mine: false }); keeper(id)?.give?.(id) }
+export const toggleSound = (id: string) => { const on = state.desktops[id]?.sound !== 'muted'; change(id, { sound: on ? 'muted' : 'on' }); keeper(id)?.mute?.(id, on) }
+export const resizeScreen = (id: string, size: Size) => keeper(id)?.resize(id, size)
+export const wake = (id: string) => keeper(id)?.wake(id)
+export const reconnect = (id: string) => keeper(id)?.reconnect(id)
 export const startPhone = (id: string) => source?.start(id)
 export const stopPhone = (id: string) => source?.stop(id)
 export const pressPhone = (id: string, button: PhoneButton) => source?.press(id, button)

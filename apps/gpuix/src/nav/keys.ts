@@ -29,6 +29,7 @@ import { goBack, goForward, newThread, openThread } from './history.ts'
 import { toggleDone } from './done.ts'
 import { getNav, setNav } from './store.ts'
 import { isAltOnly, isBackKey, isFocusGroupModifier, isForwardKey, isMacKeys, isOpenParentKey, isOtherCommand, isPrimary, isPrimaryChord } from '../platform/keys.ts'
+import { takesShortcut } from '../remote/keyboard.ts'
 import { terminalHasFocus } from '../terminal/focus.ts'
 import { resetZoom, zoomIn, zoomKey, zoomOut } from '../shell/uiZoom.ts'
 
@@ -129,7 +130,7 @@ function shortcut(event: EventPayload): boolean {
 }
 
 export function onWindowKeyDown(event: EventPayload) {
-  if (event.isHeld || terminalOwns(event)) return
+  if (event.isHeld || terminalOwns(event) || takesShortcut(event)) return
   for (const handler of handlers) if (handler(event)) return
   // Mark the change as keyboard-driven before it lands, so nothing it opens animates.
   const before = getNav().keyboardNav

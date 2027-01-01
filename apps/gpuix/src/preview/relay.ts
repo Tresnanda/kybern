@@ -32,8 +32,8 @@ export function rewriteRelayHead(head: string, authority: string, prefix: string
 
 /** A ticket on the daemon itself, or on another machine of the network through the daemon you are paired with
  * (`/relay/<machine>/http/preview-proxy/<ticket>`, with `relayAuth` as the device token that daemon knows you by).
- * A preview proxies a whole server; an artifact preview, a visual frame or a reply's video is a single address. */
-export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:preview-proxy\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
+ * A preview proxies a whole server, and a remote screen has a stream and files under its ticket; an artifact preview, a visual frame or a reply's video is a single address. */
+export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:(?:preview-proxy|screen)\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
 const DOCUMENT_TICKET = /\/(?:(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
 /** A paused video holds its connection open, reading nothing, for as long as the person is away. */
 const MEDIA_TICKET = /\/video\/[A-Za-z0-9_-]+\/media$/
@@ -81,11 +81,13 @@ export async function openRelay(upstream: string, daemon: string, options?: { ca
   // new connection, and a new handshake to the other machine, for each one. Responses come back in request order.
   const server = createServer(client => {
     sockets.add(client); client.on('close', () => sockets.delete(client)); client.on('error', () => {})
+    client.setNoDelay(true)
     client.setTimeout(15000, () => client.destroy())
     let pending: Buffer = Buffer.alloc(0), socket: Socket | undefined, connected = false, raw = false, used = false
     let body: ReturnType<typeof bodyFraming> | null = null
     const queued: Buffer[] = []
-    const up = (chunk: Buffer) => { if (!chunk.length || !socket) return; if (connected) socket.write(chunk); else queued.push(chunk) }
+    // A file that goes to a slow machine waits on disk, not here.
+    const up = (chunk: Buffer) => { if (!chunk.length || !socket) return; if (!connected) queued.push(chunk); else if (!socket.write(chunk)) { client.pause(); socket.once('drain', () => client.resume()) } }
     // Once an upstream response is streaming to the page, an error response would interleave with its bytes: close instead.
     const refuse = (status: string) => { if (connected) client.destroy(); else client.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`) }
     const open = (upgrade: boolean) => {

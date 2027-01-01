@@ -280,7 +280,7 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   chat: () => true,
   preview: () => true,
   review: () => true,
-  desktop: () => REMOTE_SCREENS,
+  desktop: () => true,
   phone: (t) => REMOTE_SCREENS && (t.id === undefined || typeof t.id === 'string'),
   file: (t) => typeof t.path === 'string' && (t.root === 'project' || t.root === 'thread') && (t.line === undefined || Number.isInteger(t.line)),
   diff: (t) => (t.path === undefined || typeof t.path === 'string') && (t.range === undefined || validRange(t.range)),

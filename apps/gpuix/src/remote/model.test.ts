@@ -24,7 +24,10 @@ describe('control', () => {
 describe('size', () => {
   const room = { width: 1121, height: 845 }
   test('follows the tab, in even pixels', () => expect(wantedSize(room, screen({}))).toEqual({ width: 1122, height: 846 }))
-  test('stays while an agent uses the screen', () => expect(wantedSize(room, screen({ agent }))).toEqual({ width: 1280, height: 800 }))
+  test('stays while an agent uses the screen, whoever has control', () => {
+    for (const mine of [false, true]) expect(wantedSize(room, screen({ agent, mine }))).toEqual({ width: 1280, height: 800 })
+    expect(wantedSize(room, screen({ resizable: false }))).toEqual({ width: 1280, height: 800 })
+  })
   test('a narrow tab gets a screen apps can work with', () => expect(wantedSize({ width: 400, height: 845 }, screen({}))).toEqual({ width: 800, height: 1690 }))
   test('the picture is centred and whole', () => expect(pictureRect({ width: 640, height: 845 }, { width: 1280, height: 800 })).toEqual({ x: 0, y: 223, width: 640, height: 400 }))
   test('rounding leaves no hairline at an edge', () => expect(pictureRect(room, wantedSize(room, screen({})))).toEqual({ x: 0, y: 0, ...room }))

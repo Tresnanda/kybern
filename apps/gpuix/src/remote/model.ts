@@ -5,21 +5,29 @@ export interface Size { width: number; height: number }
 export interface Rect extends Size { x: number; y: number }
 
 /** `live` is the only phase with a moving picture. `reconnecting` and `lost` keep the last one, dimmed. `blank`: the phone is on and
- *  answers, but no picture has come. */
-export type Phase = 'off' | 'starting' | 'connecting' | 'live' | 'reconnecting' | 'lost' | 'blank'
+ *  answers, but no picture has come. `failed`: the other side says there won't be one, and why. */
+export type Phase = 'off' | 'starting' | 'connecting' | 'live' | 'reconnecting' | 'lost' | 'failed' | 'blank'
 
 export interface RemoteScreen {
   phase: Phase
   /** The remote screen's own resolution. */
   size: Size
   /** The agent that uses the screen now, whichever of its threads that is. It waits while the person has control. */
-  agent?: { provider: string; name: string }
+  agent?: { provider: string; name: string; thread?: string }
   /** The person has the mouse and keyboard. */
   mine: boolean
   /** Where the remote pointer is, in the screen's own pixels. */
   pointer?: { x: number; y: number }
   /** Something plays there. Unset while it is silent. */
   sound?: 'on' | 'muted'
+  /** What it needs is put there first, once. */
+  first?: boolean
+  /** The size may change now. The other side says so too: it knows of an agent before a client does. */
+  resizable?: boolean
+  /** The last picture, for while there is none. */
+  still?: string
+  /** What `failed` or `lost` came of. */
+  error?: unknown
   /** What it costs an hour while it is on. */
   price?: string
   /** The technical text of a lost connection. */
@@ -42,9 +50,9 @@ export const IDLE_HAND_BACK_MS = 60_000
 export const LEAST_WIDTH = 800
 
 /** The resolution a desktop should have for a tab of this size. An agent aims at coordinates of the last picture it saw, so the
- *  screen keeps its size while one uses it, and takes the tab's afterwards. */
-export function wantedSize(room: Size, screen: Pick<RemoteScreen, 'size' | 'agent' | 'mine'>): Size {
-  if (screen.agent && !screen.mine) return screen.size
+ *  screen keeps its size while one uses it, also while the person has control in between, and takes the tab's afterwards. */
+export function wantedSize(room: Size, screen: Pick<RemoteScreen, 'size' | 'agent' | 'resizable'>): Size {
+  if (screen.agent || screen.resizable === false) return screen.size
   const scale = Math.max(1, LEAST_WIDTH / Math.max(1, room.width))
   const even = (value: number) => 2 * Math.round((value * scale) / 2)
   return { width: even(room.width), height: even(room.height) }

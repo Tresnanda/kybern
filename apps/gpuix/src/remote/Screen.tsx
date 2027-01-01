@@ -1,8 +1,8 @@
 // A remote screen in the room it is given: the picture, the pointer over it and, while there is no live picture, what stands in
-// its place. The picture is drawn first and nothing lies on it but the pointer: every control is on the line above.
+// its place. Nothing lies on the picture but the pointer, and on a desktop the pill with what the agent does (`ControlPill.tsx`).
 //
 // The pointer is drawn here and not in the picture, which is a third of a second old when the sandbox is far away. While an agent
-// has the mouse its pointer carries the agent's mark, so it can't be taken for one's own.
+// has the mouse its pointer carries the agent's mark, so it can't be taken for one's own. A stream's web view draws both itself.
 import { useEffect, useState } from 'react'
 import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { MatrixLoader } from '../MatrixLoader.tsx'
@@ -34,18 +34,18 @@ export function RemotePicture({ id, screen, name, room, radius = 0, touch = fals
   const t = useTheme()
   const c = useControls()
   const Picture = useRemote().pictures[id]
-  const live = screen.phase === 'live'
+  const live = screen.phase === 'live', stream = Picture?.stream
   const rect = pictureRect(room, screen.size)
   const take = () => { if (!watch && controlAction(screen) === 'take') takeControl(id) }
   return <div
     testId={`remote-picture-${id}`} role="image" aria-label={name} tabIndex={0}
-    onMouseDown={take}
-    onKeyDown={(event) => { if (event.key === 'enter' && !takesInput(screen)) take() }}
+    onMouseDown={stream ? undefined : take}
+    onKeyDown={(event) => { if (event.key !== 'enter') return; stream?.focus(); if (!takesInput(screen)) take() }}
     style={{ position: 'absolute', left: rect.x, top: rect.y, width: rect.width, height: rect.height, borderRadius: radius, overflow: 'hidden', cursor: 'default', focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 } }}
   >
-    <div style={{ display: 'flex', width: rect.width, height: rect.height, pointerEvents: 'none' }}>{Picture && <Picture width={rect.width} height={rect.height} screen={screen.size} />}</div>
+    <div style={{ display: 'flex', width: rect.width, height: rect.height, ...(stream ? {} : { pointerEvents: 'none' }) }}>{Picture && <Picture width={rect.width} height={rect.height} screen={screen.size} />}</div>
     {!live && <div style={{ position: 'absolute', left: 0, top: 0, width: rect.width, height: rect.height, backgroundColor: alpha(t.surface, 0.92), pointerEvents: 'none' }} />}
-    {live && screen.pointer && (touch ? !screen.mine && screen.agent && <AgentTouch x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} width={rect.width} provider={screen.agent.provider} /> : <RemotePointer x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} agent={screen.mine ? undefined : screen.agent} />)}
+    {live && !stream && screen.pointer && (touch ? !screen.mine && screen.agent && <AgentTouch x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} width={rect.width} provider={screen.agent.provider} /> : <RemotePointer x={screen.pointer.x * (rect.width / screen.size.width)} y={screen.pointer.y * (rect.height / screen.size.height)} agent={screen.mine ? undefined : screen.agent} />)}
   </div>
 }
 
@@ -77,7 +77,8 @@ function AgentTouch({ x, y, width, provider }: { x: number; y: number; /** The p
   </div>
 }
 
-/** The one control: it takes the mouse from the agent, or gives it back. Without an agent it isn't there. */
+/** A phone's one control, on the line above it: a phone fills its panel, and a pill would cover what is being tested. It takes the
+ *  screen from the agent, or gives it back. Without an agent it isn't there. */
 export function ControlButton({ id, size = 'sm' }: { id: string; size?: 'sm' | 'md' }) {
   const screen = useScreen(id)
   const action = screen && controlAction(screen)
