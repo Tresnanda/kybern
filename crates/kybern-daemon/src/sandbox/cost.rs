@@ -62,6 +62,15 @@ pub async fn price(state: &AppState, service: &dyn SandboxService, size: Option<
     Some(Price { micros_per_hour: facts.price_micros_per_hour?, currency: facts.currency.clone()? })
 }
 
+/// What this box costs while it is awake, with a disk that grew.
+pub async fn price_of_box(state: &AppState, row: &SandboxBoxRow) -> Option<Price> {
+    let noted = &row.data["price"];
+    if let (Some(micros_per_hour), Some(currency)) = (noted["micros"].as_i64(), noted["currency"].as_str()) {
+        return Some(Price { micros_per_hour, currency: currency.into() });
+    }
+    price(state, state.sandboxes.service(&row.service).ok()?.as_ref(), row.size.as_deref()).await
+}
+
 /// What the service's sizes have and cost, asked for once an hour. `None` when it doesn't answer.
 async fn sizes(state: &AppState, service: &dyn SandboxService) -> Option<Vec<SizeFacts>> {
     let now = state.sandboxes.now();

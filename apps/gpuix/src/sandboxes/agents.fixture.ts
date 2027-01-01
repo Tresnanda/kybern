@@ -1,7 +1,7 @@
 // Agents at work in sandboxes, for the sandboxes fixture: a chat ("Rebuild the checkout") whose five agents work in two
 // sandboxes and whose sixth ended, and the two cards such a chat asks with. Made-up data only.
 //
-// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short` puts a card in it.
+// `SANDBOX_AGENTS=unpriced|one|starting|settled|thirteen` changes what is there (`thirteen` agents in one sandbox); `SANDBOX_CARD=agents|pull|pull-short|phones|phone-sandbox|phone-wake` puts a card in it.
 import type { SandboxAgentsSummary, Thread } from '../../../../packages/kybern-client/src/types.ts'
 
 const now = Date.now()
@@ -95,6 +95,9 @@ export const leadCards = (): unknown[] => {
   if (CARD === 'agents') return card('kybern_sandbox_agents', 'Let agents use sandboxes for acme-web?', { project_id: 'web', project_name: 'acme-web', service: 'boat', service_name: 'Boat', max_sandboxes: 5, max_cpus: 16 })
   if (CARD === 'pull') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Move the checkout to the new cart API', body: BODY, branch: 'kybern/4f2a91c3-77aa-4c1d-9b2e-0123456789ab', base: 'main', draft: false })
   if (CARD === 'pull-short') return card('kybern_pull_request_create', 'Open a pull request', { title: 'Fix the total when a coupon and free shipping meet', body: 'A percentage coupon no longer discounts the shipping fee.', branch: 'fix/coupon-total', base: 'main', draft: true })
+  if (CARD === 'phones') return card('kybern_phones_agents', 'Let agents use phones', {})
+  if (CARD === 'phone-sandbox') return card('kybern_phone_sandbox', 'Start a sandbox with an Android phone', { phone: 'android', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 34_000, currency: 'USD' })
+  if (CARD === 'phone-wake') return card('kybern_phone_sandbox', 'Let this chat use phones in sandboxes', { phone: 'android', service: 'instabox', service_name: 'instabox', existing: true, price_micros_per_hour: 34_000, currency: 'USD' })
   return []
 }
 

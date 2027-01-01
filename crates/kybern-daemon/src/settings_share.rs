@@ -387,17 +387,7 @@ pub async fn share(state: &AppState, params: SettingsShareParams) -> Result<Sett
             continue;
         }
         supersede_queued(state, &member.id, &patch);
-        let item = crate::network::outbox::enqueue(
-            state,
-            OutboxEnqueueParams {
-                target: member.id.clone(),
-                operation: OutboxOp {
-                    kind: OutboxKind::SettingsPatch,
-                    payload: serde_json::to_value(&patch).map_err(RpcError::internal)?,
-                    operation_id: None,
-                },
-            },
-        )?;
+        let item = queue(state, &member.id, &patch)?;
         machines.push(SettingsShareTarget {
             machine_id: member.id,
             name: member.name,
@@ -406,6 +396,35 @@ pub async fn share(state: &AppState, params: SettingsShareParams) -> Result<Sett
         });
     }
     Ok(SettingsShareResult { stamp, here, machines })
+}
+
+/// Queue this machine's answer about one shared field for a machine that has none, with the time at which it was given: a later one is
+/// never undone by it. `None`: that machine was told this one already.
+pub fn pass_on(state: &AppState, path: &str, machine: &MachineId, told: Option<&SettingsStamp>) -> Result<Option<SettingsStamp>, RpcError> {
+    let recorded = {
+        let _held = registers();
+        read_recorded(&state.store, path)
+    };
+    let now = recorded.unwrap_or_else(|| {
+        // From before fields had stamps.
+        let recorded = Recorded { stamp: next_stamp(&state.store), value: get_shared(&state.settings.get(), path) };
+        let _held = registers();
+        write_recorded(&state.store, path, Some(&recorded));
+        recorded
+    });
+    if told == Some(&now.stamp) {
+        return Ok(None);
+    }
+    let patch = SettingsPatch { stamp: now.stamp.clone(), fields: [(path.to_string(), now.value)].into() };
+    supersede_queued(state, machine, &patch);
+    queue(state, machine, &patch)?;
+    Ok(Some(now.stamp))
+}
+
+fn queue(state: &AppState, machine: &MachineId, patch: &SettingsPatch) -> Result<OutboxItem, RpcError> {
+    let payload = serde_json::to_value(patch).map_err(RpcError::internal)?;
+    let operation = OutboxOp { kind: OutboxKind::SettingsPatch, payload, operation_id: None };
+    crate::network::outbox::enqueue(state, OutboxEnqueueParams { target: machine.clone(), operation })
 }
 
 /// Cancel what is queued for `target` that this patch replaces: a queued patch whose fields this one sets

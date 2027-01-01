@@ -4,6 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::phones::PhoneSystem;
+
 /// What a sandbox runs. It is chosen when the sandbox is made and stays. Everywhere it is optional, and absent means
 /// [`SandboxSystem::Standard`]: every sandbox from before is that.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -45,6 +47,14 @@ impl SandboxSystem {
 
     pub fn parse(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|system| system.id() == id)
+    }
+
+    /// The kind of phone that comes with it.
+    pub fn phone(self) -> Option<PhoneSystem> {
+        match self {
+            Self::Android => Some(PhoneSystem::Android),
+            Self::Standard | Self::Omarchy | Self::T3os => None,
+        }
     }
 
     /// `None` for the standard one, as it is sent and stored.

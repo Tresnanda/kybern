@@ -70,6 +70,10 @@ export const agentScenes = (run: Run): Record<string, (theme: string) => Promise
     await a.getByTestId('approval-row-3').waitFor({ timeoutMs: 15_000 })
     await shot('card-agents')
   }),
+  ...Object.fromEntries(['phones', 'phone-sandbox', 'phone-wake'].map((card) => [`card-${card}`, (theme: string) => run(theme, { ...LEAD, SANDBOX_CARD: card, SANDBOX_AGENTS: 'settled' }, async ({ a, shot }) => {
+    await a.getByTestId('approval-row-2').waitFor({ timeoutMs: 15_000 })
+    await shot(`card-${card}`)
+  })])),
   'card-pull': (theme) => run(theme, { ...LEAD, SANDBOX_CARD: 'pull', SANDBOX_AGENTS: 'settled' }, async ({ click, shot }) => {
     await shot('card-pull')
     await click('approval-expand')

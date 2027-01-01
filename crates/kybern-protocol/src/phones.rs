@@ -27,6 +27,39 @@ pub enum PhoneSystem {
     Android,
 }
 
+impl PhoneSystem {
+    /// As words in a sentence.
+    pub fn a_phone(self) -> &'static str {
+        match self {
+            Self::Ios => "an iPhone",
+            Self::Android => "an Android phone",
+        }
+    }
+}
+
+/// The `tool_name` of the card that asks whether agents may use phones, for an agent that wants one before anybody said so. It has no
+/// input. Allowing it, in whatever way, and a no are both the person's answer for all machines, `Settings.phones.agents`.
+pub const PHONES_AGENTS_TOOL: &str = "kybern_phones_agents";
+/// The `tool_name` of the card that asks before an agent uses the phone of a sandbox. Its input is a [`PhoneSandboxCardInput`]. A yes
+/// is for the one sandbox that is made for it, or for this chat and the sandboxes that exist.
+pub const PHONE_SANDBOX_TOOL: &str = "kybern_phone_sandbox";
+
+/// The input of a [`PHONE_SANDBOX_TOOL`] card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PhoneSandboxCardInput {
+    pub phone: PhoneSystem,
+    pub service: String,
+    pub service_name: String,
+    /// The sandbox is there already, and opening its phone wakes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existing: bool,
+    /// What it costs while it is awake, in millionths of `currency`. Absent when the service doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_micros_per_hour: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneState {

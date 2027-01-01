@@ -18,7 +18,7 @@ import { errorText } from "../state/runtime";
 import { haptics } from "../ui/haptics";
 import { RequestCardShell, RequestHeader, respondApproval } from "./RequestCards";
 
-function useAnswer(approval: ApprovalRequest) {
+export function useAnswer(approval: ApprovalRequest) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const answer = async (decision: ApprovalDecision) => {
@@ -39,7 +39,7 @@ function useAnswer(approval: ApprovalRequest) {
 const HALF = { flexGrow: 1, minWidth: "47%" } as const;
 
 /** No and yes, side by side and of one size, as on every approval. */
-function Choice({ no, yes, busy, disabled, error, answer }: { no: string; yes: { label: string; decision: ApprovalDecision }; disabled?: boolean } & ReturnType<typeof useAnswer>) {
+export function Choice({ no, yes, busy, disabled, error, answer }: { no: string; yes: { label: string; decision: ApprovalDecision }; disabled?: boolean } & ReturnType<typeof useAnswer>) {
   return (
     <>
       <ErrorBanner error={error} />

@@ -94,7 +94,7 @@ pub fn unused_at(store: &Store, service: &str) -> Result<u32> {
 }
 
 /// The box as clients see it, if it was made ahead of time.
-pub(super) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
+pub(crate) fn view(store: &Store, row: &SandboxBoxRow) -> Result<Option<SandboxAhead>> {
     let Some(mark) = Mark::of(row) else { return Ok(None) };
     let threads = store.sandbox_box_threads(row.id)?.len() as u32;
     let stage = match mark.stage {
@@ -278,7 +278,7 @@ async fn fill(state: &AppState, box_id: Uuid, link: &Arc<Link>) {
         }
     }
     // One with a phone was made to use that now, and somebody may already: it rests like any other, when nobody does.
-    let has_phone = state.store.sandbox_box(box_id).is_ok_and(|row| row.is_some_and(|row| systems::is(&row, SandboxSystem::Android)));
+    let has_phone = state.store.sandbox_box(box_id).is_ok_and(|row| row.is_some_and(|row| systems::of(&row).phone().is_some()));
     if !(has_phone && failure.is_none()) && state.store.sandbox_box_threads(box_id).is_ok_and(|there| there.is_empty()) {
         state.sandboxes.tell(box_id, Event::SleepNow);
     }
@@ -303,6 +303,9 @@ async fn fill_once(state: &AppState, box_id: Uuid, link: &Arc<Link>) -> Result<O
     let row = state.store.sandbox_box(box_id).map_err(local)?.ok_or_else(|| local("the box is gone"))?;
     let project =
         state.store.project_get(row.project_id).map_err(local)?.ok_or_else(|| local("the project isn't on this machine any more"))?;
+    if !row.data[PHONE_FOR].is_null() {
+        return Ok(None);
+    }
     let project_dir = box_project_dir(&row).ok_or_else(|| local("the box has no project folder"))?;
     let target = Target { link: link.clone(), box_id, thread: None, project_dir: project_dir.clone() };
     let repos = Repos::of_project(&project);
@@ -593,6 +596,60 @@ pub async fn create(state: &AppState, params: SandboxesCreateParams) -> Result<S
     state.sandboxes.add_alone(id, true);
     changed(orchestrator, id);
     one(state, id)
+}
+
+/// In `SandboxBoxRow::data`: the thread whose agent had the box made for the phone in it.
+const PHONE_FOR: &str = "phone_for";
+
+/// A box that an agent of `thread` wants for its phone. The user said yes to it. Nobody works in it, so it gets nothing of the
+/// project; a thread that joins it later brings all that itself. It sleeps by itself once nobody uses it.
+pub fn create_for_phone(
+    orchestrator: &Orchestrator,
+    project: &Project,
+    service: &str,
+    system: SandboxSystem,
+    size: &SandboxSizeInfo,
+    thread: ThreadId,
+) -> Result<cost::Admission> {
+    let store = orchestrator.store();
+    let sandboxes = orchestrator.sandboxes();
+    let now = sandboxes.now();
+    let price = size.price_micros_per_hour.zip(size.currency.clone());
+    let id = {
+        let _naming = sandboxes.naming();
+        let mut row = SandboxBoxRow::new(service, project.id, "", now);
+        row.name = names::for_new(store, &project.name)?;
+        row.size = Some(size.id.clone());
+        row.agent_created = true;
+        systems::set(&mut row, Some(system));
+        row.data["project_dir"] = super::project_dir(project).into();
+        row.data[AHEAD] = json!(Mark::new(now));
+        row.data[PHONE_FOR] = thread.to_string().into();
+        if let Some((micros, currency)) = &price {
+            row.data["price"] = json!({ "micros": micros, "currency": currency });
+        }
+        let price = price.map(|(micros_per_hour, currency)| cost::Price { micros_per_hour, currency });
+        let id = row.id;
+        match cost::admit_ahead(orchestrator, row, price.as_ref())? {
+            cost::Admission::Yes => id,
+            at_limit => return Ok(at_limit),
+        }
+    };
+    sandboxes.add_alone(id, true);
+    changed(orchestrator, id);
+    Ok(cost::Admission::Yes)
+}
+
+/// Whether an agent of `thread` had this box made for its phone.
+pub fn is_phone_of(row: &SandboxBoxRow, thread: ThreadId) -> bool {
+    row.data[PHONE_FOR] == thread.to_string().as_str()
+}
+
+/// The box with this system that the agent of `thread` had made for its phone, if it still has one.
+pub fn made_for_phone(store: &Store, thread: ThreadId, service: &str, system: SandboxSystem) -> Result<Option<SandboxBoxRow>> {
+    let theirs =
+        |row: &SandboxBoxRow| is_phone_of(row, thread) && row.service == service && systems::is(row, system) && row.closing_at.is_none();
+    Ok(store.sandbox_boxes()?.into_iter().find(|row| theirs(row) && row.deleted_at.is_none()))
 }
 
 /// The box as clients see it; a refusal when it wasn't made ahead of time or is gone.

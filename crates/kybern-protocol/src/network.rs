@@ -96,6 +96,10 @@ pub mod features {
     /// Agents may use the phones of this machine, and it can have some, so another machine's agents may too. Listed in presence
     /// only while that is true, so it is not part of [`ALL`].
     pub const PHONES_AGENTS_V1: &str = "phones.agents.v1";
+    /// This machine can have phones, and nobody has said yet whether agents may use them. Another machine's agent can have its own
+    /// machine ask, and the answer comes here as a shared setting. Until then agents use none here. Listed in presence only while that
+    /// is true, so it is not part of [`ALL`].
+    pub const PHONES_ASK_V1: &str = "phones.ask.v1";
     /// A machine that asks for a session after it was removed is answered with the signed operations that
     /// removed it (a 403 with a `RemovalNotice` body), so one that was offline at its removal learns of it.
     /// A session request lists it in its `features` to ask for that answer.

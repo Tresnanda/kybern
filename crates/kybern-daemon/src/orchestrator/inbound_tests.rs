@@ -895,3 +895,89 @@ async fn an_agent_uses_the_phone_of_a_sandbox_that_another_machine_keeps() {
     p.tool("kybern_phone_close", json!({})).await.unwrap();
     service.close();
 }
+
+/// The person's card on a, as soon as an agent's call brings it up.
+async fn phones_card(p: &Pair) -> ApprovalRequest {
+    let ours = |card: &ApprovalRequest| card.tool_name == PHONES_AGENTS_TOOL;
+    eventually(|| async { p.a.state.store.approvals_pending(None).unwrap().into_iter().find(ours) }).await
+}
+
+/// Machine b is a Mac with a simulator, nobody said yet whether agents may use phones, and a knows that.
+#[cfg(unix)]
+async fn nobody_said(p: &Pair) -> crate::phones::pretend::Mac {
+    p.set_mode(PermissionMode::FullAccess);
+    let mac = crate::phones::pretend::Mac::for_daemon(&p.b.state.phones).await;
+    for machine in [&p.a, &p.b] {
+        tokio::spawn(crate::phones::run(machine.state.clone()));
+    }
+    let asks = || async { (!p.a.state.orchestrator.machines_that_ask_about_phones().is_empty()).then_some(()) };
+    eventually(asks).await;
+    mac
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_answer_in_a_chat_lets_agents_use_the_phones_of_every_machine() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    assert!(p.a.state.orchestrator.phone_tools_offered(&p.parent), "the agent can ask");
+    let direct = p.on_b("kybern_phone_open", json!({ "phone": crate::phones::pretend::PHONE })).await.unwrap_err().to_string();
+    assert!(direct.contains("Agents may not use phones"), "the phone's machine tells nothing before the answer: {direct}");
+
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        let card = phones_card(&p).await;
+        assert_eq!((card.thread_id, &card.input), (p.parent.id, &json!({})), "nothing about phones is on it");
+        p.a.state.orchestrator.respond_approval(card.id, ApprovalDecision::AllowAlways).await.unwrap();
+    });
+    let list = list.unwrap();
+    assert!(list["phones"][0]["id"].as_str().is_some_and(|id| id.ends_with(crate::phones::pretend::PHONE)), "{list}");
+    for machine in [&p.a, &p.b] {
+        assert_eq!(machine.state.settings.get().phones.agents, Some(true));
+    }
+    assert!(p.pending_on_b().is_empty(), "nobody is asked twice");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_no_in_a_chat_counts_everywhere_and_is_not_asked_again() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        let card = phones_card(&p).await;
+        p.a.state.orchestrator.respond_approval(card.id, ApprovalDecision::Deny { reason: None }).await.unwrap();
+    });
+    assert!(list.unwrap_err().to_string().contains("doesn't let agents"));
+    eventually(|| async { (p.b.state.settings.get().phones.agents == Some(false)).then_some(()) }).await;
+    let again = p.tool("kybern_phone_list", json!({})).await.unwrap_err().to_string();
+    assert!(again.contains("Agents may not use phones"), "{again}");
+    assert!(!p.a.state.orchestrator.phone_tools_offered(&p.parent), "the next session has no such tools");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_given_elsewhere_closes_the_card_in_the_chat() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        phones_card(&p).await;
+        // In the panel, which saves it on its own machine alone. The other one waits for an answer and gets the same.
+        let settings = p.a.state.settings.get();
+        p.a.state.settings.set(Settings { phones: PhoneSettings { agents: Some(true) }, ..settings }).unwrap();
+    });
+    assert_eq!(list.unwrap()["phones"].as_array().map(Vec::len), Some(1));
+    assert!(p.a.state.store.approvals_pending(None).unwrap().is_empty());
+    assert_eq!(p.b.state.settings.get().phones.agents, Some(true));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_that_ends_is_no_answer_about_phones() {
+    let Some(p) = Pair::new().await else { return };
+    let _mac = nobody_said(&p).await;
+    let (list, ()) = tokio::join!(p.tool("kybern_phone_list", json!({})), async {
+        phones_card(&p).await;
+        p.a.state.orchestrator.stop_thread(p.parent.id, "test").await.unwrap();
+    });
+    assert!(list.is_err());
+    assert_eq!(p.a.state.settings.get().phones.agents, None);
+}

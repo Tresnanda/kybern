@@ -16,13 +16,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use futures::future::BoxFuture;
-use kybern_protocol::{PhoneOpenedNotification, features};
+use kybern_protocol::PhoneOpenedNotification;
 use kybern_store::SandboxBoxRow;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::phones::agent::{self, Ask, Caller, Own};
 use crate::phones::boxes;
+use crate::sandbox::ahead;
 use crate::sandbox::box_mode::HomeLine;
 use crate::sandbox::calls::ask_home;
 
@@ -31,6 +32,12 @@ const SAYS: Duration = Duration::from_secs(8);
 /// How long a file can be fetched by the phone's machine.
 const SERVED: Duration = Duration::from_secs(10 * 60);
 const LARGEST_FILE: u64 = 400 * 1024 * 1024;
+/// What an agent in a sandbox can call its home machine, whatever that is called.
+pub(super) const HOME: &str = "home";
+/// Of an agent in a sandbox that has a phone of its own: opening this asks for the others.
+const OTHERS: &str = "phones";
+/// Kybern says it for such an agent when it lists: it has what it may need, so nobody is asked about the others.
+const HAS_ONE: &str = "has_one";
 
 /// The card that asks the person for a phone.
 struct PhoneConsent<'a> {
@@ -58,9 +65,7 @@ impl Ask for PhoneConsent<'_> {
                 }
                 DaemonAnswer::Decided(_) => Ok(()),
                 DaemonAnswer::TurnEnded => Err("The turn ended.".into()),
-                DaemonAnswer::Pending => {
-                    Err("The user hasn't answered yet whether you may use this phone. Call again to go on waiting.".into())
-                }
+                DaemonAnswer::Pending => Err(format!("The user hasn't answered yet whether you may use this phone. {}", agent::CALL_AGAIN)),
             }
         })
     }
@@ -85,39 +90,21 @@ fn place(list: &mut Value, called: &str, name: &str) {
             }
         }
     }
+    for need in list["missing"].as_array_mut().into_iter().flatten() {
+        need["machine"] = name.into();
+    }
 }
 
 impl Orchestrator {
-    /// The machines whose phones agents of others may use, as their presence says.
-    fn phone_machines(&self, thread: &Thread) -> Vec<remote_delegation::RemoteTarget> {
-        if fork_machine::second_hop(thread) || thread.inbound.is_some() {
-            return Vec::new();
-        }
-        let has = |target: &remote_delegation::RemoteTarget| {
-            target.online
-                && !target.paused
-                && target.features.as_ref().is_some_and(|list| list.iter().any(|one| one == features::PHONES_AGENTS_V1))
-        };
-        self.remote_hub().map(|hub| hub.targets().into_iter().filter(has).collect()).unwrap_or_default()
-    }
-
-    /// Whether a new session of this thread gets the phone tools: agents may use phones, and there is a machine that can have some.
-    pub(crate) fn phone_tools_offered(&self, thread: &Thread) -> bool {
-        self.inner.phones.offers_agents() || !self.phone_machines(thread).is_empty() || !self.phones_in_boxes(thread).is_empty()
-    }
-
     /// The sandboxes of this machine whose phone the agent of this thread may use, once the person allowed it where they have to: those
-    /// it could put another agent into. One that is in a sandbox itself gets no other.
-    fn phones_in_boxes(&self, thread: &Thread) -> Vec<SandboxBoxRow> {
-        if thread.sandbox.is_some() || !self.inner.phones.agents_may() {
-            return Vec::new();
-        }
+    /// it could put another agent into. One that is in a sandbox itself gets only what was made for it.
+    pub(super) fn phones_in_boxes(&self, thread: &Thread) -> Vec<SandboxBoxRow> {
         let project = self.inner.store.project_get(thread.project_id).ok().flatten();
         if !project.is_some_and(|project| matches!(self.sandboxes_unusable(&project), Ok(None))) {
             return Vec::new();
         }
         let mut androids = boxes::androids(&self.inner.store);
-        androids.retain(|row| row.project_id == thread.project_id);
+        androids.retain(|row| row.project_id == thread.project_id && (thread.sandbox.is_none() || ahead::is_phone_of(row, thread.id)));
         androids
     }
 
@@ -130,11 +117,16 @@ impl Orchestrator {
         name: &str,
         mut arguments: Value,
     ) -> Result<Value> {
+        if name == agent::LIST && arguments[HAS_ONE] == true && thread.sandbox.is_some() && self.phones_unanswered(thread) {
+            let more = format!("For a phone outside your sandbox the user has to allow agents to use phones. Open {HOME}/{OTHERS} to ask.");
+            return Ok(json!({ "phones": [], "more": more }));
+        }
+        self.phones_allowed(thread, turn_id, live).await?;
         if name == agent::LIST {
             return self.phone_list(thread, turn_id, live, arguments).await;
         }
         let own_name = self.remote_hub().map(|hub| hub.self_name()).unwrap_or_default();
-        let is_ours = |machine: &str| machine.eq_ignore_ascii_case(&own_name);
+        let is_ours = |machine: &str| machine.eq_ignore_ascii_case(&own_name) || machine == HOME && thread.sandbox.is_some();
         let named = arguments["phone"].as_str().map(str::to_owned);
         // A machine, or a phone of a sandbox here.
         let away = match named.as_deref().map(placed) {
@@ -146,8 +138,20 @@ impl Orchestrator {
             // The one it opened last, wherever that is.
             None => self.inner.phones.away(thread.id),
         };
-        let in_box = arguments["phone"].as_str().and_then(boxes::id_in).is_some();
-        ensure!(!in_box || thread.sandbox.is_none(), "An agent in a sandbox can't use the phone of another sandbox.");
+        if let (agent::OPEN, Some(phone), None) = (name, arguments["phone"].as_str(), &away) {
+            if phone == OTHERS && thread.sandbox.is_some() {
+                return self.phone_list(thread, turn_id, live, json!({})).await;
+            }
+            if phone_sandboxes::is_new(phone) {
+                return self.open_new_phone(thread, turn_id, live, phone).await;
+            }
+        }
+        let box_id = arguments["phone"].as_str().and_then(boxes::id_in);
+        let in_box = box_id.is_some();
+        ensure!(
+            !in_box || thread.sandbox.is_none() || self.phones_in_boxes(thread).iter().any(|row| Some(row.id) == box_id),
+            "An agent in a sandbox can't use the phone of another sandbox."
+        );
         let opens = arguments["phone"].as_str().filter(|_| name == agent::OPEN && thread.inbound.is_none()).map(str::to_owned);
         if let Some(phone) = opens.as_deref().filter(|_| !in_box) {
             self.show_phone(thread, away.as_deref(), phone);
@@ -188,7 +192,7 @@ impl Orchestrator {
 
     async fn phone_list(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, arguments: Value) -> Result<Value> {
         let in_boxes = async {
-            let (rows, daemon) = (self.phones_in_boxes(thread), self.inner.phones.daemon());
+            let (rows, daemon) = (self.phones_in_boxes(thread), self.inner.phones.daemon().ok());
             let Some(state) = daemon.filter(|_| !rows.is_empty()) else { return Vec::new() };
             futures::future::join_all(rows.iter().map(|row| boxes::for_agent(&state, row))).await
         };
@@ -228,10 +232,21 @@ impl Orchestrator {
         let silent: Vec<&str> =
             machines.iter().zip(&there).filter(|(_, list)| list.is_none()).map(|(target, _)| target.name.as_str()).collect();
         let lists = here.into_iter().chain(there.into_iter().flatten());
-        let phones: Vec<Value> = lists.flat_map(|mut list| list["phones"].as_array_mut().map(std::mem::take).unwrap_or_default()).collect();
+        let (mut phones, mut missing) = (Vec::new(), Vec::new());
+        for mut list in lists {
+            phones.append(list["phones"].as_array_mut().unwrap_or(&mut Vec::new()));
+            missing.append(list["missing"].as_array_mut().unwrap_or(&mut Vec::new()));
+        }
         let mut told = json!({ "phones": phones });
-        if phones_of(&told) == 0 {
+        let add = self.phones_to_add(thread, if thread.sandbox.is_some() { HOME } else { "" });
+        if !add.is_empty() {
+            told["can_add"] = add.into();
+            told["adding"] = "Opening one of can_add asks the user, because it costs money, and takes a minute or more.".into();
+        } else if phones_of(&told) == 0 {
             told["note"] = "There is no phone to use. Simulators need Xcode on a Mac, emulators Android Studio.".into();
+        }
+        if !missing.is_empty() {
+            told["missing"] = missing.into();
         }
         if !silent.is_empty() {
             told["no_answer"] = json!(silent);
@@ -295,7 +310,7 @@ impl Orchestrator {
     }
 
     /// Run a tool for the phone of a sandbox of this machine, in there.
-    async fn phone_in_box(
+    pub(super) async fn phone_in_box(
         &self,
         thread: &Thread,
         turn_id: TurnId,
@@ -305,10 +320,11 @@ impl Orchestrator {
         mut arguments: Value,
     ) -> Result<Value> {
         ensure!(self.inner.phones.agents_may(), "{}", agent::TURNED_OFF);
-        let state = self.inner.phones.daemon().context("Kybern is stopping.")?;
+        let state = self.inner.phones.daemon()?;
         let row = self.phones_in_boxes(thread).into_iter().find(|row| row.id == box_id);
         let row = row.with_context(|| format!("There is no phone \"box:{box_id}\" for this chat. kybern_phone_list has the ids."))?;
         let (guest, guests) = ((thread.id, box_id), &state.phone_boxes);
+        let until = tokio::time::Instant::now() + agent::WAITS;
         if !guests.stays(guest) {
             ensure!(name == agent::OPEN, "Open this phone first, with kybern_phone_open.");
             self.may_have_phone_of(thread, turn_id, live, &row).await?;
@@ -321,14 +337,14 @@ impl Orchestrator {
                 let link = match state.sandboxes.open_link(box_id) {
                     Some(link) => link,
                     None => {
-                        self.sandbox_may_spend("wake the sandbox of this phone")?;
+                        self.sandbox_may_spend_or("wake the sandbox of this phone", "Use another phone, or ask the user")?;
                         let Some(link) = state.sandboxes.wake_box(box_id).await else { return Ok(agent::still_starting()) };
                         link
                     }
                 };
                 boxes::ask_guest(&link, &boxes::Asked { thread: thread.id, provider, name: name.into(), arguments: json!({}) }).await
             };
-            return tokio::time::timeout(agent::WAITS, opened).await.unwrap_or_else(|_| Ok(agent::still_starting()));
+            return tokio::time::timeout_at(until, opened).await.unwrap_or_else(|_| Ok(agent::still_starting()));
         }
         let link = state.sandboxes.open_link(box_id).context("The sandbox of this phone is asleep. kybern_phone_open wakes it.")?;
         let mut asked = json!({});
@@ -364,16 +380,18 @@ impl Orchestrator {
         done
     }
 
-    /// The phone runs in a sandbox, so what lets this agent put another one in there lets it have the phone.
+    /// The phone runs in a sandbox, so agents may use it where they may use sandboxes. Otherwise, and in the mode that asks before
+    /// everything, this chat asks once.
     async fn may_have_phone_of(&self, thread: &Thread, turn_id: TurnId, live: &Arc<LiveSession>, row: &SandboxBoxRow) -> Result<()> {
-        let project = self.inner.store.project_get(thread.project_id)?.context("project not found")?;
-        self.sandbox_permission(thread, &project, turn_id, live, &sandbox_agents::Choice::Join(row.clone().into())).await?;
-        if thread.permission_mode == PermissionMode::Supervised {
-            let consent = PhoneConsent { orchestrator: self, thread_id: thread.id, turn_id, live: live.clone() };
-            let name = crate::sandbox::names::shown(&row.name).unwrap_or_else(|| "an Android sandbox".into());
-            consent.may_use(&row.id.to_string(), &format!("the phone of {name}"), false).await.map_err(|why| anyhow!(why))?;
+        // The person said yes to this very one, for this chat.
+        if ahead::is_phone_of(row, thread.id) {
+            return Ok(());
         }
-        Ok(())
+        let may = crate::sandbox::project::agents(&self.inner.store, thread.project_id)?;
+        if may == SandboxAgentsPermission::Allowed && thread.permission_mode != PermissionMode::Supervised {
+            return Ok(());
+        }
+        self.ask_for_phones_in_sandboxes(thread, turn_id, live, row).await
     }
 
     /// Run a tool for a phone of another machine, there.
@@ -417,10 +435,17 @@ impl Orchestrator {
             async move { ask_home(home, thread.id, BoxRequestKind::Tool, call).await.map_err(|why| anyhow!(why)) }
         };
         if name == agent::LIST {
+            // Without a phone of its own the agent needs one of the others, for which the person may have to answer first.
+            let has_one = phones.can_have_some();
+            let patience = if has_one { SAYS * 2 } else { crate::computer::CONSENT_WAIT + SAYS * 2 };
             let (own, others) = tokio::join!(
-                self.phone_here(thread, turn_id, live, name, arguments.clone()),
-                tokio::time::timeout(SAYS * 2, ask(name, arguments))
+                self.phone_here(thread, turn_id, live, name, arguments),
+                tokio::time::timeout(patience, ask(name, json!({ HAS_ONE: has_one })))
             );
+            let others = match others {
+                Ok(Err(why)) if !has_one => return Err(why),
+                others => others,
+            };
             let mut told = own.unwrap_or_else(|_| json!({ "phones": [] }));
             for phone in told["phones"].as_array_mut().into_iter().flatten() {
                 phone["machine"] = "your sandbox".into();
@@ -428,8 +453,13 @@ impl Orchestrator {
             if let Ok(Ok(mut others)) = others {
                 let theirs = others["phones"].as_array_mut().map(std::mem::take).unwrap_or_default();
                 told["phones"].as_array_mut().context("a list")?.extend(theirs);
+                for more in ["can_add", "adding", "missing", "more", "no_answer"] {
+                    if !others[more].is_null() {
+                        told[more] = others[more].take();
+                    }
+                }
             }
-            if phones_of(&told) > 0 {
+            if phones_of(&told) > 0 || !told["can_add"].is_null() {
                 told.as_object_mut().context("a list")?.remove("note");
             }
             return Ok(told);

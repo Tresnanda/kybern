@@ -49,6 +49,9 @@ mod left_behind;
 #[path = "list_tests.rs"]
 mod listed;
 #[cfg(unix)]
+#[path = "new_phone_tests.rs"]
+mod new_phones;
+#[cfg(unix)]
 #[path = "systems_tests.rs"]
 mod other_systems;
 #[cfg(unix)]

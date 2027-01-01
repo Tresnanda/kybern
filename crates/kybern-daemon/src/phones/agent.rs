@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use futures::future::BoxFuture;
 use kybern_drivers::NativeToolDefinition;
-use kybern_protocol::{PhoneState, ProviderKind, ThreadId};
+use kybern_protocol::{Phone, PhoneNeed, PhoneState, ProviderKind, ThreadId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -154,14 +154,14 @@ pub fn definitions() -> Vec<NativeToolDefinition> {
     vec![
         tool(
             LIST,
-            "List the user's iPhone simulators, Android emulators, Android sandboxes and phones, on every machine, and which are on.",
+            "List the user's iPhone simulators, Android emulators, Android sandboxes and phones, on every machine, and which are on. Also what can be added, and what a machine lacks for a phone.",
             json!({}),
             &[],
         ),
         tool(
             OPEN,
             "Get a phone ready for testing and turn it on if it is off. The user can watch it beside the chat. Returns how to use it.",
-            json!({ "phone": { "type": "string", "description": "An id from kybern_phone_list." } }),
+            json!({ "phone": { "type": "string", "description": "An id from kybern_phone_list, also one that can be added." } }),
             &["phone"],
         ),
         tool(
@@ -210,6 +210,17 @@ pub fn files_of(list: &[Command]) -> Vec<String> {
     list.iter().filter(|command| command.kind == Kind::Install).filter_map(|command| command.words.last().cloned()).collect()
 }
 
+/// What an agent can tell the person to do.
+fn lacks(need: PhoneNeed) -> &'static str {
+    match need {
+        PhoneNeed::Xcode => "For iPhones: Xcode isn't installed. The user gets it from the App Store and opens it once.",
+        PhoneNeed::XcodeSetup => "For iPhones: Xcode's setup isn't finished. The user opens it once.",
+        PhoneNeed::Ios => "For iPhones: Xcode has no iOS. The user installs it in the Phone panel beside the chat, or in Xcode's settings.",
+        PhoneNeed::Android => "For Android: its tools aren't installed. They come with Android Studio.",
+        PhoneNeed::Emulator => "For Android: there is no virtual phone. The user makes one under Device Manager in Android Studio.",
+    }
+}
+
 pub const TURNED_OFF: &str =
     "Agents may not use phones on this machine. The user can allow it in Settings → Computer use, or in the Phone panel beside the chat.";
 
@@ -221,9 +232,21 @@ pub fn state_of(state: PhoneState) -> &'static str {
     }
 }
 
+/// A phone as an agent reads it.
+pub fn row(phone: &Phone) -> Value {
+    let mut row = json!({ "id": phone.id, "name": phone.name, "system": phone.version, "state": state_of(phone.state) });
+    if phone.real {
+        row["real"] = "A person's own phone: using it asks them first.".into();
+    }
+    row
+}
+
+/// What an agent does while the person hasn't answered a card. Without it agents sleep in a shell before they try again.
+pub const CALL_AGAIN: &str = "Call this tool again right away, with the same arguments: the call itself waits for the answer.";
+
 /// The answer to [`OPEN`] when that takes longer than a call may.
 pub fn still_starting() -> Value {
-    json!({ "state": "starting", "next": "It is still starting. Call kybern_phone_open again to wait for it." })
+    json!({ "state": "starting", "next": "It is still starting. Call kybern_phone_open again right away: the call itself waits for it." })
 }
 
 impl Phones {
@@ -244,19 +267,16 @@ impl Phones {
 
     async fn list_for_agent(self: &Arc<Self>, caller: &Caller<'_>) -> Result<Value> {
         let found = self.look(Duration::from_secs(3)).await;
-        let phones = self.phones(&found).into_iter().filter(|phone| !(phone.real && caller.elsewhere)).map(|phone| {
-            let mut row = json!({ "id": phone.id, "name": phone.name, "system": phone.version, "state": state_of(phone.state) });
-            if phone.real {
-                row["real"] = "A person's own phone: using it asks them first.".into();
-            }
-            row
-        });
-        let phones: Vec<Value> = phones.collect();
-        Ok(if phones.is_empty() {
-            json!({ "phones": [], "note": "This machine has no phone to use." })
-        } else {
-            json!({ "phones": phones })
-        })
+        let phones: Vec<Value> = self.phones(&found).iter().filter(|phone| !(phone.real && caller.elsewhere)).map(row).collect();
+        let mut told = json!({ "phones": phones });
+        if phones.is_empty() {
+            told["note"] = "This machine has no phone to use.".into();
+        }
+        if !found.needs.is_empty() {
+            let missing = found.needs.iter().map(|need| json!({ "machine": "this machine", "what": lacks(*need) }));
+            told["missing"] = missing.collect::<Vec<_>>().into();
+        }
+        Ok(told)
     }
 
     fn uses<T>(&self, caller: &Caller<'_>, change: impl FnOnce(&mut Using) -> T) -> T {

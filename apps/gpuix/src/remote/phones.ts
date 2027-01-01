@@ -11,7 +11,7 @@ import { isMachineAway, machineLive } from '../machines/away.ts'
 import { machineHub } from '../machines/index.ts'
 import { openQuietly } from '../platform/os.ts'
 import { toastProblem } from '../problems/toast.ts'
-import { latestSettings } from '../settings/store.ts'
+import { latestSettings, refreshSettings } from '../settings/store.ts'
 import { toast } from '../shell/toasts.tsx'
 import { getClient } from '../state.ts'
 import { useTheme } from '../ui.tsx'
@@ -61,6 +61,8 @@ async function ask(machine: Machine) {
       machine.said = await client.call('phones.list', { open: true })
       machine.error = undefined
       answerFor(machine, client)
+      // It was given on a card in a chat, or on another machine, so the panel has nothing to ask any more.
+      if (isHere(machine.id) && machine.said.agents !== undefined && latestSettings()?.phones?.agents === undefined) void refreshSettings()
     } catch (error) {
       if (isMachineAway(error) || !reaches(machine.id)) break
       machine.error = asError(error)

@@ -574,6 +574,22 @@ export interface PhoneOpenedNotification {
 export interface PhoneSettings {
   agents?: boolean;
 }
+/** `tool_name` of the card that asks whether agents may use phones. Its answer is `Settings.phones.agents`, for every machine. */
+export const PHONES_AGENTS_TOOL = "kybern_phones_agents";
+/** `tool_name` of the card that asks before an agent uses the phone of a sandbox. A yes is for the one that is made for it, or for
+ *  this chat and the sandboxes that exist. */
+export const PHONE_SANDBOX_TOOL = "kybern_phone_sandbox";
+/** The input of a {@link PHONE_SANDBOX_TOOL} card. */
+export interface PhoneSandboxCardInput {
+  phone: "ios" | "android";
+  service: string;
+  service_name: string;
+  /** The sandbox is there already, and opening its phone wakes it. */
+  existing?: boolean;
+  /** What it costs while it is awake. Absent when the service doesn't say. */
+  price_micros_per_hour?: number;
+  currency?: string;
+}
 
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {

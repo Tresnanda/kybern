@@ -164,18 +164,39 @@ async fn a_sandbox_stays_awake_for_an_agent_at_its_phone_and_sleeps_after_it() {
         .await;
 }
 
+/// Answer the card about phones in sandboxes, and what it said.
+async fn answers(caller: &Caller, decision: &str) -> Value {
+    let mine = |card: &ApprovalRequest| card.tool_name == PHONE_SANDBOX_TOOL;
+    let got = caller.world.until("a card", caller.id, |got| got.pending_approvals.iter().any(mine)).await;
+    let card = got.pending_approvals.into_iter().find(mine).unwrap();
+    caller.world.call("approvals.respond", json!({ "approval_id": card.id, "decision": decision })).await;
+    card.input
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_is_asked_once_whether_it_may_wake_the_phones_of_sandboxes() {
+    let (caller, box_id) = caller("ask").await;
+    let (_mac, asked) = tokio::join!(opens(&caller, box_id), answers(&caller, "allow_once"));
+    assert_eq!((&asked["existing"], &asked["phone"], &asked["service"]), (&json!(true), &json!("android"), &json!(fake::ID)));
+    assert!(asked["price_micros_per_hour"].as_i64().is_some_and(|price| price > 0), "{asked}");
+    caller.tool(CLOSE, json!({})).await.unwrap();
+    caller.here.open("caller");
+    caller.world.until("the turn ends", caller.id, |got| got.thread.status == ThreadStatus::Idle).await;
+    caller.begins_turn("now the other page", "later").await;
+    // A card would hold this up.
+    let again = caller.tool(OPEN, json!({ "phone": format!("box:{box_id}") })).await.unwrap();
+    assert_eq!(again["state"], "on", "{again}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_phone_of_a_sandbox_follows_the_rules_for_sandboxes_and_for_phones() {
     let (caller, box_id) = caller("ask").await;
     let world = &caller.world;
     let wakes = world.service.calls(Op::Wake);
     let open = || caller.tool(OPEN, json!({ "phone": format!("box:{box_id}") }));
-    let answers = async |decision: &str| {
-        let card = caller.card().await;
-        world.call("approvals.respond", json!({ "approval_id": card.id, "decision": decision })).await;
-    };
-    let (declined, ()) = tokio::join!(open(), answers("deny"));
-    assert!(declined.unwrap_err().contains("declined"));
+    let (declined, _) = tokio::join!(open(), answers(&caller, "deny"));
+    let declined = declined.unwrap_err();
+    assert!(declined.contains("doesn't want") && declined.contains("another phone"), "{declined}");
     assert_eq!(world.service.calls(Op::Wake), wakes, "nothing woke it");
 
     let nothing = async || assert_eq!(caller.tool(LIST, json!({})).await.unwrap()["phones"], json!([]));
@@ -188,7 +209,7 @@ async fn the_phone_of_a_sandbox_follows_the_rules_for_sandboxes_and_for_phones()
     assert!(open().await.unwrap_err().contains("There is no phone"));
     may("allowed").await;
     agents_may(world, false);
-    nothing().await;
+    assert!(caller.tool(LIST, json!({})).await.unwrap_err().contains("Agents may not use phones"), "it says why there is none");
     assert!(open().await.unwrap_err().contains("Agents may not use phones"));
     agents_may(world, true);
 

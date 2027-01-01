@@ -24,9 +24,11 @@ import { SecretRequestCard } from "./SecretRequest";
 import { scheduleProposalInput } from "../../../../packages/kybern-client/src/scheduleTools.ts";
 import { mcpProposalInput } from "../../../../packages/kybern-client/src/mcpProposals.ts";
 import { McpProposalCard } from "./McpProposal";
+import { PhoneSandboxCard, PhonesQuestionCard } from "./PhoneCards";
 import { SandboxQuestionCard } from "./SandboxPanel";
 import { PullRequestCard } from "./SandboxAgentCards";
 import { isSandboxQuestion } from "../state/sandbox";
+import { isPhonesQuestion, phoneSandboxCardInput } from "../../../../packages/kybern-client/src/phoneCards";
 import { pullRequestCardInput } from "../../../../packages/kybern-client/src/sandboxAgents";
 import { ScheduleProposalCard } from "./ScheduleProposal";
 import { briefProposalInput, leadGitCardInput, settingsProposalInput } from "../../../../packages/kybern-client/src/coordinatorCards";
@@ -147,6 +149,10 @@ export function ApprovalPanel({ approval }: { approval: ApprovalRequest }) {
   // A pull request an agent in a sandbox wants to open.
   const pull = pullRequestCardInput(approval);
   if (pull) return <PullRequestCard approval={approval} input={pull} />;
+  // An agent that wants a phone: whether agents may use any, and a sandbox for a new one.
+  if (isPhonesQuestion(approval)) return <PhonesQuestionCard approval={approval} />;
+  const phone = phoneSandboxCardInput(approval);
+  if (phone) return <PhoneSandboxCard approval={approval} input={phone} />;
   // The Coordinator's own cards: the brief and settings proposals, and git approvals.
   const brief = briefProposalInput(approval);
   if (brief) return <BriefProposalCard approval={approval} input={brief} />;

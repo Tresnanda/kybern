@@ -5,6 +5,7 @@ import { toolLine } from '../../../../packages/kybern-client/src/toolActivity.ts
 import { basename } from '../shared/lib/format.ts'
 import type { PullRequestCardInput } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
 import { sandboxAgentCard } from './sandboxAgentCards.ts'
+import { phoneCard } from './phoneCards.ts'
 import { computerConsent, connectorApproval, connectorApprovalResponse, notesTasksConsent, phoneConsent, record, string, array, type ConnectorApproval, type NotesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
 import type { ApprovalDecision, ApprovalRequest, JsonValue } from '../../../../packages/kybern-client/src/types.ts'
 
@@ -25,7 +26,7 @@ export interface RowSpec {
   action: RowAction
 }
 
-export type CardKind = 'command' | 'read' | 'edit' | 'plan' | 'connector' | 'computer' | 'notes' | 'grant' | 'pull'
+export type CardKind = 'command' | 'read' | 'edit' | 'plan' | 'connector' | 'computer' | 'notes' | 'grant' | 'pull' | 'phones'
 
 export interface DiffLine { kind: 'add' | 'del' | 'ctx'; text: string }
 export interface DiffSpec { path: string; added: number; removed: number; lines: DiffLine[] }
@@ -283,6 +284,8 @@ export function approvalCard(approval: ApprovalRequest, provider: string | undef
   if (boxed) return boxed
   const connector = connectorApproval(approval)
   if (connector) return connectorCard(approval, connector, agent)
+  const phones = phoneCard(approval, agent)
+  if (phones) return phones
   const phone = phoneConsent(approval)
   if (phone) return {
     kind: 'computer', glyph: 'phone', agent, rows: [decide('once', [text('Allow in this chat')], { decision: 'allow_once' }), deniedRow(agent)], well: null, chip: { label: 'Phone' },

@@ -24,6 +24,8 @@ use crate::sandbox::{ahead, cost, names, place, project, save, services, systems
 /// The sandbox an agent gets for its children when it names none.
 const USUAL: &str = "main";
 const MAX_LABEL: usize = 32;
+/// The same when its sandbox would cost too much.
+const USE_ANOTHER: &str = "Use a sandbox that is awake (kybern_agent_capabilities lists them) or workspace \"worktree\", or ask the user";
 
 /// What `kybern_agent_delegate` said about the sandbox.
 pub(super) struct SandboxAsk {
@@ -217,9 +219,9 @@ impl Orchestrator {
             }
             DaemonAnswer::Decided(_) => bail!("The user declined sandboxes for agents. Don't ask again. {instead}"),
             DaemonAnswer::TurnEnded => bail!("The turn ended before the user answered. Nothing was started."),
-            DaemonAnswer::Pending => bail!(
-                "Waiting for the user to allow sandboxes for agents. The question is still open; call this tool again with the same arguments after the user answers."
-            ),
+            DaemonAnswer::Pending => {
+                bail!("The user hasn't answered yet whether agents may use sandboxes. {}", crate::phones::agent::CALL_AGAIN)
+            }
         }
     }
 
@@ -241,11 +243,45 @@ impl Orchestrator {
     /// At the user's monthly limit an agent neither makes a sandbox nor wakes one. A person is asked about a new one
     /// (`sandbox::cost::may_create`), and may always wake one.
     pub(super) fn sandbox_may_spend(&self, what: &str) -> Result<()> {
+        self.sandbox_may_spend_or(what, USE_ANOTHER)
+    }
+
+    /// `instead`: what the agent can do, and last that it can ask the user.
+    pub(super) fn sandbox_may_spend_or(&self, what: &str, instead: &str) -> Result<()> {
         let Some(status) = cost::status_now(self)?.filter(|status| status.reached) else { return Ok(()) };
         bail!(
-            "Sandboxes reached the user's limit of {} for this month, so agents can't {what}. Use a sandbox that is awake (kybern_agent_capabilities lists them) or workspace \"worktree\", or ask the user to raise the limit in Settings → Sandboxes.",
+            "Sandboxes reached the user's limit of {} for this month, so agents can't {what}. {instead} to raise the limit in Settings → Sandboxes.",
             cost::shown(&status.limit)
         )
+    }
+
+    /// Agents may have one more sandbox: of how many there are, and of what they cost.
+    fn ensure_room_for_one_more(&self, instead: &str, instead_of_paying: &str) -> Result<()> {
+        let (made, most) = (self.agent_sandboxes()?, self.inner.settings.get().sandboxes.agents.max_sandboxes);
+        ensure!(
+            made < most,
+            "Agents already have {made} sandboxes, the most they may have at once (max {most}; sleeping ones count). {instead} to delete one or to raise the limit in Settings → Sandboxes."
+        );
+        self.sandbox_may_spend_or("make another one", instead_of_paying)
+    }
+
+    /// The size of a sandbox that an agent wants for the phone in it, under the limits for all sandboxes of agents.
+    pub(super) async fn phone_sandbox_size(&self, service: &str, system: &SandboxSystemInfo) -> Result<SandboxSizeInfo> {
+        self.ensure_room_for_one_more("Ask the user", "Ask the user")?;
+        let max_cpus = self.inner.settings.get().sandboxes.agents.max_cpus;
+        let sizes = self.inner.sandboxes.sizes(service).await.map_err(sandbox::SandboxRefusal)?;
+        let enough = |size: &&SandboxSizeInfo| {
+            system.min_cpus.is_none_or(|least| size.cpus >= least) && system.min_memory_mb.is_none_or(|least| size.memory_mb >= least)
+        };
+        let fits = sizes.iter().filter(enough).filter(|size| may_choose(size, max_cpus));
+        fits.min_by_key(|size| (!size.default, size.price_micros_per_hour.unwrap_or(i64::MAX), size.cpus)).cloned().ok_or_else(|| {
+            anyhow!(
+                "{} sandboxes need {} CPUs or more at {}, and agents may make sandboxes with at most {max_cpus}. Ask the user to raise the limit on CPUs in Settings → Sandboxes.",
+                system.system.name(),
+                system.min_cpus.unwrap_or(1),
+                services::name(service)
+            )
+        })
     }
 
     /// Whether an agent that works in a sandbox has a parent which waits for its result.
@@ -403,13 +439,10 @@ impl Orchestrator {
         let request = SandboxRequest { service, box_id: None, new: true, size: Some(size.id.clone()), system, sign_in: None };
         self.sandbox_system(Some(&request), Some(size))?;
         let service = request.service;
-        let made = self.agent_sandboxes()?;
-        ensure!(
-            made < limits.max_sandboxes,
-            "Agents already have {made} sandboxes, the most they may have at once (max {}; sleeping ones count). Put this agent into one of them (kybern_agent_capabilities lists those of this project), or ask the user to delete one or to raise the limit in Settings → Sandboxes.",
-            limits.max_sandboxes
-        );
-        self.sandbox_may_spend("make another one")?;
+        self.ensure_room_for_one_more(
+            "Put this agent into one of them (kybern_agent_capabilities lists those of this project), or ask the user",
+            USE_ANOTHER,
+        )?;
         Ok(Choice::New { service, label: wanted, size: size.clone(), system })
     }
 

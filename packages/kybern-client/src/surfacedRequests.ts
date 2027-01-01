@@ -4,7 +4,7 @@
 // This is for the person only: a request shows in the main thread as the same card, answered with the same RPC on the
 // agent's own thread. Nothing here hands a parent agent any new power (`child_questions.rs`).
 import { isRemoteChildThread } from "./subagents.ts";
-import { SANDBOX_AGENTS_TOOL, SANDBOX_LIMIT_TOOL, type ApprovalDecision, type ApprovalRequest, type DelegationInfo, type Origin, type PendingRequestKind, type SubagentInfo, type ThreadEvent, type ThreadId } from "./types.ts";
+import { PHONES_AGENTS_TOOL, SANDBOX_AGENTS_TOOL, SANDBOX_LIMIT_TOOL, type ApprovalDecision, type ApprovalRequest, type DelegationInfo, type Origin, type PendingRequestKind, type SubagentInfo, type ThreadEvent, type ThreadId } from "./types.ts";
 import { pendingKind, record } from "./userInput.ts";
 
 /** The slice of a thread these rules read. */
@@ -178,12 +178,13 @@ export function threadWaits(approvals: Iterable<ApprovalRequest>): Map<ThreadId,
   return waits;
 }
 
-/** What a card asks, when several threads can be asked the very same thing on one machine: the monthly limit for one sandbox, or
- *  whether a project's agents may use a service's sandboxes. */
+/** What a card asks, when several threads can be asked the very same thing on one machine: the monthly limit for one sandbox,
+ *  whether a project's agents may use a service's sandboxes, or whether agents may use phones, where the daemon closes the others. */
 function question(approval: ApprovalRequest): string | null {
   const input = record(approval.input);
   if (approval.tool_name === SANDBOX_LIMIT_TOOL && input.box_id) return `limit ${input.box_id}`;
   if (approval.tool_name === SANDBOX_AGENTS_TOOL && input.project_id) return `agents ${input.project_id} ${input.service}`;
+  if (approval.tool_name === PHONES_AGENTS_TOOL) return "phones";
   return null;
 }
 

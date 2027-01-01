@@ -49,6 +49,7 @@ use self::sdk::{At, Found, Sdk, Seen};
 use self::stream::Watched;
 use crate::screen::line::{Line, Shared};
 use crate::settings::SettingsStore;
+use crate::state::AppState;
 
 /// The hub ends when nobody has needed it for this long.
 const LINGER: Duration = Duration::from_secs(60);
@@ -191,17 +192,28 @@ impl Phones {
 
     /// Agents may use phones, and this machine can have some.
     pub fn offers_agents(&self) -> bool {
-        self.agents_may() && lock(&self.sdk).as_ref().is_some_and(|(sdk, _)| !sdk.is_empty())
+        self.agents_may() && self.can_have_some()
+    }
+
+    /// This machine has tools for phones, or is a Mac. As far as somebody looked: see [`run`].
+    pub fn can_have_some(&self) -> bool {
+        lock(&self.sdk).as_ref().is_some_and(|(sdk, _)| !sdk.is_empty())
+    }
+
+    /// What the person said about agents. `None`: nobody asked yet.
+    pub fn answer(&self) -> Option<bool> {
+        if self.in_box { Some(true) } else { self.settings.get().phones.agents }
     }
 
     /// Whether agents may use the phones of this machine. A box's phone is there for them.
     pub fn agents_may(&self) -> bool {
-        self.in_box || self.settings.get().phones.agents == Some(true)
+        self.answer() == Some(true)
     }
 
     /// The daemon that these phones belong to, until it stops.
-    pub fn daemon(&self) -> Option<crate::state::AppState> {
-        self.daemon.get()?.upgrade().map(|inner| crate::state::AppState { inner })
+    pub fn daemon(&self) -> Result<AppState> {
+        let inner = self.daemon.get().and_then(std::sync::Weak::upgrade).context("Kybern is stopping.")?;
+        Ok(AppState { inner })
     }
 
     // ---- which phones there are ----
@@ -278,7 +290,7 @@ impl Phones {
                 tokio::time::timeout(FIRST_LOOK, looking).await.ok().and_then(Result::ok)
             }
         };
-        let agents = if self.in_box { Some(true) } else { self.settings.get().phones.agents };
+        let agents = self.answer();
         let Some(found) = found else {
             return PhonesListResult {
                 state: PhonesState::Looking,
@@ -598,14 +610,37 @@ impl Phones {
     }
 }
 
+/// Tell the other machines how things are here, and a machine that waits for the person's answer what it was.
+fn tell(state: &AppState, told: &mut HashMap<String, kybern_protocol::SettingsStamp>) {
+    use kybern_protocol::features;
+    // The phones of its sandboxes count as its own.
+    let has_some = state.phones.can_have_some() || !boxes::androids(&state.store).is_empty();
+    state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, has_some && state.phones.agents_may());
+    state.network.set_dynamic_feature(features::PHONES_ASK_V1, has_some && state.phones.answer().is_none());
+    if state.phones.in_box || state.phones.answer().is_none() {
+        return;
+    }
+    for machine in state.orchestrator.machines_that_ask_about_phones() {
+        match crate::settings_share::pass_on(state, "phones", &machine, told.get(&machine)) {
+            Ok(Some(stamp)) => drop(told.insert(machine, stamp)),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::info!(target: "kybern::phones", error = error.message, "could not pass on whether agents may use phones")
+            }
+        }
+    }
+}
+
 /// For the daemon's life: agents let go when their turns end, phones that they started are turned off after them, and the other
 /// machines learn whether agents may use phones here.
-pub async fn run(state: crate::state::AppState) {
-    use kybern_protocol::{EventPayload, features};
+pub async fn run(state: AppState) {
+    use kybern_protocol::EventPayload;
     let mut events = state.events.subscribe();
     let mut settings = state.settings.subscribe();
     let mut every = tokio::time::interval(Duration::from_secs(60));
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut answer = state.phones.answer();
+    let mut told = HashMap::new();
     loop {
         tokio::select! {
             _ = state.shutdown.cancelled() => break,
@@ -622,16 +657,22 @@ pub async fn run(state: crate::state::AppState) {
                 if matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                     break;
                 }
-                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, offered(&state));
+                let now = state.phones.answer();
+                if let Some(agents) = now.filter(|_| now != answer) {
+                    // It was given in the panel or on another machine, and nobody has to answer a second time.
+                    state.orchestrator.close_phone_questions(agents).await;
+                }
+                answer = now;
+                tell(&state, &mut told);
             }
             _ = every.tick() => {
                 // The hub does it too, and a phone can be used without one.
                 state.phones.rest_by_the_clock();
-                if state.phones.agents_may() {
+                if state.phones.answer() != Some(false) {
                     // Only where the tools are: nothing is started for it.
                     state.phones.sdk().await;
                 }
-                state.network.set_dynamic_feature(features::PHONES_AGENTS_V1, offered(&state));
+                tell(&state, &mut told);
                 for (phone, thread) in state.phones.started() {
                     if state.phones.is_forgotten(thread) || crate::settle::is_settled(&state, thread).await {
                         state.phones.release(&phone, thread).await;
@@ -642,11 +683,6 @@ pub async fn run(state: crate::state::AppState) {
         }
     }
     *state.phones.hub.lock().await = None;
-}
-
-/// Whether agents of other machines find a phone here that they may use.
-fn offered(state: &crate::state::AppState) -> bool {
-    state.phones.offers_agents() || (state.phones.agents_may() && !boxes::androids(&state.store).is_empty())
 }
 
 /// How far xcodebuild is: "… 12.3% (1.1 GB of 8.4 GB)" is "1.1 of 8.4 GB".

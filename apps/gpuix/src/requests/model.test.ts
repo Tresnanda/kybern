@@ -202,3 +202,23 @@ describe('agents in sandboxes', () => {
     ])
   })
 })
+
+describe('phones', () => {
+  const rows = (card: CardModel | null) => card?.rows.map((r) => [r.label[0]!.text, r.action.kind === 'decide' ? r.action.decision.decision : r.action.kind])
+  test('whether agents may use phones is the panel’s question, with its answers', () => {
+    const card = approvalCard(request('kybern_phones_agents', {}), 'claude-code')
+    expect(card).toMatchObject({ title: 'Let agents use phones?', glyph: 'phone' })
+    expect(card?.meta).toBeUndefined()
+    expect(rows(card)).toEqual([['Allow', 'allow_always'], ['Don’t allow', 'deny']])
+  })
+  test('a sandbox for a phone wears its service and names the price', () => {
+    const card = approvalCard(request('kybern_phone_sandbox', { phone: 'android', service: 'instabox', service_name: 'instabox', price_micros_per_hour: 34_000, currency: 'USD' }), 'claude-code')
+    expect(card).toMatchObject({ title: 'Start an Android phone in a sandbox?', meta: 'instabox bills about $0.034 an hour while it’s awake.', service: 'instabox' })
+    expect(rows(card)).toEqual([['Start sandbox', 'allow_once'], ['Don’t start', 'deny']])
+  })
+  test('the phone of a sandbox that exists says that waking it costs money', () => {
+    const card = approvalCard(request('kybern_phone_sandbox', { phone: 'android', service: 'instabox', service_name: 'instabox', existing: true, price_micros_per_hour: 34_000, currency: 'USD' }), 'claude-code')
+    expect(card).toMatchObject({ title: 'Let this chat use phones in sandboxes?', meta: 'Waking one costs about $0.034 an hour at instabox.' })
+    expect(rows(card)).toEqual([['Allow', 'allow_once'], ['Don’t allow', 'deny']])
+  })
+})

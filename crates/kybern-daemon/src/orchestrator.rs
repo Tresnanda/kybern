@@ -60,6 +60,8 @@ mod note_tidy;
 mod notes;
 mod older;
 mod omp_recovery;
+mod phone_permission;
+mod phone_sandboxes;
 pub(crate) mod phone_tools;
 mod pick_request;
 mod project_map;
@@ -4223,6 +4225,10 @@ impl Orchestrator {
             match approvals.get(&approval_id) {
                 Some(entry) if entry.decision.borrow().is_some() => return Err(anyhow!("approval already resolved")),
                 Some(entry) => {
+                    if approval.tool_name == PHONES_AGENTS_TOOL {
+                        anyhow::ensure!(answered_by.is_none(), "only the user can answer this");
+                        self.phones_answered(&decision)?;
+                    }
                     entry.decision.send_replace(Some(decision.clone()));
                     true
                 }

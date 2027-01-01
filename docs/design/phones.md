@@ -46,13 +46,14 @@ before that is out of date, so it is told that a person used the phone meanwhile
 
 ## Agents
 
-Four tools, offered only while the switch is on: `kybern_phone_list`, `_open`, `_use`, `_close`. `_use` takes agent-device commands.
+Four tools: `kybern_phone_list`, `_open`, `_use`, `_close`. They are offered unless the person said no, wherever one of their machines can
+have a phone or a sandbox can bring one. `_use` takes agent-device commands.
 `commands.rs` has the list of those that are allowed; agent-device can also read files and start programs of its machine, so
 anything else is refused, and Kybern itself says which phone it is. Long commands run on, and a call only waits for them.
 agent-device keeps a process of its own. Kybern ends it after 10 minutes without an agent, when nobody looks at a phone: ending it
 closes the app it had open.
 
-- **The switch** (`phones.agents`) is one answer for the whole network. Without an answer it is off, and the panel asks once.
+- **The switch** (`phones.agents`) is one answer for the whole network. Without an answer it is off. See "Before there is an answer".
 - **A phone on a cable** is a person's own. An agent asks before it uses one, once a chat and in every permission mode, Full
   access too. An agent in a sandbox or on another machine doesn't see it.
 - **An agent in a sandbox** reaches the phones of the person's machines only with the switch on, through its home machine.
@@ -63,16 +64,51 @@ closes the app it had open.
 - **Released.** A phone that an agent started is turned off when its thread is archived or goes to Done, or 30 minutes after an
   agent of another machine was last heard of. One that the person started, or uses, stays on.
 
+## Before there is an answer
+
+`orchestrator/phone_permission.rs`. The panel asks "Let agents use phones?" below the first phone somebody looks at. An agent that wants a
+phone first brings up the same question as a card in its chat, in every permission mode. Each tool asks before it does anything, listing
+too, so nothing about phones is told before the yes. Whoever answers first answers for both places: `phones::run` closes the cards, and the
+panel reads `agents` of `phones.list`. A card that closes because the turn ended is no answer. After a no the tools aren't offered any more.
+A call waits for an answer for 50 seconds and then says to call again right away (`agent::CALL_AGAIN`), on every card about phones.
+
+- **Other machines.** One that can have phones, or keeps a sandbox with one, and has no answer says `phones.ask.v1` in its presence. An older
+  Kybern doesn't know the word and goes on as before: to it that machine has no phones for agents. `phones.agents.v1` still comes only after
+  the yes. The answer goes to every machine as a shared setting, and a machine that asks later gets it from any other one that has it, with
+  the time at which it was given (`settings_share::pass_on`). Each machine holds to its own copy, so a phone's machine refuses until the
+  answer is there.
+- **An agent in a sandbox with a phone of its own** lists that one without a question. Opening `home/phones` asks for the others.
+
+## A new phone
+
+`orchestrator/phone_sandboxes.rs`. `kybern_phone_list` also has `can_add`: one entry for each connected service and system that brings a
+phone (`SandboxSystem::phone`), such as `new:instabox:android`. And `missing`: what each machine lacks (`PhoneNeed`), in words that the agent
+can pass on.
+
+- **Opening an entry asks the person**, always: with Full access, and where the project allows sandboxes for agents too, because nobody asked
+  for a sandbox. The card names the service and the price of the smallest size that the system runs on. The yes is for that one sandbox and
+  this chat: opening and waking it later asks nothing more.
+- **Limits** are those of all sandboxes that agents make: how many, how large, the month's spending, and whether the project lets agents use
+  sandboxes at all. They are looked at before the person is asked and again before it is made.
+- **One for each chat**, service and system. The box notes the thread (`sandbox/ahead.rs`, `phone_for`), so a second call waits for the first
+  one's sandbox. A call lasts 48 seconds and then says to call again. With one phone in it the call goes on and opens that; with several it
+  says which there are.
+- **Nothing of the project goes there**, no env files and no setup steps. A thread that joins it later brings all that itself. It sleeps
+  after 5 minutes without use and is deleted after 14 days, as every sandbox made ahead. Until then it counts for the limits.
+- **An agent in a sandbox** asks in the same way. Its home machine shows the card and makes the sandbox, and this is the one other sandbox
+  whose phone such an agent may use.
+
 ## Agents outside an Android sandbox
 
 An agent of an ordinary chat lists the sandbox's phone as `box:<id>`, from another machine as `fedora/box:<id>`, with the sandbox's name
 as its `machine`. The home machine decides and the box does the rest: it runs the same `phones::agent` with the same line, so turns,
 Take control, the fingertip and "the user used the phone" are those of its own agents.
 
-- **Who may.** The switch for phones, and then what lets an agent put another agent into that sandbox (`kybern_agent_delegate`): sandboxes
-  are on, the sandbox is the chat's own project's, and the project allows sandboxes for agents, with its card where it says "ask". The
-  answer holds until the agent closes the phone or leaves it alone for 10 minutes. A chat of another machine belongs to the project here
-  with the same repository. An agent in a sandbox never gets the phone of another one.
+- **Who may.** The switch for phones, and then: sandboxes are on, the sandbox is the chat's own project's, and the project doesn't keep
+  agents from sandboxes. Where the project says "ask", and in the mode that asks before everything, a card asks whether this chat may use
+  phones in sandboxes, and names what waking costs. A yes is for the chat, for good: it is read from the chat's answered cards
+  (`approvals_allowed`). A no is for the turn. It isn't the card for agents that work in sandboxes, and doesn't answer that. A chat of another machine belongs to the project here
+  with the same repository. An agent in a sandbox gets the phone of another one only when that was made for its chat.
 - **Waking.** Listing wakes nothing and says that the sandbox sleeps. `_open` wakes it under those rules, and not at the monthly limit.
   `_use` never does.
 - **Staying awake.** Each call counts for the sandbox as the end of a turn does, so it rests 5 minutes after the last one
@@ -92,7 +128,8 @@ Take control, the fingertip and "the user used the phone" are those of its own a
 ## Older versions
 
 `phones.v1` in `daemon.info.features` says a daemon knows phones, `phones.agents.v1` in the presence of a member that agents may use
-its phones. A Mac with an older Kybern is a line in the picker that says it needs an update.
+its phones, `phones.ask.v1` that nobody has said so yet. Clients that don't know the two cards show them as plain approvals, and their yes and
+no count the same. A Mac with an older Kybern is a line in the picker that says it needs an update.
 
 ## Testing
 
@@ -148,3 +185,12 @@ What the pinned versions say of Xcode 27 and iOS 27, read in their source on 202
 11. With a phone on a cable: an iPhone isn't listed. An Android phone is, and an agent asks before it uses it, in Full access too.
 12. Archive the thread: a simulator that the agent started turns off, one that you started stays on.
 13. Without Xcode's license, or with no iOS runtime, if a Mac like that is at hand: the panel names it, and its button fixes it.
+14. Turn "Let agents use phones" into no answer again (stop the app's daemon, remove `phones` from its `settings.json`). Ask an agent to
+    `QA this on the iPhone simulator`: the card "Let agents use phones?" comes up in the chat. Open the Phone panel: it asks the same. Allow in
+    one place, and the question goes in both. The agent goes on without another message.
+15. The same from a computer without a Mac's tools, with the Mac in the network: the card is on that computer, and the Mac's simulator opens.
+16. With instabox connected: `Test this on Android in a new sandbox.` The card "Start an Android phone in a sandbox?" has the price. Start it:
+    the phone floats beside the chat while it comes up, and the agent goes on by itself. Ask for it again: no second card, no second sandbox.
+17. With an Android sandbox of the project that sleeps, and agents set to ask: in a new chat, `Look at the app on the sandbox's phone.` The card
+    "Let this chat use phones in sandboxes?" names the price. Wait a minute before you allow it: the agent waits, and doesn't sleep in a
+    shell. Let it close the phone, and ask for another look: no card.
