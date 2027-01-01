@@ -1,5 +1,5 @@
 // The screens the app shows and what a person does with them. What fills it is a `RemoteSource`: `desktops.ts` for the desktops of
-// sandboxes, and made-up data for phones until they have a stream. Threads that share a sandbox share one screen, so a desktop is kept
+// sandboxes, `phones.ts` for phones, and made-up data of a fixture in place of both. Threads that share a sandbox share one screen, so a desktop is kept
 // by its box, and by its thread where each agent has a screen of its own.
 import { useSyncExternalStore, type ComponentType } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
@@ -31,6 +31,10 @@ export interface RemoteSource {
   stop(phoneId: string): void
   press(phoneId: string, button: PhoneButton): void
   set(phoneId: string, settings: PhoneSettings): void
+  /** Somebody opens the menu with its settings. */
+  look?(phoneId: string): void
+  /** Into the message that is written in the thread. */
+  shoot?(phoneId: string, threadId: string): void
   /** The one fix for what a machine lacks, or another try at its helper. */
   fix(hostId: string, need?: Need): void
   reconnect(id: string): void
@@ -42,16 +46,18 @@ export interface RemoteSource {
 }
 
 let state: RemoteState = { desktops: {}, phones: [], hosts: [], phoneScreens: {}, phoneSettings: {}, picked: {}, asked: {}, floating: null, pictures: {} }
-let source: RemoteSource | null = null, desktops: RemoteSource | null = null
+let fixture: RemoteSource | null = null, desktops: RemoteSource | null = null, phones: RemoteSource | null = null
 /** Whoever keeps this screen. A fixture keeps them all. */
-const keeper = (id: string) => (state.desktops[id] && !REMOTE_SCREENS ? desktops : null) ?? source
+const keeper = (id: string) => fixture ?? (state.desktops[id] ? desktops : phones)
+const phoneKeeper = () => fixture ?? phones
 export const setDesktops = (keeps: RemoteSource) => { desktops = keeps }
+export const setPhones = (keeps: RemoteSource) => { phones = keeps }
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 export function setRemote(patch: Partial<RemoteState>, from?: RemoteSource) {
   state = { ...state, ...patch }
-  if (from) source = from
+  if (from) fixture = from
   for (const listener of listeners) listener()
 }
 export const getRemote = () => state
@@ -80,11 +86,13 @@ export const toggleSound = (id: string) => { const on = state.desktops[id]?.soun
 export const resizeScreen = (id: string, size: Size) => keeper(id)?.resize(id, size)
 export const wake = (id: string) => keeper(id)?.wake(id)
 export const reconnect = (id: string) => keeper(id)?.reconnect(id)
-export const startPhone = (id: string) => source?.start(id)
-export const stopPhone = (id: string) => source?.stop(id)
-export const pressPhone = (id: string, button: PhoneButton) => source?.press(id, button)
-export const setPhone = (id: string, settings: PhoneSettings) => source?.set(id, settings)
-export const fixHost = (id: string, need?: Need) => source?.fix(id, need)
+export const startPhone = (id: string) => phoneKeeper()?.start(id)
+export const stopPhone = (id: string) => phoneKeeper()?.stop(id)
+export const pressPhone = (id: string, button: PhoneButton) => phoneKeeper()?.press(id, button)
+export const setPhone = (id: string, settings: PhoneSettings) => phoneKeeper()?.set(id, settings)
+export const lookAtPhone = (id: string) => phoneKeeper()?.look?.(id)
+export const shootPhone = (id: string, threadId: string) => phoneKeeper()?.shoot?.(id, threadId)
+export const fixHost = (id: string, need?: Need) => phoneKeeper()?.fix(id, need)
 
 /** Shows `phone` in the thread's panel. Picking one that is off starts it. */
 export function pickPhone(threadId: string, phone: Phone) {

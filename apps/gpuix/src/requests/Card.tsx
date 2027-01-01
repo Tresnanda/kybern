@@ -7,6 +7,7 @@ import type { StyleDesc } from '@gpuix/react'
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useGpuixRequired } from '@gpuix/react'
 import { Icon, ICONS } from '../icons.tsx'
+import { REMOTE_ICONS } from '../remote/icons.ts'
 import { Collapse, SCALE } from '../motion/kit.tsx'
 import { pressTransform } from '../motion/press.ts'
 import { EDGE_FADE } from '../native/local-build.ts'
@@ -67,7 +68,7 @@ type Tokens = ReturnType<typeof useCardTokens>
 const rimShadow = (color: string, spread = 1) => [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: spread, color, inset: true }]
 
 export const GLYPHS: Record<CardModel['glyph'], string> = {
-  terminal: T.terminal, file: T.file, pencil: T.pencil, plan: T.file, plug: T.mcp, laptop: T.laptop, task: T.listChecks, note: T.note, shield: ICONS.shield, pull: N.pullRequest,
+  terminal: T.terminal, file: T.file, pencil: T.pencil, plan: T.file, plug: T.mcp, laptop: T.laptop, task: T.listChecks, note: T.note, shield: ICONS.shield, pull: N.pullRequest, phone: REMOTE_ICONS.phone,
 }
 
 // ---- keyboard focus ----

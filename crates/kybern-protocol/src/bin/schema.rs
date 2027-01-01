@@ -457,6 +457,13 @@ fn main() {
     method::<SandboxWake>(&mut methods);
     method::<SandboxScreenOpen>(&mut methods);
     method::<SandboxScreenControl>(&mut methods);
+    method::<PhonesList>(&mut methods);
+    method::<PhonesStart>(&mut methods);
+    method::<PhonesStop>(&mut methods);
+    method::<PhonesScreenOpen>(&mut methods);
+    method::<PhonesScreenControl>(&mut methods);
+    method::<PhonesScreenshot>(&mut methods);
+    method::<PhonesFix>(&mut methods);
     method::<SandboxDelete>(&mut methods);
     method::<SandboxCheckOut>(&mut methods);
     method::<SandboxesCost>(&mut methods);

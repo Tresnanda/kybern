@@ -313,3 +313,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Programs fetched to run phones
+
+Kybern doesn't ship these. It downloads them from their publishers the first time somebody uses a phone, at the versions and
+with the checksums in `crates/kybern-daemon/src/phones/helpers.json` and `install.rs`, and runs them as programs of their own:
+
+- **Expo Device Hub**: MIT License, 650 Industries, Inc. (Expo), with serve-sim and serve-emu, both Apache License 2.0. https://github.com/expo/expo-device-hub
+- **agent-device**: MIT License, Callstack. https://github.com/callstack/agent-device
+- **scrcpy** server: Apache License 2.0, Genymobile and Romain Vimont. https://github.com/Genymobile/scrcpy
+- **Node.js**: MIT License and the licenses of its parts. https://nodejs.org
+- The npm packages they need, each with its license in `helpers.json`.

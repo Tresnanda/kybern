@@ -1,0 +1,117 @@
+# Phones: simulators, emulators and phones on a cable
+
+`crates/kybern-daemon/src/phones/`, `crates/kybern-daemon/src/orchestrator/phone_tools.rs`, `apps/gpuix/src/remote/`. The Phone
+panel shows a phone of any of the person's machines beside a thread. The person uses it, and agents do with `kybern_phone_*`.
+It follows T3 Code's device panel and runs the same programs underneath.
+
+```text
+web view ──(loopback relay, for another machine)──> daemon of the phone's machine ──loopback, a token──> Device Hub ──> phone
+   pictures, state <──  /phone/<ticket>/stream, one WebSocket  ──> touches, keys, text, buttons, settings
+agent ──kybern_phone_*──> its daemon ──peer.tool.call──> daemon of the phone's machine ──> agent-device ──> phone
+```
+
+## Who does what
+
+- **Listing** asks Xcode (`xcrun simctl`), the Android SDK and `adb`, and reads their files (`sdk.rs`). It needs no helper, so
+  phones that never ran are listed before anything is installed. An answer is what was last seen, and a slow tool never holds it
+  up. Each machine answers for itself: the app asks all of them at once, and one that is slow or away is a line in the picker.
+- **The helpers** (`install.rs`, `helpers.json`) are Expo's Device Hub 0.26.1 with serve-sim and serve-emu, Callstack's
+  agent-device 0.22.0, the scrcpy server the hub brings, and Node.js where there is none of 22.12 or later. They are fetched when
+  somebody has phones open (`phones.list { open: true }`) or an agent opens one, never before. Each file has an exact version and a
+  SHA-512 in Kybern, and no package script runs. `scripts/phones/pin.mjs` writes the list. On disk it is about 90 MB.
+- **The hub** (`hub.rs`) is one process for all phones of a machine. It listens on loopback and wants a token that only this daemon
+  has. It starts with the first phone that is shown or used and ends 60 seconds after the last. One that a crashed daemon left is
+  ended at the next start (macOS and Linux).
+- **A ticket** (`phones.screen.open`) is for one phone and its `/stream`, and `phones.screen.control` lets it touch. It is revoked
+  with the device, as the other tickets are.
+
+## A picture, and what is done on it
+
+`stream.rs` speaks as a sandbox's screen does (`docs/design/sandboxes.md`, "The screen"), so the page, the decoder and the rules
+about a slow viewer are the same. Two things are added: a `STILL` message (a JPEG) for what the page can't decode, and text
+messages for a phone's buttons and settings. An iPhone sends High-profile H.264, which the decoder for Linux doesn't read, so there
+it gets stills.
+
+- **Everything a person does goes in one line** (`steer.rs`), in the order it was done. serve-emu opens its socket before it
+  listens, so the first message of a connection asks whether it does; without that the first tap was lost.
+- **Text.** Plain characters are keys. Anything else, accents and other scripts and long text, is pasted, which works with every
+  keyboard layout. On Android that and shortcuts with Ctrl go by scrcpy's own protocol (`scrcpy.rs`), started when it is needed.
+
+## Who has the phone
+
+`screen::line` and `screen::control`, the same code as for a sandbox's screen. One agent at a time. A person's touch counts at once
+when no agent has the phone. While one has it, they press Take control, and the agent waits until Hand back. What an agent saw
+before that is out of date, so it is told that a person used the phone meanwhile, and an old `@ref` is refused.
+
+## Agents
+
+Four tools, offered only while the switch is on: `kybern_phone_list`, `_open`, `_use`, `_close`. `_use` takes agent-device commands.
+`commands.rs` has the list of those that are allowed; agent-device can also read files and start programs of its machine, so
+anything else is refused, and Kybern itself says which phone it is. Long commands run on, and a call only waits for them.
+agent-device keeps a process of its own. Kybern ends it after 10 minutes without an agent, when nobody looks at a phone: ending it
+closes the app it had open.
+
+- **The switch** (`phones.agents`) is one answer for the whole network. Without an answer it is off, and the panel asks once.
+- **A phone on a cable** is a person's own. An agent asks before it uses one, once a chat and in every permission mode, Full
+  access too. An agent in a sandbox or on another machine doesn't see it.
+- **An agent in a sandbox** reaches the phones of the person's machines only with the switch on, through its home machine.
+- **localhost.** The page an agent opens may be served where the agent is: another machine, or a sandbox. The port goes through
+  Kybern's forwarding to the phone's machine, and from there to the phone. An app file goes the same way.
+- **Released.** A phone that an agent started is turned off when its thread is archived or goes to Done, or 30 minutes after an
+  agent of another machine was last heard of. One that the person started, or uses, stays on.
+
+## When a machine lacks something
+
+`PhoneNeed` has the causes: no Xcode, an Xcode that was never opened, no iOS, no Android SDK, an SDK without a virtual phone.
+`phones.fix` does what fixes it, on the machine that lacks it: opens the App Store or Xcode, downloads iOS, opens Android Studio.
+
+## Older versions
+
+`phones.v1` in `daemon.info.features` says a daemon knows phones, `phones.agents.v1` in the presence of a member that agents may use
+its phones. A Mac with an older Kybern is a line in the picker that says it needs an update.
+
+## Testing
+
+- `phones/pretend.rs` is a Mac for tests: `xcrun`, the hub with a picture, and agent-device. Its answers have the shapes of the
+  real ones, read from their source. `network/` tests use it on a second machine.
+- Nothing in CI starts a real phone. `KYBERN_PHONES_XCRUN` names another `xcrun`.
+- `bun src/remote/remote.shots.ts` shows every state on a fixture. `scripts/phones/try-on-mac.sh` starts an app and a daemon of
+  their own for a check on a real Mac.
+
+## Checking on a Mac
+
+`scripts/phones/try-on-mac.sh` from the checkout. It needs Xcode with an iOS runtime, pnpm, Bun and Rust. The simulators are the
+Mac's own. Each line says what has to happen; anything else is a finding, with the log that the script names at the end.
+
+What the pinned versions say of Xcode 27 and iOS 27, read in their source on 2027-01-01:
+
+- **serve-sim 0.14.6** (in Device Hub 0.26.1) "supports Xcode 26 and Xcode 27" (its LLP 0014). The npm build is tested on iOS 27.0
+  with Xcode 27.1 on macOS 26.6. It finds SimulatorKit at Xcode 27's new place, and has two fixes for iOS 27 (its changelog, 0.10.3).
+  It needs Apple silicon. Nobody states a test on macOS 27 as the host.
+- **agent-device 0.22.0** was measured by its authors on iOS 27.0 with Xcode 27.1 and has fixes for iOS 27's toolbars. Its ready-made
+  runner fits Xcode 27.1 (27A9275) alone and is checked only against its own release, so Kybern never takes it: the first command
+  on a simulator builds the runner from the package, which takes minutes, and later ones use that build.
+- An Xcode that macOS finds too old can't run the runner, and agent-device then says `simulator_service_hub_unavailable`. Xcode 27.0 on
+  macOS 27.2 is a pair that neither project says it tested. If line 7 fails with that word, looking and touching by hand still work,
+  and a newer Xcode fixes it. That failure isn't Kybern's.
+- Apps built with the iOS 27 SDK have to adopt the scene lifecycle, or iOS 27 stops them as they open. That is the app's fault.
+- Node.js 22.12 or later of the Mac is used, so 24.22.1 is, and none is fetched.
+
+1. Open the Phone panel of a new thread. "Setting up phones" shows once, under a minute, then a simulator. `ps aux | grep
+   expo-device-hub` shows one process, and `lsof -nP -iTCP -sTCP:LISTEN | grep node` only addresses of 127.0.0.1.
+2. The picker lists every simulator of `xcrun simctl list devices available`, iPads and those that never ran too. Start one that is
+   off; its first start takes longer. Try an iPhone, and an iPad if there is one.
+3. Tap, scroll with the trackpad, type `hello é ñ 日本 @`, paste with Cmd+V, copy on the phone and paste on the Mac.
+4. Home, Rotate twice, the camera button: the picture lands in the message.
+5. The menu: Dark mode, each Text size, Increase contrast, Reduce motion, a Location, Permissions with an app in front, Send a test
+   notification. Each shows on the phone, and the menu says so when it is opened again.
+6. Float over the chat, drag it, back to the panel, Open as a tab. The picture goes on in each.
+7. Answer "Let agents use phones?" with Allow. In a thread with Full access: `Open http://localhost:5180 on an iPhone, add the tote
+   and the mug, and tell me what is wrong.` The first command builds a runner, which takes minutes. The agent finds that the prices
+   are joined as text. Its finger shows where it taps.
+8. While it works: Take control, tap something, Hand back. The agent waits, then says or sees that the phone changed.
+9. Ask it to install an app built for the simulator (`.app` or `.apk`) and to open it.
+10. Close the window of the panel and wait 70 seconds: `expo-device-hub` is gone. 11 minutes later `agent-device` is gone too.
+11. With a phone on a cable: an iPhone isn't listed. An Android phone is, and an agent asks before it uses it, in Full access too.
+12. Archive the thread: a simulator that the agent started turns off, one that you started stays on.
+13. Without Xcode's license, or with no iOS runtime, if a Mac like that is at hand: the panel names it, and its button fixes it.

@@ -87,6 +87,24 @@ impl Orchestrator {
         let session = live.session_instance_id;
         let operation =
             crate::app_tools::prepare_native_operation(thread_id, session, turn_id, &call_id.to_string(), &name, &mut arguments)?;
+        if crate::phones::agent::is_tool(&name) {
+            // What the box says about ports and files of this machine is nothing.
+            crate::phones::agent::without_own(&mut arguments);
+            let kept = if name == crate::phones::agent::USE {
+                self.phone_needs_of_box(state, box_id, &thread, &mut arguments).await?
+            } else {
+                Vec::new()
+            };
+            let done = self.dispatch_native_tool(&thread, turn_id, &live, session, &name, arguments).await;
+            // Commands that go on after the call need them.
+            if !kept.is_empty() {
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    drop(kept);
+                });
+            }
+            return done;
+        }
         let mut result = match name.as_str() {
             "kybern_agent_delegate" => {
                 let bases = commits_of(&thread, commit, commits).ok_or_else(|| anyhow!("no commit to start from"))?;

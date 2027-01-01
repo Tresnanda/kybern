@@ -26,7 +26,6 @@ import { ink, ProviderMark, useTheme } from '../ui.tsx'
 import { CHAT, tabKey, type CommitRange, type Tab } from './model.ts'
 import { closeTabAction, fileTabBuffer, keepTab, openTab, selectTab } from './open.ts'
 import { useDirtyKeys } from '../dock/fileBuffers.ts'
-import { REMOTE_SCREENS } from '../remote/flag.ts'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { SoundButton } from '../remote/Screen.tsx'
 import { desktopId, hasDesktop, useRemote } from '../remote/store.ts'
@@ -166,7 +165,7 @@ function AddMenu({ leafId, threadId, size }: { leafId: string; threadId: string;
       <MenuSeparator />
       <MenuItem id="preview" testId="tabs-add-preview" icon={ICONS.browser} label="Browser" shortcut="⌘L" onSelect={() => openTab(threadId, { kind: 'preview' }, { leaf: leafId })} />
       {hasDesktop(thread) && <MenuItem id="desktop" testId="tabs-add-desktop" icon={REMOTE_ICONS.desktop} label="Desktop" onSelect={() => openTab(threadId, { kind: 'desktop' }, { leaf: leafId })} />}
-      {REMOTE_SCREENS && <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, nextPhoneTab(threadId), { leaf: leafId })} />}
+      <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, nextPhoneTab(threadId), { leaf: leafId })} />
       <MenuItem id="changes" testId="tabs-add-changes" icon={DOCK_ICONS.changes} label="All changes" onSelect={() => openTab(threadId, { kind: 'diff' }, { leaf: leafId })} />
       <MenuItem id="pull-request" testId="tabs-add-pr" icon={N.pullRequest} label="Open pull request…" onSelect={() => setPullPicker(true)} />
       <MenuItem id="review" testId="tabs-add-review" icon={N.pullRequest} label="Review" onSelect={() => openTab(threadId, { kind: 'review' }, { leaf: leafId })} />

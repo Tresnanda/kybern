@@ -272,6 +272,7 @@ export function humanizeToolName(name: string): string {
   if (item) return item.kind === "note" ? "Notes" : "Tasks"
   if (scheduleTool(name)) return "Schedules"
   if (mcpProposalTool(name)) return "MCP gateway"
+  if (lower.includes("kybern_phone_")) return "Phone"
   const namespaced = name.split("__").filter(Boolean)
   const slashNamespaced = name.startsWith("mcp:")
     ? name.slice(4).split("/").filter(Boolean)

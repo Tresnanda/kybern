@@ -105,6 +105,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                         features.push(kybern_protocol::features::PROJECT_LOGOS_V1.to_string());
                     }
                     features.push(kybern_protocol::features::SANDBOX_SCREEN_V1.to_string());
+                    features.push(kybern_protocol::features::PHONES_V1.to_string());
                     features
                 },
             };
@@ -1806,6 +1807,7 @@ async fn dispatch_part_17(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             }
             ok(Empty {})
         }
+        method if crate::phones::rpc::is_method(method) => crate::phones::rpc::answer(state, ctx, method, params).await,
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),
         SandboxesCost::NAME => ok(crate::sandbox::cost::cost(state, parse(params)?).await?),

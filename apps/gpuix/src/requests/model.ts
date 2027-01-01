@@ -5,7 +5,7 @@ import { toolLine } from '../../../../packages/kybern-client/src/toolActivity.ts
 import { basename } from '../shared/lib/format.ts'
 import type { PullRequestCardInput } from '../../../../packages/kybern-client/src/sandboxAgents.ts'
 import { sandboxAgentCard } from './sandboxAgentCards.ts'
-import { computerConsent, connectorApproval, connectorApprovalResponse, notesTasksConsent, record, string, array, type ConnectorApproval, type NotesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
+import { computerConsent, connectorApproval, connectorApprovalResponse, notesTasksConsent, phoneConsent, record, string, array, type ConnectorApproval, type NotesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
 import type { ApprovalDecision, ApprovalRequest, JsonValue } from '../../../../packages/kybern-client/src/types.ts'
 
 /** A run of a row's label: plain words or a command in the inline code chip. */
@@ -43,7 +43,7 @@ export type WellSpec =
 
 export interface CardModel {
   kind: CardKind
-  glyph: 'terminal' | 'file' | 'pencil' | 'plan' | 'plug' | 'laptop' | 'task' | 'note' | 'shield' | 'pull'
+  glyph: 'terminal' | 'file' | 'pencil' | 'plan' | 'plug' | 'laptop' | 'task' | 'note' | 'shield' | 'pull' | 'phone'
   /** A sandbox service: its logo stands in the tile instead of the glyph. */
   service?: string
   title: string
@@ -283,6 +283,12 @@ export function approvalCard(approval: ApprovalRequest, provider: string | undef
   if (boxed) return boxed
   const connector = connectorApproval(approval)
   if (connector) return connectorCard(approval, connector, agent)
+  const phone = phoneConsent(approval)
+  if (phone) return {
+    kind: 'computer', glyph: 'phone', agent, rows: [decide('once', [text('Allow in this chat')], { decision: 'allow_once' }), deniedRow(agent)], well: null, chip: { label: 'Phone' },
+    title: `Let this chat use ${phone.phone}?`,
+    ...(phone.real ? { meta: 'It sees what is on the phone and can act as its owner in every app.' } : {}),
+  }
   const computer = computerConsent(approval)
   if (computer) {
     const rows = [
@@ -395,6 +401,6 @@ export const digitRange = (count: number): string => (count > 1 ? `1–${count}`
 
 /** Harnesses whose driver drops a deny's `reason`, so the note goes as a follow-up message instead. Claude's driver forwards it as the deny `message`, and the daemon's own cards (computer use, notes and tasks) read it. */
 export function forwardsDeclineReason(approval: ApprovalRequest, provider: string | undefined): boolean {
-  if (computerConsent(approval) || notesTasksConsent(approval)) return true
+  if (computerConsent(approval) || phoneConsent(approval) || notesTasksConsent(approval)) return true
   return provider === 'claude-code'
 }

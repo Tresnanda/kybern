@@ -12,12 +12,17 @@
   #mark { position: absolute; box-sizing: border-box; width: 22px; height: 22px; left: 11px; top: 14px; border-radius: 11px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(16,16,18,.28); box-shadow: 0 1px 4px rgba(0,0,0,.28) }
   #mark svg { width: 13px; height: 13px; display: block }
   #arrow { position: absolute; left: -3px; top: -2px; width: 20px; height: 22px }
+  /* On a phone: a fingertip, clear enough to read what it presses. It goes once the agent has touched the phone, so it isn't taken for a long press. */
+  .touch #pointer { transition: opacity 160ms ease-out }
+  .touch #pointer.gone { opacity: 0 }
+  .touch #arrow { display: none }
+  .touch #finger { position: absolute; box-sizing: border-box; border-radius: 50%; background: rgba(16,16,18,.16); border: 1.5px solid rgba(16,16,18,.45); box-shadow: 0 0 0 1.5px rgba(255,255,255,.7) }
   #shade { position: absolute; pointer-events: none; box-shadow: 0 8px 24px -4px rgba(0,0,0,.36) }
   #shade[hidden] { display: none }
   @media (prefers-reduced-motion: reduce) { #pointer { transition: none } }
 </style>
 <canvas id="screen" aria-hidden="true"></canvas>
-<div id="pointer" hidden><svg id="arrow" viewBox="0 0 20 22"><path d="M3 2v15.4l4-3.6 2.7 5.9 2.7-1.2-2.7-5.8 5.3-.4z" fill="#101012" stroke="#fff" stroke-width="1.3" stroke-linejoin="round" paint-order="stroke"/></svg><div id="mark"></div></div>
+<div id="pointer" hidden><div id="finger"></div><svg id="arrow" viewBox="0 0 20 22"><path d="M3 2v15.4l4-3.6 2.7 5.9 2.7-1.2-2.7-5.8 5.3-.4z" fill="#101012" stroke="#fff" stroke-width="1.3" stroke-linejoin="round" paint-order="stroke"/></svg><div id="mark"></div></div>
 <div id="shade" hidden></div>
 <textarea id="keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 <script>
@@ -26,7 +31,7 @@
 // contract of both sides. Nothing here knows what kind of machine is behind the stream.
 const MAC = /Mac/.test(navigator.platform)
 const canvas = document.getElementById('screen'), context = canvas.getContext('2d', { alpha: false, desynchronized: true })
-const keys = document.getElementById('keys'), pointer = document.getElementById('pointer'), mark = document.getElementById('mark')
+const finger = document.getElementById('finger'), keys = document.getElementById('keys'), pointer = document.getElementById('pointer'), mark = document.getElementById('mark')
 const tell = (kind, more) => window.webkit.messageHandlers.kybern.postMessage({ kind, ...more })
 /** The web view's host drops a message of more than 64 KB (`webview.m`), so a large one goes in pieces that `parts.ts` joins. They are
  *  ASCII: no character is cut in two, and none takes more than two bytes on its way. */
@@ -39,12 +44,12 @@ function piecesOf(data) {
 }
 const tellLarge = (kind, more) => { for (const { kind: one, ...rest } of piecesOf({ kind, ...more })) tell(one, rest) }
 
-let socket = null, address = '', generation = 0, shown = true, heard = true, watch = false, drawn = false
+let socket = null, address = '', generation = 0, shown = true, heard = true, watch = false, touch = false, drawn = false
 let state = { live: false, mine: false, agent: null }
 const takesInput = () => state.live && (state.mine || !state.agent)
 
 // ---- the wire: a header of 20 bytes ("NSL1", version, type, flags, generation, sequence, length), then the payload ----
-const FRAME = 1, ACK = 2, INPUT = 3, CURSOR = 6, AUDIO = 8, AUDIO_STATE = 10, TRACKS = 11
+const FRAME = 1, ACK = 2, INPUT = 3, CURSOR = 6, AUDIO = 8, AUDIO_STATE = 10, TRACKS = 11, STILL = 20
 function message(type, sequence, payload) {
   const bytes = new Uint8Array(20 + payload), view = new DataView(bytes.buffer)
   bytes.set([78, 83, 76, 49, 1, type])
@@ -102,17 +107,57 @@ function broken(reason) {
   needsKey = true
   if (socket) socket.close()
 }
+/** An iPhone's pictures are always upright, and the phone says how many quarters to turn them. */
+let quarters = 0
+const aside = document.createElement('canvas')
+function fit(width, height) {
+  if (canvas.width === width && canvas.height === height) return
+  canvas.width = width; canvas.height = height
+  tell('size', { width, height })
+}
+function drawTurned(source, width, height, by) {
+  if (by & 1) fit(height, width)
+  else fit(width, height)
+  context.save()
+  context.translate(canvas.width / 2, canvas.height / 2)
+  context.rotate(by * Math.PI / 2)
+  context.drawImage(source, -width / 2, -height / 2, width, height)
+  context.restore()
+}
+/** `source`, where it can be drawn from. */
+function besides(source, width, height) {
+  aside.width = width; aside.height = height
+  const flat = aside.getContext('2d')
+  if (source instanceof ImageData) flat.putImageData(source, 0, 0)
+  else flat.drawImage(source, 0, 0)
+  return aside
+}
+function turnTo(next) {
+  const by = (next - quarters + 4) & 3, { width, height } = canvas
+  quarters = next
+  // A phone that stands still sends no other picture.
+  if (by && drawn) drawTurned(besides(canvas, width, height), width, height, by)
+}
 function paint(source, width, height, picture) {
   if (picture.generation !== generation) return
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; tell('size', { width, height }) }
-  if (source instanceof ImageData) context.putImageData(source, 0, 0)
-  else context.drawImage(source, 0, 0, width, height)
+  if (quarters) drawTurned(source instanceof ImageData ? besides(source, width, height) : source, width, height, quarters)
+  else {
+    fit(width, height)
+    if (source instanceof ImageData) context.putImageData(source, 0, 0)
+    else context.drawImage(source, 0, 0, width, height)
+  }
   acknowledge(picture)
   if (!drawn) { drawn = true; tell('picture'); chooseTracks() }
   drew++
 }
 let drew = 0
 async function decode(unit, picture) {
+  if (picture.still) {
+    const image = await createImageBitmap(new Blob([unit], { type: 'image/jpeg' }))
+    needsKey = true
+    paint(image, picture.width, picture.height, picture)
+    return image.close()
+  }
   const starts = parameters(unit)
   if (needsKey && !starts) return acknowledge(picture)
   if (needsKey || (starts && picture.codec !== codecNow)) {
@@ -208,7 +253,9 @@ function hear(bytes, pcm) {
 function open(url) {
   close()
   address = url
-  const mine = socket = new WebSocket(`${url}${url.includes('?') ? '&' : '?'}audio=${opus ? 'opus' : 'pcm'}`)
+  // A phone sends what its encoder makes, and the decoder that comes along reads only the simplest kind.
+  const high = touch && !only && typeof VideoDecoder === 'function' ? '&high=1' : ''
+  const mine = socket = new WebSocket(`${url}${url.includes('?') ? '&' : '?'}audio=${opus ? 'opus' : 'pcm'}${high}`)
   mine.binaryType = 'arraybuffer'
   generation = 0; tracks = -1; hasTracks = false; needsKey = true
   mine.onmessage = (event) => {
@@ -216,8 +263,8 @@ function open(url) {
     if (typeof event.data === 'string') return told(JSON.parse(event.data))
     const view = new DataView(event.data), type = view.getUint8(5), at = view.getUint32(8)
     if (at !== generation) { generation = at; needsKey = true; tracks = -1; hasTracks = false; stopDecoder() }
-    if (type === FRAME) {
-      const picture = { generation, sequence: view.getUint32(12), width: view.getUint16(20), height: view.getUint16(22), taken: performance.now() }
+    if (type === FRAME || type === STILL) {
+      const picture = { still: type === STILL, generation, sequence: view.getUint32(12), width: view.getUint16(20), height: view.getUint16(22), taken: performance.now() }
       const unit = new Uint8Array(event.data, 32)
       turn = turn.then(() => { if (picture.generation === generation) return decode(unit, picture) }).catch(broken)
     } else if (type === CURSOR) shape(view, new Uint8Array(event.data))
@@ -231,7 +278,7 @@ function close() {
   socket = null
   if (old) { old.onclose = old.onmessage = null; old.close() }
   stopDecoder()
-  held.clear(); modifiers = 0; pressed = 0; pasting = null
+  held.clear(); modifiers = 0; pressed = 0; pasting = null; drag = null
   state = { live: false, mine: false, agent: null }
   pointer.hidden = true
 }
@@ -240,7 +287,7 @@ function still() { if (drawn) tellLarge('still', { image: canvas.toDataURL('imag
 function told(data) {
   if (data.type === 'state') {
     // What was held is let go by the other side, too.
-    if (state.mine && !data.mine) { held.clear(); modifiers = 0; pressed = 0 }
+    if (state.mine && !data.mine) { drag = null; held.clear(); modifiers = 0; pressed = 0 }
     state = data
     // Another picture comes on the same connection, in a new size for example, and its first one counts as such.
     if (!data.live) still()
@@ -249,7 +296,11 @@ function told(data) {
   } else if (data.type === 'pointer') {
     point = data
     movePointer()
-  } else if (data.type === 'cursor') { named = data.name; cursorNow() }
+  } else if (data.type === 'touch') {
+    point = data
+    touchNow()
+  } else if (data.type === 'turn') turnTo(data.quarters & 3)
+  else if (data.type === 'cursor') { named = data.name; cursorNow() }
   tellLarge('told', { data })
 }
 
@@ -264,7 +315,21 @@ function movePointer() {
   pointer.style.transform = `translate(${x}px, ${y}px)`
   requestAnimationFrame(() => { pointer.style.transition = '' })
 }
-addEventListener('resize', movePointer)
+addEventListener('resize', () => { if (!touch) movePointer() })
+let touchEnds = 0
+/** Where the agent touched the phone: it is there at once, as a finger is. */
+function touchNow() {
+  if (!agentPoints()) return
+  const radius = Math.round(Math.max(9, Math.min(17, innerWidth / 20))), x = point.x * innerWidth, y = point.y * innerHeight
+  Object.assign(finger.style, { left: `${-radius}px`, top: `${-radius}px`, width: `${2 * radius}px`, height: `${2 * radius}px` })
+  // Near the right edge the mark goes to the left, where it isn't cut off.
+  Object.assign(mark.style, { left: `${(x + radius + 16 > innerWidth ? -16 : 2 * radius - 6) - radius}px`, top: `${radius - 5}px` })
+  pointer.style.transform = `translate(${x}px, ${y}px)`
+  pointer.hidden = false
+  pointer.classList.remove('gone')
+  clearTimeout(touchEnds)
+  touchEnds = setTimeout(() => pointer.classList.add('gone'), 1600)
+}
 const cursorNow = () => { canvas.style.cursor = takesInput() ? (NAMES_ONLY && named ? named : image) : 'default' }
 /** Kybern draws this web view itself on Linux, and knows cursors by their name only. */
 const NAMES_ONLY = !MAC && !/Windows/.test(navigator.userAgent)
@@ -287,6 +352,8 @@ const share = (part, whole) => Math.max(0, Math.min(65535, Math.round((part / Ma
 const placeOf = (event) => ({ x: share(event.clientX, innerWidth), y: share(event.clientY, innerHeight) })
 canvas.addEventListener('pointermove', (event) => {
   const next = placeOf(event)
+  // A phone knows no pointer that only passes by.
+  if (touch && !pressed) return
   if (!takesInput() || (next.x === place.x && next.y === place.y)) return
   place = next
   input(() => record(3))
@@ -304,7 +371,8 @@ canvas.addEventListener('pointerdown', (event) => {
     if (!watch && state.live) say({ type: 'take' })
     return
   }
-  if (event.button > 2) return
+  if (event.button > (touch ? 0 : 2)) return
+  lift()
   canvas.setPointerCapture(event.pointerId)
   pressed |= 1 << event.button
   const flags = flagsOf(event), at = place, button = event.button + 1
@@ -334,10 +402,53 @@ function stepsOf(delta, wheel, mode) {
   }
   return wheel && wheel % 120 === 0 ? -wheel / 120 : delta / STEP
 }
+/** On a phone a wheel is a finger that drags the page: it goes down where the pointer is, and is lifted once the wheel rests. */
+let drag = null
+const REST = 90
+function rollFinger(event) {
+  if (pressed) return
+  const points = (delta) => {
+    if (event.deltaMode) return delta * (event.deltaMode === 1 ? 16 : innerHeight)
+    if (!NAMES_ONLY) return delta
+    const given = delta / Math.floor(Math.pow(innerHeight, 2 / 3))
+    return Math.abs(given) >= 40 ? given : delta / 2.5
+  }
+  if (!drag) {
+    // Not from an edge, where a phone has gestures of its own.
+    const within = (at, whole, edge) => Math.max(whole * edge, Math.min(whole * (1 - edge), at))
+    drag = { x: within(event.clientX, innerWidth, 0.08), y: within(event.clientY, innerHeight, 0.12), left: [0, 0], last: 0, down: false }
+    requestAnimationFrame(dragOn)
+  }
+  drag.left[0] -= points(event.deltaX)
+  drag.left[1] -= points(event.deltaY)
+  drag.last = performance.now()
+}
+const dragPlace = () => ({ x: share(drag.x, innerWidth), y: share(drag.y, innerHeight) })
+function dragOn() {
+  if (!drag) return
+  const mine = drag, { left } = drag
+  if (!mine.down) { mine.down = true; const at = dragPlace(); input(() => { record(3, 0, 0, at); record(4, 1, 0, at) }) }
+  // A step of a wheel is a part of the screen at once, and a finger takes its time.
+  const step = left.map((way) => (Math.abs(way) < 1 ? way : way * 0.4))
+  mine.x += step[0]; mine.y += step[1]
+  left[0] -= step[0]; left[1] -= step[1]
+  const out = mine.x < innerWidth * 0.03 || mine.x > innerWidth * 0.97 || mine.y < innerHeight * 0.05 || mine.y > innerHeight * 0.95
+  if (step[0] || step[1]) { const at = dragPlace(); input(() => record(3, 0, 0, at)) }
+  const rests = performance.now() - mine.last > REST && Math.abs(left[0]) < 1 && Math.abs(left[1]) < 1
+  if (rests || out) lift()
+  else requestAnimationFrame(dragOn)
+}
+function lift() {
+  if (!drag) return
+  const { down } = drag, at = dragPlace()
+  drag = null
+  if (down && takesInput()) input(() => record(5, 1, 0, at))
+}
 let rolled = [0, 0]
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault()
   if (!takesInput()) return
+  if (touch) return rollFinger(event)
   const flags = flagsOf(event), at = placeOf(event)
   for (const [axis, delta, wheel] of [[0, event.deltaY, event.wheelDeltaY], [1, event.deltaX, event.wheelDeltaX]]) {
     // Another direction starts anew.
@@ -437,7 +548,7 @@ function write(text) {
 keys.addEventListener('input', (event) => { if (!event.isComposing) flushText() })
 keys.addEventListener('compositionend', () => setTimeout(flushText))
 function flushText() { const text = keys.value; keys.value = ''; if (text && takesInput()) write(text) }
-const letGo = () => { held.clear(); modifiers = 0; pressed = 0; tapped = 0; if (takesInput()) record(7) }
+const letGo = () => { drag = null; held.clear(); modifiers = 0; pressed = 0; tapped = 0; if (takesInput()) record(7) }
 /** Whether the keyboard is here, for the shortcuts that the app would take. A press counts too: a web view that gets the keyboard back
  *  doesn't always say so to the field in it. */
 let focused = false
@@ -489,6 +600,7 @@ window.kybernSend = (data) => {
     if (box) Object.assign(shade.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px`, borderRadius: `${box.radius}px` })
   }
   else if (data.kind === 'watch') watch = data.on
+  else if (data.kind === 'touch') { touch = data.on; document.body.classList.toggle('touch', touch) }
   else if (data.kind === 'mark') mark.innerHTML = data.svg
   else if (data.kind === 'name') keys.setAttribute('aria-label', data.name)
   else if (data.kind === 'pasted') pasted(data.text)

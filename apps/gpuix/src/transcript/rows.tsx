@@ -43,7 +43,7 @@ import { chunkKey, chunkRuns, isAgentLaunchBlock, isDelegationLaunchBlock, type 
 import { RUN_ANCHOR, RUN_TICK_END, WorkRunRow } from './WorkRun.tsx'
 import { orchestrationLabel, orchestrationTool, parseDelegateInput, parseDelegateResult, parseSendInput } from '../../../../packages/kybern-client/src/orchestrationTools.ts'
 import { isPreviewOpenTool, previewToolLabel } from '../../../../packages/kybern-client/src/previewTool.ts'
-import { computerConsent, connectorApproval, isUserInput, notesTasksConsent } from '../../../../packages/kybern-client/src/userInput.ts'
+import { computerConsent, connectorApproval, isUserInput, notesTasksConsent, phoneConsent } from '../../../../packages/kybern-client/src/userInput.ts'
 import { shouldRevealLiveText, type Block } from '../../../../packages/kybern-client/src/transcript.ts'
 import { findSubagentFor, subagentCounts, subagentGroupDefaultOpen, subagentGroupTitle, subagentPhase, subagentStatusSegments, subagentThreadPhase, type SubagentPhase } from '../../../../packages/kybern-client/src/subagents.ts'
 import { delegationState, launchCounts, launchGroupDefaultOpen, launchGroupTitle, launchState, STARTING, withStarting } from '../../../../packages/kybern-client/src/delegations.ts'
@@ -202,6 +202,8 @@ export function approvalRowText(approval: ApprovalRequest, decision: ApprovalDec
     const target = connector.app ? `${connector.connector} to use ${connector.app}` : connector.connector
     return decision ? (decision.decision === 'deny' ? `Declined ${target}` : `Allowed ${target}`) : `Waiting to allow ${target}`
   }
+  const phone = phoneConsent(approval)
+  if (phone) return `${decision ? (decision.decision === 'deny' ? 'Declined' : 'Allowed') : 'Waiting to allow'} ${phone.phone}`
   const computer = computerConsent(approval)
   if (computer) {
     const target = computer.foreground ? `foreground control of ${computer.app}` : `control of ${computer.app}`

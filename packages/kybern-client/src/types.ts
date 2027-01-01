@@ -525,6 +525,56 @@ export interface ThreadSandbox {
 export type SandboxScreen = "shared" | "own";
 /** `DaemonInfo.features`: `sandbox.wake`, `sandbox.screen.open` and `sandbox.screen.control`. */
 export const SANDBOX_SCREEN_FEATURE = "sandbox.screen.v1";
+
+// ---- phones (`phones.rs`) ----
+
+/** `DaemonInfo.features`: `phones.*` and `Settings.phones`. */
+export const PHONES_FEATURE = "phones.v1";
+export type PhoneState = "off" | "starting" | "on";
+/** What a machine lacks before it can run phones of a kind. `phones.fix` does something about each. */
+export type PhoneNeed = "xcode" | "xcode_setup" | "ios" | "android" | "emulator";
+export interface Phone {
+  /** Names it on its machine, also while it is off. */
+  id: string;
+  name: string;
+  system: "ios" | "android";
+  /** "iOS 27.1". */
+  version: string;
+  state: PhoneState;
+  /** It was never started, and its first start takes longer. */
+  fresh?: boolean;
+  /** A phone that somebody holds, on a cable. It can't be turned on or off from here. */
+  real?: boolean;
+  /** Its screen's shape, until there is a picture of it. */
+  width: number;
+  height: number;
+  sandbox?: { box_id: string; name: string; asleep?: boolean };
+  /** Why it can't be used, or why its last start failed. */
+  problem?: Problem;
+}
+export interface PhonesListResult {
+  /** `looking`: the first answer isn't there yet. `installing`: the programs that run phones are fetched, once. `failed`: they couldn't be. */
+  state: "ready" | "looking" | "installing" | "failed";
+  phones: Phone[];
+  needs?: PhoneNeed[];
+  /** How far the download of iOS is, "3.1 of 8.4 GB". Set for as long as it runs. */
+  progress?: string;
+  /** Why `state` is `failed`, or why iOS wasn't installed. */
+  problem?: Problem;
+  /** Whether agents may use the phones of this machine. Unset: nobody was asked yet, and they may not. */
+  agents?: boolean;
+}
+/** An agent opened a phone: it can be watched beside the chat. Without `machine_id` it is one of the machine that says so. */
+export const PHONE_OPENED_NOTIFICATION = "phones.opened";
+export interface PhoneOpenedNotification {
+  thread_id: ThreadId;
+  machine_id?: string;
+  phone: string;
+}
+export interface PhoneSettings {
+  agents?: boolean;
+}
+
 /** Run a new thread in a sandbox. It never falls back to this machine. */
 export interface SandboxRequest {
   service: string;
@@ -4100,6 +4150,8 @@ export interface Settings {
   background: BackgroundSettings;
   access: AccessSettings;
   computer_use: ComputerUseSettings;
+  /** Phones beside the chat. Absent from older daemons. */
+  phones?: PhoneSettings;
   /** Antigravity's link to Kybern's tools. Absent from older daemons (off). */
   antigravity?: AntigravitySettings;
   /** Limits on agents delegating work to other agents. */
@@ -6990,6 +7042,16 @@ export interface Methods {
   "sandbox.screen.open": [{ thread_id: ThreadId }, { ticket: string; path: string }];
   /** The ticket may also use the mouse, keyboard and clipboard there, and leave files. */
   "sandbox.screen.control": [{ thread_id: ThreadId; ticket: string }, {}];
+  /** Asked every few seconds while somebody looks. It answers at once with what was last seen. Without `open` nothing is fetched or started. */
+  "phones.list": [{ open?: boolean }, PhonesListResult];
+  "phones.start": [{ phone: string }, {}];
+  "phones.stop": [{ phone: string }, {}];
+  /** The picture is the WebSocket `stream` below `path`. `previews.close` ends it. */
+  "phones.screen.open": [{ phone: string }, { ticket: string; path: string }];
+  "phones.screen.control": [{ ticket: string }, {}];
+  "phones.screenshot": [{ phone: string }, { png: string }];
+  /** Do something about what the machine lacks, there. Without `need`: try its helpers again. */
+  "phones.fix": [{ need?: PhoneNeed }, { url?: string }];
   "sandbox.delete": [SandboxDeleteParams, {}];
   "sandbox.check_out": [{ thread_id: ThreadId }, SandboxCheckOutResult];
   "sandbox.retry": [{ thread_id: ThreadId }, Thread];

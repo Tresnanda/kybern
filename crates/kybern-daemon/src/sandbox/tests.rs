@@ -1200,6 +1200,46 @@ async fn the_screen_of_a_box_opens_with_its_ticket_and_never_wakes_it() {
     assert_eq!(world.service.calls(Op::Wake), 2);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_phone_of_an_android_box_is_shown_and_used_through_its_home_and_never_wakes_it() {
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let world = World::new().await;
+    let id = world.thread("say ready").await;
+    world.says(id, "ready").await;
+    let box_id = world.box_of(id).await;
+    let there = world.service.daemon(box_id).await.unwrap();
+    // Any phone does for what passes through here, so the box gets the pretended one.
+    let _phone = crate::phones::pretend::Mac::for_daemon(&there.phones).await;
+    world.home.state.store.sandbox_box_update(box_id, |row| systems::set(row, Some(SandboxSystem::Android))).unwrap();
+    let client = world.client().await;
+    let phone_id = format!("box:{box_id}");
+    let list = async || {
+        let list = client.call_raw("phones.list", json!({ "open": true })).await.unwrap();
+        list["phones"].as_array().unwrap().iter().find(|phone| phone["id"] == phone_id.as_str()).cloned().expect("the box's phone")
+    };
+    let on = async {
+        while list().await["state"] != "on" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, on).await.expect("the phone of an awake box is on");
+
+    let screen = client.call_raw("phones.screen.open", json!({ "phone": phone_id })).await.unwrap();
+    let (ticket, path) = (screen["ticket"].as_str().unwrap(), screen["path"].as_str().unwrap());
+    client.call_raw("phones.screen.control", json!({ "ticket": ticket })).await.unwrap();
+    let url = format!("{}{path}/stream?high=1", world.home.http_url().replace("http", "ws"));
+    let (mut open, _) = connect_async(url).await.unwrap();
+    let picture = async { while !matches!(open.next().await.unwrap().unwrap(), Message::Binary(bytes) if bytes[5] == 1) {} };
+    tokio::time::timeout(WAIT, picture).await.expect("its picture comes through the home machine");
+
+    world.sleeps(id).await;
+    assert_eq!(list().await["state"], "off");
+    assert_eq!(list().await["sandbox"]["asleep"], true);
+    client.call_raw("phones.screen.open", json!({ "phone": phone_id })).await.expect_err("a sleeping box isn't looked at");
+    assert_eq!(world.service.calls(Op::Wake), 1, "only the new box was waited for");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_attachment_goes_along_to_the_box() {
     let world = World::new().await;

@@ -73,6 +73,11 @@ describe('what the phone panel shows', () => {
     // A computer that can't run iPhones is sent to a sandbox, which needs nothing installed.
     expect(show([{ id: 'pc', name: 'PC', state: 'ready', needs: ['android'] }])).toBe('none')
   })
+  test('a picked phone waits for its machine instead of another taking its place', () => {
+    const phones = [phone('pc/a', { id: 'pc', name: 'PC' }, { on: true })], looking = { id: 'mac', name: 'Mac', state: 'looking' as const }, picked = 'mac/b'
+    expect(phoneView({ phones, hosts: [looking], picked })).toEqual({ show: 'looking' })
+    expect(phoneView({ phones, hosts: [{ ...looking, state: 'ready' }], picked })).toMatchObject({ show: 'phone', phone: { id: 'pc/a' } })
+  })
   test('a setup that was asked for goes away once it is done', () => {
     const asked = { phones: [phone('a', mac)], need: { host: 'mac', need: 'android' as const } }
     expect(phoneView({ ...asked, hosts: [{ ...ready, needs: ['android'] }] }).show).toBe('need')

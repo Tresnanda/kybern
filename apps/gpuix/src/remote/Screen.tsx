@@ -72,7 +72,7 @@ function AgentTouch({ x, y, width, provider }: { x: number; y: number; /** The p
   const r = Math.round(Math.max(9, Math.min(17, width / 20)))
   // Near the right edge the mark goes to the left, where it isn't cut off.
   const mark = x + r + 16 > width ? -16 : 2 * r - 6
-  return <div testId="remote-touch" style={{ position: 'absolute', left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: 'rgba(16,16,18,0.16)', borderWidth: 1.5, borderColor: 'rgba(16,16,18,0.45)', pointerEvents: 'none' }}>
+  return <div testId="remote-touch" style={{ position: 'absolute', left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: 'rgba(16,16,18,0.16)', borderWidth: 1.5, borderColor: 'rgba(16,16,18,0.45)', boxShadow: { offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 1.5, color: 'rgba(255,255,255,0.7)' }, pointerEvents: 'none' }}>
     <AgentMark provider={provider} left={mark} top={2 * r - 5} />
   </div>
 }

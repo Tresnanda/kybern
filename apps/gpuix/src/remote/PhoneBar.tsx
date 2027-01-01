@@ -12,13 +12,15 @@ import { Label, useTheme } from '../ui.tsx'
 import { REMOTE_ICONS } from './icons.ts'
 import { namesPlaces, PERMISSIONS, phoneGroups, phoneNeeds, PLACES, takesInput, TEXT_SIZES, waitingHosts, type Need, type Phone, type PhoneHost, type PhoneView } from './model.ts'
 import { ControlButton } from './Screen.tsx'
-import { pressPhone, setPhone, stopPhone, useRemote, useScreen } from './store.ts'
+import { lookAtPhone, pressPhone, setPhone, stopPhone, useRemote, useScreen } from './store.ts'
 
 export const newAndroid = () => showSandboxSheet({ kind: 'new', system: 'android' })
 
 export interface PhoneMoves {
   pick: (phone: Phone) => void
   ask: (host: PhoneHost, need: Need) => void
+  /** A picture of it, for the message. */
+  shoot: (phone: Phone) => void
   /** Out of the panel, over the chat or into a tab. Unset where the phone is already there. */
   float?: () => void
   tab?: () => void
@@ -34,12 +36,12 @@ export function PhoneBar({ view, here, moves }: { view: PhoneView; here: string 
     {phone && <ControlButton id={phone.id} />}
     {/* A press on the phone's own button is input like any other: it waits while an agent has the phone. */}
     {phone && live && takesInput(screen) && <Tip label="Home" side="bottom"><IconButton testId="phone-home" icon={N.home} label="Home" size="sm" onClick={() => pressPhone(phone.id, 'home')} /></Tip>}
-    {phone && live && <Tip label="Take a screenshot" side="bottom"><IconButton testId="phone-screenshot" icon={REMOTE_ICONS.screenshot} label="Take a screenshot" size="sm" onClick={() => pressPhone(phone.id, 'screenshot')} /></Tip>}
+    {phone && live && <Tip label="Take a screenshot" side="bottom"><IconButton testId="phone-screenshot" icon={REMOTE_ICONS.screenshot} label="Take a screenshot" size="sm" onClick={() => moves.shoot(phone)} /></Tip>}
     {phone && <PhoneMenu phone={phone} moves={moves} />}
   </div>
 }
 
-const KIND: Record<Need, string> = { xcode: 'iPhone', ios: 'iPhone', android: 'Android emulator' }
+const KIND: Record<Need, string> = { xcode: 'iPhone', xcode_setup: 'iPhone', ios: 'iPhone', android: 'Android emulator', emulator: 'Android emulator' }
 
 function PhonePicker({ view, here, moves }: { view: PhoneView; here: string | undefined; moves: PhoneMoves }) {
   const { phones, hosts } = useRemote()
@@ -66,7 +68,7 @@ function PhonePicker({ view, here, moves }: { view: PhoneView; here: string | un
 /** A machine that has nothing to choose from yet. */
 function HostLine({ host }: { host: PhoneHost }) {
   const t = useTheme()
-  const trail: Partial<Record<PhoneHost['state'], ReactNode>> = { offline: 'Offline', failed: 'Not set up', installing: 'Setting up' }
+  const trail: Partial<Record<PhoneHost['state'], ReactNode>> = { offline: 'Offline', failed: 'Not set up', installing: 'Setting up', old: 'Needs a Kybern update' }
   return <div testId={`phone-host-${host.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, height: MENU.row, flexShrink: 0, paddingLeft: MENU.px, paddingRight: MENU.px }}>
     <Label color={t.textTertiary} truncate style={{ flexGrow: 1, flexShrink: 1 }}>{host.name}</Label>
     {host.state === 'looking' ? <MatrixLoader alpha={0.6} /> : <Label color={t.textTertiary} size={12}>{trail[host.state] as string}</Label>}
@@ -79,7 +81,7 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
   const live = screen?.phase === 'live', mine = !!screen && takesInput(screen), ios = phone.system === 'ios'
   const set = (patch: typeof now) => setPhone(phone.id, patch)
   const press = (button: Parameters<typeof pressPhone>[1]) => () => pressPhone(phone.id, button)
-  return <Menu align="end" testId="phone-more" minWidth={224} trigger={() => <IconButton icon={N.ellipsis} label="Phone actions" size="sm" />}>
+  return <Menu align="end" testId="phone-more" minWidth={248} onOpenChange={(open) => { if (open && live) lookAtPhone(phone.id) }} trigger={() => <IconButton icon={N.ellipsis} label="Phone actions" size="sm" />}>
     {live && <>
       {!ios && <><MenuItem id="back" icon={REMOTE_ICONS.back} label="Back" shortcut="Esc" disabled={!mine} onSelect={press('back')} /><MenuItem id="recents" icon={REMOTE_ICONS.recents} label="Recent apps" disabled={!mine} onSelect={press('recents')} /></>}
       <MenuItem id="rotate" icon={REMOTE_ICONS.rotate} label="Rotate" disabled={!mine} onSelect={press('rotate')} />
@@ -91,7 +93,7 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
         <MenuCheckboxItem id="stillness" label="Reduce motion" checked={!!now.stillness} onCheckedChange={(stillness) => set({ stillness })} />
       </MenuSub>
       <MenuSub id="place" icon={REMOTE_ICONS.place} label="Location" disabled={!mine}>{PLACES.map((place) => <MenuItem key={place} id={place} label={place} checked={now.place === place} onSelect={() => set({ place })} />)}</MenuSub>
-      {now.app && <MenuSub id="permissions" icon={REMOTE_ICONS.permissions} label="Permissions" hint={now.app.name} disabled={!mine}>
+      {now.app && <MenuSub id="permissions" icon={REMOTE_ICONS.permissions} label="Permissions" hint={now.app.name.length > 16 ? `${now.app.name.slice(0, 15).trim()}…` : now.app.name} disabled={!mine}>
         {PERMISSIONS.map((one) => { const may = now.app!.may.includes(one); return <MenuCheckboxItem key={one} id={one} label={one} checked={may} onCheckedChange={() => set({ app: { ...now.app!, may: may ? now.app!.may.filter((other) => other !== one) : [...now.app!.may, one] } })} /> })}
       </MenuSub>}
       {now.app && ios && !phone.real && <MenuItem id="notify" icon={N.bell} label="Send a test notification" disabled={!mine} onSelect={press('notify')} />}
@@ -99,6 +101,6 @@ function PhoneMenu({ phone, moves }: { phone: Phone; moves: PhoneMoves }) {
       {moves.float && <MenuItem id="float" testId="phone-float" icon={REMOTE_ICONS.float} label="Float over the chat" onSelect={moves.float} />}
     </>}
     {moves.tab && <MenuItem id="tab" testId="phone-open-tab" icon={N.splitRight} label="Open as a tab" onSelect={moves.tab} />}
-    {phone.on && !phone.real && <><MenuSeparator /><MenuItem id="stop" testId="phone-stop" icon={REMOTE_ICONS.power} label="Turn off" onSelect={() => stopPhone(phone.id)} /></>}
+    {phone.on && !phone.real && !phone.place.sandbox && <><MenuSeparator /><MenuItem id="stop" testId="phone-stop" icon={REMOTE_ICONS.power} label="Turn off" onSelect={() => stopPhone(phone.id)} /></>}
   </Menu>
 }

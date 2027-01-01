@@ -6,17 +6,16 @@ import { describeProblem } from '../../../../packages/kybern-client/src/problems
 import { sandboxPrice } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { SandboxListItem, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { toastProblem } from '../problems/toast.ts'
-import { PROVIDER_IMAGES, PROVIDER_VECTORS } from '../providerMarks.ts'
 import { readSandboxes } from '../sandboxes/list.ts'
 import { toast } from '../shell/toasts.tsx'
 import { subscribeTabs, threadHasTab } from '../split/store.ts'
 import { callThread, requireThreadClient, threadClient } from '../state.ts'
-import type { Theme } from '../theme.ts'
 import { useTheme } from '../ui.tsx'
 import { toggleControl } from './ControlPill.tsx'
 import { REMOTE_SCREENS } from './flag.ts'
 import type { RemoteScreen } from './model.ts'
 import { desktopId, getRemote, setDesktops, setRemote, type Picture } from './store.ts'
+import { dresser } from './stream/mark.ts'
 import { openStream, type DroppedFile, type Stream } from './stream/stream.ts'
 import { StreamSurface } from './stream/Surface.tsx'
 
@@ -25,6 +24,7 @@ const LEFT_MS = 60_000
 
 interface Desktop { id: string; threadId: string; stream: Stream | null; /** Stops listening for its machine's connection. */ unwatch?: () => void; views: number; left?: ReturnType<typeof setTimeout>; price?: string }
 const open = new Map<string, Desktop>()
+const { dress, forget: undress, theme } = dresser((id) => open.get(id)?.stream)
 const FRESH: RemoteScreen = { phase: 'connecting', size: { width: 1280, height: 800 }, mine: false }
 
 function show(id: string, patch: Partial<RemoteScreen>) {
@@ -52,7 +52,7 @@ function begin(desktop: Desktop, sandbox: string) {
         phase: view.phase, size: view.size, agent: view.agent, mine: view.mine, resizable: view.resizable, sound: view.sound, first: view.first, still: view.still, error: view.error,
         detail: view.error === undefined ? undefined : describeProblem(view.error, { action: 'show the desktop' }).detail,
       })
-      if (view.agent?.provider !== dressed.get(id)?.provider) dress(id)
+      dress(id)
     },
     dropped: (file) => tellDropped(file, sandbox),
     control: () => void toggleControl(id),
@@ -70,7 +70,7 @@ function end(desktop: Desktop) {
   desktop.unwatch?.()
   desktop.stream?.close()
   desktop.stream = null
-  dressed.delete(desktop.id)
+  undress(desktop.id)
 }
 function forget(desktop: Desktop) {
   clearTimeout(desktop.left)
@@ -111,7 +111,7 @@ export function useDesktop(thread: Thread): string | null {
       if (stage === 'asleep') void priceOf(desktop, thread)
     }
   }, [id, awake, stage])
-  useEffect(() => { if (id && !REMOTE_SCREENS) { theme = t; dress(id) } }, [id, t])
+  useEffect(() => { if (id && !REMOTE_SCREENS) theme(id, t) }, [id, t])
   return id
 }
 
@@ -128,28 +128,6 @@ function tellDropped({ name, status, kept }: DroppedFile, sandbox: string) {
   else if (status === 403) toast.problem('You can only watch this desktop', { description: `${name} wasn’t copied.` })
   else if (status === 400) toast.problem(`${name} can’t be copied`, { description: 'Folders and hidden files don’t work here. Give it another name, or zip the folder.' })
   else toast.problem(`${name} wasn’t copied`, { description: 'Check your connection, then drop it again.' })
-}
-
-// ---- the agent's mark in the web view, as `ProviderMark` draws it ----
-
-let theme: Theme | null = null
-const dressed = new Map<string, { provider?: string; theme: Theme }>()
-function dress(id: string) {
-  const stream = open.get(id)?.stream
-  if (!stream || !theme) return
-  const provider = stream.view.agent?.provider, known = dressed.get(id)
-  if (known && known.provider === provider && known.theme === theme) return
-  dressed.set(id, { provider, theme })
-  void markOf(provider, theme).then((mark) => stream.look({ mark, background: theme!.content, popover: theme!.popover, text: theme!.text }))
-}
-async function markOf(kind: string | undefined, t: Theme): Promise<string> {
-  if (!kind) return ''
-  const image = kind === 'opencode' ? PROVIDER_IMAGES.opencode[t.variant] : kind === 'omp' || kind === 'antigravity' ? PROVIDER_IMAGES[kind] : null
-  if (image) return `<img alt="" width="13" height="13" src="data:image/png;base64,${Buffer.from(await Bun.file(image).arrayBuffer()).toString('base64')}">`
-  const vector = PROVIDER_VECTORS[kind]
-  if (!vector) return ''
-  const colour = kind === 'claude-code' ? '#D97757' : t.text
-  return `<span style="width:13px;height:13px;background:${colour};-webkit-mask:url(data:image/svg+xml;base64,${Buffer.from(vector).toString('base64')}) center/contain no-repeat"></span>`
 }
 
 setDesktops({

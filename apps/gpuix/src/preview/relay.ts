@@ -32,8 +32,8 @@ export function rewriteRelayHead(head: string, authority: string, prefix: string
 
 /** A ticket on the daemon itself, or on another machine of the network through the daemon you are paired with
  * (`/relay/<machine>/http/preview-proxy/<ticket>`, with `relayAuth` as the device token that daemon knows you by).
- * A preview proxies a whole server, and a remote screen has a stream and files under its ticket; an artifact preview, a visual frame or a reply's video is a single address. */
-export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:(?:preview-proxy|screen)\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
+ * A preview proxies a whole server, and a remote screen or a phone has its stream under its ticket; an artifact preview, a visual frame or a reply's video is a single address. */
+export const RELAY_TICKET_PATH = /^(?:\/relay\/[A-Za-z0-9_-]+\/http)?\/(?:(?:preview-proxy|screen|phone)\/[A-Za-z0-9_-]+\/?|(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
 const DOCUMENT_TICKET = /\/(?:(?:artifact-preview|visual-frame)\/[A-Za-z0-9_-]+|video\/[A-Za-z0-9_-]+\/media)$/
 /** A paused video holds its connection open, reading nothing, for as long as the person is away. */
 const MEDIA_TICKET = /\/video\/[A-Za-z0-9_-]+\/media$/

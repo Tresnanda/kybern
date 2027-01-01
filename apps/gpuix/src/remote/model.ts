@@ -1,6 +1,6 @@
 // Screens that run somewhere else, as plain data: a sandbox's desktop and phones. Who has the mouse, how large the screen should
 // be for the room it has, and which phone opens first. The views are `Desktop.tsx` and `Phone.tsx`.
-import type { ToolCall } from '../../../../packages/kybern-client/src/types.ts'
+import type { PhoneNeed, ToolCall } from '../../../../packages/kybern-client/src/types.ts'
 
 export interface Size { width: number; height: number }
 export interface Rect extends Size { x: number; y: number }
@@ -84,21 +84,24 @@ export interface Phone {
   /** A phone somebody holds, on a cable: it can't be turned off from here. */
   real?: boolean
   size: Size
+  /** Why it can't be used, or why its last start failed. */
+  problem?: unknown
 }
 
 /** What a machine lacks before it can run a phone. Each has one fix. */
-export type Need = 'xcode' | 'ios' | 'android'
+export type Need = PhoneNeed
 /** A machine that can have phones. Each answers for itself, so one that is slow or away never holds back the others' phones. */
 export interface PhoneHost {
   id: string
   name: string
   mac?: boolean
-  /** `installing`: Kybern's helper goes onto it, the first time only. `failed`: that didn't work. */
-  state: 'ready' | 'looking' | 'installing' | 'failed' | 'offline'
+  /** `installing`: Kybern's helper goes onto it, the first time only. `failed`: that didn't work. `old`: its Kybern knows no phones. */
+  state: 'ready' | 'looking' | 'installing' | 'failed' | 'offline' | 'old'
   needs?: readonly Need[]
   /** How far a download is, "3.1 of 8.4 GB". */
   progress?: string
-  detail?: string
+  /** Why `failed`, or why iOS wasn't installed. */
+  problem?: unknown
 }
 
 /** More than one machine or sandbox: only then does a phone say where it runs. */
@@ -159,13 +162,16 @@ export type PhoneView =
 export function phoneView({ phones, hosts, picked, need, here }: { phones: readonly Phone[]; hosts: readonly PhoneHost[]; picked?: string; need?: { host: string; need: Need }; here?: string }): PhoneView {
   const asked = need && hosts.find((host) => host.id === need.host)
   if (asked && asked.needs?.includes(need.need)) return { show: 'need', host: asked, need: need.need }
-  const phone = phones.find((one) => one.id === picked) ?? firstPhone(phones, here)
+  const own = phones.find((one) => one.id === picked)
+  // The one that was picked is on a machine that hasn't answered yet: another would only take its place for a moment.
+  if (picked && !own && hosts.some((host) => host.state === 'looking' && picked.startsWith(`${host.id}/`))) return { show: 'looking' }
+  const phone = own ?? firstPhone(phones, here)
   if (phone) return { show: 'phone', phone }
   const near = [...hosts].sort((a, b) => Number(b.id === here) - Number(a.id === here))
   for (const state of ['installing', 'failed'] as const) { const host = near.find((one) => one.state === state); if (host) return { show: state, host } }
   if (near.some((host) => host.state === 'looking')) return { show: 'looking' }
   // A Mac is one step from an iPhone. Without one, an Android sandbox is the shortest way, and `none` offers it.
-  const mac = phoneNeeds(near).find((one) => one.need !== 'android')
+  const mac = phoneNeeds(near).find((one) => one.need !== 'android' && one.need !== 'emulator')
   if (mac) return { show: 'need', ...mac }
   const away = near.find((host) => host.mac && host.state === 'offline')
   return away ? { show: 'offline', host: away } : { show: 'none' }
@@ -173,7 +179,7 @@ export function phoneView({ phones, hosts, picked, need, here }: { phones: reado
 
 // ---- the phone itself ----
 
-export type PhoneButton = 'home' | 'back' | 'recents' | 'rotate' | 'screenshot' | 'notify'
+export type PhoneButton = 'home' | 'back' | 'recents' | 'rotate' | 'notify'
 export const TEXT_SIZES = ['Small', 'Default', 'Large', 'Extra large'] as const
 export const PLACES = ['San Francisco', 'New York', 'London', 'Stockholm', 'Tokyo'] as const
 export const PERMISSIONS = ['Camera', 'Microphone', 'Photos', 'Location', 'Contacts', 'Notifications'] as const
@@ -184,7 +190,7 @@ export interface PhoneSettings {
   stillness?: boolean
   place?: (typeof PLACES)[number]
   /** The app in front, and what it may use. */
-  app?: { name: string; may: readonly (typeof PERMISSIONS)[number][] }
+  app?: { id?: string; name: string; may: readonly (typeof PERMISSIONS)[number][] }
 }
 
 /** A floating phone keeps the phone's own shape. `height` is what the person dragged it to. */

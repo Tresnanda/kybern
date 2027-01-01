@@ -34,7 +34,6 @@ import { MapPane } from './Map.tsx'
 import { ArtifactsPane } from './Artifacts.tsx'
 import { NotesPane } from './Notes.tsx'
 import { TasksPane } from './Tasks.tsx'
-import { REMOTE_SCREENS } from '../remote/flag.ts'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { PhonePane } from '../remote/Phone.tsx'
 import { hasDesktop } from '../remote/store.ts'
@@ -79,7 +78,7 @@ const PANELS: { id: DockTab; label: string; icon: string; width: number }[] = [
   { id: 'explorer', label: 'Explorer', icon: DOCK_ICONS.explorer, width: 110 },
   { id: 'notes', label: 'Notes', icon: N.note, width: 96 },
   { id: 'tasks', label: 'Tasks', icon: N.tasks, width: 96 },
-  ...(REMOTE_SCREENS ? [{ id: 'phone' as const, label: 'Phone', icon: REMOTE_ICONS.phone, width: 96 }] : []),
+  { id: 'phone', label: 'Phone', icon: REMOTE_ICONS.phone, width: 96 },
 ]
 
 /** Panels that exist only on a project's Coordinator thread. */

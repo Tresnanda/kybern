@@ -1,7 +1,8 @@
 // The phone over the chat, in the mini preview's frame: to watch an agent use it while one writes. It answers to clicks when no
 // agent has it; taking it from an agent is for the panel, where Hand back is.
 import { useEffect, useState } from 'react'
-import { chooseTab, dockGeometry, setDock, useDock } from '../dock/store.ts'
+import { PHONE_OPENED_NOTIFICATION, type PhoneOpenedNotification } from '../../../../packages/kybern-client/src/types.ts'
+import { chooseTab, dockGeometry, getDock, setDock, useDock } from '../dock/store.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { Floating } from '../live/Floating.tsx'
 import { useElementBounds } from '../native/layout-hooks.ts'
@@ -11,21 +12,45 @@ import { MINI_CARD, MiniChrome } from '../preview/MiniChrome.tsx'
 import { MiniResize, type MiniCorner } from '../preview/MiniResize.tsx'
 import { useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
 import { load, save } from '../shell/persist.ts'
-import { useApp } from '../state.ts'
+import { useMachineLive } from '../machines/away.ts'
+import { threadHasTab } from '../split/store.ts'
+import { getState, localClient, machineOfThreadId, threadClientOrNull, useApp } from '../state.ts'
+import { tabKey } from '../tabs/model.ts'
 import { useTheme } from '../ui.tsx'
-import { REMOTE_SCREENS } from './flag.ts'
 import { REMOTE_ICONS } from './icons.ts'
 import { floatSize, type Phone } from './model.ts'
+import { phoneIdOf, usePhones, usePhoneScreen } from './phones.ts'
 import { RemotePicture, ScreenState } from './Screen.tsx'
-import { keepPhone, landPhone, useRemote, useScreen } from './store.ts'
+import { floatPhone, keepPhone, landPhone, useRemote, useScreen } from './store.ts'
 
 const HEIGHT = 'kybern.phone.height', CORNER = 'kybern.phone.corner'
 
 export function PhoneFloat() {
   const { floating, phones } = useRemote()
+  usePhones(!!floating)
+  useOpened()
   const home = useNav((s) => s.page === 'home' && !s.settingsOpen)
   const phone = floating && phones.find((one) => one.id === floating.phoneId)
-  return REMOTE_SCREENS && floating && phone && home ? <Float key={phone.id} phone={phone} threadId={floating.threadId} /> : null
+  return floating && phone && home ? <Float key={phone.id} phone={phone} threadId={floating.threadId} /> : null
+}
+
+/** A phone that an agent opens is there to be watched: over the chat, unless it is on screen already. */
+function useOpened() {
+  const connected = useApp((s) => s.status === 'open'), selected = useApp((s) => s.selectedId)
+  const machine = selected ? machineOfThreadId(selected) : undefined, reached = useMachineLive(machine)
+  useEffect(() => {
+    if (!connected) return
+    const show = (from: string | undefined) => (payload: unknown) => {
+      const opened = payload as PhoneOpenedNotification, { thread_id } = opened, id = phoneIdOf(opened, from)
+      keepPhone(thread_id, id)
+      const { open, tab } = getDock(thread_id)
+      if (thread_id !== getState().selectedId || (open && tab === 'phone') || threadHasTab(thread_id, tabKey({ kind: 'phone', id }))) return
+      floatPhone(thread_id, id)
+    }
+    const here = localClient(), there = selected ? threadClientOrNull(selected) : null
+    const stops = [here?.onNotification(PHONE_OPENED_NOTIFICATION, show(undefined)), ...(there && there !== here ? [there.onNotification(PHONE_OPENED_NOTIFICATION, show(machine))] : [])]
+    return () => { for (const stop of stops) stop?.() }
+  }, [connected, selected, machine, reached])
 }
 
 function Float({ phone, threadId }: { phone: Phone; threadId: string }) {
@@ -34,6 +59,7 @@ function Float({ phone, threadId }: { phone: Phone; threadId: string }) {
   const dock = useDock(selected), windowWidth = useWindowWidth(), sidebarWidth = useSidebarWidth(), sidebarOpen = useApp((s) => s.sidebarOpen)
   const insetEnd = dock.open ? dockGeometry(windowWidth, sidebarOpen ? sidebarWidth : 0, dock.width).width : 0
   const bounds = useElementBounds('phone-mini-bounds')?.rect
+  usePhoneScreen(phone, true)
   const screen = useScreen(phone.id)
   const [corner, setCorner] = useState<MiniCorner>(() => load<MiniCorner>(CORNER, 'bottom-end'))
   const [height, setHeight] = useState(() => { const saved = load<number>(HEIGHT, 0); return Number.isFinite(saved) && saved > 0 ? saved : 400 })

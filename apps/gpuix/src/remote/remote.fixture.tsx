@@ -48,7 +48,7 @@ const mac = (more: Partial<PhoneHost>): PhoneHost => ({ ...MAC, state: 'ready', 
 /** What each scene's machines answer. In the full list one is slow and one is away. */
 const HOSTS: Record<string, PhoneHost[]> = {
   one: [mac({ needs: ['android'] })], none: [], xcode: [mac({ needs: ['xcode', 'android'] })], ios: [mac({ needs: ['ios'] })], 'ios-installing': [mac({ needs: ['ios'], progress: '3.1 of 8.4 GB' })],
-  installing: [mac({ state: 'installing' })], failed: [mac({ state: 'failed', detail: 'npm error code ENOTFOUND\nnpm error request to https://registry.npmjs.org failed' })], looking: [mac({ state: 'looking' })], offline: [mac({ state: 'offline' })],
+  installing: [mac({ state: 'installing' })], failed: [mac({ state: 'failed', problem: { message: 'getaddrinfo ENOTFOUND registry.npmjs.org', data: { problem: { kind: 'offline', subject: 'phone_helpers', title: 'Phones couldn’t be set up', hint: 'Check the internet connection, then try again.', detail: 'getaddrinfo ENOTFOUND registry.npmjs.org' } } } })], looking: [mac({ state: 'looking' })], offline: [mac({ state: 'offline' })],
 }
 const hosts = HOSTS[kind] ?? [mac({ needs: ['android'] }), { ...STUDIO, state: 'ready' }, { id: 'office', name: 'Office iMac', mac: true, state: 'looking' }, { id: 'mini', name: 'Mac mini', mac: true, state: 'offline' }]
 const first = PHONES.find((phone) => phone.on)

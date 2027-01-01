@@ -19,6 +19,7 @@ use crate::model::*;
 use crate::move_thread::*;
 use crate::network::*;
 use crate::outbox::*;
+use crate::phones::*;
 use crate::plugin_sync::*;
 use crate::project_logo::*;
 use crate::provision::*;
@@ -6519,6 +6520,15 @@ method!(SandboxSleep, "sandbox.sleep", Some(Scope::OrchestrationOperate), Sandbo
 method!(SandboxWake, "sandbox.wake", Some(Scope::OrchestrationOperate), SandboxWakeParams, Empty);
 method!(SandboxScreenOpen, "sandbox.screen.open", Some(Scope::OrchestrationRead), SandboxScreenOpenParams, SandboxScreenOpenResult);
 method!(SandboxScreenControl, "sandbox.screen.control", Some(Scope::OrchestrationOperate), SandboxScreenControlParams, Empty);
+
+// Phones beside the chat.
+method!(PhonesList, "phones.list", Some(Scope::OrchestrationRead), PhonesListParams, PhonesListResult);
+method!(PhonesStart, "phones.start", Some(Scope::OrchestrationOperate), PhoneParams, Empty);
+method!(PhonesStop, "phones.stop", Some(Scope::OrchestrationOperate), PhoneParams, Empty);
+method!(PhonesScreenOpen, "phones.screen.open", Some(Scope::OrchestrationRead), PhoneParams, PhonesScreenOpenResult);
+method!(PhonesScreenControl, "phones.screen.control", Some(Scope::OrchestrationOperate), PhonesScreenControlParams, Empty);
+method!(PhonesScreenshot, "phones.screenshot", Some(Scope::OrchestrationRead), PhoneParams, PhonesScreenshotResult);
+method!(PhonesFix, "phones.fix", Some(Scope::OrchestrationOperate), PhonesFixParams, PhonesFixResult);
 method!(SandboxDelete, "sandbox.delete", Some(Scope::OrchestrationOperate), SandboxDeleteParams, Empty);
 method!(SandboxCheckOut, "sandbox.check_out", Some(Scope::OrchestrationOperate), SandboxCheckOutParams, SandboxCheckOutResult);
 // What sandboxes cost, and a sandbox that failed (sandbox_cost.rs).
@@ -7065,6 +7075,13 @@ registry!(
     SandboxWake,
     SandboxScreenOpen,
     SandboxScreenControl,
+    PhonesList,
+    PhonesStart,
+    PhonesStop,
+    PhonesScreenOpen,
+    PhonesScreenControl,
+    PhonesScreenshot,
+    PhonesFix,
     SandboxDelete,
     SandboxCheckOut,
     SandboxesCost,
