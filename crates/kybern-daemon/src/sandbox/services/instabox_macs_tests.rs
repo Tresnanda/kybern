@@ -140,6 +140,24 @@ async fn a_new_mac_is_waited_for_and_not_started_again() {
     assert!(fake.changes().is_empty());
 }
 
+/// It was made, and broke before anybody could use it.
+#[tokio::test]
+async fn a_mac_that_broke_is_stopped_and_started_once_more() {
+    let (fake, service) = instabox().await;
+    let (stop, start) = ("POST /v1/machines/m1/stop", "POST /v1/machines/m1/start");
+    let broken = mac("error", json!({ "lastError": { "code": "internal", "message": "It broke." } }));
+    fake.on(MAC, [broken.clone(), broken.clone(), mac("stopped", json!({})), mac("running", json!({}))]);
+    fake.on(stop, [operation()]).on(PATCH, [mac("stopped", json!({}))]).on(start, [operation()]);
+    assert_eq!(service.wake(ID).await.unwrap().state, SandboxBoxState::Awake);
+    assert_eq!(fake.changes(), [stop, PATCH, start]);
+
+    let (fake, service) = instabox().await;
+    fake.on(MAC, [broken.clone(), broken.clone(), mac("stopped", json!({})), broken]);
+    fake.on(stop, [operation()]).on(PATCH, [mac("stopped", json!({}))]).on(start, [operation()]);
+    assert!(service.wake(ID).await.unwrap_err().to_string().contains("It broke."));
+    assert_eq!(fake.changes(), [stop, PATCH, start], "not again and again");
+}
+
 #[tokio::test]
 async fn a_mac_gets_its_own_end_again_before_every_start() {
     let (fake, service) = instabox().await;

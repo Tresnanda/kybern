@@ -569,8 +569,14 @@ impl InstaboxClient {
                     _ = self.finish(operation).await;
                     continue;
                 }
+                // It starts only after a stop. Its next start says so when it fails the same way.
+                ("error", _) => {
+                    tracing::warn!(target: "kybern::sandbox", id, error = ?machine.last_error, "a sandbox broke at instabox, so it starts again");
+                    self.lifecycle(id, "stop").await?;
+                    continue;
+                }
                 ("suspended", _) => "resume",
-                ("stopped" | "error", _) => "start",
+                ("stopped", _) => "start",
                 ("suspending" | "stopping", operation) => {
                     match operation {
                         Some(operation) => _ = self.finish(operation).await,
