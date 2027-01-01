@@ -19,7 +19,7 @@ import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { openUrl } from '../pulls/PrStates.tsx'
-import { ink, Label, LOGO_SVG, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { ink, Label, LOGO_SVG, REDUCED_MOTION, rest, useTheme } from '../ui.tsx'
 import { CARD, HarnessUpdateRow, idleKinds, UpdateCapsule, UpdateListRow, UpdateTile } from '../harnessUpdates/Rows.tsx'
 import { MenuItem } from '../nav/overlay.tsx'
 import { useControls } from '../kit/controls.ts'
@@ -157,6 +157,7 @@ export function RailUpdateButton() {
   // A member's Kybern progress arrives with the network.
   useUpdateRun()
   const [open, setOpen] = useState(false)
+  const [hover, setHover] = useState(false)
   const pressedWhileOpen = useRef(false)
   useEffect(() => updateCardOpen(open), [open])
   const app = !!version && canCheckForUpdates()
@@ -193,10 +194,12 @@ export function RailUpdateButton() {
       <div testId="rail-update" role="button" aria-label={status ? status.text : 'Updates available'}
         onMouseDown={() => { pressedWhileOpen.current = open }}
         onClick={() => { if (pressedWhileOpen.current) { pressedWhileOpen.current = false; return setOpen(false) } setOpen(true) }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
         paintTransform={pressTransform()}
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 10, cursor: 'pointer', hover: { backgroundColor: ink(t, 0.06) } }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 14, backgroundColor: ink(t, t.variant === 'dark' ? 0.12 : 0.09), pointerEvents: 'none' }}>
-          <RailUpdateIcon seconds={status?.seconds ?? null} failed={status?.failed ?? false} working={working} share={running ? status : null} color={status?.failed ? t.red : t.text} />
+          <RailUpdateIcon seconds={status?.seconds ?? null} failed={status?.failed ?? false} working={working} share={running ? status : null} color={status?.failed ? t.red : rest(t, hover || open || !!status || working)} />
         </div>
       </div>
     </Tip>

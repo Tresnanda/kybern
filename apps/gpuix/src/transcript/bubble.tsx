@@ -58,7 +58,7 @@ export function CopyAction({ text, read, testId }: { text: string; /** The text 
       }}
     >
       <SwapOnChange kind="icon" active={copied ? 'check' : 'copy'}>
-        <Icon source={copied ? T.check : T.copy} size={13.5} color={copied ? t.green : t.iconSecondary} style={{ pointerEvents: 'none' }} />
+        <Icon source={copied ? T.check : T.copy} size={13.5} color={copied ? t.green : t.iconTertiary} style={{ pointerEvents: 'none' }} />
       </SwapOnChange>
     </IconButton>
   )

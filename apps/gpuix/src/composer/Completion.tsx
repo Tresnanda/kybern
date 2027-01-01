@@ -60,7 +60,7 @@ import { Icon } from '../icons.tsx'
 import { removalEdit, standingTokens, withoutTrigger, type Range } from './attached.ts'
 import { getState, localClient, ownProjectId, projectClientOrNull, threadClientOrNull, useApp } from '../state.ts'
 import { useMachineLive } from '../machines/away.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, useTheme } from '../ui.tsx'
 import { useNativeWindowSize } from '../native/layout-hooks.ts'
 import { G } from './glyphs.ts'
 import { AttachedGroup, type AttachedRow } from './AttachedGroup.tsx'
@@ -833,7 +833,7 @@ function CompletionList({
                 <div testId={active ? 'completion-selected' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, flexGrow: 1, minWidth: 0, overflow: 'hidden' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexGrow: 1, minWidth: 0, overflow: 'hidden' }}>
                     {item.type === 'task' && <Label color={muted(t, 0.6)} size={13} style={{ flexShrink: 0 }}>{item.task.key}</Label>}
-                    <Label color={dim ? muted(t, 0.55) : t.text} truncate style={{ flexShrink: 0, maxWidth: '60%' }}>
+                    <Label color={dim ? muted(t, 0.55) : rest(t, active || isAttached)} truncate style={{ flexShrink: 0, maxWidth: '60%' }}>
                       {title}
                     </Label>
                     {description && description !== title && (

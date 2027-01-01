@@ -48,7 +48,7 @@ import { activeEnvironment } from '../shell/environment.ts'
 import { copyText } from '../transcript/store.ts'
 import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { getClient } from '../state.ts'
-import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
+import { Label, ProviderMark, rest, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { AccountAvatar } from '../usage/AccountMark.tsx'
 import { flashAccount, refreshAccounts, useAccounts, useAccountsLegacy } from '../usage/accounts.ts'
@@ -751,7 +751,7 @@ export function PickStep(props: { providers: AccountPickerOption[]; kind: Provid
           return <div key={p.kind} testId={`account-provider-${p.kind}`} role="radio" aria-checked={selected} aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : 0} onClick={disabled ? undefined : activate} onKeyDown={disabled ? undefined : (e) => { if (e.key === 'enter' || e.key === 'space') activate() }}
             style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, width: TILE, minWidth: 0, padding: 12, borderWidth: 1, borderColor: selected ? c.accent : t.border, borderRadius: 12, backgroundColor: selected ? c.optionSelected : disabled ? c.disabled.bg : 'transparent', opacity: !p.available || disabled ? 0.55 : 1, cursor: disabled ? 'default' : 'pointer', ...(disabled ? {} : { hover: { backgroundColor: t.buttonSecondaryHover } }) }}>
             <ProviderMark kind={p.kind} size={18} />
-            <Label color={t.text} size={14} lineHeight={21} weight={500} truncate>{p.display_name}</Label>
+            <Label color={rest(t, selected)} size={14} lineHeight={21} weight={500} truncate>{p.display_name}</Label>
             {!p.available && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ marginTop: -6 }}>Not installed</Label>}
             {p.available && p.disabledReason && <Label color={t.textSecondary} size={13} lineHeight={19.5} style={{ marginTop: -6, width: '100%' }}>{p.disabledReason}</Label>}
           </div>

@@ -202,6 +202,15 @@ export const TEXT_LEVELS: Record<ThemeVariant, { secondary: number; tertiary: nu
   dark: { secondary: 0.68, tertiary: 0.5, quaternary: 0.32 },
   light: { secondary: 0.72, tertiary: 0.585, quaternary: 0.36 },
 };
+/**
+ * What can be pressed but isn't in use (`rest`, `restIcon` in `ui.tsx`). In the dark a label is a little under secondary and still 7:1 on
+ * the page and in menus, and a glyph is under tertiary and above the 3:1 a glyph needs. On light a weaker ink only gets brighter, so there
+ * both keep to the ladder, as they do under Increase contrast.
+ */
+export const REST_LEVELS: Record<ThemeVariant, { label: number; icon: number }> = {
+  dark: { label: 0.62, icon: 0.42 },
+  light: { label: TEXT_LEVELS.light.secondary, icon: TEXT_LEVELS.light.tertiary },
+};
 /** The same ladder under Increase contrast. */
 export const TEXT_LEVELS_HIGH: typeof TEXT_LEVELS = {
   dark: { secondary: 0.84, tertiary: 0.7, quaternary: 0.5 },
@@ -229,7 +238,7 @@ export function inkAndAccent(variant: ThemeVariant, highContrast = false): Recor
     "--color-text-foreground-secondary": secondary,
     "--color-text-foreground-tertiary": tertiary,
     "--color-icon-secondary": secondary,
-    "--color-icon-tertiary": tertiary,
+    "--color-icon-tertiary": highContrast ? tertiary : `rgba(${ink}, ${REST_LEVELS[variant].icon})`,
     "--color-text-accent": ACCENT[variant].text,
     "--color-icon-accent": ACCENT[variant].text,
     "--color-accent-green": STATUS[variant].green,

@@ -18,7 +18,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { Icon } from '../icons.tsx'
 import { glyphSource } from './Button.tsx'
 import { CONTROL, HEIGHT, RADIUS, useControls } from './controls.ts'
-import { Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { Label, rest, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { useFocusRing } from './Switch.tsx'
 
 export interface SegmentedOption {
@@ -179,7 +179,7 @@ export function Segmented({ options, value, onChange, busy = false, 'aria-label'
       {options.map((option) => {
         const selected = option.value === value
         const blocked = !!option.unavailable
-        const color = selected ? selFg : hover === option.value && !blocked && !busy ? t.text : blocked ? t.textTertiary : t.textSecondary
+        const color = selected ? selFg : hover === option.value && !blocked && !busy ? t.text : blocked ? t.textTertiary : rest(t)
         const button = (
           <div
             key={option.value}
@@ -204,7 +204,7 @@ export function Segmented({ options, value, onChange, busy = false, 'aria-label'
             }}
           >
             {option.icon
-              ? <Icon source={glyphSource(option.icon)} size={14} color={color} style={{ pointerEvents: 'none' }} />
+              ? <Icon source={glyphSource(option.icon)} size={14} color={color === rest(t) ? t.iconTertiary : color} style={{ pointerEvents: 'none' }} />
               : <Label color={color} size={textSize} lineHeight={textSize + 4} weight={500} truncate={fill} style={{ pointerEvents: 'none' }}>{option.label}</Label>}
             {option.count != null && <Label color={t.textTertiary} size={textSize} lineHeight={textSize + 4} weight={500} style={{ pointerEvents: 'none' }}>{String(option.count)}</Label>}
           </div>

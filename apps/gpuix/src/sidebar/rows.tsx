@@ -5,6 +5,7 @@ import { startProjectRename, stopProjectRename, useRenamingProject } from './ren
 import { PROJECT_RENAME_COPY, renamedProject } from '../../../../packages/kybern-client/src/projectName.ts'
 import { Button } from '../kit/Button.tsx'
 import { CONTROL } from '../kit/controls.ts'
+import { MENU, MenuTrail } from '../kit/menuRow.tsx'
 import { IconButton, type IconButtonProps } from '../kit/IconButton.tsx'
 import { MachineFilter } from './MachineFilter.tsx'
 import { MoveToSpaceMenu } from '../spaces/MoveToSpace.tsx'
@@ -40,7 +41,7 @@ import { doneStep, markDone, moveBack } from '../nav/done.ts'
 import { archiveThread, removeProject, removeProjectCopy, renameProject, updateThread } from '../nav/actions.ts'
 import { N } from '../nav/glyphs.ts'
 import { newThread, openThread } from '../nav/history.ts'
-import { ContextMenu, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSub, muted, Tip } from '../nav/overlay.tsx'
+import { ContextMenu, Menu, MenuItem, MenuSeparator, MenuSub, muted, Tip } from '../nav/overlay.tsx'
 import { DEFAULT_FILTER, getNav, setNav, useNav } from '../nav/store.ts'
 import { parentMachineOf } from '../nav/remoteChildren.ts'
 import { callThread, getState, prefetchThread, toggleProject as toggleProjectState, type StateThread } from '../state.ts'
@@ -51,7 +52,7 @@ import { SandboxMenuItems } from '../sandboxes/ThreadItems.tsx'
 import { forkTargetsOf } from '../fork/targets.ts'
 import { canProvision } from '../provision/targets.ts'
 import { PROVISION_COPY } from '../../../../packages/kybern-client/src/provision.ts'
-import { Label, ProviderMark, useTheme, tone } from '../ui.tsx'
+import { Label, ProviderMark, restIcon, useTheme, tone } from '../ui.tsx'
 import { raisedFill, useGlass } from '../platform/glass.ts'
 import type { Theme } from '../theme.ts'
 import { beginProjectDrag, consumeProjectDrag, endProjectPending, trackProjectDrag } from './reorder.tsx'
@@ -232,7 +233,7 @@ function ChildToggle({ depth, open, onToggle, label, testId }: { depth: number; 
       // It leads the mark: a root row's under its project's folder, a nested row's on its parent's stem.
       style={{ position: 'absolute', left: 4 + depth * STEP, top: 3, width: 24, height: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, cursor: 'pointer' }}
     >
-      <Chevron open={open} color={hover ? t.text : muted(t, 1)} />
+      <Chevron open={open} color={restIcon(t, hover)} />
     </div>
   )
 }
@@ -270,6 +271,9 @@ function AddProjectButton() {
 
 // ---- section label ("Projects", with filter and add) ----
 
+/** The filter's lists: eight rows, and half of the next to say that there are more. */
+const FILTER_LIST = MENU.row * 8.5 + MENU.pad
+
 export const SectionLabel = memo(function SectionLabel({ text = 'Projects', projects }: { text?: string; /** The one list filters by project; folders don't need to. */ projects?: readonly Project[] }) {
   const t = useTheme()
   const filter = useNav((s) => s.filter)
@@ -279,15 +283,17 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
   const filtering = isFiltering(filter)
   const summaryPop = usePopOnChange(filtering)
   const agents = threadAgents(threads, filter)
+  const several = !!projects && projects.length > 1
+  const chosenProject = projects?.find((project) => project.id === filter.project)
   return (
     <div style={{ paddingTop: 10, paddingBottom: 2, ...INSET }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 30, paddingLeft: 8, paddingRight: 76, gap: 6 }}>
-        <Label color={muted(t, 0.75)} size={13} weight={500} truncate>{text}</Label>
+        <Label color={t.textTertiary} size={13} weight={500} truncate>{text}</Label>
         {filtering && (
           <>
             <Label color={muted(t, 0.58)}>·</Label>
             <Label color={tone(t, 0.7)} truncate paintAnimation={summaryPop ? popAnimation() : undefined}>
-              {[filterSummary(filter), projects?.find((project) => project.id === filter.project)?.name].filter(Boolean).join(' · ')}
+              {[filterSummary(filter), chosenProject?.name].filter(Boolean).join(' · ')}
             </Label>
           </>
         )}
@@ -300,9 +306,8 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
               align="end"
               minWidth={192}
               testId="sidebar-filter"
-              trigger={() => <SidebarIconButton quiet icon={N.filter} size="sm" glyph={15} label="Filter threads" tooltip={menuOpen ? undefined : 'Filter threads'} active={filtering} />}
+              trigger={(shown) => <SidebarIconButton quiet icon={N.filter} size="sm" glyph={15} label="Filter threads" tooltip={shown ? undefined : 'Filter threads'} active={filtering || shown} />}
             >
-              <MenuLabel>Show</MenuLabel>
               {(['all', 'pinned', 'working'] as const).map((value) => (
                 <MenuItem
                   key={value}
@@ -312,25 +317,23 @@ export const SectionLabel = memo(function SectionLabel({ text = 'Projects', proj
                   onSelect={() => setNav({ filter: { ...getNav().filter, threads: value } })}
                 />
               ))}
-              {projects && projects.length > 1 && (
-                <>
-                  <MenuSeparator />
-                  <MenuLabel>Project</MenuLabel>
+              {(several || agents.length > 1) && <MenuSeparator />}
+              {/* One line each, with the choice on it: the lists are as long as what someone has, so they open beside the menu and scroll. */}
+              {several && (
+                <MenuSub id="project" testId="filter-project" label="Project" width={224} maxHeight={FILTER_LIST} trailing={chosenProject && <MenuTrail>{chosenProject.name}</MenuTrail>}>
                   <MenuItem id="project-all" label="All projects" checked={!filter.project} onSelect={() => setNav({ filter: { ...getNav().filter, project: null } })} />
-                  {projects.map((project) => (
+                  {projects!.map((project) => (
                     <MenuItem key={project.id} id={`project-${project.id}`} testId={`filter-project-${project.id}`} label={project.name} checked={filter.project === project.id} onSelect={() => setNav({ filter: { ...getNav().filter, project: project.id } })} />
                   ))}
-                </>
+                </MenuSub>
               )}
               {agents.length > 1 && (
-                <>
-                  <MenuSeparator />
-                  <MenuLabel>Agent</MenuLabel>
+                <MenuSub id="agent" testId="filter-agent" label="Agent" width={192} maxHeight={FILTER_LIST} trailing={filter.agent && <MenuTrail>{providerLabel(filter.agent)}</MenuTrail>}>
                   <MenuItem id="agent-all" label="All agents" checked={!filter.agent} onSelect={() => setNav({ filter: { ...getNav().filter, agent: null } })} />
                   {agents.map((kind) => (
                     <MenuItem key={kind} id={`agent-${kind}`} label={providerLabel(kind)} checked={!!filter.agent && agentKind(filter.agent) === kind} onSelect={() => setNav({ filter: { ...getNav().filter, agent: kind } })} />
                   ))}
-                </>
+                </MenuSub>
               )}
               {filtering && (
                 <>
@@ -592,6 +595,7 @@ export const ThreadRow = memo(function ThreadRow({
   // Marked done after it failed or finished: its dot has said what it had to.
   const status = thread.done_at && thread.status === 'failed' ? 'idle' : thread.status
   const news = unread && !thread.done_at
+  /** At work, waiting on someone, failed or unread: its glyph says so, and its title is as bright as the open thread's. */
   const hasGlyph = status !== 'idle' || !!activity || news || !!badge
   const step = done ? 'done' : doneStep(thread)
   /** At work there is nothing to finish: its loader keeps its place beside the pin. */
@@ -632,15 +636,15 @@ export const ThreadRow = memo(function ThreadRow({
             overflow: 'hidden',
             userSelect: 'none',
             ...(selected ? { backgroundColor: accentActive(t) } : reveal ? { backgroundColor: accent(t) } : {}),
-            ...(remote.offline ? { opacity: 0.5 } : {}),
+            ...(remote.offline ? { opacity: 0.6 } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} place={tall && (
             <>
               {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
-              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <ProjectIcon projectId={thread.project_id} group={!!thread.members?.length} size={12} color={t.textTertiary} />}</div>}
-              {project !== undefined && <Label color={done ? t.textTertiary : t.textSecondary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
+              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <ProjectIcon projectId={thread.project_id} group={!!thread.members?.length} size={12} color={t.iconTertiary} />}</div>}
+              {project !== undefined && <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
                 {placed && <PlaceText lead={project === undefined} bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
@@ -668,7 +672,7 @@ export const ThreadRow = memo(function ThreadRow({
               />
             ) : (
               <TitleSwap text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'}>
-                <MarqueeLabel hover={hover} text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'} color={selected ? t.text : done ? quiet(t) : resting(t)} />
+                <MarqueeLabel hover={hover} text={thread.coordinator_project_id ? 'Open coordinator' : thread.title || 'Untitled'} color={selected || hasGlyph ? t.text : done ? quiet(t) : resting(t)} />
               </TitleSwap>
             )}
             {hasDraft && !renaming && <DraftMarker />}
@@ -880,7 +884,7 @@ export const ChildRow = memo(function ChildRow({
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText lead bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
             {/* As strong as any thread: the indent says whose it is, and a dimmed row reads as one whose machine is offline. */}
-            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected ? t.text : resting(t)} />
+            <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected || working || badge ? t.text : resting(t)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
             {badge && (
               <Label color={amberText(t)} size={10} weight={500} truncate style={{ flexShrink: 8, minWidth: 0 }} paintAnimation={pendingPop ? popAnimation() : undefined}>
@@ -1109,7 +1113,7 @@ export const RecentsHeader = memo(function RecentsHeader({ open }: { open: boole
         onClick={() => toggleProject(FREE_CHAT_PROJECT_ID)}
         style={{ ...ROW, gap: 4, hover: { backgroundColor: accent(t) }, ...pressRow(t, accent(t)) }}
       >
-        <Label color={muted(t, 0.75)} size={13} weight={500}>Recents</Label>
+        <Label color={t.textTertiary} size={13} weight={500}>Recents</Label>
         <Chevron open={open} size={12} color={muted(t, 0.65)} />
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MENU, MenuIcon } from '../kit/menuRow.tsx'
+import { MenuIcon, MenuText, PressRow } from '../kit/menuRow.tsx'
 import type { ProjectsBrowseResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { DialogHeader } from '../kit/Dialog.tsx'
@@ -62,7 +62,6 @@ export function ProjectPicker({ close, group = false }: { close: () => void; gro
   </Dialog>
 }
 
-function FolderRow({name,onClick,disabled,testId}:{name:string;onClick:()=>void;disabled:boolean;testId?:string}) {
- const t=useTheme()
- return <div testId={testId} tabIndex={disabled?-1:0} aria-label={name} onClick={()=>{if(!disabled)onClick()}} onKeyDown={e=>{if(!disabled&&(e.key==='enter'||e.key==='space'))onClick()}} style={{display:'flex',alignItems:'center',gap:MENU.gap,minHeight:32,flexShrink:0,paddingLeft:MENU.px,paddingRight:MENU.px,borderRadius:MENU.rowRadius,hover:{backgroundColor:t.hover}}}><MenuIcon source={N.folder}/><Label color={t.text} size={14} lineHeight={22}>{name}</Label></div>
+function FolderRow({ name, onClick, disabled, testId }: { name: string; onClick: () => void; disabled: boolean; testId?: string }) {
+  return <PressRow testId={testId} label={name} disabled={disabled} onPress={onClick} style={{ minHeight: 32 }}><MenuIcon source={N.folder} /><MenuText>{name}</MenuText></PressRow>
 }

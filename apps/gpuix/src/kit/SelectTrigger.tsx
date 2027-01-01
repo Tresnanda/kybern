@@ -2,11 +2,11 @@
 // mark, the *display name* of the value (never a raw id such as `claude-code`) and a visible chevron that turns when open.
 // `kit/Select` and the Settings `Select` both draw it; they own the popup and pass the input handlers in `input`.
 import type { PublicInstance, StyleDesc } from '@gpuix/react'
-import type { ReactNode, Ref } from 'react'
+import { useState, type ReactNode, type Ref } from 'react'
 import { Icon } from '../icons.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, rest, restIcon, useTheme } from '../ui.tsx'
 import { CONTROL, useControls, type ControlSize } from './controls.ts'
 
 /** Where a value's mark stands: a menu row, or beside the value in this size and colour. */
@@ -38,8 +38,10 @@ export function SelectTrigger({ children, mark, icon, lead, size = 'md', open = 
   const t = useTheme()
   const c = useControls()
   const g = CONTROL[size]
-  const glyph = { size: 16, color: disabled ? c.disabled.fg : t.iconSecondary }
-  const fg = disabled ? c.disabled.fg : placeholder ? t.textTertiary : c.secondary.fg
+  const [hover, setHover] = useState(false)
+  const lit = !disabled && (hover || open)
+  const glyph = { size: 16, color: disabled ? c.disabled.fg : restIcon(t, lit) }
+  const fg = disabled ? c.disabled.fg : placeholder ? t.textTertiary : rest(t, lit)
   return (
     <div
       ref={triggerRef as never}
@@ -47,6 +49,8 @@ export function SelectTrigger({ children, mark, icon, lead, size = 'md', open = 
       aria-label={label ?? children}
       aria-expanded={open}
       aria-disabled={disabled || undefined}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       {...(input as object)}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: g.height, minWidth: minWidth ?? 0, ...(maxWidth ? { maxWidth } : {}), ...(width ? { width } : {}),
@@ -62,7 +66,7 @@ export function SelectTrigger({ children, mark, icon, lead, size = 'md', open = 
         <Label color={fg} size={g.font} lineHeight={g.line} truncate>{children}</Label>
       </div>
       <div style={{ display: 'flex', pointerEvents: 'none' }}>
-        <Chevron open={open} source={N.chevronDown} turn={180} duration={0.25} size={12} color={disabled ? c.disabled.fg : t.iconSecondary} />
+        <Chevron open={open} source={N.chevronDown} turn={180} duration={0.25} size={12} color={t.iconTertiary} />
       </div>
     </div>
   )

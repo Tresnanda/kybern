@@ -10,7 +10,7 @@ import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { Tip } from '../nav/overlay.tsx'
 import { PriorityGlyph } from '../tasks/Glyphs.tsx'
 import { PRIORITY_LABEL } from '@/state/tasksModel'
-import { Label, ProviderMark, useTheme } from '../ui.tsx'
+import { Label, ProviderMark, rest, useTheme } from '../ui.tsx'
 import { continueMeta, movePickup } from './model.ts'
 
 /** Rows in either group, and where a keyboard walk starts. */
@@ -182,7 +182,7 @@ function ContinueRow({ thread, nodeRef, onClick, onKeyDown, frozen }: { thread: 
       {(hover) => (
         <>
           <ProviderMark kind={thread.provider.kind} size={12} quiet />
-          <Label color={t.text} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
+          <Label color={rest(t, hover || meta.tone === 'working' || meta.tone === 'waiting')} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
           <Label color={hover ? t.textSecondary : meta.tone === 'working' ? t.taskRun : meta.tone === 'waiting' ? t.taskUrgent : t.textTertiary} size={12} lineHeight={16} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as never}>
             {hover ? 'Open ›' : meta.text}
           </Label>
@@ -210,7 +210,7 @@ function UpNextRow({ task, attached, nodeRef, onClick, onKeyDown, frozen }: { ta
         <>
           <PriorityGlyph priority={task.priority} />
           <Label color={t.textTertiary} size={12} lineHeight={16} style={{ minWidth: 46, flexShrink: 0, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as never}>{task.key}</Label>
-          <Label color={t.text} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
+          <Label color={rest(t, hover || attached)} size={13} lineHeight={18} truncate style={{ flexGrow: 1 }}>{title}</Label>
           {(attached || hover) && (
             <Label color={attached ? t.text : t.textSecondary} size={12} lineHeight={16} style={{ flexShrink: 0 }}>
               {attached ? '✓ Added' : '+ Add to message'}

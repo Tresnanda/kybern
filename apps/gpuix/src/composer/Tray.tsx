@@ -3,7 +3,7 @@
 // `views/Draft.tsx`): an attached Up next task, Checkout / New worktree, and
 // the branch to start from. The project is picked by the new chat's headline
 // (ADE-62), so it has no chip here. Menus open upward, 8px from the chip.
-import { MenuIcon, MenuSwitch } from '../kit/menuRow.tsx'
+import { MenuIcon, MenuSwitch, MenuText } from '../kit/menuRow.tsx'
 import { useEffect, useState } from 'react'
 import { Presence } from '../motion/Presence.tsx'
 import { popTransform } from '../kit/Pop.tsx'
@@ -166,18 +166,14 @@ export function WorkspaceTrayChip({ useWorktree, isGit, checkoutHint, onChange }
       <PickerLabel>Run in</PickerLabel>
       <PickerItem selected={!useWorktree} id="local" onSelect={() => onChange(false)}>
         <MenuIcon source={G.laptop} />
-        <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-          Checkout
-        </Label>
+        <MenuText>Checkout</MenuText>
         <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
           {checkoutHint}
         </Label>
       </PickerItem>
       <PickerItem selected={useWorktree} id="worktree" disabled={!isGit} onSelect={() => onChange(true)}>
         <MenuIcon source={G.worktree} />
-        <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-          New worktree
-        </Label>
+        <MenuText>New worktree</MenuText>
         {!isGit && (
           <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
             Needs git
@@ -280,9 +276,7 @@ export function BranchTrayChip({
           {matches.map((b) => (
             <PickerItem selected={(baseBranch ?? branches.current) === b.name} key={b.name} id={`branch:${b.name}`} onSelect={() => onBranch(b.name === branches.current ? null : b.name)}>
               <MenuIcon source={G.branch} />
-              <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-                {b.name}
-              </Label>
+              <MenuText>{b.name}</MenuText>
               {(b.is_current || b.remote) && (
                 <Label color={t.textTertiary} size={12} style={{ flexShrink: 0 }}>
                   {b.is_current ? 'current' : 'remote'}
@@ -295,9 +289,7 @@ export function BranchTrayChip({
       {onWorktree && <PickerSeparator />}
       {onWorktree && <PickerItem id="__worktree" keepOpen onSelect={() => onWorktree(!useWorktree)}>
         <MenuIcon source={G.worktree} />
-        <Label color={t.text} truncate style={{ flexGrow: 1 }}>
-          In a new worktree
-        </Label>
+        <MenuText>In a new worktree</MenuText>
         <MenuSwitch on={useWorktree} />
       </PickerItem>}
     </PickerMenu>

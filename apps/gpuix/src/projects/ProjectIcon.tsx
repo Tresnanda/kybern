@@ -53,6 +53,6 @@ export function ProjectIcon({ projectId, group = false, open = false, size = 16,
   const box = menu ? MENU.icon : size
   const mark = logo
     ? <LogoImage source={logo} size={box} style={style} />
-    : <Icon source={menu ? lighter(glyph) : glyph} size={box} color={color ?? t.textTertiary} style={style} />
+    : <Icon source={menu ? lighter(glyph) : glyph} size={box} color={color ?? t.iconTertiary} style={style} />
   return menu ? <MenuLead>{mark}</MenuLead> : mark
 }

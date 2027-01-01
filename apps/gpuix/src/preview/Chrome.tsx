@@ -131,7 +131,7 @@ export function ReloadButton({ loading, onClick }: { loading: boolean; onClick: 
   return (
     <IconButton testId="preview-reload" label={loading ? 'Stop loading' : 'Reload'} icon={loading ? N.x : N.refresh} size="sm" onClick={onClick}>
       <SwapOnChange kind="icon" active={loading ? 'stop' : 'reload'} style={{ width: 14, height: 14 }}>
-        <Icon source={loading ? N.x : N.refresh} size={14} color={t.iconSecondary} style={{ pointerEvents: 'none' }} />
+        <Icon source={loading ? N.x : N.refresh} size={14} color={t.iconTertiary} style={{ pointerEvents: 'none' }} />
       </SwapOnChange>
     </IconButton>
   )

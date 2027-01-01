@@ -83,7 +83,7 @@ function ChromeIcon({
   testId?: string
 }) {
   // Back and forward dim while there is nowhere to go; the opacity eases so a step does not flicker them (`transition-opacity duration-150`).
-  const dim = fadeTo(disabled ? 0.4 : 1)
+  const dim = fadeTo(disabled ? 0.55 : 1)
   const button = (
     <div paintTransform={dim.paintTransform} style={{ display: 'flex', flexShrink: 0, ...dim.style }}>
       <IconButton testId={testId} icon={icon} label={label} glyph={glyph} size={size === 28 ? 'md' : 'sm'} active={pressed} onClick={disabled ? undefined : onClick} style={{ pointerEvents: decorative || disabled ? 'none' : 'auto', cursor: disabled ? 'default' : 'pointer' }} />

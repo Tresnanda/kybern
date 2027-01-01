@@ -262,7 +262,7 @@ export const WindowMaterialPicker = memo(function WindowMaterialPicker({ column,
               hover: { backgroundColor: t.hover }, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: -2 },
             }}
           >
-            <Chevron open={open} size={12} color={t.iconSecondary} />
+            <Chevron open={open} size={12} color={t.iconTertiary} />
             <Label color={t.text} size={13} lineHeight={18} weight={600} style={{ pointerEvents: 'none' }}>Adjust</Label>
             <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0, justifyContent: 'flex-end', pointerEvents: 'none' }}>
               {!open && <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ fontVariantNumeric: 'tabular-nums' } as never}>{summary}</Label>}

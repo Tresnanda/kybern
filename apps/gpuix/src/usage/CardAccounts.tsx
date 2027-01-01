@@ -5,7 +5,7 @@ import { MENU, menuFill, MenuLine } from '../kit/menuRow.tsx'
 import { useEffect, type ReactNode } from 'react'
 import type { ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
-import { Label, useTheme } from '../ui.tsx'
+import { Label, rest, useTheme } from '../ui.tsx'
 import { limitTone, PROVIDER_NAMES } from '../shared/lib/providerUsage.ts'
 import { AccountDot, toneColor } from './AccountMark.tsx'
 import { askAccountLimits } from './accounts.ts'
@@ -66,7 +66,7 @@ function CardAccountRow({ account, view, limits, onChoose }: { account: UnifiedA
   const tone = left === null ? 'normal' : limitTone(100 - left)
   const title = <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0, opacity: usable ? 1 : 0.7 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><Label color={t.text} lineHeight={18} truncate>{account.name}</Label><AccountDot color={account.color} /></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><Label color={rest(t, account.isDefault)} lineHeight={18} truncate>{account.name}</Label><AccountDot color={account.color} /></div>
       {detail && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{detail}</Label>}
     </div>
     {usable && !limits && left !== null && <Label color={tone === 'normal' ? t.textSecondary : toneColor(t, tone)} size={13} lineHeight={18} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' } as never}>{`${Math.round(left)}% left`}</Label>}

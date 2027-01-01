@@ -26,7 +26,7 @@ import { ServiceTile } from '../sandboxes/ServiceTile.tsx'
 import { loadMissingSizes, openSandboxSetup } from '../sandboxes/store.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { usePaneCompact, usePaneId } from '../state.ts'
-import { Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
+import { Label, REDUCED_MOTION, rest, useTheme } from '../ui.tsx'
 import { useFooterFit } from './footerWidth.tsx'
 import { revealItem } from './listReveal.ts'
 import { finishMachineSetup } from './machineSetup.ts'
@@ -117,7 +117,7 @@ export function RunOnPicker({ target, sandbox = NO_SANDBOX, projectId, project }
         openKeys
         trigger={(
           <PickerChip bare truncate maxWidth={280} open={open} chevron={words} label={`Run on ${label.name}${label.detail ? `, ${label.detail}` : ''}`} lead={<PlaceIcon glyph={label.glyph} size={14} />}>
-            {words ? <Label color={t.text} size={13} lineHeight={18} weight={500} truncate>{detail ? `${label.name} · ${detail}` : label.glyph.kind === 'service' ? shortSandboxName(label.name, 30) : label.name}</Label> : null}
+            {words ? (color) => <Label color={color} size={13} lineHeight={18} weight={500} truncate>{detail ? `${label.name} · ${detail}` : label.glyph.kind === 'service' ? shortSandboxName(label.name, 30) : label.name}</Label> : null}
           </PickerChip>
         )}
       >
@@ -333,7 +333,7 @@ const PlaceRow = memo(function PlaceRow({ row, active, cpuDigits, memoryDigits, 
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <Label color={t.text} lineHeight={18} truncate style={{ flexGrow: 1, minWidth: 0 }}>{row.action.do === 'join' ? shortSandboxName(row.title, row.hint ? 20 : 32) : row.title}</Label>
+            <Label color={rest(t, active || row.checked)} lineHeight={18} truncate style={{ flexGrow: 1, minWidth: 0 }}>{row.action.do === 'join' ? shortSandboxName(row.title, row.hint ? 20 : 32) : row.title}</Label>
             {hint}
           </div>
           {row.detail && <Label color={t.textTertiary} size={12} lineHeight={17} truncate>{row.detail}</Label>}
@@ -367,5 +367,5 @@ function PlaceIcon({ glyph, size, color }: { glyph: PlaceGlyph; size: number; co
   if (glyph.kind === 'service') return <ServiceTile service={glyph.service} size={size} />
   if (glyph.kind === 'machine') return <MachineBadge glyph={glyphOfMachine(glyph.machineId)} size={size} />
   const source = glyph.kind === 'sandboxes' ? N.sandboxes : N.laptop
-  return <Icon source={source} size={size} color={color ?? t.iconSecondary} style={{ flexShrink: 0, pointerEvents: 'none' }} />
+  return <Icon source={source} size={size} color={color ?? t.iconTertiary} style={{ flexShrink: 0, pointerEvents: 'none' }} />
 }

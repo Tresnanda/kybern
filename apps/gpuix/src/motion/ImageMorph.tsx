@@ -290,12 +290,12 @@ export function ImageViewer({ src, label, from, source, onClose, finalFocus, onO
         {onOpenInTab && <div testId={`${testId}-open-tab`} role="button" aria-label="Open in tab" tabIndex={0} onClick={() => { onOpenInTab(); close(true) }}
           onKeyDown={(e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') { onOpenInTab(); close(true) } }}
           style={{ position: 'absolute', top: 10, right: 108, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: t.buttonTertiaryHover } }}>
-          <Icon source={OPEN_TAB} size={14} color={t.iconSecondary} />
+          <Icon source={OPEN_TAB} size={14} color={t.iconTertiary} />
         </div>}
         <div testId={`${testId}-close`} role="button" aria-label="Close preview" tabIndex={0} onClick={() => close(false)}
           onKeyDown={(e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') close(true) }}
           style={{ position: 'absolute', top: 10, right: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, cursor: 'pointer', hover: { backgroundColor: t.buttonTertiaryHover } }}>
-          <Icon source={N.x} size={14} color={t.iconSecondary} />
+          <Icon source={N.x} size={14} color={t.iconTertiary} />
         </div>
       </div>
       {among && <div paintTransform={chrome} style={{ position: 'absolute', left: 0, top: 0, width: window.width, height: window.height, pointerEvents: 'none' }}>
