@@ -136,6 +136,18 @@ async fn a_box_whose_memory_is_lost_starts_from_its_files() {
 }
 
 #[tokio::test]
+async fn a_disk_grows_by_a_change_of_its_own() {
+    let (fake, instabox) = instabox().await;
+    let patch = format!("PATCH /v1/machines/{ID}");
+    fake.on(&patch, [machine("running")]);
+    instabox.grow_disk(ID, 40).await.unwrap();
+    instabox.grow_disk(ID, 60).await.unwrap();
+    let sent = fake.seen(&patch);
+    assert_eq!(sent[0].body, json!({ "persistentDiskGiB": 40 }));
+    assert_ne!(sent[0].header("idempotency-key"), sent[1].header("idempotency-key"), "the same key would answer with the first change");
+}
+
+#[tokio::test]
 async fn a_box_that_got_no_machine_says_so() {
     let (fake, instabox) = instabox().await;
     let (_, mut creating) = machine("creating");

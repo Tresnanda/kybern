@@ -563,11 +563,16 @@ impl InstaboxClient {
         // Pausing, then paused, then stopped by a restore that failed: three rounds are the longest way.
         for _ in 0..CONFLICT_ATTEMPTS {
             let machine = self.get(id).await?;
-            let verb = match machine.state.as_str() {
-                "suspended" => "resume",
-                "stopped" | "error" => "start",
-                "suspending" | "stopping" => {
-                    match &machine.operation_id {
+            let verb = match (machine.state.as_str(), &machine.operation_id) {
+                // One that was just made says so until it first runs.
+                ("stopped", Some(operation)) => {
+                    _ = self.finish(operation).await;
+                    continue;
+                }
+                ("suspended", _) => "resume",
+                ("stopped" | "error", _) => "start",
+                ("suspending" | "stopping", operation) => {
+                    match operation {
                         Some(operation) => _ = self.finish(operation).await,
                         None => tokio::time::sleep(self.http.pause()).await,
                     }
@@ -668,8 +673,13 @@ impl InstaboxClient {
     /// Make the disk (`/data`) of a box `gb` large; a running one grows without a restart. Paid plans only: a free box's
     /// disk is fixed (`spec_not_allowed`).
     pub async fn grow_disk(&self, id: &str, gb: u32) -> Result<(), Failure> {
-        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(json!({ "persistentDiskGiB": gb }));
-        self.http.send(call.repeatable()).await.map(drop)
+        self.update(id, json!({ "persistentDiskGiB": gb })).await.map(drop)
+    }
+
+    /// Change settings of a box. instabox wants a key for that too, though the same change ends the same twice.
+    async fn update(&self, id: &str, settings: Value) -> Result<Machine, Failure> {
+        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(settings);
+        self.read(self.http.send(call.idempotent(new_key())).await?)
     }
 }
 

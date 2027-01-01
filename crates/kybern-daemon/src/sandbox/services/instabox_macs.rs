@@ -84,8 +84,7 @@ impl InstaboxClient {
     }
 
     async fn most_minutes(&self, id: &str, minutes: i64) -> Result<Machine, Failure> {
-        let call = Call::new(Method::PATCH, format!("/v1/machines/{}", segment(id)?)).json(json!({ "maxRunMinutes": minutes }));
-        self.read(self.http.send(call.repeatable()).await?)
+        self.update(id, json!({ "maxRunMinutes": minutes })).await
     }
 
     /// Without its own end it isn't started.

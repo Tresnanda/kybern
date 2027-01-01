@@ -128,6 +128,18 @@ fn a_saved_mac_with_xcode_is_chosen_then_the_cheaper_then_the_newest() {
     assert_eq!(chosen(&[linux, pending]), None);
 }
 
+/// instabox calls a new one stopped until its first run, which is on its way then.
+#[tokio::test]
+async fn a_new_mac_is_waited_for_and_not_started_again() {
+    let (fake, service) = instabox().await;
+    fake.on(
+        MAC,
+        [mac("stopped", json!({ "operationId": "op1" })), mac("stopped", json!({ "operationId": "op1" })), mac("running", json!({}))],
+    );
+    assert_eq!(service.wake(ID).await.unwrap().state, SandboxBoxState::Awake);
+    assert!(fake.changes().is_empty());
+}
+
 #[tokio::test]
 async fn a_mac_gets_its_own_end_again_before_every_start() {
     let (fake, service) = instabox().await;
