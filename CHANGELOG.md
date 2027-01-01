@@ -9,6 +9,7 @@
 - **Update all agents everywhere** from Settings → Agents, and Kybern on every machine from Settings → Machines. When nothing is behind, the button checks for updates.
 - **Every agent is listed** on the Sandboxes page in Settings, Antigravity included, with a button to sign in.
 - **Fixed:** a Codex login in the terminal of a Windows PC joins its account instead of showing as "Terminal login".
+- **Fixed:** marking a thread of another machine as done, or pinning or renaming it, no longer shows it twice, with rows that stay stuck in the sidebar.
 
 ## 0.36.0-dev.10
 
