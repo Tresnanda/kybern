@@ -277,7 +277,9 @@ async fn fill(state: &AppState, box_id: Uuid, link: &Arc<Link>) {
             note(&state.orchestrator, box_id, |mark| mark.enter(SandboxAheadStage::Ready, None, now));
         }
     }
-    if state.store.sandbox_box_threads(box_id).is_ok_and(|there| there.is_empty()) {
+    // One with a phone was made to use that now, and somebody may already: it rests like any other, when nobody does.
+    let has_phone = state.store.sandbox_box(box_id).is_ok_and(|row| row.is_some_and(|row| systems::is(&row, SandboxSystem::Android)));
+    if !(has_phone && failure.is_none()) && state.store.sandbox_box_threads(box_id).is_ok_and(|there| there.is_empty()) {
         state.sandboxes.tell(box_id, Event::SleepNow);
     }
     if failure.is_none()
