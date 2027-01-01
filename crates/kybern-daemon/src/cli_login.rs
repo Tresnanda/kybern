@@ -73,7 +73,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn common_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = crate::usage::user_home();
     let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].into_iter().map(PathBuf::from).collect();
     dirs.extend([".local/bin", ".volta/bin", ".bun/bin", ".fly/bin", "google-cloud-sdk/bin", ".cargo/bin"].map(|dir| home.join(dir)));
     // nvm keeps one bin folder per Node version; the newest name sorts last.
