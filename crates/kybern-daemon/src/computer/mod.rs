@@ -1221,6 +1221,19 @@ impl ComputerUse {
                 stopped = true;
                 break;
             }
+            if may_have_moved && step.names_an_element() {
+                if index > 0 {
+                    tokio::time::sleep(SETTLES).await;
+                }
+                if let Err(error) = self.refresh(&backend, ctx.thread_id, target, &app, &session).await {
+                    lines.push(StepLine::Note(format!("{number} {} not run: the window could not be read: {error}", step.summary())));
+                    stopped = true;
+                    break;
+                }
+                may_have_moved = false;
+            }
+            may_have_moved |= self.inner.sandbox && !matches!(step.action(), Some(Action::WaitFor { .. }));
+            // Right before the step: a person takes over at any moment.
             if let Some(why) = ctx.consent.in_the_way().await {
                 lines.push(StepLine::Note(format!("{number} not run: {why}")));
                 stopped = true;
@@ -1247,22 +1260,19 @@ impl ComputerUse {
                 stopped = true;
                 break;
             }
-            if may_have_moved && step.names_an_element() {
-                if index > 0 {
-                    tokio::time::sleep(SETTLES).await;
-                }
-                if let Err(error) = self.refresh(&backend, ctx.thread_id, target, &app, &session).await {
-                    lines.push(StepLine::Note(format!("{number} {} not run: the window could not be read: {error}", step.summary())));
-                    stopped = true;
-                    break;
-                }
-                may_have_moved = false;
-            }
-            may_have_moved |= self.inner.sandbox && !matches!(step.action(), Some(Action::WaitFor { .. }));
             let action = self.describe_step(ctx.thread_id, window_id, step).await;
             let point = self.step_point(ctx.thread_id, window_id, step).await;
             match self.run_step(ctx, &backend, target, &app, step, mode, &session).await {
                 Ok(verdict) => {
+                    // instabox's own lock said no: a person took over between the question above and the step.
+                    if self.inner.sandbox
+                        && verdict.stops()
+                        && let Some(why) = ctx.consent.in_the_way().await
+                    {
+                        lines.push(StepLine::Note(format!("{number} not run: {why}")));
+                        stopped = true;
+                        break;
+                    }
                     // While someone watches, show each step as it lands. Pixel
                     // batches skip this: their coordinates belong to the
                     // agent's own screenshot, which a new capture would replace.

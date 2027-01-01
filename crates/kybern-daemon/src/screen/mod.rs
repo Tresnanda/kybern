@@ -76,6 +76,8 @@ const ASKS: Duration = Duration::from_millis(250);
 const LARGEST_CALL: usize = 2048;
 /// More than the engine takes.
 const LARGEST_CLIPBOARD: usize = 256 * 1024;
+/// Without it, Claude Code ran `sleep 60` while the person was gone after ten seconds.
+const WAITS: &str = "Your next action waits for its turn by itself, so don’t sleep.";
 
 const LOOK_AGAIN: &str =
     "You had to wait for this screen, and it may look different now, so nothing was done. It’s your turn: look at it again, then go on.";
@@ -312,7 +314,7 @@ impl Screens {
             Ok(false) => Ok(()),
             Ok(true) => Err(LOOK_AGAIN.into()),
             Err(why) => Err(format!(
-                "{} Nothing was done. Go on with something that doesn’t need the screen, or try again in a minute.",
+                "{} Nothing was done. Go on with something that doesn’t need the screen, or try again. {WAITS}",
                 in_the_way(store, &why, who)
             )),
         }
@@ -396,7 +398,7 @@ impl MyTurn<'_> {
     /// Why it is this agent's no longer, asked before each step.
     pub async fn in_the_way(&self) -> Option<String> {
         let asked = self.screens.turn(&self.key, &self.who, Duration::ZERO).await;
-        asked.err().map(|why| in_the_way(self.store, &why, &self.who))
+        asked.err().map(|why| format!("{} {WAITS}", in_the_way(self.store, &why, &self.who)))
     }
 }
 
@@ -1197,7 +1199,8 @@ mod tests {
         let mut second = Box::pin(screens.computer_call(store, thread, None, "mcp:4", true));
         assert!(futures::poll!(&mut second).is_pending());
         screen.change(|control| control.take(7, Instant::now()));
-        assert_eq!(first.in_the_way().await.as_deref(), Some("A person is using this screen now."));
+        let why = first.in_the_way().await.unwrap();
+        assert!(why.starts_with("A person is using this screen now.") && why.ends_with(WAITS), "{why}");
         screen.change(|control| control.give(7));
         drop(first);
         assert_eq!(second.await.err().unwrap().to_string(), LOOK_AGAIN);
