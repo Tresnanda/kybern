@@ -156,10 +156,10 @@ pub struct Screens {
     turns: Mutex<HashMap<String, Turns>>,
     /// Numbers the calls that ask for a turn.
     asked: AtomicU64,
-    /// What agents do now, the newest call last.
-    calls: Mutex<HashMap<ThreadId, Vec<ToolCall>>>,
-    /// Goes up when somebody else used a screen: what an agent saw before may be gone.
-    others: Mutex<HashMap<String, u64>>,
+    /// What agents do now and since when, the newest call last.
+    calls: Mutex<HashMap<ThreadId, Vec<(Instant, ToolCall)>>>,
+    /// When somebody else last used a screen: what an agent saw before may be gone.
+    others: Mutex<HashMap<String, Instant>>,
     /// Held by the call that an agent has on its screen ([`Screens::computer_call`]).
     one_by_one: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -224,14 +224,15 @@ impl Screens {
     fn began(&self, thread_id: ThreadId, call: &ToolCall) {
         let mut calls = lock(&self.calls);
         let calls = calls.entry(thread_id).or_default();
-        calls.retain(|known| known.id != call.id);
+        let since = calls.iter().find(|(_, known)| known.id == call.id).map_or_else(Instant::now, |(since, _)| *since);
+        calls.retain(|(_, known)| known.id != call.id);
         let small = serde_json::to_string(&call.input).is_ok_and(|input| input.len() <= LARGEST_CALL);
-        calls.push(ToolCall { input: if small { call.input.clone() } else { serde_json::Value::Null }, ..call.clone() });
+        calls.push((since, ToolCall { input: if small { call.input.clone() } else { serde_json::Value::Null }, ..call.clone() }));
     }
 
     fn ended(&self, thread_id: ThreadId, call: &str) {
         if let Some(calls) = lock(&self.calls).get_mut(&thread_id) {
-            calls.retain(|known| known.id != call);
+            calls.retain(|(_, known)| known.id != call);
         }
         for turns in lock(&self.turns).values_mut() {
             turns.finished(thread_id, call);
@@ -268,11 +269,11 @@ impl Screens {
     }
 
     fn another_was_here(&self, key: &str) {
-        *lock(&self.others).entry(key.to_owned()).or_default() += 1;
+        lock(&self.others).insert(key.to_owned(), Instant::now());
     }
 
-    fn others(&self, key: &str) -> u64 {
-        lock(&self.others).get(key).copied().unwrap_or_default()
+    fn others_since(&self, key: &str, then: Instant) -> bool {
+        lock(&self.others).get(key).is_some_and(|last| *last > then)
     }
 
     /// Wait until `who` may act on this screen, at most for `patience`. True when it had to wait: what it saw before may be gone.
@@ -349,28 +350,32 @@ impl Screens {
             None => display::shared().context("This sandbox has no screen.")?,
         };
         self.agent_uses(store, thread);
-        let before = self.others(&key);
-        let part = if acts { self.part(thread, call).await } else { None };
+        let now = Instant::now();
+        // Claude Code sends the second of two calls once the first is done, and it was aimed at what there was before both.
+        let (since, part) = match if acts { self.known(thread, call).await } else { None } {
+            Some((since, known)) => (since.min(now), known.parent_id),
+            None => (now, None),
+        };
         let who = Who { thread, part };
         if acts {
             self.may_act(store, &key, &who).await.map_err(anyhow::Error::msg)?;
         }
         let one = lock(&self.one_by_one).entry(thread).or_default().clone();
         let alone = one.lock_owned().await;
-        // It stood behind another call of this agent while somebody used the screen.
-        anyhow::ensure!(!acts || self.others(&key) == before, LOOK_AGAIN);
+        // Somebody used the screen after the agent decided on this.
+        anyhow::ensure!(!acts || !self.others_since(&key, since), LOOK_AGAIN);
         Ok(MyTurn { screens: self, store, key, who, _alone: alone })
     }
 
-    /// The subagent that a call is from, by the call that started it. Only Claude Code says which call of the conversation
-    /// this is, and the conversation may tell of it a moment later.
-    async fn part(&self, thread_id: ThreadId, call: &str) -> Option<String> {
+    /// The call as the conversation has it: since when, and the subagent that it is from, by the call that started that. Only Claude
+    /// Code says which call of the conversation this is, and the conversation may tell of it a moment later.
+    async fn known(&self, thread_id: ThreadId, call: &str) -> Option<(Instant, ToolCall)> {
         if call.starts_with("mcp:") {
             return None;
         }
         for _ in 0..10 {
-            if let Some(known) = lock(&self.calls).get(&thread_id).and_then(|calls| calls.iter().find(|known| known.id == call)) {
-                return known.parent_id.clone();
+            if let Some(known) = lock(&self.calls).get(&thread_id).and_then(|calls| calls.iter().find(|(_, known)| known.id == call)) {
+                return Some(known.clone());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -468,7 +473,7 @@ impl Screen {
             provider: agent.provider,
             name: agent.provider.display_name(),
             thread: agent.thread,
-            call: lock(&screens.calls).get(&agent.thread).and_then(|calls| calls.last().cloned()),
+            call: lock(&screens.calls).get(&agent.thread).and_then(|calls| calls.last().map(|(_, call)| call.clone())),
         });
         Told::State { live, first, agent, mine: control.is_mine(viewer), resizable: control.may_resize() }
     }
@@ -1203,6 +1208,16 @@ mod tests {
         assert!(screens.turn(":0", &waits, Duration::ZERO).await.is_err());
         drop(first);
         assert!(second.await.is_ok(), "an agent that only waits changes nothing");
+
+        // Claude Code keeps the second one to itself until the first is done, which may be after the person left.
+        let call = |id: &str| ToolCall { id: id.into(), name: "kybern_computer_act".into(), input: serde_json::json!({}), parent_id: None };
+        screens.began(thread, &call("toolu_1"));
+        screen.change(|control| control.take(7, Instant::now()));
+        assert_eq!(screens.turn(":0", &waits, Duration::ZERO).await, Err(InTheWay::Person));
+        screen.change(|control| control.give(7));
+        assert_eq!(screens.computer_call(store, thread, None, "toolu_1", true).await.err().unwrap().to_string(), LOOK_AGAIN);
+        screens.began(thread, &call("toolu_2"));
+        assert!(screens.computer_call(store, thread, None, "toolu_2", true).await.is_ok(), "it decided on this one afterwards");
     }
 
     #[tokio::test]
