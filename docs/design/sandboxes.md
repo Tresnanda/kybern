@@ -833,6 +833,8 @@ A new box can run another system than the service's usual one where the service 
 | t3os (Ubuntu) | `t3os` | `tools.sh`, which should find that nothing is missing |
 | Android | `android` | Nothing. 4 CPUs and 8 GB at least ([instabox's guide](https://instabox.sh/docs/use-cases/android.md) says to use the default size or larger). |
 
+| iPhone | none: a Mac the person saved | See "Macs for iPhones" below. |
+
 - **Kept with the box:** `data.system` of its row, absent for the standard one, and `data.tools` once it has the tools. A thread
   whose box is gone gets one with the same system.
 - **No mixing.** A box is used only for the system its row names (`systems::is`): joining by default, one made ahead, agents that
@@ -848,7 +850,32 @@ A new box can run another system than the service's usual one where the service 
 - **Refusals** in words a person can act on: `spec_not_allowed`, `template_not_allowed`, `template_limit` and `no_capacity` are
   `SizeNotAllowed`, `SystemNotAllowed`, `SystemLimit` and `NoCapacity`; the last is `NoPlace` where instabox says that trying again won't
   help. A size too small for the system is refused before anything is made.
+- **Not every system holds threads** (`SandboxSystem::holds_threads`). An iPhone's doesn't.
 - **On a real account:** `scripts/check-sandbox-systems.sh` takes each through a chat, sleep, wake and deletion.
+
+### Macs for iPhones
+
+What a person sees, and when a Mac runs, is in `docs/design/phones.md` ("An iPhone in a sandbox"). `sandbox/phone_host.rs` has the
+rules and `services/instabox_macs.rs` the calls. The box is one without threads that keeps its `data.ahead` mark: `making` while its
+Mac starts, `ready` while its phones can be used, `failed` with the reason. `data.price` is what it costs and `data.phones` what it
+listed last.
+
+- **From a snapshot.** instabox's own image has no Xcode, so the person saves a Mac with Xcode once. Of several, Kybern takes one whose
+  name or description says Xcode, then the smaller size, then the newest. Without one, `sandbox_no_mac` says so, with a button to
+  instabox's page. Reading them takes the scope `images:read`; a connection from before has to be made again.
+- **By the minute, always.** `macPerMinute` goes with every create. `acceptMinimumLease`, which bills a day, and `queue`, with which a
+  Mac could start hours later, are never sent.
+- **Two ends.** Home stops it (`Use::is_needed`, looked at twice a minute). The service ends it `MAC_GUARD` (10 minutes,
+  `maxRunMinutes`) after it was last asked for, whatever became of home. Home puts that off only while the Mac is needed, and every
+  start sets it back first, since instabox keeps the last value over a stop.
+- **None is lost at the service.** One whose create got no answer is looked for by its label: by the worker when it tries again, by
+  `find_left` when it doesn't. What is found is stopped, and until then the guard holds.
+- **The limit** counts an hour when one is made, as for any box, and holds while it runs too: once the month is spent, it stops.
+- **Stopped, not paused:** instabox can't pause a Mac. A stop ends the billing and keeps the disk. One that nobody used for 14 days
+  is deleted, as any box without threads.
+- **Left alone** by what is for Linux, a project or a desktop: the screen and computer use, the prepared box, setup steps, skills, env
+  files, sign-ins, git, saves, the activity probe, `tools.sh`, growing the disk, adopting one made elsewhere, the lists of sandboxes to
+  join, `kybern_agent_delegate` and `--system`.
 
 ## Groups of repositories
 
@@ -900,7 +927,8 @@ the project, the approved setup steps and the agent that new threads use, then s
   project, else on a machine in reach that does (`sandboxes/projects.ts`). The Run on picker lists it under "Already in …" and takes it
   when a chat wants a sandbox and nobody picked one (`sandboxes/ahead.ts`). `sandboxes.list` has it with `ahead` until a thread is in it, and with the
   `problem` of a failed one.
-- **How long.** With its first thread it lives by the rules of any box. One that nobody used for 14 days is deleted.
+- **How long.** With its first thread it lives by the rules of any box. One without threads is deleted 14 days after its last use. Using its
+  phone counts.
 
 ## Agents that use sandboxes
 
@@ -1001,6 +1029,8 @@ box mode.
   know. With `programs_survive_sleep` it lives on through a sleep.
 - `probe(box_id)` and `is_busy(box_id, at)`: what the service hears from the box's probe, which really runs, and whether it
   leaves the box awake. Off until a test sets `activity_probe`.
+- `saves_mac(true)`: the account has a saved Mac with Xcode, and its boxes run `phones::pretend`. The fake ends one whose guard ran out
+  and fails a test that leases one or grows its disk. `running()` counts the boxes that run; `mac_without_ios` has no simulators.
 - `same_as_box(thread)` compares the whole conversation on both sides. Use it at the end of a test that loses something.
 - Each box has a `work_dir` of its own here, unlike at a real service. Don't put it in anything that is copied.
 
