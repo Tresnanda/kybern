@@ -71,8 +71,11 @@ function record(type, code = 0, value = 0, at = place) {
   send(view.buffer)
 }
 let tracks = -1, hasTracks = false
+/** The window was seen and is hidden or covered now. The first picture of a connection still comes: without one the web view isn't
+ *  shown again. */
+let seen = false, unseen = false
 function chooseTracks() {
-  const wanted = (shown ? 1 : 0) | (heard && canHear ? 2 : 0)
+  const wanted = (shown && !(unseen && drawn) ? 1 : 0) | (heard && canHear ? 2 : 0)
   if (!hasTracks || wanted === tracks) return
   tracks = wanted
   const view = message(TRACKS, 0, 1)
@@ -105,7 +108,7 @@ function paint(source, width, height, picture) {
   if (source instanceof ImageData) context.putImageData(source, 0, 0)
   else context.drawImage(source, 0, 0, width, height)
   acknowledge(picture)
-  if (!drawn) { drawn = true; tell('picture') }
+  if (!drawn) { drawn = true; tell('picture'); chooseTracks() }
   drew++
 }
 let drew = 0
@@ -472,7 +475,7 @@ addEventListener('drop', (event) => {
 })
 
 // ---- the app ----
-window.kybernVisible = () => {}
+window.kybernVisible = (visible) => { seen ||= visible; unseen = seen && !visible; chooseTracks() }
 window.kybernTheme = (theme) => { document.documentElement.style.background = theme.background; mark.style.background = theme.popover; mark.style.color = theme.text }
 window.kybernSend = (data) => {
   if (data.kind === 'open') open(data.url)
