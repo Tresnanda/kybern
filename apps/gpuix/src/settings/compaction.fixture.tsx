@@ -1,5 +1,5 @@
 // Standalone native verification of the compaction UI (issue #295): no daemon connection, no production data.
-//   COMPACTION_MODE=settings    Settings → Agent providers → Compaction, and an account's ⋯ menu
+//   COMPACTION_MODE=settings    Settings → Agents → Compaction, and an account's ⋯ menu
 //   COMPACTION_MODE=transcript  a thread with an idle compaction notice, and the composer's prompt-cache popover
 // Run through @gpuix/react/automation with GPUIX_BACKGROUND=1 (`compaction.verify.ts`).
 import '../native/local-build.ts'
@@ -16,7 +16,8 @@ import { set } from '../state.ts'
 import { Transcript } from '../Transcript.tsx'
 import { Button } from '../kit/Button.tsx'
 import { ThemeProvider, useTheme } from '../ui.tsx'
-import { AccountIdleCompaction, CompactionSection } from './Compaction.tsx'
+import { Section } from './controls.tsx'
+import { AccountIdleCompaction, IdleCompactionRow } from './Compaction.tsx'
 import { setSettings } from './store.ts'
 
 const mode = process.env.COMPACTION_MODE ?? 'settings'
@@ -46,7 +47,7 @@ function SettingsPage() {
         </Menu>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', width: 760, marginLeft: -24 }}>
-        <CompactionSection />
+        <Section id="compaction"><IdleCompactionRow /></Section>
       </div>
     </div>
   )

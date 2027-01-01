@@ -1,3 +1,4 @@
+import { PairedDevices } from './PairedDevices.tsx'
 import { UpdatesSection } from './Updates.tsx'
 import { useUpdateRun, retryMachineUpdate } from '../machines/network.ts'
 import { isUpdating, updateRunSummary } from '../../../../packages/kybern-client/src/updateRun.ts'
@@ -73,6 +74,7 @@ export function Machines() {
     {cards.length > 1 && <Section title="Saved machines">
       {cards.filter((card) => !card.row.isLocal).map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
     </Section>}
+    <PairedDevices />
     {net.error && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
     {removing && <RemoveDialog card={removing} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />}
   </>
@@ -81,6 +83,7 @@ export function Machines() {
     <Section note={machines.length < 2 ? 'This is your only machine. Machines on your Tailscale network show up below, and you can add one with a code.' : undefined}>
       {cards.map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
     </Section>
+    <PairedDevices />
     {!net.unavailable && machines.length > 1 && <ClipboardAuto machineId={machines.find((machine) => machine.isLocal)?.machineId} />}
     {net.unavailable && <Section title="Your network"><Row title="Update this machine's daemon" description="It is older than your network features, so other machines can't be found from here yet. Update Kybern, then come back." /></Section>}
     {!net.unavailable && status?.enabled && <MachineSetupSection />}

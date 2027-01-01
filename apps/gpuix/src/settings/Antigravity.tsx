@@ -1,4 +1,4 @@
-// Settings › Agent providers › Antigravity (ADE-111). This computer's own login, two ways in: a Gemini API key first (the provider
+// Settings › Agents › Antigravity (ADE-111). This computer's own login, two ways in: a Gemini API key first (the provider
 // environment `GEMINI_API_KEY`, which the daemon keeps in its secret store), then its terminal login: Google sign-in through
 // `agy` in a terminal, behind the one-time notice, asked for by name. More Google accounts are added in Settings › Accounts,
 // each with a profile of its own.
@@ -14,7 +14,8 @@ import { useNav } from '../nav/store.ts'
 import { activeEnvironment } from '../shell/environment.ts'
 import { toast } from '../shell/toasts.tsx'
 import { updateProviderSettings, useAccounts } from '../usage/accounts.ts'
-import { Row, Section } from './controls.tsx'
+import { Row, SubRow } from './controls.tsx'
+import { AGENT_INSET } from './InstalledAgents.tsx'
 import { latestError, latestSettings, updateSettings, useSettings } from './store.ts'
 
 export function AntigravitySetup() {
@@ -56,8 +57,8 @@ export function AntigravitySetup() {
   }
 
   return (
-    <Section title="Antigravity">
-      <Row title="Use a Gemini API key" description={hasKey ? 'Saved on this machine.' : 'Paste a key from Google AI Studio. It stays on this machine.'}>
+    <>
+      <SubRow inset={AGENT_INSET}><Row title="Gemini API key" description={hasKey ? 'Saved on this machine.' : 'From Google AI Studio. It stays on this machine.'}>
         {hasKey ? (
           <Button testId="antigravity-key-remove" disabled={busy} onClick={() => void writeKey(null)}>Remove key</Button>
         ) : (
@@ -66,15 +67,15 @@ export function AntigravitySetup() {
             <Button testId="antigravity-key-save" variant="primary" busy={busy} disabled={busy || !key.trim()} onClick={() => void writeKey(key.trim())}>Save key</Button>
           </div>
         )}
-      </Row>
-      <Row title="Terminal login" description={signedIn ? (email ? `Signed in as ${email}` : 'Signed in') : 'Opens Antigravity in a terminal so you can finish in your browser.'}>
+      </Row></SubRow>
+      <SubRow inset={AGENT_INSET}><Row title="Google account" description={signedIn ? email ?? 'Signed in' : undefined}>
         <Button testId="antigravity-signin" variant={signedIn ? 'secondary' : 'primary'} onClick={() => signInTerminals('antigravity', [{ machineId: primaryId(), machine: activeEnvironment().name }])}>
           {signedIn ? 'Sign in again' : 'Sign in with Google'}
         </Button>
-      </Row>
-      <Row title="Kybern tools" description="Adds a kybern entry to Antigravity’s MCP servers.">
+      </Row></SubRow>
+      <SubRow inset={AGENT_INSET}><Row title="Kybern tools" description="Adds kybern to Antigravity’s own MCP servers.">
         <Switch aria-label="Kybern tools" testId="antigravity-kybern-tools" checked={toolsOn} onCheckedChange={(on) => void setTools(on)} />
-      </Row>
-    </Section>
+      </Row></SubRow>
+    </>
   )
 }

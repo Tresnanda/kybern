@@ -15,7 +15,8 @@ import { ThreadRequests } from '../transcript/Requests.tsx'
 import { ComposerView } from '../Composer.tsx'
 import { WorkRows, type RowContext } from '../transcript/rows.tsx'
 import { signInRows } from '../../../../packages/kybern-client/src/signIn.ts'
-import { AskDeadlineSection } from '../settings/primary.tsx'
+import { Section } from '../settings/controls.tsx'
+import { AskDeadlineRow } from '../settings/primary.tsx'
 import { setSettings } from '../settings/store.ts'
 import { onWindowKeyDown } from '../nav/keys.ts'
 import { applyProgress, forgetProgress } from './progress.ts'
@@ -152,7 +153,7 @@ function Fixture() {
     {acted && <div testId={`acted-${acted}`} style={{ width: 1, height: 1 }} />}
     {queued && <div testId="queued" style={{ width: 1, height: 1 }} />}
     <div style={{ display: 'flex', flexDirection: 'column', width: 700, alignSelf: 'center', paddingBottom: 24 }}>
-      {selected === 'records' ? <Records /> : selected === 'settings' ? <AskDeadlineSection /> : <ThreadRequests />}
+      {selected === 'records' ? <Records /> : selected === 'settings' ? <Section><AskDeadlineRow /></Section> : <ThreadRequests />}
       {!FORMS.has(selected) && selected !== 'records' && selected !== 'settings' && <ComposerView draftKey="fixture" currentThreadId={active.id} provider={active.provider} providers={[]} accounts={[]} mode="supervised" onModeChange={() => {}} catalogLoading={false} onReloadModels={async () => {}} onSend={async () => {}} />}
       <Label color={t.textTertiary} size={10}>Native fixture · all actions stay in memory</Label>
     </div>

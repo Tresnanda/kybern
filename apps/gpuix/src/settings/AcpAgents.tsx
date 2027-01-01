@@ -1,4 +1,4 @@
-// Settings › Agent providers: "More agents" and "Agents you can add" (#297 item 7; the agents speak the Agent Client
+// Settings › Agents: "More agents" and "Agents you can add" (#297 item 7; the agents speak the Agent Client
 // Protocol, a word the page doesn't use). Each added agent is one row: its name, where it stands in a few words, and at most one
 // fix (Update, Add key, Sign in, Install again, Fix command, Check again). Everything else (its command, every key, a sign-in
 // terminal, removing it) is in the row's ··· menu and opens under the row. The agents you can add list popular ones first,
@@ -35,11 +35,11 @@ import { Screen as TerminalScreen } from '../terminal/Terminal.tsx'
 import { PageBlock, Row, Section, SectionHeading } from './controls.tsx'
 import { useAcpIcons } from './acpIcons.ts'
 import { useResource } from './resource.ts'
-import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder, shortDescription } from './acpAgentsModel.ts'
+import { agentFacts, agentStatus, installFacts, installSteps, publisherName, registryOrder } from './acpAgentsModel.ts'
 import { RowDetail, RowTitle, RowValue } from './type.tsx'
 
-/** How many agents "Agents you can add" shows before "Show all". */
-const FIRST_PAGE = 6
+/** How many agents "Add an agent" shows before "Show all". */
+const FIRST_PAGE = 3
 /** How the daemon writes a value it keeps in the secret store (`kybern-secret:<name>`). */
 const SECRET_REFERENCE = 'kybern-secret:'
 
@@ -370,7 +370,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   </div>
 
   if (!grid || !registry.data || view) {
-    return <Section id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={search}>
+    return <Section id={anchor ? 'acp-agents' : undefined} title="Add an agent" accessory={search}>
       {view && <div key="problem" style={{ padding: 18 }}><ProblemRow tone="warning" title={view.title} body={view.body} detail={view.detail} primary={{ label: 'Try again', onClick: () => registry.refresh() }} testId="acp-registry-problem" /></div>}
       {!registry.data && <Row key="loading" title="Loading agents…" />}
       {registry.data && ordered.length === 0 && <Row key="none" title={searching ? `No agents match “${query.trim()}”` : 'No agents run on this computer yet'} />}
@@ -390,7 +390,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
   for (let i = 0; i < shown.length; i += GRID_COLUMNS) rows.push(shown.slice(i, i + GRID_COLUMNS))
   const card = { ...settingsCardStyle(t, g), borderRadius: 13 }
   return <>
-    <SectionHeading id={anchor ? 'acp-agents' : undefined} title="Agents you can add" accessory={search} />
+    <SectionHeading id={anchor ? 'acp-agents' : undefined} title="Add an agent" accessory={search} />
     {ordered.length === 0 && <PageBlock key="none"><div style={{ ...card, padding: 18, marginBottom: 30 }}><RowValue>No agents run on this computer yet</RowValue></div></PageBlock>}
     {rows.map((row, r) => <PageBlock key={`row-${r}`}><div style={{ display: 'flex', gap: 10, paddingBottom: 10 }}>
       {row.map((agent) => <div key={agent.id} testId={`acp-registry-${agent.id}`} style={{ ...card, display: 'flex', flexDirection: 'column', gap: 0, flexGrow: 1, flexBasis: 0, minWidth: 0, padding: 13 }}>
@@ -400,7 +400,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
         </div>
         <div style={{ paddingTop: 10 }}><RowTitle truncate>{agent.name}</RowTitle></div>
         {publisherName(agent) && <Label color={t.textTertiary} size={12} lineHeight={16} truncate>{publisherName(agent)!}</Label>}
-        <div style={{ paddingTop: 5, minHeight: 37 }}><RegistryLines agent={agent} compact /></div>
+        {(agent.looks_like || !agent.install) && <div style={{ paddingTop: 5 }}><RegistryLines agent={agent} compact /></div>}
         {own?.id === agent.id && <div style={{ paddingTop: 8 }}>{ownForm(agent)}</div>}
         {shownPending?.agent.id === agent.id && confirm}
       </div>)}
@@ -420,7 +420,7 @@ function Registry({ installed, onInstalled, anchor }: { installed: AcpAgentSumma
 function RegistryLines({ agent, compact }: { agent: AcpRegistryAgent; compact?: boolean }) {
   const t = useTheme()
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-    {agent.description && <RowDetail truncate={!compact} style={compact ? { lineClamp: 2 } : undefined}>{compact ? shortDescription(agent.description) : agent.description}</RowDetail>}
+    {agent.description && !compact && <RowDetail truncate>{agent.description}</RowDetail>}
     {agent.looks_like && <Label color={t.warning} size={12} lineHeight={16}>{`Not ${agent.looks_like}: only its name is similar. Check who publishes it.`}</Label>}
     {!agent.install && agent.unavailable_reason && <Label color={t.textTertiary} size={12} lineHeight={16}>{agent.allows_override ? 'Install it yourself first, then choose its program.' : agent.unavailable_reason}</Label>}
   </div>

@@ -117,7 +117,7 @@ export function Section({ id, title, accessory, note, noteTestId, children }: { 
       const first = i === 0
       const last = i === segments.length - 1
       const corners = { borderTopLeftRadius: first ? 12 : 0, borderTopRightRadius: first ? 12 : 0, borderBottomLeftRadius: last ? 12 : 0, borderBottomRightRadius: last ? 12 : 0 }
-      return <PageBlock key={`${base}:${isValidElement(row) && row.key != null ? row.key : i}`} enter={enter}><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: last ? 28 : 0 }}>
+      return <PageBlock key={`${base}:${isValidElement(row) && row.key != null ? row.key : i}`} enter={enter}><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: last ? 32 : 0 }}>
         <div style={{ ...card, ...corners, ...(framed ? { borderLeftWidth: 1, borderRightWidth: 1, borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0 } : {}), ...(t.scope === 'none' ? { overflow: 'hidden' as const } : {}) }}>
           {first && <GlassEdge radius={12} color={g.highlight} />}
           {/* Rows part with a hairline that starts where their text does. */}
@@ -149,6 +149,15 @@ export function SectionHeading({ id, title, accessory }: { id?: SettingsSectionI
 
 /** The radii just inside the 1 px border (absolute children are placed against the border box). */
 const insetCorners = (corners: Record<string, number>) => Object.fromEntries(Object.entries(corners).map(([key, radius]) => [key, Math.max(0, radius - 1)]))
+
+/** A row that belongs to the one above it (an agent's own settings): its text starts under that row's title, `inset` from the card's text edge. */
+export function SubRow({ inset, children }: { inset: number; children: ReactNode }) {
+  const c = useControls()
+  return <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', paddingLeft: inset }}>
+    <div style={{ position: 'absolute', left: 16 + inset, right: 16, top: 0, height: 1, backgroundColor: c.ink(0.07), pointerEvents: 'none' }} />
+    {children}
+  </div>
+}
 
 /** `shared`: the path of a setting the machines of a network share (`default_provider`); "Mixed" shows before the control, and a machine that
  * still has to take the change is named under the title.

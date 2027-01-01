@@ -68,7 +68,7 @@ try{
  writeFileSync(path.join(scratch,'notes-preferences.json'),JSON.stringify({globalHome:'shared'}))
  for(let i=0;i<100;i++){if((await a.getByTestId('settings-global-notes').textContent()).includes('Shared across environments'))break;await Bun.sleep(30)}
  assert.match(await a.getByTestId('settings-global-notes').textContent(),/Shared across environments/)
- await click('settings-tab-notifications');assert.match(await a.getByTestId('page-settings').textContent(), /OS notifications require the packaged Kybern GPUIX.app/);assert.equal(await a.getByTestId('settings-notification-access').count(),1)
+ await click('settings-tab-general');assert.match(await a.getByTestId('page-settings').textContent(), /Not available on this system/);assert.equal(await a.getByTestId('settings-notification-access').count(),1)
 // Accounts, Computer use, Integrations and the Add account sheet are checked against a real scratch daemon by `verify9a.ts`.
  if(!process.argv.includes('--about-only')) {
  await click('settings-tab-agents');await scroll(5000);await a.getByTestId('agent-setup-cursor').waitFor({timeoutMs:10000})

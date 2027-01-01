@@ -87,7 +87,7 @@ function AdvancedRow({ open, summary, label, testId, onToggle }: { open: boolean
   </div>
 }
 
-function VariantSection({ variant, active, save }: { variant: ThemeVariant; active: boolean; save: (apply: () => void) => void }) {
+function VariantSection({ variant, only, active, save }: { variant: ThemeVariant; /** The theme never changes, so its name would say nothing. */ only: boolean; active: boolean; save: (apply: () => void) => void }) {
   const prefs = useAppearance()
   const a11y = useAccessibilityDisplay()
   const unavailable = useBlurUnavailable()
@@ -116,8 +116,8 @@ function VariantSection({ variant, active, save }: { variant: ThemeVariant; acti
   const backdrop = DESKTOP_MATERIAL === 'dwm' ? (m.blur === null ? 'Mica' : 'Acrylic') : `Blur ${m.blur === null ? 'Auto' : m.blur}`
   const summary = `Sidebar ${m.sidebarOpacity}% · Content ${m.contentOpacity}% · Surface ${m.surfaceOpacity ?? SURFACE_DEFAULT[variant]}%${DESKTOP_MATERIAL === 'vibrancy' || DESKTOP_MATERIAL === 'dwm' ? ` · ${backdrop}` : ''}`
 
-  return <Section title={`${Name} theme`}>
-    <Row title="Window" description={active ? WINDOW_MATERIAL_DESCRIPTION : undefined} status={status}>
+  return <Section {...(only ? {} : { title: `${Name} theme` })}>
+    <Row title="Window" description={active && translucent && DESKTOP_MATERIAL !== 'vibrancy' && DESKTOP_MATERIAL !== 'dwm' ? WINDOW_MATERIAL_DESCRIPTION : undefined} status={status}>
       <Segmented testId={`settings-window-${variant}`} aria-label={`${Name} theme window material`} options={WINDOW_OPTIONS} value={m.material} onChange={(material) => { setDisclose(true); patch({ material: material as typeof m.material }) }} />
     </Row>
     {translucent && <div key="sidebar" paintTransform={rise}><Row title="Sidebar only" description="The conversation stays solid.">
@@ -170,7 +170,7 @@ function InterfaceSize() {
 
 function OneListRow() {
   const on = useOneList()
-  return <Row title="Show threads in one list" description="Newest first, instead of grouped by project.">
+  return <Row title="Show threads in one list">
     <Switch aria-label="Show threads in one list" testId="settings-one-list" checked={on} onCheckedChange={setOneList} />
   </Row>
 }
@@ -182,9 +182,10 @@ export function Appearance() {
   // `apply` is a `setAppearance` / `setWindowMaterial` call; both throw when the file cannot be written.
   const run = (apply: () => void) => { try { apply(); setError('') } catch (e) { setError(problemSentence(e, { action: 'save the appearance' })) } }
   const save = (patch: Parameters<typeof setAppearance>[0]) => run(() => setAppearance(patch))
-  const order: ThemeVariant[] = t.variant === 'dark' ? ['dark', 'light'] : ['light', 'dark']
+  // Both only while the system switches between them.
+  const order: ThemeVariant[] = prefs.theme !== 'system' ? [t.variant] : t.variant === 'dark' ? ['dark', 'light'] : ['light', 'dark']
   return <>
-    <PageBlock><div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 30 }}><GroupTitle style={{ paddingLeft: 16 }}>Theme</GroupTitle>
+    <PageBlock><div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 32 }}>
       <div style={{ display: 'flex', gap: 14 }}>{(['light', 'dark', 'system'] as const).map((value) => {
         const preview = { frame: value === 'dark' ? '#141415' : '#f7f7f8', text: value === 'system' ? '#929299' : value === 'dark' ? '#ededf0' : '#27272a' }
         return <div key={value} testId={`settings-theme-${value}`} tabIndex={0} aria-label={`${value} theme`} aria-pressed={prefs.theme === value} onClick={() => save({ theme: value })} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') save({ theme: value }) }} style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexBasis: 0, minWidth: 0, cursor: 'pointer' }}>
@@ -201,7 +202,7 @@ export function Appearance() {
       })}</div>
     </div></PageBlock>
     <InterfaceSize />
-    {order.map((variant) => <VariantSection key={variant} variant={variant} active={variant === t.variant} save={run} />)}
+    {order.map((variant) => <VariantSection key={variant} variant={variant} only={order.length === 1} active={variant === t.variant} save={run} />)}
     {error && <Label color={t.red}>{error}</Label>}
   </>
 }

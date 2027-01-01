@@ -159,7 +159,7 @@ function AddressForm({ close, chooser, busy, setBusy }: { close: () => void; cho
         {!!addressError && <ErrorText testId="environment-address-error">{addressError}</ErrorText>}</Field>
       <Field label="Pairing code"><TextField size="lg" width="100%" testId="environment-code" label="Pairing code" value={code} onChange={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setToken('') }} disabled={busy} placeholder="000000" onSubmit={() => void submit()} /></Field>
       <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" value={name} onChange={setName} disabled={busy} placeholder={usual || 'Dev server'} onSubmit={() => void submit()} /></Field>
-      <Hint>On the other machine, open Settings → Paired devices and choose Pair a device. For a server or VPS, run kybern pair over SSH.</Hint>
+      <Hint>On the other machine, open Settings → Machines and choose Pair a device. For a server or VPS, run kybern pair over SSH.</Hint>
       <Disclosure testId="environment-token-toggle" label="Use an existing device token" open={advanced} toggle={() => setAdvanced(!advanced)} />
       {advanced && <Field label="Device token"><TextField size="lg" width="100%" secure testId="environment-token" label="Device token" value={token} onChange={value => { setToken(value); setCode('') }} disabled={busy} placeholder="Device token" onSubmit={() => void submit()} /></Field>}
       {!!error && <AddMachineProblem error={error} loopback={isLoopback(address)} retry={() => void submit()} />}

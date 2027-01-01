@@ -1,15 +1,17 @@
 import { activeEnvironment } from '../shell/environment.ts'
 import { problemSentence } from '../problems/sentence.ts'
 import { AntigravitySetup } from './Antigravity.tsx'
-import { CompactionSection } from './Compaction.tsx'
-import { InstalledAgents } from './InstalledAgents.tsx'
+import { AutoCompactRow, IdleCompactionRow } from './Compaction.tsx'
+import { AUTO_COMPACT_HARNESSES } from '../../../../packages/kybern-client/src/compaction.ts'
+import { Notifications } from './Notifications.tsx'
+import { AGENT_INSET, InstalledAgents } from './InstalledAgents.tsx'
 import { AcpAgents } from './AcpAgents.tsx'
 import { load, save } from '../shell/persist.ts'
 import { useState, useSyncExternalStore } from 'react'
 import { globalNotesHome, setGlobalNotesHome, watchGlobalNotesHome } from '../notes/home.ts'
 import { PERMISSION_HINT, PERMISSION_LABEL } from '../shared/lib/format.ts'
 import { AUTONOMY_OPTIONS, WORKSPACE_OPTIONS, COORDINATOR_ROLES, COORDINATOR_SETTINGS_COPY as COPY, autonomyHint, effectiveCoordinatorSettings, withGlobalRoleDefault } from '../../../../packages/kybern-client/src/coordinatorSettings.ts'
-import type { OlderAfter, PermissionMode, ProviderKind, OrchestrationSettings, RoleDefault } from '../../../../packages/kybern-client/src/types.ts'
+import type { OlderAfter, PermissionMode, ProviderKind, ProviderStatus, OrchestrationSettings, RoleDefault } from '../../../../packages/kybern-client/src/types.ts'
 import { OLDER_AFTER_CHOICES, olderAfter } from '../../../../packages/kybern-client/src/older.ts'
 import { oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { ROTATION_COPY, rotationBudgetChoices } from '../../../../packages/kybern-client/src/rotation.ts'
@@ -22,7 +24,7 @@ import { Label, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { N } from '../nav/glyphs.ts'
 import { Chevron } from '../motion/Chevron.tsx'
-import { PageBlock, Row, Section, Select } from './controls.tsx'
+import { Row, Section, Select, SubRow } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { NumberField } from '../kit/NumberField.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -45,19 +47,19 @@ export function General() {
       <Row title="Default agent" shared="default_provider"><Select label="Default agent" testId="settings-default-agent" value={s.default_provider} onChange={(value) => void updateSettings({ default_provider: value as ProviderKind })} options={[...oneGrokBuild(providers, { current: s.default_provider }).map((p) => ({ value: p.kind, label: p.display_name, disabled: !p.available, mark: p.kind })), ...(providers.some((p) => p.kind === s.default_provider) ? [] : [{ value: s.default_provider, label: providerLabel(s.default_provider), mark: s.default_provider }])]} /></Row>
       <Row title="Default permissions" description={PERMISSION_HINT[s.default_permission_mode]} shared="default_permission_mode"><Select label="Default permissions" testId="settings-permissions" value={s.default_permission_mode} onChange={(value) => void updateSettings({ default_permission_mode: value as PermissionMode })} options={Object.entries(PERMISSION_LABEL).map(([value, label]) => ({ value, label }))} /></Row>
       <Row title="Use a worktree for new threads" description="Each thread gets its own branch and folder." shared="worktrees_default"><Switch aria-label="Use a worktree for new threads" testId="settings-worktrees" checked={s.worktrees_default} onCheckedChange={(worktrees_default) => void updateSettings({ worktrees_default })} /></Row>
-      <Row title="Remove worktrees of archived threads" description="Only clean, merged ones. Branches and conversations stay." shared="automatic_worktree_cleanup"><Switch aria-label="Remove worktrees of archived threads" testId="settings-cleanup" checked={s.automatic_worktree_cleanup ?? false} onCheckedChange={(automatic_worktree_cleanup) => void updateSettings({ automatic_worktree_cleanup })} /></Row>
     </Section>
     <Section title="Threads">
       <Row title="Generate thread titles" shared="generate_titles"><Switch aria-label="Generate thread titles" testId="settings-titles" checked={s.generate_titles} onCheckedChange={(generate_titles) => void updateSettings({ generate_titles })} /></Row>
-      {s.older_after !== undefined && <Row title="Move inactive threads to Done" description="Nothing is archived." shared="older_after"><Select label="Move inactive threads to Done" testId="settings-older-after" value={olderAfter(s)} onChange={(value) => void updateSettings({ older_after: value as OlderAfter })} options={[...OLDER_AFTER_CHOICES]} /></Row>}
-      <Row title="Tell agents about Kybern" description="So they can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
-      <Row title="Ask before closing while threads work" description="Agents keep going after the window closes."><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
+      {s.older_after !== undefined && <Row title="Move inactive threads to Done" shared="older_after"><Select label="Move inactive threads to Done" testId="settings-older-after" value={olderAfter(s)} onChange={(value) => void updateSettings({ older_after: value as OlderAfter })} options={[...OLDER_AFTER_CHOICES]} /></Row>}
+      <Row title="Remove worktrees of archived threads" description="Only clean, merged ones. Branches stay." shared="automatic_worktree_cleanup"><Switch aria-label="Remove worktrees of archived threads" testId="settings-cleanup" checked={s.automatic_worktree_cleanup ?? false} onCheckedChange={(automatic_worktree_cleanup) => void updateSettings({ automatic_worktree_cleanup })} /></Row>
+      <Row title="Ask before closing while threads work"><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
     </Section>
+    <Notifications />
     <Section title="Notes and files">
-      <Row title="Global notes" description="Switching never moves or deletes a note."><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row>
+      <Row title="Global notes"><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row>
       <OpenFilesRow />
       <WrapLinesRow />
-      <PreviewFolders />
+      {(s.preview_allowed_folders ?? []).length > 0 && <PreviewFolders key="preview" />}
     </Section>
   </>
 }
@@ -81,72 +83,74 @@ function PreviewFolders() {
   const t = useTheme()
   const { settings } = useSettings()
   const folders = settings?.preview_allowed_folders ?? []
-  return <Row title="Preview folders" description={folders.length > 0 ? 'Pages in these folders can open in Preview.' : 'Kybern asks the first time a page outside your projects opens.'}>{folders.length > 0 && <div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={tone(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div>}</Row>
+  return <Row title="Preview folders" description="Pages in these folders can open in Preview."><div testId="preview-folders" style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 320, maxWidth: '100%' }}>{folders.map((folder, index) => <div key={folder} testId={`preview-folder-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 28, paddingLeft: 10, paddingRight: 4, borderRadius: 6, backgroundColor: t.v('--color-background-elevated-secondary') }}><Label color={tone(t, 0.85)} size={11} lineHeight={16} font={FONT_MONO} truncate style={{ flexGrow: 1 }}>{startTruncate(folder)}</Label><Button testId={`preview-folder-remove-${index}`} size="sm" variant="ghost" label={`Remove ${folder}`} onClick={() => void updateSettings({ preview_allowed_folders: folders.filter((p) => p !== folder) })}>Remove</Button></div>)}</div></Row>
 }
 
 /** The desktop truncates the start of a path (`dir="rtl"`), so the folder's own name stays visible. */
 const startTruncate = (path: string, max = 34) => path.length > max ? `…${path.slice(path.length - max + 1)}` : path
 
+/** The agents first: each opens to its own settings. Below them, what holds for every agent. */
 export function Agents() {
-  const t = useTheme()
   const { settings: s } = useSettings()
   const providers = useNav((s) => s.providers)
+  if (!s) return null
+  return <>
+    <InstalledAgents providers={oneGrokBuild(providers, { current: s.default_provider }).filter((p) => p.kind !== 'acp')} customBinary={(kind) => !!s.providers[kind]?.binary} settingsOf={agentSettings} />
+    <AcpAgents />
+    <Section id="compaction" title="Threads">
+      <IdleCompactionRow />
+      <AskDeadlineRow />
+      <Row title="Tell agents about Kybern" description="So they can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
+    </Section>
+    <Section title="Updates">
+      <Row title="Update agents automatically" shared="auto_update_harnesses"><Switch aria-label="Update agents automatically" testId="settings-harness-updates" checked={s.auto_update_harnesses} onCheckedChange={(auto_update_harnesses) => void updateSettings({ auto_update_harnesses })} /></Row>
+      <Row title="Check for new versions" description="Once a day. Nothing about you is sent." shared="check_harness_versions"><Switch aria-label="Check for new versions" testId="settings-harness-versions" checked={s.check_harness_versions ?? true} onCheckedChange={(check_harness_versions) => void updateSettings({ check_harness_versions })} /></Row>
+    </Section>
+  </>
+}
+
+/** What one agent alone can set, as rows under its own (`InstalledAgents`). */
+const agentSettings = (provider: ProviderStatus) => [
+  provider.available && AUTO_COMPACT_HARNESSES.includes(provider.kind) && <AutoCompactRow key="compact" provider={provider} />,
+  provider.kind === 'omp' && <OmpProfiles key="profiles" />,
+  provider.kind === 'antigravity' && <AntigravitySetup key="antigravity" />,
+].filter((row) => !!row)
+
+/** Agents that start agents: the limits, then how the Coordinator works. */
+export function Delegation() {
+  const { settings: s } = useSettings()
   if (!s) return null
   const current = s.orchestration
   const effective = effectiveCoordinatorSettings(current, null)
   const change = (patch: Partial<OrchestrationSettings>) => void updateSettings({ orchestration: { ...latestSettings()!.orchestration, ...patch } })
   return <>
-    <Section title="Updates">
-      <Row title="Update harnesses automatically" description="Installed when the agent is idle." shared="auto_update_harnesses"><Switch aria-label="Update harnesses automatically" testId="settings-harness-updates" checked={s.auto_update_harnesses} onCheckedChange={(auto_update_harnesses) => void updateSettings({ auto_update_harnesses })} /></Row>
-      <Row title="Show when a harness has a new version" description="Checked once a day. Nothing about you is sent." shared="check_harness_versions"><Switch aria-label="Show when a harness has a new version" testId="settings-harness-versions" checked={s.check_harness_versions ?? true} onCheckedChange={(check_harness_versions) => void updateSettings({ check_harness_versions })} /></Row>
-      {!activeEnvironment().local && <Row title="Update the daemon automatically" description="Installed when nothing is running." shared="auto_update_daemon"><Switch aria-label="Update the daemon automatically" checked={s.auto_update_daemon} onCheckedChange={(auto_update_daemon) => void updateSettings({ auto_update_daemon })} /></Row>}
-      <DaemonUpdateRow />
-    </Section>
-    <OmpProfiles />
-    <Section title="Delegation">
-      <Row title="Active agents per thread" description="At the limit, a thread waits for one to finish." shared="orchestration"><NumberField label="Active agents per thread" testId="settings-max-agents" min={1} max={16} value={current.max_active_children} onCommit={(max_active_children) => change({ max_active_children })} /></Row>
+    <Section title="Limits">
+      <Row title="Active agents per thread" shared="orchestration"><NumberField label="Active agents per thread" testId="settings-max-agents" min={1} max={16} value={current.max_active_children} onCommit={(max_active_children) => change({ max_active_children })} /></Row>
       <Row title="Active agents per Coordinator"><NumberField label="Active agents per Coordinator" min={1} max={16} value={current.lead_max_children} onCommit={(lead_max_children) => change({ lead_max_children })} /></Row>
-      <Row title={ROTATION_COPY.settingTitle} description={ROTATION_COPY.settingDetail} shared="orchestration"><Select label={ROTATION_COPY.settingTitle} testId="settings-rotation-budget" compact value={String(effective.rotation_budget_tokens)} options={rotationBudgetChoices(effective.rotation_budget_tokens)} onChange={(v) => change({ rotation_budget_tokens: Number(v) })} /></Row>
       <Row title="Delegation depth" description="2 lets delegated agents delegate again."><NumberField label="Delegation depth" min={1} max={4} value={current.max_depth} onCommit={(max_depth) => change({ max_depth })} /></Row>
     </Section>
-    <CompactionSection />
-    <AskDeadlineSection />
-    <Section title={COPY.defaultsSection}>
+    <Section title={COPY.section}>
       <Row title={COPY.autonomy} description={autonomyHint(effective.lead_autonomy)}><Select label={COPY.autonomy} value={effective.lead_autonomy} options={AUTONOMY_OPTIONS} onChange={(v) => change({ lead_autonomy: v as OrchestrationSettings['lead_autonomy'] })} /></Row>
       <Row title={COPY.workspace}><Select label={COPY.workspace} value={effective.lead_workspace} options={WORKSPACE_OPTIONS} onChange={(v) => change({ lead_workspace: v as OrchestrationSettings['lead_workspace'] })} /></Row>
       <Row title={COPY.push} description={COPY.pushDetail}><Switch aria-label={COPY.push} checked={effective.lead_push_without_asking} onCheckedChange={(lead_push_without_asking) => change({ lead_push_without_asking })} /></Row>
-      <Row title={COPY.models} description="A project can override these in its Project tab." />
+      <Row title="Refresh its context at" description="Past this size it goes on in a fresh session with a handoff." shared="orchestration"><Select label={ROTATION_COPY.settingTitle} testId="settings-rotation-budget" compact value={String(effective.rotation_budget_tokens)} options={rotationBudgetChoices(effective.rotation_budget_tokens)} onChange={(v) => change({ rotation_budget_tokens: Number(v) })} /></Row>
+    </Section>
+    <Section title={COPY.models}>
       {COORDINATOR_ROLES.map(({ role, label }) => <RoleRow key={role} label={label} value={current.role_defaults?.[role]} onChange={(value) => void updateSettings({ orchestration: withGlobalRoleDefault(latestSettings()!.orchestration, role, value) })} />)}
     </Section>
     <CoordinatorMcpTools />
-    <InstalledAgents providers={oneGrokBuild(providers, { current: s.default_provider }).filter((p) => p.kind !== 'acp')} customBinary={(kind) => !!s.providers[kind]?.binary} />
-    <AcpAgents />
-    <AntigravitySetup />
   </>
 }
 
-/** Questions with a deadline (`kybern_ask_user`): whether agents may set one, and the longest wait. Never on approvals. */
-export function AskDeadlineSection() {
+/** Questions with a deadline (`kybern_ask_user`): whether agents may set one and the longest wait, in one choice. Never on approvals. */
+export function AskDeadlineRow() {
   const { settings: s } = useSettings()
   if (!s) return null
   const deadlines = s.ask_deadlines ?? ASK_DEADLINE_DEFAULTS
-  return (
-    <Section title="Questions">
-      <Row title="Let agents answer for you after a deadline" description="The default answer is sent when the countdown ends." shared="ask_deadlines"><Switch aria-label="Let agents answer for you after a deadline" testId="settings-ask-deadlines" checked={deadlines.enabled} onCheckedChange={(enabled) => void updateSettings({ ask_deadlines: { ...(latestSettings()!.ask_deadlines ?? ASK_DEADLINE_DEFAULTS), enabled } })} /></Row>
-      <Row title="Longest wait an agent can set"><Select label="Longest wait an agent can set" testId="settings-ask-deadline-max" value={String(deadlines.max_seconds)} disabled={!deadlines.enabled} options={askDeadlineOptions(deadlines.max_seconds)} onChange={(value) => void updateSettings({ ask_deadlines: { ...(latestSettings()!.ask_deadlines ?? ASK_DEADLINE_DEFAULTS), max_seconds: Number(value) } })} /></Row>
-    </Section>
-  )
-}
-
-function DaemonUpdateRow() {
- const t = useTheme()
- const info = useResource('daemon.info', {})
- const update = useResource('daemon_update.status', {}, !activeEnvironment().local)
- const [busy, setBusy] = useState(false)
- const [error, setError] = useState('')
- const status = update.data
- const act = async () => {setBusy(true);setError('');try {await getClient()!.call(status?.status === 'available' ? 'daemon_update.run' : 'daemon_update.check', {});update.refresh()} catch(e) {setError(problemSentence(e, { action: 'update the daemon' }))} finally {setBusy(false)}}
- return <Row title="Daemon" description={activeEnvironment().local ? 'Bundled with the app and updated with it.' : info.data ? `${info.data.hostname} · ${info.data.os} ${info.data.arch}` : '…'}><div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}><div style={{display:'flex',alignItems:'center',gap:12}}><RowValue>{info.data?.version??'…'}</RowValue>{!activeEnvironment().local && <Button testId="settings-daemon-check" disabled={busy} onClick={()=>void act()}>{busy?'Checking…':status?.status==='available'&&status.latest_version?`Update to ${status.latest_version}`:'Check for updates'}</Button>}</div>{error&&<Label color={t.red} size={12}>{error}</Label>}</div></Row>
+  const choose = (value: string) => void updateSettings({ ask_deadlines: { ...(latestSettings()!.ask_deadlines ?? ASK_DEADLINE_DEFAULTS), ...(value === 'never' ? { enabled: false } : { enabled: true, max_seconds: Number(value) }) } })
+  return <Row title="Let agents go on without your answer" description="They take the default answer of a question once its time is up." shared="ask_deadlines">
+    <Select label="Let agents go on without your answer" testId="settings-ask-deadlines" value={deadlines.enabled ? String(deadlines.max_seconds) : 'never'} options={[{ value: 'never', label: 'Never' }, ...askDeadlineOptions(deadlines.max_seconds).map((option) => ({ ...option, label: `Within ${option.label}` }))]} onChange={choose} />
+  </Row>
 }
 
 function RoleRow({ label, value, onChange }: { label: string; value?: RoleDefault; onChange: (value: RoleDefault | null) => void }) {
@@ -166,7 +170,6 @@ function OmpProfiles() {
   const { settings: s } = useSettings()
   const projects = useApp((s) => s.projects)
   const [project, setProject] = useState(projects[0]?.path ?? '')
-  const [expanded, setExpanded] = useState(false)
   if (!s) return null
   const omp = s.providers.omp ?? { env: {} }
   const save = (value: string, project?: string) => {
@@ -177,7 +180,10 @@ function OmpProfiles() {
     else { if (value) next.env.OMP_PROFILE = value; else delete next.env.OMP_PROFILE }
     void updateSettings({ providers: { ...settings.providers, omp: next } })
   }
-  return <Section title="OMP profiles"><Row title="Default profile for new chats"><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row>{projects.length > 0 && <><div testId="omp-project-overrides" tabIndex={0} onClick={()=>setExpanded(!expanded)} onKeyDown={e=>{if(e.key==='enter'||e.key==='space')setExpanded(!expanded)}} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:16}}><RowTitle>Project overrides</RowTitle><Chevron open={expanded} source={N.chevronDown} turn={180} duration={0.25} size={14} color={t.textSecondary} /></div>{expanded&&<Row title="Project" description="Also applies to this project’s worktrees."><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Use default above" onSave={(value) => save(value, project)} /></div></Row>}</>}</Section>
+  return <>
+    <SubRow inset={AGENT_INSET}><Row title="Profile"><ProfileField key={`default:${omp.env.OMP_PROFILE}`} value={omp.env.OMP_PROFILE} inherit="Use environment" onSave={(value) => save(value)} /></Row></SubRow>
+    {projects.length > 0 && <SubRow inset={AGENT_INSET}><Row title="Profile for one project"><div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><Select label="Choose project" testId="omp-project-overrides" value={project} onChange={setProject} options={projects.map((p) => ({ value: p.path, label: p.name }))} /><ProfileField key={`${project}:${omp.project_profiles?.[project]}`} value={omp.project_profiles?.[project]} inherit="Same as above" onSave={(value) => save(value, project)} /></div></Row></SubRow>}
+  </>
 }
 
 export { About } from './About.tsx'

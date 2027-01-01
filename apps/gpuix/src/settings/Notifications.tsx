@@ -1,4 +1,4 @@
-// Settings › Notifications (desktop `SettingsScreen.tsx` `Notifications` and
+// Settings › General › Notifications (desktop `SettingsScreen.tsx` `Notifications` and
 // `NotificationSettings`): the daemon's agent-notification switch, and access
 // to system notifications: macOS for the packaged app, the toast and freedesktop services elsewhere (`native/notifications.ts`).
 import { toastProblem } from '../problems/toast.ts'
@@ -24,9 +24,10 @@ export function Notifications() {
     } catch (e) { toastProblem(e, { action: 'send the notification' }) }
     finally { setBusy(false) }
   }
-  const description = permission === 'granted' ? 'System alerts appear when Kybern is in the background.' : permission === 'denied' ? 'Allow Kybern notifications in system settings, then try again.' : permission === 'unsupported' ? "System notifications aren't available in this environment. In-app alerts still work." : 'Enable access to receive alerts outside Kybern.'
-  return <Section>
-    <Row title="Show agent notifications" description="When work finishes, fails, or needs your input." shared="notifications"><Switch aria-label="Show agent notifications" testId="settings-notifications" checked={settings?.notifications ?? false} onCheckedChange={(notifications) => void updateSettings({ notifications })} /></Row>
-    <Row title="Notification access" description={description}><Button testId="settings-notification-access" disabled={busy || permission === 'unsupported'} onClick={() => void test()}>{permission === 'granted' ? 'Send test notification' : 'Enable notifications'}</Button></Row>
+  const description = permission === 'denied' ? 'Allow Kybern notifications in system settings, then try again.' : permission === 'unsupported' ? 'Not available on this system. Alerts still show in Kybern.' : 'Enable access to receive alerts outside Kybern.'
+  return <Section title="Notifications">
+    <Row title="Notify when an agent finishes, fails or needs you" shared="notifications"><Switch aria-label="Notify when an agent finishes, fails or needs you" testId="settings-notifications" checked={settings?.notifications ?? false} onCheckedChange={(notifications) => void updateSettings({ notifications })} /></Row>
+    {/* Only while the system keeps the alerts from showing. */}
+    {settings?.notifications && permission !== 'granted' && <Row title="Notification access" description={description}>{permission !== 'unsupported' && <Button testId="settings-notification-access" disabled={busy} onClick={() => void test()}>Enable notifications</Button>}</Row>}
   </Section>
 }

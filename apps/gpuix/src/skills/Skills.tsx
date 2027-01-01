@@ -124,8 +124,11 @@ function Folders({ view }: { view: SkillsNetworkView }) {
   const t = useTheme()
   const self = view.machines.find((machine) => machine.is_self)
   const count = (home: string) => view.skills.filter((skill) => skill.machines.some((on) => on.machine_id === self?.id && on.copies.some((copy) => copy.home === home && !copy.linked_to))).length
+  // Every folder only while there is no skill yet, to say where one goes.
+  const made = SKILL_HOMES.filter((home) => self?.homes?.find((item) => item.home === home)?.exists !== false)
+  const homes = view.skills.length && made.length ? made : SKILL_HOMES
   return <Section title="Skill folders" note="Project skills live in each repository and travel with git, so they aren’t listed here.">
-    {SKILL_HOMES.map((home) => {
+    {homes.map((home) => {
       const info = self?.homes?.find((item) => item.home === home)
       const n = count(home)
       return <div key={home} testId={`skills-folder-${home}`} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>

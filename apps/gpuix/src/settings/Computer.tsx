@@ -93,13 +93,13 @@ export function ComputerUse() {
   const update = (patch: Partial<NonNullable<typeof computer>>) => void updateSettings({ computer_use: { enabled, foreground: 'ask', ...latestSettings()?.computer_use, ...patch } })
   const needsInstallMessage = status?.checks.find((check) => !check.ok && INSTALL_CHECKS.includes(check.name))?.message
   return <>
-    <Section title="Access" note={`Full access never asks. Approve for me asks only before using your cursor. ${safetyNote(os)}`}>
+    <Section {...(enabled ? { note: `Full access never asks. Approve for me asks only before using your cursor. ${safetyNote(os)}` } : {})}>
       <Row title={`Let agents use apps on ${where}`} description="You approve each app the first time a thread uses it." status={readiness}><Switch testId="computer-enabled" aria-label={`Let agents use apps on ${where}`} checked={enabled} onCheckedChange={(checked) => update({ enabled: checked })} /></Row>
-      <Row title="Your cursor and keyboard" description="Whether agents may take over when a step needs the real cursor."><Select testId="computer-foreground" label="Your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>
-      {driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Can use over 1 GB of memory."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
-      <Row title="Apps allowed without asking" description={allowed.length ? 'They still ask before taking over your cursor.' : 'Choose “Always allow” when an agent asks to use an app.'}>
-        {allowed.length > 0 && <div testId="computer-allowed" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, maxWidth: 320 }}>{allowed.map((app) => <AllowedApp key={app} app={app} onRemove={() => update({ always_allowed_apps: allowed.filter((item) => item !== app) })} />)}</div>}
-      </Row>
+      {enabled && <Row title="Take over your cursor and keyboard"><Select testId="computer-foreground" label="Take over your cursor and keyboard" value={computer?.foreground ?? 'ask'} onChange={(foreground) => update({ foreground: foreground as 'ask' | 'never' })} options={[{ value: 'ask', label: 'Ask first' }, { value: 'never', label: 'Never' }]} /></Row>}
+      {enabled && driver === 'cua_driver' && <Row title="Show the agent’s cursor" description="Can use over 1 GB of memory."><Switch testId="computer-cursor" aria-label="Show the agent’s cursor" checked={computer?.show_cursor ?? false} onCheckedChange={(checked) => update({ show_cursor: checked })} /></Row>}
+      {allowed.length > 0 && <Row title="Apps allowed without asking" description="They still ask before taking over your cursor.">
+        <div testId="computer-allowed" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6, maxWidth: 320 }}>{allowed.map((app) => <AllowedApp key={app} app={app} onRemove={() => update({ always_allowed_apps: allowed.filter((item) => item !== app) })} />)}</div>
+      </Row>}
     </Section>
     <Section title="Setup">
       {status && offered.length > 1 && <Row title="Driver" description={driverHint(os, true)}>
@@ -113,7 +113,6 @@ export function ComputerUse() {
       {permissions && <Row title="Screen Recording" description={`Lets ${holder} take screenshots of app windows.`}><PermissionState state={status.screen_recording} />{driver === 'agent_desktop' && status.screen_recording !== 'granted' && <Button testId="computer-open-screen" size="sm" onClick={() => openPane(PANE_SCREEN, 'Privacy & Security › Screen & System Audio Recording')}>Open Screen Recording</Button>}</Row>}
       {missingPermission && <Row title="" description={`${holder} asks macOS for both permissions. This page updates when they’re on.`}><Button testId="computer-grant" variant="primary" disabled={busy !== null} onClick={() => void run('grant_permissions')}>Grant access</Button></Row>}
       {!enabled && !!status?.installed && !needsInstall && <Row title="" description={os === 'macos' ? `Turn on computer use to check ${holder}’s permissions.` : 'Turn on computer use to check that it works here.'} />}
-      {os === 'linux' && !!status?.session && <Row title="Display session" description={status.session} />}
       {os !== 'macos' && !!status?.installed && status.checks.filter((check) => !['installed', 'enabled'].includes(check.name)).map((check) => <CheckRow key={check.name} check={check} />)}
       {os === 'macos' && problems.map((check) => <Row key={check.name} title="" description={check.message} status={check.fix ?? undefined} />)}
       {os !== 'macos' && !status?.installed && problems.map((check) => <Row key={check.name} title="" description={check.message} status={check.fix ?? undefined} />)}

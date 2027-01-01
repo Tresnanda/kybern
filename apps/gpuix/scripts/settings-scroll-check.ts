@@ -1,6 +1,6 @@
-// On-screen check of Settings → Agent providers (issue #309 and the scroll jump): with the page scrolled mid-way, toggling a
+// On-screen check of Settings (issue #309 and the scroll jump): with the page scrolled mid-way, toggling a
 // switch, changing a select and pressing "Check for updates" leave the scroll position exactly where it was, and "Change in
-// Settings" on the idle-compaction notice lands on the Compaction section, with and without the optional sections above it.
+// Settings" on the idle-compaction notice lands on the section that has it, with and without the optional rows above it.
 // The full app runs against a mocked daemon that answers a write a little late, like a real one, and re-reads harness
 // updates; the settings document comes from a scratch `kybernd` (`--kybernd`, KYBERND, else `kybernd` on PATH).
 //
@@ -11,7 +11,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { KybernClient } from '../../../packages/kybern-client/src/client.ts'
 import { PROTOCOL_VERSION } from '../../../packages/kybern-client/src/types.ts'
-import { rotationBudgetChoices } from '../../../packages/kybern-client/src/rotation.ts'
 import { capture, launch, near, outputDir, pngPixels, sample, scratchDataDir, settled, step, type Fixture } from '../native/check-harness.ts'
 
 const out = outputDir('settings-scroll')
@@ -89,7 +88,7 @@ function mockDaemon(initial: Record<string, any>): Mock {
 
 type Sample = { y: number; offset: [number, number] | null }
 
-/** Settings → Agent providers in the full app against the mocked daemon: three clicks mid-page, none of which may move it. */
+/** General, Agents and About in the full app against the mocked daemon: clicks mid-page, none of which may move it. */
 async function clicks(settings: Record<string, any>, theme: string) {
   const mock = mockDaemon(settings)
   const scratch = mkdtempSync(path.join(scratchDataDir(), 'settings-scroll-'))
@@ -125,39 +124,43 @@ async function clicks(settings: Record<string, any>, theme: string) {
   try {
     await a.getByTestId('app-ready').waitFor({ timeoutMs: 60_000 })
     await a.getByTestId('rail-settings').click()
-    await a.getByTestId('settings-tab-agents').waitFor({ timeoutMs: 10_000 })
-    for (let i = 0; i < 20 && !(await a.getByTestId('settings-max-agents').count()); i++) { await a.getByTestId('settings-tab-agents').click(); await Bun.sleep(250) }
-    await a.getByTestId('settings-max-agents').waitFor({ timeoutMs: 10_000 })
+    await a.getByTestId('settings-tab-general').waitFor({ timeoutMs: 10_000 })
+    for (let i = 0; i < 20 && !(await a.getByTestId('settings-cleanup').count()); i++) { await a.getByTestId('settings-tab-general').click(); await Bun.sleep(250) }
+    await a.getByTestId('settings-cleanup').waitFor({ timeoutMs: 10_000 })
     await Bun.sleep(600)
 
     await step(`${theme}: a switch mid-page keeps the scroll position`, async () => {
-      await wheelTo('settings-ask-deadlines', 420)
+      await wheelTo('settings-cleanup', 420)
       const writes = mock.writes()
-      await still('switch', 'settings-ask-deadlines', () => a.getByTestId('settings-ask-deadlines').click())
+      await still('switch', 'settings-cleanup', () => a.getByTestId('settings-cleanup').click())
       assert.equal(mock.writes(), writes + 1, 'the switch saved')
     })
     await step(`${theme}: a select mid-page keeps the scroll position`, async () => {
-      await wheelTo('settings-rotation-budget', 380)
-      const choice = rotationBudgetChoices(null).find((c) => c.value !== String(settings.orchestration?.rotation_budget_tokens ?? 200_000))!.value
-      await still('select', 'settings-rotation-budget', async () => {
-        await a.getByTestId('settings-rotation-budget').click()
-        await a.getByTestId(`settings-rotation-budget-${choice}`).waitFor({ timeoutMs: 3000 })
-        await a.getByTestId(`settings-rotation-budget-${choice}`).click()
+      await wheelTo('settings-permissions', 380)
+      const choice = settings.default_permission_mode === 'auto' ? 'supervised' : 'auto'
+      await still('select', 'settings-permissions', async () => {
+        await a.getByTestId('settings-permissions').click()
+        await a.getByTestId(`settings-permissions-${choice}`).waitFor({ timeoutMs: 3000 })
+        await a.getByTestId(`settings-permissions-${choice}`).click()
       })
       await capture(f, path.join(out, `select-${theme}.png`))
     })
     await step(`${theme}: two quick switches both save, and the page stays put`, async () => {
-      await wheelTo('settings-ask-deadlines', 420)
+      await wheelTo('settings-cleanup', 420)
       const writes = mock.writes()
-      await still('two switches', 'settings-ask-deadlines', async () => {
-        await a.getByTestId('settings-ask-deadlines').click()
-        await a.getByTestId('settings-ask-deadlines').click()
+      await still('two switches', 'settings-cleanup', async () => {
+        await a.getByTestId('settings-cleanup').click()
+        await a.getByTestId('settings-cleanup').click()
       })
       assert.equal(mock.writes(), writes + 2, 'the second click was not dropped while the first saved')
     })
     await step(`${theme}: "Check for updates" keeps the scroll position`, async () => {
+      await a.getByTestId('settings-tab-agents').click()
+      await a.getByTestId('agent-open-codex').waitFor({ timeoutMs: 10_000 })
+      await a.getByTestId('agent-open-codex').click()
       await wheelTo('agent-check-codex', 420)
       await still('check for updates (agent)', 'agent-check-codex', () => a.getByTestId('agent-check-codex').click(), 2500)
+      await a.getByTestId('settings-tab-about').click()
       await wheelTo('settings-daemon-check', 420)
       await still('check for updates (daemon)', 'settings-daemon-check', () => a.getByTestId('settings-daemon-check').click(), 1500)
     })
@@ -167,7 +170,7 @@ async function clicks(settings: Record<string, any>, theme: string) {
   } finally { await f.close(); mock.stop(); rmSync(scratch, { recursive: true, force: true }) }
 }
 
-/** "Change in Settings" on the idle-compaction notice opens Agent providers with Compaction at the top, tinted once. */
+/** "Change in Settings" on the idle-compaction notice opens Agents with its section at the top, tinted once. */
 async function landing(settings: Record<string, any>, theme: string, optional: boolean, reduced: boolean) {
   const label = `${theme}, ${optional ? 'with' : 'without'} the optional rows${reduced ? ', Reduce Motion' : ''}`
   const scratch = mkdtempSync(path.join(scratchDataDir(), 'settings-landing-'))
@@ -198,7 +201,7 @@ async function landing(settings: Record<string, any>, theme: string, optional: b
       } else if (seen || (reduced && Date.now() - start > 2500)) break
       await Bun.sleep(20)
     }
-    await step(`${label}: Compaction is at the top of Agent providers`, async () => {
+    await step(`${label}: the section is at the top of Agents`, async () => {
       await a.getByTestId('settings-section-compaction').waitFor({ timeoutMs: 10_000 })
       const page = await a.getByTestId('page-settings').bounds()
       const header = await settled(() => a.getByTestId('settings-section-compaction').bounds().catch(() => null), (b) => !!b && Math.abs(b.y - page.y) <= 1, 3000)

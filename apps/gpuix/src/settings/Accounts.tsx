@@ -125,7 +125,7 @@ export function Accounts() {
     </div></PageBlock>}
     {!current && !loading && outdated.length > 0 && <OutdatedMachinesCard machines={outdated} />}
     <SharedSignIns view={view} pending={pending?.kind === 'stop-sharing' ? pending : null} onPending={setPending} onClose={close} />
-    {missing.length > 0 && <PageBlock><div testId="accounts-notes" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', paddingBottom: 30 }}><Note>{`${list(missing.map((p) => p.display_name))} ${missing.length === 1 ? 'isn’t' : 'aren’t'} installed. Set ${missing.length === 1 ? 'it' : 'them'} up in `}</Note><TextLink testId="accounts-agent-providers" onClick={() => openSettingsTab('agents')}>Agent providers</TextLink><Note>.</Note></div></PageBlock>}
+    {missing.length > 0 && <PageBlock><div testId="accounts-notes" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', paddingBottom: 30 }}><Note>{`${list(missing.map((p) => p.display_name))} ${missing.length === 1 ? 'isn’t' : 'aren’t'} installed. Set ${missing.length === 1 ? 'it' : 'them'} up in `}</Note><TextLink testId="accounts-agent-providers" onClick={() => openSettingsTab('agents')}>Agents</TextLink><Note>.</Note></div></PageBlock>}
   </>
 }
 

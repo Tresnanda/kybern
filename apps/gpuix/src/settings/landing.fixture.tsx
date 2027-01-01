@@ -1,6 +1,6 @@
 // Standalone native fixture for #309: the idle-compaction notice's "Change in Settings" opening the real Settings page on
-// Agent providers at the Compaction section. No daemon connection. `LANDING_OPTIONAL=1` adds what may sit above
-// Compaction (a project, so OMP profiles gets its "Project overrides" row, and a fifth agent with its own threshold).
+// Agents at the section that has it. No daemon connection. `LANDING_OPTIONAL=1` adds what may sit above it (a fourth agent, and
+// a project for its profiles). The window is low, so the section has to scroll to reach the top; `LANDING_HEIGHT` sets another.
 // Run through @gpuix/react/automation with GPUIX_BACKGROUND=1 (`scripts/settings-scroll-check.ts`).
 import '../native/local-build.ts'
 import { render } from '@gpuix/react'
@@ -37,6 +37,6 @@ function Fixture() {
 }
 
 setWindowWidth(1200)
-render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Settings landing', width: 1200, height: 820, focus: false, onKeyDown: onWindowKeyDown })
+render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Settings landing', width: 1200, height: Number(process.env.LANDING_HEIGHT ?? 420), focus: false, onKeyDown: onWindowKeyDown })
 process.stdin.on('end', () => process.exit(0))
 process.stdin.on('close', () => process.exit(0))

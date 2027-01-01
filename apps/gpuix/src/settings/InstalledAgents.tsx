@@ -1,6 +1,6 @@
-// Settings › Agent providers › Installed agents. Each row says what is true now: where the agent runs from (or why it can't
-// run), when its update was last checked, and the one action that applies. Nothing here claims a state it hasn't read.
-import { useEffect, useState } from 'react'
+// Settings › Agents: the installed agents. A row says what someone has to know now (why an agent can't run, a new version, a
+// failed update) with the one action that applies, and opens to that agent's own settings, its program and its update check.
+import { useEffect, useState, type ReactNode } from 'react'
 import { loadHarnessUpdates, updateHarnesses, updateOnAllMachines, useHarnessUpdates } from '../harnessUpdates/store.ts'
 import { useNetwork } from '../machines/network.ts'
 import { machineHub } from '../machines/index.ts'
@@ -17,13 +17,17 @@ import { Label, useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { AgentTile } from '../kit/AgentTile.tsx'
-import { Row, Section } from './controls.tsx'
-import { RowDetail, RowValue } from './type.tsx'
+import { Chevron } from '../motion/Chevron.tsx'
+import { Row, Section, SubRow } from './controls.tsx'
+import { RowDetail, RowTitle, RowValue } from './type.tsx'
 
 /** While an update waits or runs, its status is re-read on this interval; otherwise the list is read once. */
 const BUSY_POLL_MS = 2000
+const TILE = 28
+/** Where the text of an agent's own rows starts: under its name. */
+export const AGENT_INSET = TILE + 12
 
-export function InstalledAgents({ providers, customBinary }: { providers: ProviderStatus[]; customBinary: (kind: ProviderKind) => boolean }) {
+export function InstalledAgents({ providers, customBinary, settingsOf }: { providers: ProviderStatus[]; customBinary: (kind: ProviderKind) => boolean; settingsOf?: (provider: ProviderStatus) => ReactNode[] }) {
   const records = useHarnessUpdates((s) => s.records)
   const updating = useHarnessUpdates((s) => s.starting)
   const allMachines = useHarnessUpdates((s) => s.allMachines)
@@ -51,10 +55,10 @@ export function InstalledAgents({ providers, customBinary }: { providers: Provid
     ? <Button testId="agents-update-all-machines" size="sm" busy={allMachines} disabled={allMachines} onClick={() => void updateOnAllMachines(nameOf, machineHub().localMachineId)}>Update on all machines</Button>
     : null
   return (
-    <Section title="Installed agents" accessory={everywhere}>
+    <Section {...(everywhere ? { title: 'Installed', accessory: everywhere } : {})}>
       {providers.map((provider) => {
         const record = records.find((item) => item.kind === provider.kind)
-        return <AgentRow key={provider.kind} provider={provider} record={record} customBinary={customBinary(provider.kind)}
+        return <AgentRow key={provider.kind} provider={provider} record={record} customBinary={customBinary(provider.kind)} settings={settingsOf?.(provider) ?? []}
           failure={failure?.kind === provider.kind ? failure.text : null}
           checkable={canCheckForUpdates(provider, record, customBinary(provider.kind))}
           updatable={canUpdateNow(provider, record, customBinary(provider.kind))}
@@ -65,17 +69,19 @@ export function InstalledAgents({ providers, customBinary }: { providers: Provid
   )
 }
 
-function AgentRow({ provider, record, customBinary, failure, checkable, updatable, starting, anyStarting, onCheck, onUpdate }: {
-  provider: ProviderStatus; record: HarnessUpdate | undefined; customBinary: boolean; failure: string | null
+function AgentRow({ provider, record, customBinary, settings, failure, checkable, updatable, starting, anyStarting, onCheck, onUpdate }: {
+  provider: ProviderStatus; record: HarnessUpdate | undefined; customBinary: boolean; settings: ReactNode[]; failure: string | null
   checkable: boolean; updatable: boolean; starting: boolean; anyStarting: boolean; onCheck: () => void; onUpdate: () => void
 }) {
   const t = useTheme()
-  // The first line: where it runs from, or why it can't run.
-  const state = provider.available
-    ? provider.binary_path ? <RowDetail font={FONT_MONO} truncate>{startTruncate(provider.binary_path)}</RowDetail> : null
-    : <RowDetail>{(provider.unavailable_reason && plainSentence(provider.unavailable_reason)) ?? 'Not found on this machine.'}</RowDetail>
+  const [open, setOpen] = useState(false)
+  const state = provider.available ? null : <RowDetail>{(provider.unavailable_reason && plainSentence(provider.unavailable_reason)) ?? 'Not found on this machine.'}</RowDetail>
   const note = discoveryNote(provider)
   const update = failure ? { text: failure, tone: 'warning' as const } : provider.available ? updateLine(record) : null
+  // "Up to date" is for who looks: it stands with the update check inside. The closed row speaks up only for news; while it is open
+  // the check says everything itself, so a running check never moves the rows.
+  const old = !failure && (record?.status === 'current' || record?.status === 'updated' || record?.status === 'unsupported') && !updatable
+  const quiet = old || (open && checkable && !updatable)
   const running = record?.status === 'waiting' || record?.status === 'updating'
   const detail = failure ? null : failureDetail(record)
   const [details, setDetails] = useState(false)
@@ -84,26 +90,39 @@ function AgentRow({ provider, record, customBinary, failure, checkable, updatabl
   const setup = wanted && agentPlan(provider.kind, wanted, true) ? wanted : null
   // Trailing: the version it reports; "Not installed" when no binary was found and there is no Install to say so.
   const trailing = provider.version ?? (provider.available || provider.binary_path || setup ? null : 'Not installed')
-  return (
-    <Row title={provider.display_name} lead={<div style={{ display: 'flex', paddingRight: 4, opacity: provider.available ? 1 : 0.55 }}><AgentTile name={provider.display_name} kind={provider.kind} size={40} /></div>} description={
-      <div testId={`agent-row-${provider.kind}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-        {state}
-        {note && <RowDetail>{note}</RowDetail>}
-        {update && <RowDetail color={update.tone === 'warning' ? t.warning : t.textTertiary}>{update.text}</RowDetail>}
-        {detail && (details
-          ? <div testId={`agent-failure-detail-${provider.kind}`}><RowDetail font={FONT_MONO} style={{ maxWidth: 451, userSelect: 'text' }}>{detail}</RowDetail></div>
-          : <Button testId={`agent-failure-details-${provider.kind}`} size="sm" variant="ghost" onClick={() => setDetails(true)} style={{ alignSelf: 'flex-start', marginLeft: -8 }}>Show details</Button>)}
+  const inside: ReactNode[] = [
+    ...settings,
+    provider.binary_path && <SubRow key="program" inset={AGENT_INSET}><Row title="Program"><RowValue font={FONT_MONO} truncate style={{ userSelect: 'text' }}>{startTruncate(provider.binary_path, 44)}</RowValue></Row></SubRow>,
+    checkable && !updatable && <SubRow key="update" inset={AGENT_INSET}><Row title="Updates" {...(update ? { description: <RowDetail color={update.tone === 'warning' ? t.warning : t.textTertiary}>{update.text || 'Updating…'}</RowDetail> } : {})}>
+      <Button testId={`agent-check-${provider.kind}`} disabled={anyStarting || running} busy={starting || running} onClick={onCheck}>
+        {running ? (record?.status === 'waiting' ? 'Waiting…' : 'Updating…') : starting ? 'Checking…' : 'Check now'}
+      </Button>
+    </Row></SubRow>,
+  ].filter((row) => !!row)
+  const toggle = () => setOpen((value) => !value)
+  const opens = inside.length > 0
+  return <div style={{ display: 'flex', flexDirection: 'column' }}>
+    {/* The press area and the buttons stand side by side: Update now must not open the row. */}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, paddingRight: 16, ...(opens ? { hover: { backgroundColor: t.hover } } : {}) }}>
+      <div testId={`agent-open-${provider.kind}`} {...(opens ? { role: 'button', tabIndex: 0, 'aria-label': `${provider.display_name} settings`, 'aria-expanded': open, onClick: toggle, onKeyDown: (e: { key?: string }) => { if (e.key === 'enter' || e.key === 'space') toggle() } } : {})}
+        style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0, alignSelf: 'stretch', paddingLeft: 16, paddingTop: 10, paddingBottom: 10, ...(opens ? { cursor: 'pointer', focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } } : {}) }}>
+        <div style={{ display: 'flex', flexShrink: 0, opacity: provider.available ? 1 : 0.55 }}><AgentTile name={provider.display_name} kind={provider.kind} size={TILE} /></div>
+        <div testId={`agent-row-${provider.kind}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          <RowTitle truncate>{provider.display_name}</RowTitle>
+          {state}
+          {note && <RowDetail>{note}</RowDetail>}
+          {update && !quiet && <RowDetail color={update.tone === 'warning' ? t.warning : t.textTertiary}>{update.text}</RowDetail>}
+          {detail && details && <div testId={`agent-failure-detail-${provider.kind}`}><RowDetail font={FONT_MONO} style={{ maxWidth: 451, userSelect: 'text' }}>{detail}</RowDetail></div>}
+        </div>
+        {trailing && <RowValue color={t.textTertiary} style={{ flexShrink: 0 }}>{trailing}</RowValue>}
       </div>
-    }>
-      {trailing && <RowValue>{trailing}</RowValue>}
+      {detail && !details && <Button testId={`agent-failure-details-${provider.kind}`} size="sm" variant="ghost" onClick={() => setDetails(true)}>Show details</Button>}
       {setup && <Button testId={`agent-setup-${provider.kind}`} onClick={() => void setUpAgent(provider.kind, setup, { done: () => void loadProviders(true) }).catch(() => {})}>{setup === 'install' ? 'Install' : 'Update'}</Button>}
-      {updatable && !running
-        ? <Button testId={`agent-update-${provider.kind}`} disabled={anyStarting || starting} busy={starting} onClick={onUpdate}>Update now</Button>
-        : checkable && <Button testId={`agent-check-${provider.kind}`} disabled={anyStarting || running} busy={starting || running} onClick={onCheck}>
-          {running ? (record?.status === 'waiting' ? 'Waiting…' : 'Updating…') : starting ? 'Checking…' : 'Check for updates'}
-        </Button>}
-    </Row>
-  )
+      {updatable && !running && <Button testId={`agent-update-${provider.kind}`} disabled={anyStarting || starting} busy={starting} onClick={onUpdate}>Update now</Button>}
+      {opens && <div onClick={toggle} style={{ display: 'flex', alignItems: 'center', alignSelf: 'stretch', cursor: 'pointer' }}><Chevron open={open} size={14} color={t.iconSecondary} /></div>}
+    </div>
+    {open && inside}
+  </div>
 }
 
 /** A long path keeps its end, where the executable's name is. */
