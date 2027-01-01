@@ -9,7 +9,7 @@
 //! **A phone that somebody holds** is a person's own, with their accounts on it. An agent asks before it uses one, in every
 //! permission mode and once a chat. An agent in a sandbox or on another machine doesn't get it at all.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -706,17 +706,21 @@ impl Batch {
     }
 
     /// The agent's dev servers, where the phone looks for them. A simulator shares the ports of its Mac; to Android they are brought.
+    /// A page opens at the port that its server has here: agent-device binds the port of a local address that it opens to the same one
+    /// here, whatever that was bound to.
     async fn reach_ports(&self, sdk: &Sdk, list: &mut [Command]) -> Result<()> {
         for port in commands::ports(list) {
             let here = self.ports.get(&port).copied().unwrap_or(port);
-            match &self.seen.at {
-                At::Android(serial) => {
-                    sdk.adb(serial, &["reverse", &format!("tcp:{port}"), &format!("tcp:{here}")])
+            if let At::Android(serial) = &self.seen.at {
+                // The agent's own port too: the page may name it.
+                for theirs in BTreeSet::from([port, here]) {
+                    sdk.adb(serial, &["reverse", &format!("tcp:{theirs}"), &format!("tcp:{here}")])
                         .await
                         .with_context(|| format!("The phone can't reach port {port}"))?;
                 }
-                _ if here != port => list.iter_mut().for_each(|command| commands::with_port(command, port, here)),
-                _ => {}
+            }
+            if here != port {
+                list.iter_mut().for_each(|command| commands::with_port(command, port, here));
             }
         }
         Ok(())
