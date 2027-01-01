@@ -74,6 +74,8 @@ export interface Stream {
   mute(on: boolean): void
   resize(size: Size): void
   retry(): void
+  /** The line is back: the next try is due now, and not once its pause is over. */
+  hurry(): void
   focus(): void
   /** A shortcut that the app would else take, for the machine there. */
   press(key: string, modifiers: { ctrl?: boolean; shift?: boolean; alt?: boolean; cmd?: boolean }): void
@@ -147,6 +149,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
   }
   async function connect() {
     clearTimeout(again)
+    again = undefined
     address?.close()
     address = null
     try {
@@ -165,7 +168,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
   function later() {
     down()
     clearTimeout(again)
-    if (!closed) again = setTimeout(() => void connect(), PAUSES[Math.min(Math.max(tries++, faults - 1), PAUSES.length - 1)])
+    if (!closed) again = setTimeout(() => { again = undefined; void connect() }, PAUSES[Math.min(Math.max(tries++, faults - 1), PAUSES.length - 1)])
   }
   async function create(url: string) {
     const html = await documentFor(url)
@@ -260,6 +263,7 @@ export function openStream(id: string, source: StreamSource, events: StreamEvent
       change({ phase: seen ? 'reconnecting' : 'connecting' })
       void connect()
     },
+    hurry() { if (again !== undefined) { clearTimeout(again); again = undefined; tries = 0; void connect() } },
     focus() { webHost.focus(id) },
     press(key, modifiers) { post({ kind: 'key', key, flags: (modifiers.ctrl ? 1 : 0) | (modifiers.shift ? 2 : 0) | (modifiers.alt ? 4 : 0) | (modifiers.cmd ? 8 : 0) }) },
     drop(paths) {

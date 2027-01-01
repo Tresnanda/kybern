@@ -10,7 +10,7 @@ import { PROVIDER_IMAGES, PROVIDER_VECTORS } from '../providerMarks.ts'
 import { readSandboxes } from '../sandboxes/list.ts'
 import { toast } from '../shell/toasts.tsx'
 import { subscribeTabs, threadHasTab } from '../split/store.ts'
-import { callThread, requireThreadClient } from '../state.ts'
+import { callThread, requireThreadClient, threadClient } from '../state.ts'
 import type { Theme } from '../theme.ts'
 import { useTheme } from '../ui.tsx'
 import { toggleControl } from './ControlPill.tsx'
@@ -23,7 +23,7 @@ import { StreamSurface } from './stream/Surface.tsx'
 /** Nobody has looked at it for this long. A person's control ends by itself after as long, so nothing is taken from them. */
 const LEFT_MS = 60_000
 
-interface Desktop { id: string; threadId: string; stream: Stream | null; views: number; left?: ReturnType<typeof setTimeout>; price?: string }
+interface Desktop { id: string; threadId: string; stream: Stream | null; /** Stops listening for its machine's connection. */ unwatch?: () => void; views: number; left?: ReturnType<typeof setTimeout>; price?: string }
 const open = new Map<string, Desktop>()
 const FRESH: RemoteScreen = { phase: 'connecting', size: { width: 1280, height: 800 }, mine: false }
 
@@ -57,6 +57,7 @@ function begin(desktop: Desktop, sandbox: string) {
     dropped: (file) => tellDropped(file, sandbox),
     control: () => void toggleControl(id),
   }, { name: `Desktop of ${sandbox}` })
+  desktop.unwatch = threadClient(threadId)?.onStatus((status) => { if (status === 'open') stream.hurry() })
   const Shown: Picture = Object.assign(({ width, height }: { width: number; height: number }) => {
     const screen = getRemote().desktops[id]
     return StreamSurface({ id: stream.id, width, height, ...(screen?.phase === 'live' ? {} : { still: screen?.still ?? true }) })
@@ -66,6 +67,7 @@ function begin(desktop: Desktop, sandbox: string) {
   dress(id)
 }
 function end(desktop: Desktop) {
+  desktop.unwatch?.()
   desktop.stream?.close()
   desktop.stream = null
   dressed.delete(desktop.id)
