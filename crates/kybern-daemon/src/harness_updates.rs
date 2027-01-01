@@ -258,11 +258,28 @@ pub async fn check_versions(state: &AppState, force: bool) {
             continue;
         }
         let config = settings.providers.get(&kind).cloned().unwrap_or_default();
+        let installed = record.version.clone();
         check_one(state, &mut record, config.binary.is_some()).await;
+        // An update may have been asked for, or have finished, while the feed answered (`check_now` runs beside the
+        // worker): only what the check found is written.
+        let found = record;
+        let mut record = state.harness_updates.record(kind);
+        if record.version == installed {
+            record.version = found.version;
+        }
+        record.install = found.install;
+        record.latest_version = found.latest_version;
         record.latest_checked_at = Some(now);
         record.update_available = compare(&record);
         state.harness_updates.save(&state.store, record);
     }
+}
+
+/// `harness_updates.check`: ask every feed now, past the hour a feed's answer is normally reused.
+pub async fn check_now(state: &AppState) -> Vec<HarnessUpdate> {
+    state.harness_updates.cache.lock().unwrap().clear();
+    check_versions(state, true).await;
+    state.harness_updates.list()
 }
 
 async fn check_one(state: &AppState, record: &mut HarnessUpdate, custom_binary: bool) {
@@ -555,6 +572,37 @@ mod tests {
         check_versions(&state, false).await;
         assert_eq!(feed.asked.lock().unwrap().len(), asked, "checked today already");
         assert!(changes.try_recv().is_err(), "nothing changed, nothing sent");
+    }
+
+    /// A feed that is asked to update the harness while it is still answering.
+    struct AskedMeanwhile(AppState);
+    impl LatestFeed for AskedMeanwhile {
+        fn latest<'a>(&'a self, kind: ProviderKind, _source: &'a Source) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            Box::pin(async move {
+                self.0.harness_updates.request(&self.0.store, kind);
+                Ok(Some("99.0.0".into()))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_asks_past_the_cache_and_keeps_an_update_asked_for_meanwhile() {
+        let (state, _dir) = test_state();
+        let source = Source::ClaudeNative { channel: "latest".into() };
+        let feed = Arc::new(FakeFeed::new([(ProviderKind::ClaudeCode, "2.1.330")]));
+        state.harness_updates.set_feed(feed.clone());
+        state.harness_updates.latest(ProviderKind::ClaudeCode, &source).await.unwrap();
+        check_now(&state).await;
+        assert!(state.harness_updates.cache.lock().unwrap().get(&source).is_none_or(|(at, _)| at.elapsed() < Duration::from_secs(60)));
+        let record = |kind| state.harness_updates.record(kind);
+        assert!(ProviderKind::ALL.iter().all(|kind| record(*kind).latest_checked_at.is_some()), "every harness was looked at");
+
+        // Only harnesses installed here have a feed to ask, so the rest of this runs where there is one.
+        state.harness_updates.set_feed(Arc::new(AskedMeanwhile(state.clone())));
+        let updates = check_now(&state).await;
+        for update in updates.iter().filter(|update| update.latest_version.as_deref() == Some("99.0.0")) {
+            assert_eq!(update.status, Status::Waiting, "the request made during the check stands: {update:?}");
+        }
     }
 
     #[tokio::test]

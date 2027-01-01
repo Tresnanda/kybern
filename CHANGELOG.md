@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.36.0
+
+<!-- kybern-release-title: Threads in the cloud, and a calmer Kybern -->
+<!-- kybern-release-summary: Run agents in a cloud sandbox while your computer is off, in a desktop app that is easier to scan. -->
+
+### Sandboxes
+
+- **Run a thread in the cloud.** Connect your own instabox or Boat account, then pick a sandbox when you start a thread. The agent keeps working while your computer sleeps or is offline.
+- **Your work comes home.** The conversation, the branch and unsaved changes are kept on your computer. A sandbox sleeps when it has nothing to do and wakes when you reply.
+- **Agents work there like at home.** They get your settings, skills, notes and tasks. Files, changes, terminals, web pages and pull requests open in Kybern as usual.
+- **Made before you need it.** Create a sandbox for a project or a whole group of repositories, and threads and their agents share it.
+- **Your sign-ins.** See every agent in Settings → Sandboxes and sign in there, also to Antigravity with Google. Env files go along only if you say so.
+- **You see the cost.** Each sandbox shows an estimate for this month, and you can set a monthly limit.
+
+### A calmer desktop
+
+- **A new look, everywhere.** What you came for is the strongest thing on the screen. Dark mode is darker, menus and sheets match, and Usage has line charts.
+- **Done.** Click the check on a thread, or press ⌘⇧D (Ctrl+Shift+D on Windows and Linux), to put it away. It comes back by itself when it gets a new message. Older threads now wait in Done too.
+- **All threads in one list.** Turn on **Show threads in one list** in Settings → Appearance to see every project together. With several machines, each thread says where it runs.
+- **Simpler Settings.** There are 13 pages instead of 16, and search finds the setting itself.
+- **Videos play in the reply** on Mac and Windows. On Linux they open in your own player.
+- **Drop files anywhere** on a thread or a new chat, also when it runs on another machine.
+- **Project logos.** Right-click a project and choose **Add a logo**.
+- **New chats start where you work**, in the project you last used. Type to find another one.
+
+### All your machines
+
+- **Update everything in one click.** The update button covers every machine and its agents. Running threads finish first, and offline machines are skipped.
+- **Continue on another machine.** Pick the machine and the same conversation goes on there.
+- **Answer agents from the main thread.** An approval or question from an agent appears in the thread that started it, on your phone too.
+- **Cursor and Grok Build are one agent, Grok Build.** Your Cursor threads keep their history and go on. You may have to sign in once.
+
+### Before you update
+
+- Update Kybern on each of your machines.
+- Once a machine runs this version, it can't go back to an older Kybern with the same data.
+
+## 0.36.0-dev.11
+
+<!-- kybern-release-title: Update everything in one click -->
+<!-- kybern-release-summary: One button updates Kybern and every agent on all your machines. -->
+
+- **Update all your machines in one click.** The update button at the bottom left now covers every machine: its agents first, then Kybern, and the app you are using last. Running threads finish first, and offline machines are skipped.
+- **Update all agents everywhere** from Settings → Agents, and Kybern on every machine from Settings → Machines. When nothing is behind, the button checks for updates.
+- **Every agent is listed** on the Sandboxes page in Settings, Antigravity included, with a button to sign in.
+- **Fixed:** a Codex login in the terminal of a Windows PC joins its account instead of showing as "Terminal login".
+- **Fixed:** marking a thread of another machine as done, or pinning or renaming it, no longer shows it twice, with rows that stay stuck in the sidebar.
+
 ## 0.36.0-dev.10
 
 <!-- kybern-release-title: Steer agents in sandboxes -->

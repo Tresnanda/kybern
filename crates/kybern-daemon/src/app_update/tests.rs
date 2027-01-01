@@ -499,6 +499,10 @@ async fn a_package_install_and_a_development_build_are_not_started() {
         answer.reason.as_deref().is_some_and(|reason| reason.starts_with("Needs an update") && reason.contains("kybern-gpuix_99.0.0")),
         "{answer:?}"
     );
+    // What `daemon_update.run` answers then: a client can say it instead of waiting for an update that never starts.
+    let refused = deb.state.daemon_updates.refuse(&deb.state.store, answer.reason.clone().unwrap());
+    assert_eq!((refused.status, Some(&refused.message)), (Status::Unsupported, answer.reason.as_ref()));
+    assert_eq!(deb.state.daemon_updates.get(), refused);
     attach(&deb.state, true);
     assert!(!crate::network::updates::start_self(&deb.state, Some("99.0.0")).await.started, "an open app does not change that");
 

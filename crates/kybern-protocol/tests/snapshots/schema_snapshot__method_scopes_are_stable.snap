@@ -134,6 +134,8 @@ expression: scopes
   - "orchestration:operate"
 - - harness_updates.run_all
   - "network:admin"
+- - harness_updates.check
+  - "orchestration:operate"
 - - daemon_update.status
   - "orchestration:read"
 - - daemon_update.check

@@ -5531,6 +5531,8 @@ export const NETWORK_FEATURES = {
   appUpdate: "update.app.v1",
   /** Another member can ask this machine to update its harnesses (`peer.harness_updates.run`). */
   harnessUpdate: "harness.update.v1",
+  /** `harness_updates.check`: the machine looks for newer harness versions when asked. */
+  harnessCheck: "harness.check.v1",
   group: "group.v1",
   /** The relay serves ticket pages (`network.relay_page.open`) to a web view that cannot send the relay header. */
   relayPage: "relay.page.v1",
@@ -6721,6 +6723,7 @@ export interface Methods {
   "providers.list": [ProvidersListParams, ProvidersListResult];
   "harness_updates.list": [Empty, { updates: HarnessUpdate[] }];
   "harness_updates.run": [{ kind: ProviderKind }, HarnessUpdate];
+  "harness_updates.check": [Empty, { updates: HarnessUpdate[] }];
   "harness_updates.run_all": [HarnessUpdatesRunAllParams, HarnessUpdatesRunAllResult];
   "daemon_update.status": [Empty, DaemonUpdate];
   "daemon_update.check": [Empty, DaemonUpdate];

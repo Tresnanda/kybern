@@ -5,7 +5,8 @@ import { errorMessage } from '../../../../packages/kybern-client/src/problem.ts'
 import { seedFromGet } from '../../../../packages/kybern-client/src/transcript.ts'
 import type { MachineId, ProviderInstance, SavedSession, Thread, ThreadId } from '../../../../packages/kybern-client/src/types.ts'
 import { machineHub } from '../machines/index.ts'
-import { getState, projectClient, refreshLists, selectDraft, selectThread, set, threadClient, type StateThread } from '../state.ts'
+import { asListed } from '../machines/merged.ts'
+import { getState, machineOfThreadId, ownProjectId, projectClient, refreshLists, selectDraft, selectThread, set, threadClient, type StateThread } from '../state.ts'
 import { markArchived, markUnarchived } from './live.ts'
 import { toast } from '../shell/toasts.tsx'
 import { toastProblem } from '../problems/toast.ts'
@@ -24,14 +25,18 @@ export function errorText(error: unknown): string {
   return errorMessage(error)
 }
 
-function replaceThread(thread: Thread) {
-  set({ threads: getState().threads.map((t) => (t.id === thread.id ? thread : t)) })
+/** `machineId` is the machine that answered, unset for the one the user is at. */
+function replaceThread(thread: Thread, machineId?: MachineId) {
+  // The merged lists are built from the machine's own list, so that one learns the answer too.
+  if (machineId) machineHub().set.patchThread(machineId, thread)
+  set({ threads: getState().threads.map((t) => (t.id === thread.id && t.machineId === machineId ? asListed(t, thread) : t)) })
 }
 
 /** Rename, pin, mark as done or move back (`updateThread`). */
 export async function updateThread(threadId: ThreadId, patch: { title?: string; pinned?: boolean; keep_out_of_older?: boolean; move_out_of_older?: boolean; done?: boolean }) {
+  const machineId = machineOfThreadId(threadId)
   const thread = await rpc({ thread: threadId }).call('threads.update', { thread_id: threadId, ...patch })
-  replaceThread(thread)
+  replaceThread(thread, machineId)
   // Pinned threads sort first; keep the list in the desktop's order.
   set({ threads: [...getState().threads].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at)) })
 }
@@ -92,7 +97,8 @@ export async function unarchiveThread(threadId: ThreadId, owner: ReturnType<type
 /** Start a new thread with another agent, seeded with the conversation so far (`handOff`). */
 export async function handOff(threadId: ThreadId, provider: ProviderInstance, model?: string): Promise<ThreadId> {
   const client = rpc({ thread: threadId })
-  const thread = getState().threads.find((t) => t.id === threadId) ?? getNav().children[threadId]
+  const machineId = machineOfThreadId(threadId)
+  const thread: StateThread | undefined = getState().threads.find((t) => t.id === threadId) ?? getNav().children[threadId]
   if (!thread) throw new Error('Thread not found')
   const open = getState().selectedId === threadId && getState().open.loaded ? getState().open : null
   const t = open ?? seedFromGet(await client.call('threads.get', { thread_id: threadId, include_tool_output: false }))
@@ -129,15 +135,16 @@ export async function handOff(threadId: ThreadId, provider: ProviderInstance, mo
     lines.join('\n\n'),
   ].join('\n')
   const created = await client.call('threads.create', {
-    project_id: thread.project_id,
+    project_id: ownProjectId(thread),
     provider,
     permission_mode: thread.permission_mode,
     model,
     message: { parts: [{ type: 'text', text: seed }] },
   })
-  set({ threads: [created, ...getState().threads.filter((x) => x.id !== created.id)] })
+  if (machineId) machineHub().set.patchThread(machineId, created)
+  set({ threads: [asListed(thread, created), ...getState().threads.filter((x) => x.id !== created.id)] })
   setNav({ page: 'home' })
-  void selectThread(created.id)
+  void selectThread(created.id, machineId)
   return created.id
 }
 

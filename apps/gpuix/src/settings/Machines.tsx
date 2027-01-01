@@ -18,7 +18,9 @@ import { toastProblem } from '../problems/toast.ts'
 import { problemLine } from '../problems/describe.ts'
 import { toast } from '../shell/toasts.tsx'
 import { machineHub, useMachines } from '../machines/index.ts'
-import { addFound, doctor, cancelOutbox, loadMachineInfo, mergeFound, pauseMachine, removeFromNetwork, renameMachine, retryOutbox, setFollowUpdates, setKeepReachable, setNetworkEnabled, updateAllMachines, useNetwork } from '../machines/network.ts'
+import { addFound, doctor, cancelOutbox, loadMachineInfo, mergeFound, pauseMachine, removeFromNetwork, renameMachine, retryOutbox, setFollowUpdates, setKeepReachable, setNetworkEnabled, useNetwork } from '../machines/network.ts'
+import { EveryMachineButton } from '../updateAll/EveryMachineButton.tsx'
+import { useBehind } from '../updateAll/store.ts'
 import { stopSshTunnel } from '../environments/ssh.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { StatusDot } from '../sidebar/MachineFilter.tsx'
@@ -42,11 +44,15 @@ import { TAILSCALE_DOWNLOAD } from '../machines/NetworkIntro.tsx'
 import { openUrl } from '../pulls/PrStates.tsx'
 import { RowDetail, RowTitle } from './type.tsx'
 
-/** The one way in to adding a machine. With the network off the page offers turning it on first. */
+/** What is done with every machine, and the one way in to adding one. With the network off the page offers turning it on first. */
 export function MachinesHeaderAction() {
   const net = useNetwork()
-  if (net.unavailable || (net.status && !net.status.enabled)) return null
-  return <Button testId="machines-add-open" icon={N.plus} onClick={openAddMachine}>Add machine</Button>
+  const several = useMachines().length > 1
+  if (net.status && !net.status.enabled && !net.unavailable) return null
+  return <div style={{ display: 'flex', gap: 8 }}>
+    {several && <EveryMachineButton scope="kybern" size="md" />}
+    {!net.unavailable && <Button testId="machines-add-open" icon={N.plus} onClick={openAddMachine}>Add machine</Button>}
+  </div>
 }
 
 export function Machines() {
@@ -64,9 +70,8 @@ export function Machines() {
   // answer before is asked again when it comes back).
   const online = machines.filter((machine) => !machine.offline).map((machine) => machine.machineId).join(',')
   useEffect(() => { for (const id of online.split(',').filter(Boolean)) if (!net.infos[id]) void loadMachineInfo(id) }, [online])
-  const latest = machines.find((machine) => machine.isLocal)?.version
-  const cards = useMemo(() => buildCards({ rows: machines, members: status?.members ?? [], infos: net.infos, latest }).map(card => updateRun[card.machineId]?.phase === 'restarting' ? { ...card, status: 'Restarting…', tone: 'warn' as const, row: { ...card.row, offline: false } } : card), [machines, status, net.infos, latest, updateRun])
-  const behind = cards.filter((card) => card.behind && !card.row.offline).length
+  const behind = useBehind()
+  const cards = useMemo(() => buildCards({ rows: machines, members: status?.members ?? [], infos: net.infos, behind }).map(card => updateRun[card.machineId]?.phase === 'restarting' ? { ...card, status: 'Restarting…', tone: 'warn' as const, row: { ...card.row, offline: false } } : card), [machines, status, net.infos, behind, updateRun])
   // A machine the daemon reports online and this app has not reached: open the page, and it is dialed now instead of
   // after its backoff, once per visit (ADE-124).
   const reaching = cards.filter((card) => card.reaching && !card.row.connecting).map((card) => card.machineId).join(',')
@@ -91,7 +96,7 @@ export function Machines() {
   </>
   return <>
     <NameYourMachines cards={cards} />
-    <Section accessory={behind > 1 && <Button testId="machines-update-all" size="sm" busy={net.busy === 'update'} disabled={cards.some((card) => { const run = updateRun[card.machineId]; return !!run && isUpdating(run) })} onClick={() => void updateAllMachines().catch((e) => toastProblem(e, { action: 'update your machines' }))}>Update all machines</Button>}>
+    <Section>
       {cards.map((card) => <MachineCardRow key={card.machineId} card={card} run={updateRun[card.machineId]} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
     </Section>
     {!net.unavailable && <TailnetSection found={found} tailscale={status?.tailscale} busy={net.busy} />}

@@ -83,6 +83,8 @@ import { ZoomPill } from './shell/ZoomPill.tsx'
 import { startStarPrompt } from './shell/starPromptApp.ts'
 import { AppUpdateSurface } from './platform/UpdateSurface.tsx'
 import { HarnessUpdatesFollower } from './harnessUpdates/store.ts'
+import { UpdateAllFollower } from './updateAll/store.ts'
+import { UpdateAllDialog } from './updateAll/Dialog.tsx'
 import { NetworkIntroSurface } from './machines/NetworkIntro.tsx'
 import { AccountOffersSurface } from './accounts/OfferCard.tsx'
 import { TranscriptReleased } from './platform/TranscriptReleased.tsx'
@@ -294,6 +296,8 @@ function Workspace() {
       <ZoomPill />
       <AppUpdateSurface />
       <HarnessUpdatesFollower />
+      <UpdateAllFollower />
+      <UpdateAllDialog />
       <NetworkIntroSurface />
       <AccountOffersSurface />
       <SidebarDragLayer />

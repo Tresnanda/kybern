@@ -236,6 +236,7 @@ const HOME: &[&str] = &[
     "providers.accounts.remove",
     "providers.accounts.catalog",
     "accounts.offers",
+    "harness_updates.check",
     "harness_updates.list",
     "harness_updates.run",
     "harness_updates.run_all",
