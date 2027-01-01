@@ -333,6 +333,12 @@ impl Orchestrator {
         }
         let task_order = payload.as_ref().and_then(|payload| self.task_event_guard(event.thread_id, payload));
         let starts = matches!(payload, Some(EventPayload::TurnStarted { .. }));
+        let waited = match &payload {
+            Some(EventPayload::MessageQueued { message }) => Some(message.id),
+            Some(EventPayload::MessageSteered { message_id, .. }) => Some(*message_id),
+            _ => None,
+        };
+        let waited = waited.filter(|id| self.inner.store.queue_is_pending(*id).unwrap_or(false));
         let write = BoxEventWrite {
             box_id: event.box_id,
             box_seq: event.box_seq,
@@ -356,6 +362,10 @@ impl Orchestrator {
             self.inner.sandboxes.tell(event.box_id, Event::Rests(event.thread_id));
             self.sandbox_desk_close(event.thread_id);
         }
+        if let (BoxEventOutcome::Skipped, Some(id)) = (&outcome, waited) {
+            // It is in the queue here already, and now there too: the agent didn't take it into its turn after all.
+            self.messaging_steer_reverted(event.thread_id, event.turn_id.unwrap_or_default(), id);
+        }
         if let BoxEventOutcome::Stored(stored) = &outcome {
             self.after_emit(stored, task_order);
             let turn_id = stored.turn_id.unwrap_or_default();
@@ -371,6 +381,21 @@ impl Orchestrator {
                     // The box had it already when the start seemed to fail.
                     self.sandbox_goes_on(event.thread_id);
                     self.messaging_turn_started(event.thread_id, turn_id, *message_id);
+                    None
+                }
+                EventPayload::MessageSteered { message_id, .. } => {
+                    self.messaging_steered(event.thread_id, turn_id, *message_id);
+                    // For the clients, which show the queue.
+                    let left = EventPayload::MessageRemoved { message_id: *message_id };
+                    if waited.is_some()
+                        && let Err(error) = self.emit(event.thread_id, None, left)
+                    {
+                        tracing::warn!(thread_id = %event.thread_id, %error, "could not say that a message left the queue");
+                    }
+                    None
+                }
+                EventPayload::MessageRemoved { message_id } => {
+                    self.messaging_queue_removed(event.thread_id, *message_id);
                     None
                 }
                 EventPayload::TurnCompleted { stop_reason, terminal_message_id, .. } => {

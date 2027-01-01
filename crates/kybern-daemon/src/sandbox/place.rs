@@ -77,6 +77,42 @@ pub fn mark(state: &AppState, id: MessageId, given: Given) -> anyhow::Result<()>
     state.store.meta_set(&format!("sandbox_given:{id}"), value)
 }
 
+fn steers_key(id: MessageId) -> String {
+    format!("sandbox_steers:{id}")
+}
+
+/// Whether a message goes into the running turn. Its box can have taken it when the connection ended, so it is asked the
+/// same again before it gets the message as a follow-up: it answers that by the message's id, and its queue doesn't.
+fn steers(store: &Store, id: MessageId) -> anyhow::Result<bool> {
+    Ok(store.meta_get(&steers_key(id))?.is_some_and(|steers| !steers.is_empty()))
+}
+
+fn runs_key(id: MessageId) -> String {
+    format!("sandbox_runs:{id}")
+}
+
+/// The model and effort that are chosen now.
+fn chosen(state: &AppState, thread: &Thread) -> anyhow::Result<String> {
+    let (model, effort, _) = choice(state, thread)?;
+    Ok(serde_json::to_string(&(model, effort))?)
+}
+
+/// Note what a message is given to the box with: its turn keeps that, whatever is chosen meanwhile. When it is given again
+/// with something else, nobody knows which of them the box took.
+fn note_runs(state: &AppState, thread: &Thread, id: MessageId) -> anyhow::Result<()> {
+    let now = chosen(state, thread)?;
+    let same = state.store.meta_get(&runs_key(id))?.is_none_or(|before| before == now);
+    state.store.meta_set(&runs_key(id), if same { &now } else { "" })
+}
+
+/// Whether the running turn has the model and effort that are chosen now. A box takes every steer for the user's and
+/// restarts the turn when they changed; only the user may cause that.
+fn runs_as_chosen(state: &AppState, thread: &Thread) -> anyhow::Result<bool> {
+    let began = state.store.latest_event_of_kinds(thread.id, &["turn_started"])?;
+    let Some(EventPayload::TurnStarted { message_id, .. }) = began.map(|event| event.payload) else { return Ok(false) };
+    Ok(state.store.meta_get(&runs_key(message_id))? == Some(chosen(state, thread)?))
+}
+
 fn held_key(thread_id: ThreadId) -> String {
     format!("sandbox_held:{thread_id}")
 }
@@ -291,25 +327,78 @@ async fn give_messages(
         if sent.contains(&id) || matches!(given(&state.store, id).map_err(local)?, Given::Theirs | Given::Refused) {
             continue;
         }
-        mark(state, id, Given::Offered).map_err(local)?;
-        state.sandboxes.tell(place.box_id, Event::Given(place.thread_id));
-        match offer(state, link, message).await {
-            Err(LinkError::Refused(error)) => {
-                mark(state, id, Given::Refused).map_err(local)?;
-                notice(state, place, "The sandbox didn't take a message. It is still in the queue", error);
-            }
-            other => {
-                other?;
-                sent.insert(id);
-            }
+        if !matches!(give(state, place, link, &thread, message).await?, Taken::No) {
+            sent.insert(id);
         }
     }
     Ok(())
 }
 
-async fn offer(state: &AppState, link: &Link, mut message: QueuedMessage) -> Result<(), LinkError> {
+/// What the box did with a message.
+enum Taken {
+    /// It refused it.
+    No,
+    Queued,
+    /// This turn took it.
+    Steered(TurnId),
+}
+
+/// Give the box a message of the queue. Only with [`Place::delivery`] held.
+async fn give(state: &AppState, place: &Place, link: &Link, thread: &Thread, message: QueuedMessage) -> Result<Taken, LinkError> {
+    let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
+    let id = message.id;
+    mark(state, id, Given::Offered).map_err(local)?;
+    state.sandboxes.tell(place.box_id, Event::Given(place.thread_id));
+    match offer(state, link, thread, message).await {
+        Err(LinkError::Refused(error)) => {
+            mark(state, id, Given::Refused).map_err(local)?;
+            notice(state, place, "The sandbox didn't take a message. It is still in the queue", error);
+            Ok(Taken::No)
+        }
+        other => other,
+    }
+}
+
+async fn offer(state: &AppState, link: &Link, thread: &Thread, mut message: QueuedMessage) -> Result<Taken, LinkError> {
+    let local = |error: anyhow::Error| LinkError::Lost(format!("{error:#}"));
     give_files(state, link, &mut message).await?;
-    link.call_typed::<QueueAdd>(&message).await.map(drop)
+    if steers(&state.store, message.id).map_err(local)? {
+        // What was chosen can have changed since the last time.
+        if runs_as_chosen(state, thread).map_err(local)? {
+            match link.call_typed::<ThreadsSteer>(&message).await {
+                Ok(taken) if !taken.queued => return Ok(Taken::Steered(taken.turn_id)),
+                Err(error @ LinkError::Lost(_)) => return Err(error),
+                // The turn is over, or its agent takes nothing now.
+                _ => {}
+            }
+        }
+        state.store.meta_set(&steers_key(message.id), "").map_err(local)?;
+    }
+    note_runs(state, thread, message.id).map_err(local)?;
+    link.call_typed::<QueueAdd>(&message).await.map(|_| Taken::Queued)
+}
+
+/// Put a message of this machine's own into the running turn. It is in the queue here before the box hears of it, and
+/// leaves it when the box's event says that the turn has it, so wherever this ends it is neither lost nor there twice.
+pub async fn steer(state: &AppState, message: QueuedMessage) -> anyhow::Result<Option<TurnId>> {
+    use anyhow::Context as _;
+    let place = state.sandboxes.place(message.thread_id).context("the sandbox no longer exists")?;
+    let _delivery = place.delivery.lock().await;
+    let ready = place.ready.borrow().clone();
+    let Ready::Up(link) = ready else { anyhow::bail!("the sandbox isn't connected") };
+    let thread = state.store.thread_get(message.thread_id)?.context("the thread is gone")?;
+    anyhow::ensure!(runs_as_chosen(state, &thread)?, "the thread changes its model on its next turn, so the message waits for that");
+    state.store.meta_set(&steers_key(message.id), "yes")?;
+    state.orchestrator.enqueue(message.clone())?;
+    Ok(match give(state, &place, &link, &thread, message).await {
+        Ok(Taken::Steered(turn)) => Some(turn),
+        Ok(_) => None,
+        // It is given to the box again, which knows whether it has it.
+        Err(error) => {
+            tracing::info!(target: "kybern::sandbox", thread_id = %thread.id, %error, "could not tell whether a turn took a message");
+            None
+        }
+    })
 }
 
 /// Make a message complete for the box: the notes and pictures inside it, its attachments sent ahead.

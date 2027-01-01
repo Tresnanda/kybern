@@ -365,7 +365,8 @@ impl Orchestrator {
                 match self.steer_from(queued.clone(), super::SteerSource::Kybern).await {
                     Ok(sent) if sent.queued => return Ok(ThreadMessageState::Queued),
                     Ok(sent) => {
-                        if record.purpose == ThreadMessagePurpose::Question {
+                        // A sandbox says it itself, in order with the end of that turn (`store_box_event`).
+                        if record.purpose == ThreadMessagePurpose::Question && recipient.sandbox.is_none() {
                             self.messaging_remember_consumed(recipient.id, sent.turn_id, record.id);
                         }
                         return Ok(ThreadMessageState::Steered);
@@ -403,6 +404,22 @@ impl Orchestrator {
                 entries.remove(0);
             }
             entries.push((turn_id, question_id));
+        }
+    }
+
+    /// The turn that runs in a sandbox has a message. A question in it owes an answer.
+    pub(super) fn messaging_steered(&self, thread_id: ThreadId, turn_id: TurnId, message_id: MessageId) {
+        let record = match self.inner.store.thread_message_get(message_id) {
+            Ok(Some(record)) if record.to_thread_id == thread_id => record,
+            _ => return,
+        };
+        if let Err(error) =
+            self.message_transition(message_id, &[ThreadMessageState::Held, ThreadMessageState::Queued], ThreadMessageState::Steered)
+        {
+            tracing::warn!(%message_id, %error, "could not mark a thread message steered");
+        }
+        if record.purpose == ThreadMessagePurpose::Question {
+            self.messaging_remember_consumed(thread_id, turn_id, message_id);
         }
     }
 
@@ -656,7 +673,7 @@ impl Orchestrator {
             else {
                 continue;
             };
-            if asker.status == ThreadStatus::Archived {
+            if asker.status == ThreadStatus::Archived || (replier.sandbox.is_some() && self.still_answers(&question)?) {
                 continue;
             }
             let text = "The recipient was interrupted by a Kybern restart before answering. Ask again if you still need this.".to_string();
@@ -667,6 +684,19 @@ impl Orchestrator {
             }
         }
         Ok(())
+    }
+
+    /// Whether a sandbox works on a question, or will: a restart of this machine doesn't end the turns there.
+    fn still_answers(&self, question: &ThreadMessageRecord) -> Result<bool> {
+        let store = &self.inner.store;
+        let taken = store.steering_receipt(question.id)?.or(store.turn_started_receipt(question.id)?);
+        let Some((thread_id, turn_id, _)) = taken else { return store.queue_is_pending(question.id) };
+        let last = store.latest_event_of_kinds(thread_id, &["turn_started", "turn_completed", "turn_failed"])?;
+        let runs = last.is_some_and(|event| event.turn_id == Some(turn_id) && matches!(event.payload, EventPayload::TurnStarted { .. }));
+        if runs {
+            self.messaging_remember_consumed(thread_id, turn_id, question.id);
+        }
+        Ok(runs)
     }
 
     // ---- held messages ----
