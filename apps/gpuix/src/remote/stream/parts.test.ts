@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import pageText from './page.html' with { type: 'text' }
 import { joinParts, type Part } from './parts.ts'
 
-const source = /function piecesOf\(data\) \{\n[\s\S]*?\n\}/.exec(pageText as unknown as string)![0]
+const source = /function piecesOf\(data\) \{\n[\s\S]*?\n\}/.exec((pageText as unknown as string).replaceAll('\r\n', '\n'))![0]
 const piecesOf = new Function(`${source}; return piecesOf`)() as (data: unknown) => (Part & { kind: string })[]
 /** What `webview.m`, `webview-linux.c` and the Windows host let through, with room for the names they add. */
 const MOST = 65536 - 400
