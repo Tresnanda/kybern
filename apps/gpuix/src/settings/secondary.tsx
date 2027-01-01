@@ -1,23 +1,14 @@
-import { Icon } from '../icons.tsx'
 import { problemSentence } from '../problems/sentence.ts'
-import { N } from '../nav/glyphs.ts'
-import { setNav } from '../nav/store.ts'
-import { chooseTab, setDock } from '../dock/store.ts'
-import { useEffect, useState } from 'react'
-import { notifications, type NotificationStatus } from '../native/notifications.ts'
-import type { BackgroundSettings, ProviderKind } from '../../../../packages/kybern-client/src/types.ts'
-import { getClient, useApp } from '../state.ts'
-import { useNav } from '../nav/store.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { notifications } from '../native/notifications.ts'
+import type { BackgroundSettings } from '../../../../packages/kybern-client/src/types.ts'
+import { useTheme } from '../ui.tsx'
 import { CountPop } from '../tasks/CountPop.tsx'
-import { PageBlock, Row, Section, Select } from './controls.tsx'
+import { More, Row, Section } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { NumberField } from '../kit/NumberField.tsx'
-import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
 import { useResource } from './resource.ts'
-import { RowDetail } from './type.tsx'
 
 const FIELDS: { key: keyof Omit<BackgroundSettings, 'save_power_on_battery'>; title: string; description?: string; unit: string; step: number }[] = [
   { key: 'session_idle_minutes', title: 'Stop idle agents after', description: 'The next message starts them again.', unit: 'min', step: 5 },
@@ -34,9 +25,14 @@ export function Background() {
   const activity = useResource('daemon.activity', {})
   if (!settings) return null
   const update = (patch: Partial<BackgroundSettings>) => void updateSettings({ background: { ...latestSettings()!.background, ...patch } })
+  const row = (field: typeof FIELDS[number]) => <Row key={field.key} title={field.title} {...(field.description ? { description: field.description } : {})}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>
   const now = activity.data
   const running = now ? `${counted(now.live_sessions, 'agent', 'agents')} open, ${now.idle_sessions} idle · ${counted(now.terminals, 'terminal', 'terminals')}` : undefined
-  return <Section title="Background" note={activity.error ? problemSentence(activity.error, { action: 'read what is running' }) : running}>{FIELDS.map((field) => <Row key={field.key} title={field.title} {...(field.description ? { description: field.description } : {})}><NumberField label={field.title} value={settings.background[field.key]} unit={field.unit} step={field.step} onCommit={(value) => update({ [field.key]: value })} /></Row>)}<Row title="Save power on battery" description="Stops idle agents after a minute and holds updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row></Section>
+  return <Section title="Background" note={activity.error ? problemSentence(activity.error, { action: 'read what is running' }) : running}>
+    {row(FIELDS[0]!)}
+    <Row title="Save power on battery" description="Stops idle agents after a minute and holds updates until you plug in."><Switch aria-label="Save power on battery" checked={settings.background.save_power_on_battery} onCheckedChange={(save_power_on_battery) => update({ save_power_on_battery })} /></Row>
+    <More title="Advanced" testId="settings-background-advanced" holds={FIELDS.slice(1).map((field) => field.title)}>{FIELDS.slice(1).map(row)}</More>
+  </Section>
 }
 
 export { Accounts } from './Accounts.tsx'

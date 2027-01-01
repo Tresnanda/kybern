@@ -7,7 +7,7 @@ import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { getClient, useApp } from '../state.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { Row, Section, Select } from './controls.tsx'
 import { formatBytes } from './Storage.tsx'
 import { ProjectSandboxes } from './ProjectSandboxes.tsx'
@@ -63,7 +63,7 @@ export function Projects() {
       <Row title="Clean build output when archiving" description="Source, tracked files and files in use stay.">
         <Switch aria-label="Clean build output when archiving" testId="projects-clean-on-archive" checked={!!cleanup.clean_on_archive} onCheckedChange={(clean_on_archive) => change({ clean_on_archive })} />
       </Row>
-      <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />
+      {(cleanup.clean_on_archive || !!cleanup.build_output_folders?.length) && <FolderRow key={project.id} cleanup={cleanup} onSave={(names) => change({ build_output_folders: names.join(',') === DEFAULT_BUILD_OUTPUT_FOLDERS.join(',') ? [] : names })} />}
     </Section>
     <ProjectTools key={`tools:${project.id}`} projectId={project.id} />
     <ProjectSandboxes key={`sandboxes:${project.id}`} projectId={project.id} />

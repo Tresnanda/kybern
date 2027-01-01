@@ -31,6 +31,7 @@ import { TextField } from '../kit/Field.tsx'
 import { useControls } from '../kit/controls.ts'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
 import { DURATION } from '../motion/tokens.ts'
+import { Chevron } from '../motion/Chevron.tsx'
 import { PageBlock, Select, selectOwnsEscape, useSettingsModal } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
@@ -284,12 +285,27 @@ function AccountDetail({ account, view, onPending }: { account: UnifiedAccount; 
   const agent = agentName(account.kind)
   const removable = new Set(named.map((p) => p.machineId)).size
   const projects = here ? here.projects.length : 0
+  const { settings } = useSettings()
+  const [ownIdle] = useState(() => !!here && IDLE_COMPACTION_HARNESSES.includes(account.kind) && !!settings?.providers[account.kind]?.idle_compaction?.[here.instance])
+  const [editing, setEditing] = useState(false)
+  const [others, setOthers] = useState(false)
+  // Machines without the account wait behind one row, unless none has it yet.
+  const without = rows.filter((row) => !row.standing)
+  const elsewhere = without.length < rows.length ? without : []
+  const line = (row: MachineRow) => <MachineLine key={row.machineId} row={row} account={account} view={view} onPending={onPending} />
   return <Pane testId={`account-detail-${account.id}`}>
     <PaneHeader kind={account.kind} color={account.color} instance={account.color ? 'named' : here && !here.terminal ? here.instance : 'default'} title={account.name} detail={[account.email && account.email !== account.name ? account.email : null, account.plan].filter(Boolean).join(' · ')}>
       <UsageCell account={account} view={view} />
+      {styled && <IconButton testId={`account-edit-${account.id}`} icon={N.pencil} size="sm" label="Edit name and color" active={editing} onClick={() => setEditing(!editing)} />}
     </PaneHeader>
+    {styled && editing && <Group testId={`account-profile-${account.id}`}>
+      <PaneRow title="Name"><NameField account={account} view={view} /></PaneRow>
+      <PaneRow title="Color"><ColorPicker account={account} view={view} /></PaneRow>
+    </Group>}
     {rows.length > 0 && <Group label="Machines" testId={`account-machines-${account.id}`}>
-      {rows.map((row) => <MachineLine key={row.machineId} row={row} account={account} view={view} onPending={onPending} />)}
+      {rows.filter((row) => !elsewhere.includes(row)).map(line)}
+      {elsewhere.length > 0 && <OtherMachines count={elsewhere.length} open={others} toggle={() => setOthers(!others)} testId={`account-others-${account.id}`} />}
+      {others && elsewhere.map(line)}
     </Group>}
     {!view.legacy && <Group testId={`account-choices-${account.id}`}>
       <PaneRow title={`Default for ${agent}`}>
@@ -305,11 +321,7 @@ function AccountDetail({ account, view, onPending }: { account: UnifiedAccount; 
         {projects > 0 && <MutedText>{projects === 1 ? '1 project' : `${projects} projects`}</MutedText>}
         <Button testId={`account-projects-${account.id}`} size="sm" onClick={() => onPending({ kind: 'projects', account })}>Choose…</Button>
       </PaneRow>}
-      {here && <IdleRow account={account} instance={here.instance} />}
-    </Group>}
-    {styled && <Group testId={`account-profile-${account.id}`}>
-      <PaneRow title="Name"><NameField account={account} view={view} /></PaneRow>
-      <PaneRow title="Color"><ColorPicker account={account} view={view} /></PaneRow>
+      {here && ownIdle && <IdleRow account={account} instance={here.instance} />}
     </Group>}
     {removable > 0 && !view.legacy && <div style={{ display: 'flex' }}>
       <Button testId={`account-remove-${account.id}`} size="sm" variant="secondary" danger onClick={() => onPending({ kind: 'remove', account })}>{removable > 1 ? 'Remove from all machines…' : 'Remove account…'}</Button>
@@ -317,10 +329,20 @@ function AccountDetail({ account, view, onPending }: { account: UnifiedAccount; 
   </Pane>
 }
 
-/** "Compact idle threads" for the agents that have it. */
+/** An account's own choice for compacting idle threads, where one was made before; everyone else's is in Agents. */
 function IdleRow({ account, instance }: { account: UnifiedAccount; instance: string }) {
-  if (!IDLE_COMPACTION_HARNESSES.includes(account.kind)) return null
   return <PaneRow title="Compact idle threads"><AccountIdleCompactionSelect kind={account.kind} instance={instance} testId={`account-idle-${account.id}`} /></PaneRow>
+}
+
+/** Opens the machines that don't have the account. */
+function OtherMachines({ count, open, toggle, testId }: { count: number; open: boolean; toggle: () => void; testId: string }) {
+  const t = useTheme()
+  const label = count === 1 ? '1 more machine' : `${count} more machines`
+  return <div testId={testId} role="button" tabIndex={0} aria-label={label} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggle() }}
+    style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, paddingLeft: 14, paddingRight: 13, cursor: 'pointer', hover: { backgroundColor: t.hover }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}>
+    <RowTitle style={{ flexGrow: 1 }}>{label}</RowTitle>
+    <Chevron open={open} size={14} color={t.iconSecondary} />
+  </div>
 }
 
 function MutedText({ children }: { children: string }) {

@@ -2,7 +2,7 @@
 import { MENU } from '../kit/menuRow.tsx'
 import type { PaintTransformProps } from '@gpuix/native/host'
 import type { PublicInstance } from '@gpuix/react'
-import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
 import { PickerMenu, PickerItem } from '../composer/Menu.tsx'
 
 
@@ -19,10 +19,11 @@ import { SwapOnChange, enterTransform } from '../motion/kit.tsx'
 
 import { SearchField } from '../kit/SearchField.tsx'
 import { SharedMark, SharedWaiting } from './Mixed.tsx'
-import { GroupTitle, RowDetail, RowTitle } from './type.tsx'
+import { GroupTitle, RowDetail, RowTitle, RowValue } from './type.tsx'
+import { Chevron } from '../motion/Chevron.tsx'
 import { SelectTrigger } from '../kit/SelectTrigger.tsx'
 import { EASE } from '../motion/tokens.ts'
-import { land, revealHeader, SettingsList, useLanding, type SettingsSectionId } from './anchor.ts'
+import { land, revealHeader, RowPlace, SettingsList, useAimedAtOneOf, useLanding, type SettingsSectionId } from './anchor.ts'
 import { useGpuix } from '@gpuix/react'
 
 let openModals = 0
@@ -94,18 +95,19 @@ export function Section({ id, title, accessory, note, noteTestId, children }: { 
   const t = useTheme()
   const c = useControls()
   const g = useGlass()
-  const rows = Children.toArray(children)
+  // `{error && <Row/>}` with no error leaves an empty string, which is no row.
+  const rows = Children.toArray(children).filter((row) => row !== '')
   const header = useRef<PublicInstance>(null)
   // One entrance for the whole section, as when it was a single block.
   const entry = useContext(SectionEnter)
   const [enterIndex] = useState(() => (entry?.play ? entry.next() : -1))
   const enter = enterIndex >= 0 ? blockEnter(enterIndex) : undefined
-  const { aimed, lit } = useLanding(id)
-  const [tinted, setTinted] = useState(false)
-  if (lit && !tinted) setTinted(true)
+  const { aimed, lit } = useLanding(id, title)
   const list = useContext(SettingsList)
   const { renderer } = useGpuix()
-  useEffect(() => { if (aimed && id && renderer) land(id, () => revealHeader(renderer, list, header)) }, [aimed, id, renderer, list])
+  useEffect(() => { if (aimed && renderer) land(aimed, () => revealHeader(renderer, list, header)) }, [aimed, renderer, list])
+  // A row is shown with its section's title above it.
+  const reveal = (block: RefObject<PublicInstance | null>) => { if (renderer) revealHeader(renderer, list, title ? header : block) }
   const { borderWidth: _border, borderRadius: _radius, ...card } = settingsCardStyle(t, g)
   // The fill alone holds the group; glass and Increase contrast add its edge.
   const framed = g.on || t.contrast
@@ -117,18 +119,37 @@ export function Section({ id, title, accessory, note, noteTestId, children }: { 
       const first = i === 0
       const last = i === segments.length - 1
       const corners = { borderTopLeftRadius: first ? 12 : 0, borderTopRightRadius: first ? 12 : 0, borderBottomLeftRadius: last ? 12 : 0, borderBottomRightRadius: last ? 12 : 0 }
-      return <PageBlock key={`${base}:${isValidElement(row) && row.key != null ? row.key : i}`} enter={enter}><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: last ? 32 : 0 }}>
-        <div style={{ ...card, ...corners, ...(framed ? { borderLeftWidth: 1, borderRightWidth: 1, borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0 } : {}), ...(t.scope === 'none' ? { overflow: 'hidden' as const } : {}) }}>
+      return <Segment key={`${base}:${isValidElement(row) && row.key != null ? row.key : i}`} enter={enter} last={last} lit={lit} corners={corners} reveal={reveal} tintId={first && id ? `settings-section-${id}-tint` : undefined}
+        card={{ ...card, ...corners, ...(framed ? { borderLeftWidth: 1, borderRightWidth: 1, borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0 } : {}), ...(t.scope === 'none' ? { overflow: 'hidden' as const } : {}) }}
+        edge={<>
           {first && <GlassEdge radius={12} color={g.highlight} />}
           {/* Rows part with a hairline that starts where their text does. */}
           {!first && <div style={{ position: 'absolute', left: 16, right: 16, top: 0, height: 1, backgroundColor: c.ink(framed ? 0.12 : 0.07), pointerEvents: 'none' }} />}
-          {row}
-          {tinted && <div testId={first && lit && id ? `settings-section-${id}-tint` : undefined} paintTransform={{ initial: { opacity: 0 }, animate: { opacity: lit ? 1 : 0 }, transition: { duration: lit ? 0.2 : 0.4, ease: [...EASE.out] } }} style={{ position: 'absolute', left: 1, right: 1, top: 1, bottom: last ? 1 : 0, ...insetCorners(corners), backgroundColor: c.optionSelected, pointerEvents: 'none' }} />}
-        </div>
-        {last && note && <div testId={noteTestId} style={{ display: 'flex', paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}><RowDetail style={{ maxWidth: 520 }}>{note}</RowDetail></div>}
-      </div></PageBlock>
+        </>}
+        note={last && note ? <div testId={noteTestId} style={{ display: 'flex', paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}><RowDetail style={{ maxWidth: 520 }}>{note}</RowDetail></div> : null}>{row}</Segment>
     })}
   </>
+}
+
+/** One row of a section's card, as its own block of the page's list. Its tint is up while the section, or the row itself, is landed on. */
+function Segment({ enter, last, lit: sectionLit, corners, card, edge, note, reveal, tintId, children }: { enter: PaintTransformProps | undefined; last: boolean; lit: boolean; corners: Record<string, number>; card: Record<string, unknown>; edge: ReactNode; note: ReactNode; reveal: (block: RefObject<PublicInstance | null>) => void; tintId: string | undefined; children: ReactNode }) {
+  const c = useControls()
+  const block = useRef<PublicInstance>(null)
+  const [rowLit, setRowLit] = useState(false)
+  const latest = useRef(reveal)
+  latest.current = reveal
+  const [place] = useState(() => ({ reveal: () => latest.current(block), light: setRowLit }))
+  const lit = sectionLit || rowLit
+  const [tinted, setTinted] = useState(false)
+  if (lit && !tinted) setTinted(true)
+  return <PageBlock enter={enter} blockRef={block}><div style={{ display: 'flex', flexDirection: 'column', paddingBottom: last ? 32 : 0 }}>
+    <div style={card}>
+      {edge}
+      <RowPlace.Provider value={place}>{children}</RowPlace.Provider>
+      {tinted && <div testId={lit ? tintId : undefined} paintTransform={{ initial: { opacity: 0 }, animate: { opacity: lit ? 1 : 0 }, transition: { duration: lit ? 0.2 : 0.4, ease: [...EASE.out] } }} style={{ position: 'absolute', left: 1, right: 1, top: 1, bottom: last ? 1 : 0, ...insetCorners(corners), backgroundColor: c.optionSelected, pointerEvents: 'none' }} />}
+    </div>
+    {note}
+  </div></PageBlock>
 }
 
 /**
@@ -140,10 +161,10 @@ export function SectionHeading({ id, title, accessory }: { id?: SettingsSectionI
   const header = useRef<PublicInstance>(null)
   const entry = useContext(SectionEnter)
   const [enterIndex] = useState(() => (entry?.play ? entry.next() : -1))
-  const { aimed } = useLanding(id)
+  const { aimed } = useLanding(id, title)
   const list = useContext(SettingsList)
   const { renderer } = useGpuix()
-  useEffect(() => { if (aimed && id && renderer) land(id, () => revealHeader(renderer, list, header)) }, [aimed, id, renderer, list])
+  useEffect(() => { if (aimed && renderer) land(aimed, () => revealHeader(renderer, list, header)) }, [aimed, renderer, list])
   return <PageBlock enter={enterIndex >= 0 ? blockEnter(enterIndex) : undefined} testId={id ? `settings-section-${id}` : undefined} blockRef={header}><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, marginBottom: 8 }}><GroupTitle style={{ paddingLeft: 16 }}>{title}</GroupTitle>{accessory && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{accessory}</div>}</div></PageBlock>
 }
 
@@ -159,10 +180,40 @@ export function SubRow({ inset, children }: { inset: number; children: ReactNode
   </div>
 }
 
+/** Lets search land on this row by its title: the page scrolls to it and the row is tinted once. */
+function useRowLanding(title: string) {
+  const place = useContext(RowPlace)
+  const { aimed, lit } = useLanding(title || undefined)
+  useEffect(() => { if (aimed && place) land(aimed, place.reveal) }, [aimed, place])
+  useEffect(() => { if (!lit || !place) return; place.light(true); return () => place.light(false) }, [lit, place])
+}
+
+/**
+ * A row that opens to the rows under it: a choice few people need (`Advanced`), or several that one value sums up. Its rows stand in
+ * the same block, so the page's list keeps its place. `holds` names the ones search can land on; it opens for them.
+ */
+export function More({ title, value, holds = [], testId, children }: { title: string; value?: string; holds?: readonly string[]; testId?: string; children: ReactNode }) {
+  const t = useTheme()
+  const [open, setOpen] = useState(false)
+  if (useAimedAtOneOf(holds) && !open) setOpen(true)
+  useRowLanding(title)
+  const toggle = () => setOpen((value) => !value)
+  return <div style={{ display: 'flex', flexDirection: 'column' }}>
+    <div testId={testId} role="button" tabIndex={0} aria-label={title} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') toggle() }}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10, cursor: 'pointer', hover: { backgroundColor: t.hover }, focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}>
+      <RowTitle style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title}</RowTitle>
+      {value && <RowValue color={t.textTertiary} style={{ flexShrink: 0 }}>{value}</RowValue>}
+      <Chevron open={open} size={14} color={t.iconSecondary} />
+    </div>
+    {open && Children.toArray(children).filter((row) => row !== '').map((row, i) => <SubRow key={isValidElement(row) && row.key != null ? row.key : i} inset={16}>{row}</SubRow>)}
+  </div>
+}
+
 /** `shared`: the path of a setting the machines of a network share (`default_provider`); "Mixed" shows before the control, and a machine that
  * still has to take the change is named under the title.
  * `mark`: an agent's mark (14px) before the title, for a row per agent. `lead`: a larger leading image (an agent's tile) beside the
  * title and description. */
 export function Row({ title, description, status, shared, mark, lead, testId, children }: { title: string; description?: ReactNode; status?: string; shared?: string; mark?: string; lead?: ReactNode; testId?: string; children?: ReactNode }) {
+  useRowLanding(title)
   return <div testId={testId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, minHeight: 48, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}>{lead && <div style={{ display: 'flex', flexShrink: 0, marginRight: -8 }}>{lead}</div>}<div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{title && (mark ? <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><ProviderMark kind={mark} size={14} /><RowTitle truncate>{title}</RowTitle></div> : <RowTitle>{title}</RowTitle>)}{description && (typeof description === 'string' ? <SwapOnChange active={description} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><RowDetail style={{ width: '100%' }}>{description}</RowDetail></SwapOnChange> : description)}{status && <SwapOnChange active={status} style={{ justifyContent: 'flex-start', alignItems: 'flex-start', minWidth: 0, flexShrink: 1, width: '100%' }} innerStyle={{ alignItems: 'flex-start', justifyContent: 'flex-start', width: '100%' }}><RowDetail style={{ width: '100%' }}>{status}</RowDetail></SwapOnChange>}{shared && <SharedWaiting path={shared} />}</div>{(children || shared) && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>{shared && <SharedMark path={shared} />}{children}</div>}</div>
 }

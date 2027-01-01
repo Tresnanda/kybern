@@ -50,3 +50,5 @@ export function canCheckForUpdates(provider: ProviderStatus, record: HarnessUpda
   return provider.available && !customBinary && record?.status !== 'unsupported'
 }
 
+/** An agent Kybern knows and didn't find: it stands under "Add an agent". A program the user named themselves stays with the installed ones, to be fixed there. */
+export const isMissing = (provider: Pick<ProviderStatus, 'available' | 'binary_path'>, customBinary: boolean) => !provider.available && !provider.binary_path && !customBinary

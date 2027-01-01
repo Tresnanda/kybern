@@ -13,7 +13,7 @@ import { plainSentence } from '../../../../packages/kybern-client/src/problems.t
 import { AGENT_NAMES } from '../onboarding/model.ts'
 import { loadProviders } from '../nav/live.ts'
 import { canCheckForUpdates, canUpdateNow, discoveryNote, failureDetail, updateLine } from './installedAgentsModel.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
 import { Button } from '../kit/Button.tsx'
 import { AgentTile } from '../kit/AgentTile.tsx'
@@ -54,6 +54,7 @@ export function InstalledAgents({ providers, customBinary, settingsOf }: { provi
   const everywhere = members.length > 1
     ? <Button testId="agents-update-all-machines" size="sm" busy={allMachines} disabled={allMachines} onClick={() => void updateOnAllMachines(nameOf, machineHub().localMachineId)}>Update on all machines</Button>
     : null
+  if (!providers.length) return null
   return (
     <Section {...(everywhere ? { title: 'Installed', accessory: everywhere } : {})}>
       {providers.map((provider) => {
@@ -86,10 +87,8 @@ function AgentRow({ provider, record, customBinary, settings, failure, checkable
   const detail = failure ? null : failureDetail(record)
   const [details, setDetails] = useState(false)
   // What gets an agent that can't run going, where Kybern has a command for it; a binary the user set is theirs to fix.
-  const wanted = provider.available || customBinary ? null : provider.binary_path ? 'update' : 'install'
-  const setup = wanted && agentPlan(provider.kind, wanted, true) ? wanted : null
-  // Trailing: the version it reports; "Not installed" when no binary was found and there is no Install to say so.
-  const trailing = provider.version ?? (provider.available || provider.binary_path || setup ? null : 'Not installed')
+  const setup = !provider.available && !customBinary && !!provider.binary_path && !!agentPlan(provider.kind, 'update', true)
+  const trailing = provider.version ?? (provider.available || provider.binary_path ? null : 'Not installed')
   const inside: ReactNode[] = [
     ...settings,
     provider.binary_path && <SubRow key="program" inset={AGENT_INSET}><Row title="Program"><RowValue font={FONT_MONO} truncate style={{ userSelect: 'text' }}>{startTruncate(provider.binary_path, 44)}</RowValue></Row></SubRow>,
@@ -117,7 +116,7 @@ function AgentRow({ provider, record, customBinary, settings, failure, checkable
         {trailing && <RowValue color={t.textTertiary} style={{ flexShrink: 0 }}>{trailing}</RowValue>}
       </div>
       {detail && !details && <Button testId={`agent-failure-details-${provider.kind}`} size="sm" variant="ghost" onClick={() => setDetails(true)}>Show details</Button>}
-      {setup && <Button testId={`agent-setup-${provider.kind}`} onClick={() => void setUpAgent(provider.kind, setup, { done: () => void loadProviders(true) }).catch(() => {})}>{setup === 'install' ? 'Install' : 'Update'}</Button>}
+      {setup && <Button testId={`agent-setup-${provider.kind}`} onClick={() => void setUpAgent(provider.kind, 'update', { done: () => void loadProviders(true) }).catch(() => {})}>Update</Button>}
       {updatable && !running && <Button testId={`agent-update-${provider.kind}`} disabled={anyStarting || starting} busy={starting} onClick={onUpdate}>Update now</Button>}
       {opens && <div onClick={toggle} style={{ display: 'flex', alignItems: 'center', alignSelf: 'stretch', cursor: 'pointer' }}><Chevron open={open} size={14} color={t.iconSecondary} /></div>}
     </div>

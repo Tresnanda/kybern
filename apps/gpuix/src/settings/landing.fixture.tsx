@@ -37,6 +37,6 @@ function Fixture() {
 }
 
 setWindowWidth(1200)
-render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Settings landing', width: 1200, height: Number(process.env.LANDING_HEIGHT ?? 420), focus: false, onKeyDown: onWindowKeyDown })
+render(<ThemeProvider><Fixture /></ThemeProvider>, { title: 'Settings landing', width: 1200, height: Number(process.env.LANDING_HEIGHT ?? 300), focus: false, onKeyDown: onWindowKeyDown })
 process.stdin.on('end', () => process.exit(0))
 process.stdin.on('close', () => process.exit(0))

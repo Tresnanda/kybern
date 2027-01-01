@@ -25,6 +25,13 @@ const settings = async ({ click, a }: Tools) => {
   })
 }
 
+/** An agent that isn't set up yet is under Add agent; one whose sign-in ended keeps its button. */
+export const openSignIn = async ({ a, click }: Pick<Tools, 'a' | 'click'>, agent: string) => {
+  if (await a.getByTestId(`sandbox-agent-${agent}-sign-in`).count()) return click(`sandbox-agent-${agent}-sign-in`)
+  await click('sandbox-agents-add')
+  await click(`sandbox-agent-${agent}-add`)
+}
+
 export const signInScenes = (run: Run): Record<string, (theme: string) => Promise<void>> => ({
   /** Every way a row can read, and the choice in its menu. */
   'sign-ins': (theme) => run(theme, { SANDBOX_DEMO: 'used', SANDBOX_AT: 'both' }, async (tools) => {
@@ -67,7 +74,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
   token: (theme) => run(theme, { SANDBOX_DEMO: 'service' }, async (tools) => {
     const { a, click, shot, text, type, gone } = tools
     await settings(tools)
-    await click('sandbox-agent-claude-code-sign-in')
+    await openSignIn(tools, 'claude-code')
     await click('sandbox-sign-in-paste-key')
     await a.getByTestId('sandbox-agent-key-field').waitFor()
     await shot('token')
@@ -91,7 +98,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
     await Bun.sleep(300)
     await shot('google-signed-out')
-    await click('sandbox-agent-antigravity-sign-in')
+    await openSignIn(tools, 'antigravity')
     await a.getByTestId('sandbox-sign-in-start').waitFor()
     assert.match(await text('sandbox-sign-in-start'), /Sign in with Google/)
     await shot('google-both-ways')
@@ -120,7 +127,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await settings(tools)
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
     await Bun.sleep(300)
-    await click('sandbox-agent-antigravity-sign-in')
+    await openSignIn(tools, 'antigravity')
     await click('sandbox-sign-in-start')
     await type('sandbox-sign-in-code', 'right')
     await click('sandbox-sign-in-send')
@@ -135,7 +142,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await settings(tools)
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
     await Bun.sleep(300)
-    await click('sandbox-agent-antigravity-sign-in')
+    await openSignIn(tools, 'antigravity')
     await click('sandbox-sign-in-start')
     await a.getByTestId('sandbox-sign-in-setup').waitFor({ timeoutMs: 8000 })
     assert.match(await text('sandbox-sign-in-setup'), /Install Antigravity/)
@@ -146,8 +153,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await settings(tools)
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -2000)
     await Bun.sleep(300)
-    assert.match(await text('sandbox-agent-antigravity-sign-in'), /Add API key/)
-    await click('sandbox-agent-antigravity-sign-in')
+    await openSignIn(tools, 'antigravity')
     await a.getByTestId('sandbox-agent-key-field').waitFor()
     assert.equal(await a.getByTestId('sandbox-agent-key-browser').count(), 0)
   }),
@@ -157,7 +163,7 @@ export const signInScenes = (run: Run): Record<string, (theme: string) => Promis
     await settings(tools)
     await a.mouse.wheel({ x: 700, y: 400 }, 0, -500)
     await Bun.sleep(300)
-    await click('sandbox-agent-codex-sign-in')
+    await openSignIn(tools, 'codex')
     await a.getByTestId('sandbox-account-save').waitFor()
     await shot('codex-account')
     await click('sandbox-account-key')

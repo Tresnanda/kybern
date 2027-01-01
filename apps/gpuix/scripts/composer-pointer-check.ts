@@ -101,6 +101,7 @@ try {
   if (args.includes('--draft')) {
     await press('rail-settings')
     await press('settings-tab-machines')
+    await press('machines-add-open')
     await press('machines-add-ssh')
     await app.getByTestId('environment-machine').waitFor()
     await press('environment-tab-address')

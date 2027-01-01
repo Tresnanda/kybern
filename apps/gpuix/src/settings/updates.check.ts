@@ -17,7 +17,7 @@ for (const theme of ['dark', 'light']) for (const state of ['mid', 'done']) {
   const text = await f.app.getByTestId('machines-update-results').textContent()
   assert.ok(text.includes(state === 'mid' ? 'Downloading' : 'Updated'))
   assert.ok(!text.includes('64%'))
-  assert.ok(!text.includes('Updated to'))
+  assert.equal(await f.app.getByTestId('machine-update-3').count(), state === 'mid' ? 1 : 0, 'a failed update can be tried again on its own row')
   await f.app.screenshot({ path: path.join(out, `${theme}-${state}.png`) })
   console.log(`PASS ${theme} ${state}`)
  } catch(e) { console.error(f.diagnostics()); throw e }

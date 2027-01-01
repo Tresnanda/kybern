@@ -1,10 +1,10 @@
-// Settings → Tools (the tab id stays `integrations`), design `mcp-gateway` D21–D23. On a daemon with the MCP gateway: the gateway's
-// switch on top; off, the page is the Integrations page it always was. On: a search field and Add custom, then borderless
-// two-column grids under their headings: your servers (tile, name, one line, Sign in when needed, the switch; the row opens the
-// server's sheet), servers found in your agents' configs and the catalog of services (each row adds it). One column when the
-// pane is narrow; the search filters all three. With the switch on, Codex's own connectors stay at the bottom (D19). With more
-// than one machine, a chip in the heading picks whose tools the page manages (`mcp/machine.ts`): every call, sheet, sign-in and
-// the Codex connectors then go to that machine's daemon; one without the gateway asks for an update.
+// Settings → Tools (the tab id stays `integrations`), design `mcp-gateway` D21–D23. On a daemon with the MCP gateway: your
+// servers first (tile, name, one line, Sign in when needed, the switch; the row opens the server's sheet), then servers other
+// machines share and ones found in your agents' configs, in borderless two-column grids, one column when the pane is narrow.
+// Services to add are in the Add server sheet. Codex's own connectors come after them (D19) and the gateway's switch is last.
+// Off, the switch is on top and the page is the Integrations page it always was. With more than one machine, a chip in the
+// heading picks whose tools the page manages (`mcp/machine.ts`): every call, sheet, sign-in and the Codex connectors then go to
+// that machine's daemon; one without the gateway asks for an update.
 import { createPortal, type PublicInstance } from '@gpuix/react'
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { asError } from '../../../../packages/kybern-client/src/problem.ts'
@@ -16,9 +16,7 @@ import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Switch } from '../kit/Switch.tsx'
-import { useControls } from '../kit/controls.ts'
-import { Icon } from '../icons.tsx'
-import { CATALOG, catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, shownName, type CatalogEntry } from '../mcp/catalog.ts'
+import { catalogEntryOf, catalogLeft, catalogName, catalogServer, matchesSearch, shownName, type CatalogEntry } from '../mcp/catalog.ts'
 import { clearFocusedServer, useFocusedServer } from '../mcp/focus.ts'
 import { draftFromFound, draftFromServer, foundAction, foundAgents, foundFiles, isFull, keepStatuses, MCP_GATEWAY_FEATURE, needsSignIn, sortFound, sortServers, statusLabel, statusTone, unsupportedWhy, type ServerDraft } from '../mcp/model.ts'
 import { peerLine, peerTransport } from '../mcp/choices.ts'
@@ -29,9 +27,8 @@ import { ServerTile } from '../mcp/ServerTile.tsx'
 import { forgetSignIn, onSignedIn, pendingSignIn, signInFinished, signInTo, usePendingSignIn } from '../mcp/signIn.ts'
 import { TokenDialog } from '../mcp/TokenDialog.tsx'
 import { AddServer } from '../mcp/AddServer.tsx'
+import { Cell, Line, Plus } from '../mcp/Cell.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Tip } from '../nav/overlay.tsx'
-import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { machineHub, useMachines } from '../machines/index.ts'
 import { useMachineLive } from '../machines/away.ts'
 import { isUpdating } from '../../../../packages/kybern-client/src/updateRun.ts'
@@ -42,13 +39,13 @@ import { problemProps } from '../problems/props.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { getClient, useApp } from '../state.ts'
 import { useBoxWidth } from '../usage/useBoxWidth.ts'
-import { Label, useTheme } from '../ui.tsx'
+import { useTheme } from '../ui.tsx'
 import { SettingsLayer } from './anchor.ts'
-import { PageBlock, Row, SectionHeading, Select } from './controls.tsx'
+import { PageBlock, Row, Section, SectionHeading, Select } from './controls.tsx'
 import { Integrations } from './Integrations.tsx'
 import { useResource } from './resource.ts'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
-import { RowDetail, RowTitle, RowValue } from './type.tsx'
+import { RowDetail, RowValue } from './type.tsx'
 
 /** Whether the connected daemon has the gateway (re-read on reconnection). */
 export function useGatewaySupported(): boolean {
@@ -126,20 +123,14 @@ function ElsewhereTools({ machineId, name, offline }: { machineId: MachineId; na
   return <Page on={!!settings.mcp_gateway?.enabled} toggle={(enabled) => void toggle(enabled)} machineId={machineId} />
 }
 
-/** The switch card, then the gateway's page when it is on or the Integrations page it always was. */
+/** On: the servers, and the switch last. Off: the switch, then the Integrations page it always was. */
 function Page({ on, toggle, machineId }: { on: boolean; toggle: (enabled: boolean) => void; machineId?: MachineId }) {
-  const t = useTheme()
-  const g = useGlass()
-  return <>
-    <PageBlock>
-      <div style={{ display: 'flex', flexDirection: 'column', marginBottom: 28, ...settingsCardStyle(t, g) }}><GlassEdge radius={12} color={g.highlight} />
-        <Row title="MCP gateway" description="One list of servers for every agent. Agents never see your sign-ins." testId="mcp-gateway-row">
-          <Switch aria-label="MCP gateway" testId="mcp-gateway-switch" checked={on} onCheckedChange={toggle} />
-        </Row>
-      </div>
-    </PageBlock>
-    {on ? <Gateway /> : <Integrations machineId={machineId} />}
-  </>
+  const gateway = <Section key="gateway">
+    <Row title="MCP gateway" description="One list of servers for every agent. Agents never see your sign-ins." testId="mcp-gateway-row">
+      <Switch aria-label="MCP gateway" testId="mcp-gateway-switch" checked={on} onCheckedChange={toggle} />
+    </Row>
+  </Section>
+  return on ? <><Gateway />{gateway}</> : <>{gateway}<Integrations machineId={machineId} /></>
 }
 
 function MachineProblem({ children }: { children: ReactNode }) {
@@ -161,6 +152,9 @@ function UpdateNeeded({ machineId, name }: { machineId: MachineId; name: string 
   const update = () => void retryMachineUpdate(machineId).catch((e) => toastProblem(e, { action: `update ${name}`, machine: name }))
   return <MachineProblem><ProblemRow {...props} primary={{ label: 'Update', onClick: update, busy: updating, testId: 'mcp-machine-update-run' }} /></MachineProblem>
 }
+
+/** A list this long is searched, not read. */
+const SEARCH_FROM = 12
 
 /** The picked machine's list, checked when the page opens, whenever its settings change and every 10 s while it stays open. */
 function useServerList(machine: MachineId | undefined) {
@@ -212,7 +206,7 @@ function Gateway() {
   const [pasting, setPasting] = useState(false)
   const [token, setToken] = useState<CatalogEntry | null>(null)
   const [shared, setShared] = useState<McpPeerServerEntry | null>(null)
-  const [adding, setAdding] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
   const [query, setQuery] = useState('')
   const [toolbar, width] = useBoxWidth()
   const columns = width && width - BLOCK_PADDING < TWO_COLUMNS ? 1 : 2
@@ -250,7 +244,7 @@ function Gateway() {
     if (entry.auth === 'token' && !pasted) { setToken(entry); return }
     if (adding || full) return
     const name = catalogName(entry, names)
-    setAdding(entry.id)
+    setAdding(true)
     try {
       changed(await client().call('mcp.servers.save', { name, server: catalogServer(entry, pasted) }))
       setToken(null)
@@ -258,7 +252,7 @@ function Gateway() {
     } catch (error) {
       if (pasted) throw error
       toastProblem(error, { action: `add ${entry.name}`, ...where })
-    } finally { setAdding(null) }
+    } finally { setAdding(false) }
   }
   /** Pasted servers are in the list: one at an address that asks for a sign-in opens it, as a catalog service does. */
   const added = (next: McpServersListResult, names: string[]) => {
@@ -277,22 +271,18 @@ function Gateway() {
     .filter((peer) => matchesSearch(query, peer.server.name, peer.machine_name, catalogEntryOf({ name: peer.server.name, server: { transport: { type: 'http', url: '' } } })?.name))
   const foundServers = sortFound((found.data?.servers ?? []).filter((server) => !server.added))
     .filter((server) => matchesSearch(query, server.name, foundAgents(server), server.transport?.type === 'http' ? server.transport.url : server.transport?.command))
-  const services = (servers.list ? catalogLeft(entries) : [...CATALOG]).filter((entry) => matchesSearch(query, entry.name, entry.description, entry.url))
   const sheetEntry = editing?.name ? entries.find((entry) => entry.name === editing.name) ?? null : null
-  const nothing = !!query && !yours.length && !theirs.length && !foundServers.length && !services.length
+  const nothing = !!query && !yours.length && !theirs.length && !foundServers.length
+  const searchable = entries.length + (servers.list?.peers?.length ?? 0) > SEARCH_FROM
   const sharedNow = shared ? servers.list?.peers?.find((peer) => peer.machine_id === shared.machine_id && peer.server.name === shared.server.name) ?? shared : null
   return <>
     <PageBlock blockRef={toolbar}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 32 }}>
-        <div style={{ display: 'flex', flexGrow: 1, flexShrink: 1, minWidth: 0 }}><SearchField testId="mcp-search" label="Search tools" placeholder="Search tools" value={query} onChange={setQuery} width="100%" /></div>
-        <Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} onClick={() => setPasting(true)}>Add server</Button>
-      </div>
+      {searchable && <div style={{ display: 'flex', marginBottom: 24 }}><SearchField testId="mcp-search" label="Search tools" placeholder="Search" value={query} onChange={setQuery} width="100%" /></div>}
     </PageBlock>
     {servers.error && !servers.list && <PageBlock><div style={{ display: 'flex', flexDirection: 'column', marginBottom: 32 }}><ProblemLine error={servers.error} action="read your MCP servers" retry={servers.refresh} {...where} testId="mcp-servers-problem" /></div></PageBlock>}
-    {yours.length > 0 && <>
-      <SectionHeading id="mcp-servers" title="Your servers" />
-      <Grid id="yours" columns={columns}>{yours.map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}</Grid>
-    </>}
+    <SectionHeading id="mcp-servers" title="Your servers" accessory={<Button testId="mcp-add-server" icon={N.plus} disabled={!servers.list || full} busy={adding} onClick={() => setPasting(true)}>Add server</Button>} />
+    {servers.list && !entries.length && <PageBlock><div testId="mcp-none" style={{ display: 'flex', paddingLeft: 16, paddingBottom: 32 }}><RowDetail>Connect services such as Linear or Notion to your agents.</RowDetail></div></PageBlock>}
+    <Grid id="yours" columns={columns}>{yours.map((entry) => <ServerRow key={entry.name} entry={entry} actions={actions} />)}</Grid>
     {theirs.length > 0 && <>
       <SectionHeading title="From your other machines" />
       <Grid id="theirs" columns={columns}>{theirs.map((peer) => <PeerRow key={`${peer.machine_id}:${peer.server.name}`} peer={peer} onOpen={() => setShared(peer)} />)}</Grid>
@@ -300,10 +290,6 @@ function Gateway() {
     {foundServers.length > 0 && <>
       <SectionHeading title="Found in your agents" />
       <Grid id="found" columns={columns}>{foundServers.map((server) => <FoundRow key={server.name} server={server} full={full} onAdd={() => setEditing({ draft: draftFromFound(server), dropped: server.dropped ?? [] })} />)}</Grid>
-    </>}
-    {services.length > 0 && <>
-      <SectionHeading title="Services" />
-      <Grid id="services" columns={columns}>{services.map((entry) => <ServiceRow key={entry.id} entry={entry} busy={adding === entry.id} disabled={full || !servers.list || (!!adding && adding !== entry.id)} onAdd={() => void addService(entry)} />)}</Grid>
     </>}
     {nothing && <PageBlock><div testId="mcp-search-empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingTop: 8, paddingBottom: 32 }}>
       <RowValue>{`No tools match “${query.trim()}”.`}</RowValue>
@@ -322,7 +308,7 @@ function Gateway() {
       onCheck={(name) => actions.check(name)}
       onAccountsChanged={changed}
     />}
-    {pasting && <AddServer taken={names} onClose={() => setPasting(false)} onAdded={added} />}
+    {pasting && <AddServer taken={names} services={catalogLeft(entries)} onService={(entry) => { setPasting(false); void addService(entry) }} onClose={() => setPasting(false)} onAdded={added} />}
     {sharedNow && <PeerServerSheet peer={sharedNow} onClose={() => setShared(null)} />}
     {token && <TokenDialog entry={token} onClose={() => setToken(null)} onSave={(value) => addService(token, value)} />}</>)}
   </>
@@ -354,58 +340,6 @@ function Grid({ id, columns, children }: { id: string; columns: number; children
       {Array.from({ length: columns - cells.length }, (_, i) => <div key={`gap${i}`} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }} />)}
     </div></PageBlock>
   })}</>
-}
-
-/**
- * One grid cell: the tile, the name and one line, then trailing controls. The pressable part fills the cell up to the trailing
- * controls, which stay siblings so their clicks never open it; without trailing controls the whole cell is the button and `mark`
- * (the "+") sits at its end.
- */
-function Cell({ tile, title, line, trailing, mark, onPress, pressLabel, testId, lit = false, tip, disabled = false }: {
-  tile: ReactNode
-  title: string
-  line: ReactNode
-  trailing?: ReactNode
-  mark?: ReactNode
-  onPress?: () => void
-  pressLabel?: string
-  testId?: string
-  lit?: boolean
-  /** A tooltip over the line (where a found server's config is). */
-  tip?: string
-  disabled?: boolean
-}) {
-  const t = useTheme()
-  const c = useControls()
-  const lineNode = tip ? <Tip label={tip} side="bottom" size={18}><div style={{ display: 'flex', minWidth: 0 }}>{line}</div></Tip> : line
-  const body = <>
-    {tile}
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-      <RowTitle truncate>{title}</RowTitle>
-      {lineNode}
-    </div>
-    {mark}
-  </>
-  const pressable = !!onPress && !disabled
-  return <div testId={testId} style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, minWidth: 0, minHeight: 60, paddingLeft: 8, paddingRight: 8, borderRadius: 12, ...(lit ? { backgroundColor: c.optionSelected } : {}), ...(pressable ? { hover: { backgroundColor: t.hover } } : {}) }}>
-    {onPress
-      ? <div testId={testId ? `${testId}-open` : undefined} role="button" tabIndex={disabled ? -1 : 0} aria-label={pressLabel} aria-disabled={disabled || undefined} onClick={() => { if (pressable) onPress() }} onKeyDown={(e) => { if (pressable && (e.key === 'enter' || e.key === 'space')) onPress() }} style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0, alignSelf: 'stretch', cursor: pressable ? 'pointer' : 'default', opacity: disabled ? 0.55 : 1, borderRadius: 12, focusVisible: { outlineWidth: 2, outlineColor: c.focus, outlineOffset: 0 } }}>{body}</div>
-      : <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{body}</div>}
-    {trailing && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>{trailing}</div>}
-  </div>
-}
-
-function Line({ children, color }: { children: string; color?: string }) {
-  const t = useTheme()
-  return <RowDetail color={color ?? t.textTertiary} truncate>{children}</RowDetail>
-}
-
-/** The "+" at the end of a row that adds. */
-function Plus({ busy = false }: { busy?: boolean }) {
-  const t = useTheme()
-  return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flexShrink: 0 }}>
-    <Icon source={N.plus} size={16} color={busy ? t.textTertiary : t.textSecondary} />
-  </div>
 }
 
 function ServerRow({ entry, actions }: { entry: McpServerEntry; actions: ServerActions }) {
@@ -490,23 +424,11 @@ function FoundRow({ server, full, onAdd }: { server: McpFoundServer; full: boole
 }
 
 /** A catalog service: its brand, what agents can do with it, and "+". */
-function ServiceRow({ entry, busy, disabled, onAdd }: { entry: CatalogEntry; busy: boolean; disabled: boolean; onAdd: () => void }) {
-  return <Cell
-    testId={`mcp-service-${entry.id}`}
-    tile={<ServerTile name={entry.id} brand={entry.id} />}
-    title={entry.name}
-    line={<Line>{entry.description}</Line>}
-    onPress={onAdd}
-    disabled={disabled || busy}
-    pressLabel={`Add ${entry.name}`}
-    mark={<Plus busy={busy} />}
-  />
-}
-
 /** D19: Codex's own connectors, which the gateway doesn't manage, kept quietly at the bottom. */
 function CodexConnectors({ machineId }: { machineId?: MachineId }) {
   return <>
     <SectionHeading title="Codex connectors" />
     <Integrations only="codex-connectors" machineId={machineId} />
+    <div key="codex-end" style={{ height: 32 }} />
   </>
 }

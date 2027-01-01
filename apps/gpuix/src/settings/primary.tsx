@@ -1,10 +1,9 @@
-import { activeEnvironment } from '../shell/environment.ts'
-import { problemSentence } from '../problems/sentence.ts'
 import { AntigravitySetup } from './Antigravity.tsx'
 import { AutoCompactRow, IdleCompactionRow } from './Compaction.tsx'
 import { AUTO_COMPACT_HARNESSES } from '../../../../packages/kybern-client/src/compaction.ts'
 import { Notifications } from './Notifications.tsx'
 import { AGENT_INSET, InstalledAgents } from './InstalledAgents.tsx'
+import { isMissing } from './installedAgentsModel.ts'
 import { AcpAgents } from './AcpAgents.tsx'
 import { load, save } from '../shell/persist.ts'
 import { useState, useSyncExternalStore } from 'react'
@@ -16,30 +15,27 @@ import { OLDER_AFTER_CHOICES, olderAfter } from '../../../../packages/kybern-cli
 import { oneGrokBuild } from '../../../../packages/kybern-client/src/grokBuild.ts'
 import { ROTATION_COPY, rotationBudgetChoices } from '../../../../packages/kybern-client/src/rotation.ts'
 import { ASK_DEADLINE_DEFAULTS, askDeadlineOptions } from '../../../../packages/kybern-client/src/requestCards.ts'
-import { getClient, useApp } from '../state.ts'
+import { useApp } from '../state.ts'
 import { useNav } from '../nav/store.ts'
-import { loadProviders } from '../nav/live.ts'
 import { providerLabel } from '../sidebar/model.ts'
 import { Label, useTheme, tone } from '../ui.tsx'
 import { FONT_MONO } from '../theme.ts'
-import { N } from '../nav/glyphs.ts'
 import { Chevron } from '../motion/Chevron.tsx'
-import { Row, Section, Select, SubRow } from './controls.tsx'
+import { More, Row, Section, Select, SubRow } from './controls.tsx'
 import { Button } from '../kit/Button.tsx'
 import { NumberField } from '../kit/NumberField.tsx'
 import { TextField } from '../kit/Field.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { latestSettings, updateSettings, useSettings } from './store.ts'
-import { setAppearance, useAppearance } from './appearance.ts'
 import { useResource } from './resource.ts'
-import { RowTitle, RowValue } from './type.tsx'
 import { defaultEditor, installedEditors, setDefaultEditor } from '../dock/editors.ts'
-import { setWrapLines, useWrapLines } from '../dock/filePrefs.ts'
 
 export function General() {
   const { settings: s } = useSettings()
   const providers = useNav((s) => s.providers)
   const notesHome = useSyncExternalStore(watchGlobalNotesHome, globalNotesHome)
+  // Notes are shared between environments. Only who already keeps them apart sees the choice, to undo it.
+  const [notesApart] = useState(() => notesHome === 'separate')
   const [ask, setAsk] = useState(() => load('kybern.askBeforeClose', true))
   if (!s) return null
   return <>
@@ -55,27 +51,21 @@ export function General() {
       <Row title="Ask before closing while threads work"><Switch testId="settings-close-confirmation" aria-label="Ask before closing while threads work" checked={ask} onCheckedChange={value => { save('kybern.askBeforeClose', value); setAsk(value) }} /></Row>
     </Section>
     <Notifications />
-    <Section title="Notes and files">
-      <Row title="Global notes"><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row>
+    <Section title={notesApart ? 'Notes and files' : 'Files'}>
+      {notesApart && <Row title="Global notes"><Select label="Global notes" testId="settings-global-notes" value={notesHome} onChange={(value) => setGlobalNotesHome(value as 'shared' | 'separate')} options={[{ value: 'shared', label: 'Shared across environments' }, { value: 'separate', label: 'Separate per environment' }]} /></Row>}
       <OpenFilesRow />
-      <WrapLinesRow />
       {(s.preview_allowed_folders ?? []).length > 0 && <PreviewFolders key="preview" />}
     </Section>
   </>
 }
 
-/** File tabs (ADE-60/61): the editor "Open in" and ⌘⇧O use. Kept on this computer, as is whether long lines wrap. */
+/** File tabs (ADE-60/61): the editor "Open in" and ⌘⇧O use. Kept on this computer. */
 function OpenFilesRow() {
   const editors = installedEditors()
   const [editor, setEditor] = useState(() => defaultEditor()?.id ?? '')
   return <Row title="Open files in" description={editors.length ? undefined : 'No code editor was found in Applications. Install one to open files from their tabs.'}>
     {editors.length > 0 && <Select label="Open files in" testId="settings-file-editor" value={editor} onChange={(value) => { setDefaultEditor(value); setEditor(value) }} options={editors.map((candidate) => ({ value: candidate.id, label: candidate.name }))} />}
   </Row>
-}
-
-function WrapLinesRow() {
-  const wrap = useWrapLines()
-  return <Row title="Wrap lines"><Switch aria-label="Wrap lines" testId="settings-file-wrap" checked={wrap} onCheckedChange={setWrapLines} /></Row>
 }
 
 /** Folders outside a project that the user allowed Preview to serve files from (`PreviewFoldersRow`). */
@@ -89,22 +79,26 @@ function PreviewFolders() {
 /** The desktop truncates the start of a path (`dir="rtl"`), so the folder's own name stays visible. */
 const startTruncate = (path: string, max = 34) => path.length > max ? `…${path.slice(path.length - max + 1)}` : path
 
+const AGENT_UPDATES = [{ value: 'auto', label: 'Automatic' }, { value: 'tell', label: 'Tell me' }, { value: 'off', label: 'Off' }]
+
 /** The agents first: each opens to its own settings. Below them, what holds for every agent. */
 export function Agents() {
   const { settings: s } = useSettings()
   const providers = useNav((s) => s.providers)
+  // On for everyone. Only who turned it off sees the switch, to turn it back on.
+  const [untold] = useState(() => s?.tell_agents_about_kybern === false)
   if (!s) return null
+  const customBinary = (kind: ProviderKind) => !!s.providers[kind]?.binary
+  const known = oneGrokBuild(providers, { current: s.default_provider }).filter((p) => p.kind !== 'acp')
+  const news = s.auto_update_harnesses ? 'auto' : s.check_harness_versions ?? true ? 'tell' : 'off'
   return <>
-    <InstalledAgents providers={oneGrokBuild(providers, { current: s.default_provider }).filter((p) => p.kind !== 'acp')} customBinary={(kind) => !!s.providers[kind]?.binary} settingsOf={agentSettings} />
-    <AcpAgents />
-    <Section id="compaction" title="Threads">
+    <InstalledAgents providers={known.filter((p) => !isMissing(p, customBinary(p.kind)))} customBinary={customBinary} settingsOf={agentSettings} />
+    <AcpAgents missing={known.filter((p) => isMissing(p, customBinary(p.kind)))} />
+    <Section id="compaction" title="All agents">
+      <Row title="Agent updates" shared="auto_update_harnesses"><Select label="Agent updates" testId="settings-agent-updates" value={news} options={AGENT_UPDATES} onChange={(value) => void updateSettings({ auto_update_harnesses: value === 'auto', check_harness_versions: value !== 'off' })} /></Row>
       <IdleCompactionRow />
       <AskDeadlineRow />
-      <Row title="Tell agents about Kybern" description="So they can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>
-    </Section>
-    <Section title="Updates">
-      <Row title="Update agents automatically" shared="auto_update_harnesses"><Switch aria-label="Update agents automatically" testId="settings-harness-updates" checked={s.auto_update_harnesses} onCheckedChange={(auto_update_harnesses) => void updateSettings({ auto_update_harnesses })} /></Row>
-      <Row title="Check for new versions" description="Once a day. Nothing about you is sent." shared="check_harness_versions"><Switch aria-label="Check for new versions" testId="settings-harness-versions" checked={s.check_harness_versions ?? true} onCheckedChange={(check_harness_versions) => void updateSettings({ check_harness_versions })} /></Row>
+      {untold && <Row title="Tell agents about Kybern" description="So they can show images, link tasks and reach other threads." shared="tell_agents_about_kybern"><Switch aria-label="Tell agents about Kybern" checked={s.tell_agents_about_kybern ?? true} onCheckedChange={(tell_agents_about_kybern) => void updateSettings({ tell_agents_about_kybern })} /></Row>}
     </Section>
   </>
 }
@@ -122,23 +116,24 @@ export function Delegation() {
   if (!s) return null
   const current = s.orchestration
   const effective = effectiveCoordinatorSettings(current, null)
+  const chosen = COORDINATOR_ROLES.filter(({ role }) => current.role_defaults?.[role]?.provider).length
   const change = (patch: Partial<OrchestrationSettings>) => void updateSettings({ orchestration: { ...latestSettings()!.orchestration, ...patch } })
   return <>
     <Section title="Limits">
       <Row title="Active agents per thread" shared="orchestration"><NumberField label="Active agents per thread" testId="settings-max-agents" min={1} max={16} value={current.max_active_children} onCommit={(max_active_children) => change({ max_active_children })} /></Row>
       <Row title="Active agents per Coordinator"><NumberField label="Active agents per Coordinator" min={1} max={16} value={current.lead_max_children} onCommit={(lead_max_children) => change({ lead_max_children })} /></Row>
-      <Row title="Delegation depth" description="2 lets delegated agents delegate again."><NumberField label="Delegation depth" min={1} max={4} value={current.max_depth} onCommit={(max_depth) => change({ max_depth })} /></Row>
     </Section>
     <Section title={COPY.section}>
       <Row title={COPY.autonomy} description={autonomyHint(effective.lead_autonomy)}><Select label={COPY.autonomy} value={effective.lead_autonomy} options={AUTONOMY_OPTIONS} onChange={(v) => change({ lead_autonomy: v as OrchestrationSettings['lead_autonomy'] })} /></Row>
       <Row title={COPY.workspace}><Select label={COPY.workspace} value={effective.lead_workspace} options={WORKSPACE_OPTIONS} onChange={(v) => change({ lead_workspace: v as OrchestrationSettings['lead_workspace'] })} /></Row>
       <Row title={COPY.push} description={COPY.pushDetail}><Switch aria-label={COPY.push} checked={effective.lead_push_without_asking} onCheckedChange={(lead_push_without_asking) => change({ lead_push_without_asking })} /></Row>
-      <Row title="Refresh its context at" description="Past this size it goes on in a fresh session with a handoff." shared="orchestration"><Select label={ROTATION_COPY.settingTitle} testId="settings-rotation-budget" compact value={String(effective.rotation_budget_tokens)} options={rotationBudgetChoices(effective.rotation_budget_tokens)} onChange={(v) => change({ rotation_budget_tokens: Number(v) })} /></Row>
-    </Section>
-    <Section title={COPY.models}>
-      {COORDINATOR_ROLES.map(({ role, label }) => <RoleRow key={role} label={label} value={current.role_defaults?.[role]} onChange={(value) => void updateSettings({ orchestration: withGlobalRoleDefault(latestSettings()!.orchestration, role, value) })} />)}
+      <More title={COPY.models} value={chosen ? `${chosen} chosen` : COPY.sameAsCoordinator} testId="settings-role-models">{COORDINATOR_ROLES.map(({ role, label }) => <RoleRow key={role} label={label} value={current.role_defaults?.[role]} onChange={(value) => void updateSettings({ orchestration: withGlobalRoleDefault(latestSettings()!.orchestration, role, value) })} />)}</More>
     </Section>
     <CoordinatorMcpTools />
+    <Section key="advanced"><More title="Advanced" testId="settings-delegation-advanced" holds={['Delegation depth', ROTATION_COPY.settingTitle]}>
+      <Row title="Delegation depth" description="2 lets delegated agents delegate again."><NumberField label="Delegation depth" min={1} max={4} value={current.max_depth} onCommit={(max_depth) => change({ max_depth })} /></Row>
+      <Row title={ROTATION_COPY.settingTitle} description="Past this size it goes on in a fresh session with a handoff." shared="orchestration"><Select label={ROTATION_COPY.settingTitle} testId="settings-rotation-budget" compact value={String(effective.rotation_budget_tokens)} options={rotationBudgetChoices(effective.rotation_budget_tokens)} onChange={(v) => change({ rotation_budget_tokens: Number(v) })} /></Row>
+    </More></Section>
   </>
 }
 
