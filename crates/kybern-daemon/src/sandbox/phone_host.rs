@@ -76,6 +76,11 @@ impl Use {
         Self { watching: 0, left: now, touched: now, agents: HashMap::new(), over: false, ends: false }
     }
 
+    /// Somebody asked for it just now.
+    fn wanted(&mut self, now: DateTime<Utc>) {
+        (self.over, self.ends, self.left, self.touched) = (false, false, now, now);
+    }
+
     fn is_needed(&self, now: DateTime<Utc>, works: impl Fn(ThreadId) -> bool) -> bool {
         if self.over {
             return false;
@@ -161,7 +166,7 @@ pub async fn start(state: &AppState, box_id: Uuid, phone: Option<&str>) -> Resul
     let now = state.sandboxes.now();
     let is_making = ahead::is_making(&state.store, box_id);
     if let Some(link) = state.sandboxes.open_link(box_id).filter(|_| !is_making) {
-        state.sandboxes.macs.change(box_id, now, |used| (used.over, used.left, used.touched) = (false, now, now));
+        state.sandboxes.macs.change(box_id, now, |used| used.wanted(now));
         let phone = phone.map(str::to_owned).or_else(|| row.data[CHOSEN].as_str().map(str::to_owned));
         let Some(phone) = phone else { return Ok(()) };
         return link.call_typed::<PhonesStart>(&PhoneParams { phone }).await.map(drop).map_err(super::forward::answer_of);
@@ -256,7 +261,7 @@ pub async fn fill(state: &AppState, row: &SandboxBoxRow, link: &Link) -> Result<
     boxes::starts_anew(state, row.id);
     // Whoever asked for it gets some time to come and look.
     let now = state.sandboxes.now();
-    state.sandboxes.macs.change(row.id, now, |used| (used.over, used.left, used.touched) = (false, now, now));
+    state.sandboxes.macs.change(row.id, now, |used| used.wanted(now));
     Ok(None)
 }
 
@@ -445,10 +450,10 @@ fn phones(row: &SandboxBoxRow, said: Option<&PhonesListResult>, goes_off: bool) 
         let starts = if is_chosen { PhoneState::Starting } else { PhoneState::Off };
         let state = match said {
             _ if stage == SandboxAheadStage::Making => starts,
-            _ if !runs => PhoneState::Off,
+            // What it said last can be from before.
+            _ if !runs || goes_off => PhoneState::Off,
             Some(list) if list.state == PhonesState::Installing => starts,
             Some(_) => phone.state,
-            None if goes_off => PhoneState::Off,
             None => starts,
         };
         let problem = match said {
