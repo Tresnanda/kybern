@@ -83,9 +83,24 @@ its phones. A Mac with an older Kybern is a line in the picker that says it need
 `scripts/phones/try-on-mac.sh` from the checkout. It needs Xcode with an iOS runtime, pnpm, Bun and Rust. The simulators are the
 Mac's own. Each line says what has to happen; anything else is a finding, with the log that the script names at the end.
 
+What the pinned versions say of Xcode 27 and iOS 27, read in their source on 2027-01-01:
+
+- **serve-sim 0.14.6** (in Device Hub 0.26.1) "supports Xcode 26 and Xcode 27" (its LLP 0014). The npm build is tested on iOS 27.0
+  with Xcode 27.1 on macOS 26.6. It finds SimulatorKit at Xcode 27's new place, and has two fixes for iOS 27 (its changelog, 0.10.3).
+  It needs Apple silicon. Nobody states a test on macOS 27 as the host.
+- **agent-device 0.22.0** was measured by its authors on iOS 27.0 with Xcode 27.1 and has fixes for iOS 27's toolbars. Its ready-made
+  runner fits Xcode 27.1 (27A9275) alone and is checked only against its own release, so Kybern never takes it: the first command
+  on a simulator builds the runner from the package, which takes minutes, and later ones use that build.
+- An Xcode that macOS finds too old can't run the runner, and agent-device then says `simulator_service_hub_unavailable`. Xcode 27.0 on
+  macOS 27.2 is a pair that neither project says it tested. If line 7 fails with that word, looking and touching by hand still work,
+  and a newer Xcode fixes it. That failure isn't Kybern's.
+- Apps built with the iOS 27 SDK have to adopt the scene lifecycle, or iOS 27 stops them as they open. That is the app's fault.
+- Node.js 22.12 or later of the Mac is used, so 24.22.1 is, and none is fetched.
+
 1. Open the Phone panel of a new thread. "Setting up phones" shows once, under a minute, then a simulator. `ps aux | grep
    expo-device-hub` shows one process, and `lsof -nP -iTCP -sTCP:LISTEN | grep node` only addresses of 127.0.0.1.
-2. The picker lists every simulator of `xcrun simctl list devices available`, those that never ran too. Start one that is off.
+2. The picker lists every simulator of `xcrun simctl list devices available`, iPads and those that never ran too. Start one that is
+   off; its first start takes longer. Try an iPhone, and an iPad if there is one.
 3. Tap, scroll with the trackpad, type `hello é ñ 日本 @`, paste with Cmd+V, copy on the phone and paste on the Mac.
 4. Home, Rotate twice, the camera button: the picture lands in the message.
 5. The menu: Dark mode, each Text size, Increase contrast, Reduce motion, a Location, Permissions with an app in front, Send a test

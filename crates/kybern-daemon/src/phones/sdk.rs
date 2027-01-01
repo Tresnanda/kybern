@@ -372,7 +372,7 @@ fn avds() -> Vec<Avd> {
         .or_else(|| home().map(|at| at.join(".android").join("avd")));
     let Some(files) = folder.and_then(|folder| std::fs::read_dir(folder).ok()) else { return Vec::new() };
     let mut avds: Vec<Avd> = files.flatten().filter_map(|file| avd(&file.path())).collect();
-    avds.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    avds.sort_by_key(|avd| avd.name.to_lowercase());
     avds
 }
 

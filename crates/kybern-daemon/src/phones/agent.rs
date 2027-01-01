@@ -456,7 +456,7 @@ impl Phones {
         let mut stop = self.sdk().await.command(&tools.node);
         stop.arg(tools.agent_device()).args(["daemon", "stop", "--state-dir"]).arg(&state);
         stop.env("AGENT_DEVICE_HOME", state.join("home")).env("NO_COLOR", "1");
-        let ended = tokio::time::timeout(Duration::from_secs(60), stop.output()).await;
+        let ended = tokio::time::timeout(Duration::from_secs(90), stop.output()).await;
         let ended = ended.is_ok_and(|output| output.is_ok_and(|output| output.status.success()));
         tracing::info!(target: "kybern::phones", ended, "no agent uses phones, so agent-device ends");
     }
@@ -653,6 +653,9 @@ impl Batch {
         };
         run.env("AGENT_DEVICE_STATE_DIR", &state).env("AGENT_DEVICE_HOME", state.join("home"));
         run.env("AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1").current_dir(self.phones.root.join("phones"));
+        // For Xcode 27.1 it would download a built runner that Kybern has no hash of. With a name of its own it builds the runner here,
+        // from the source in its package, which was checked.
+        run.env("AGENT_DEVICE_IOS_RUNNER_APP_BUNDLE_ID", "dev.kybern.agentdevice.runner");
         Ok(run)
     }
 
