@@ -52,6 +52,7 @@
       "expo-secure-store",
       "./plugins/withAndroidLocalNetworking",
       "./plugins/withAndroidNightIcon",
+      "./plugins/withAndroidLateLink",
       [
         "expo-camera",
         {
