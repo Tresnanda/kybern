@@ -24,6 +24,7 @@ import {
   replyInChatMessage,
   requestRecord,
 } from "../../../../packages/kybern-client/src/requestCards";
+import { phoneCardSubject } from "../../../../packages/kybern-client/src/phoneCards";
 import { pickRecordText, pickRequestInput } from "../../../../packages/kybern-client/src/pickRequest";
 import { answerRowText, visualAnswerInput } from "../../../../packages/kybern-client/src/visualAnswer";
 import { questionsFor } from "../../../../packages/kybern-client/src/userInput";
@@ -350,6 +351,8 @@ function SettledApproval({
   const visual = visualAnswerInput(approval);
   if (visual) return <SettledLine icon="viewfinder" text={answerRowText(visual.title, decision)} />;
   const denied = decision?.decision === "deny";
+  const phones = phoneCardSubject(approval);
+  if (phones) return <SettledLine icon={denied ? "xmark.circle" : "checkmark.circle"} tone={denied ? "secondary" : "positive"} text={`${denied ? "Declined" : "Allowed"} ${phones}`} />;
   const chosen = chosenAnswers(approval, decision);
   if (chosen.length)
     return <SettledLine icon="checkmark.circle" tone="positive" text={`You chose ${chosen.map((answer) => `“${answer}”`).join(", ")}`} />;
