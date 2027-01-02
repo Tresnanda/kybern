@@ -427,6 +427,7 @@ const HOME: &[&str] = &[
     "machines.info",
     "connect.status",
     "connect.sign_in",
+    "connect.sign_in.answer",
     "connect.sign_in.cancel",
     "connect.sign_out",
     "connect.invite",
