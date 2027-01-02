@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
 use base64::Engine;
@@ -32,16 +32,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
-use x25519_dalek::{PublicKey, StaticSecret};
 
 use super::api::{Api, Caller, Join, Joined, Login, LoginEnd};
 use super::directory::{self, Directory, Entry};
-use super::{Accounts, Admission, ConnectError, HostKey, LinkState, PeerId, PeerKind, SessionToken, Ticket};
+use super::noise::public_key;
+use super::{Accounts, Admission, ConnectError, HostKey, Link, LinkState, PeerId, PeerKind, SessionToken, TARGET, Ticket};
 use crate::network::peers::PeerLink;
 use crate::network::{MachineKeys, Membership, Network, client_grant, keys};
 use crate::state::AppState;
-
-pub(super) const TARGET: &str = "kybern::connect";
 
 /// Where the service is when nothing says otherwise.
 const SERVICE: &str = "https://connect.usekybern.dev";
@@ -97,6 +95,16 @@ pub trait LinkControl: Send + Sync {
     fn end_peer(&self, peer: &PeerId);
     /// Signed in or out, or switched: look again at whether and where to connect.
     fn refresh(&self);
+}
+
+impl LinkControl for Link {
+    fn end_peer(&self, peer: &PeerId) {
+        self.end_peer(peer);
+    }
+
+    fn refresh(&self) {
+        self.refresh();
+    }
 }
 
 // ---- what is kept ----
@@ -212,7 +220,7 @@ pub struct Connect {
     network_dir: PathBuf,
     /// `KYBERN_CONNECT_URL`, or a test's own service.
     fixed_service: Mutex<Option<String>>,
-    link: Mutex<Option<Arc<dyn LinkControl>>>,
+    link: Mutex<Option<Weak<dyn LinkControl>>>,
     changed: broadcast::Sender<ConnectStatus>,
     /// Moves whenever the answer to "may this peer in?" may have changed.
     decided: watch::Sender<u64>,
@@ -246,10 +254,6 @@ fn load_key(network_dir: &Path) -> anyhow::Result<Option<[u8; 32]>> {
     };
     let key = keys::platform_protector().unprotect(&stored)?;
     Ok(Some(key.as_slice().try_into().map_err(|_| anyhow::anyhow!("{KEY_FILE} is not 32 bytes"))?))
-}
-
-fn public(key: &[u8; 32]) -> [u8; 32] {
-    PublicKey::from(&StaticSecret::from(*key)).to_bytes()
 }
 
 fn insert_bounded(set: &mut BTreeSet<String>, value: &str) -> bool {
@@ -350,6 +354,49 @@ fn key_changed_problem(name: &str) -> Problem {
             format!("Kybern won't connect to it. If you set {name} up again, remove it from Kybern Connect, then sign in on it."),
         )
         .with_action(ProblemAction::new("connect_settings", "Open Settings").with_params(json!({ "name": name })))
+}
+
+/// Why the app on this computer gets no token for another one through Connect. `code` is the number both show while
+/// somebody has to allow it there.
+pub fn no_grant(state: &AppState, machine_id: &str, error: &ConnectError, code: Option<&str>) -> RpcError {
+    let connect = &state.connect;
+    let (name, online) = {
+        let inner = connect.lock();
+        let listed = inner.saved.as_ref().and_then(|saved| saved.directory.machine(machine_id));
+        (listed.map_or_else(|| "That computer".to_string(), |listed| listed.name.clone()), inner.link == LinkState::Online)
+    };
+    let problem = match error.code.as_str() {
+        "waiting" => {
+            let code = code.unwrap_or_default();
+            let hint = format!("Open Kybern there and check that it shows {code}.");
+            simple(ProblemKind::WaitingForApproval, &format!("Allow this computer on {name}"), &hint)
+                .with_action(ProblemAction::retry("Try again").with_params(json!({ "code": code, "name": name })))
+        }
+        "key_changed" => key_changed_problem(&name),
+        "refused" | "unknown_peer" => simple(
+            ProblemKind::Permission,
+            &format!("{name} doesn't let this computer in"),
+            "Try again in ten minutes and allow it there. If that doesn't help, sign out of Kybern Connect here, then sign in again.",
+        ),
+        // With the link up it is the other one that doesn't answer.
+        "offline" | "too_many" if online => simple(
+            ProblemKind::Offline,
+            &format!("{name} can't be reached right now"),
+            "Check that it's on and connected to the internet, then try again. Your threads there are safe.",
+        ),
+        "version" => simple(
+            ProblemKind::UpdateNeeded,
+            &format!("{name} runs another version of Kybern"),
+            "Update Kybern on both computers, then try again.",
+        ),
+        "too_many" => problem_for("offline", connect.now()),
+        code => problem_for(code, connect.now()),
+    };
+    let refused = refusal(problem.clone());
+    match code {
+        Some(code) => refused.with_data(json!({ "code": code })).with_problem(&problem),
+        None => refused,
+    }
 }
 
 fn simple(kind: ProblemKind, title: &str, hint: &str) -> Problem {
@@ -472,13 +519,14 @@ impl Connect {
         self.changed.subscribe()
     }
 
-    /// Give the account side the link to the service.
-    pub fn attach_link(&self, link: Arc<dyn LinkControl>) {
+    /// Give the account side the link to the service. The link holds the daemon's state, so it isn't held here.
+    pub fn attach_link<L: LinkControl + 'static>(&self, link: &Arc<L>) {
+        let link: Weak<L> = Arc::downgrade(link);
         *self.link.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(link);
     }
 
     fn with_link(&self, act: impl FnOnce(&dyn LinkControl)) {
-        let link = self.link.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let link = self.link.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().and_then(Weak::upgrade);
         if let Some(link) = link {
             act(&*link);
         }
@@ -547,7 +595,7 @@ impl Connect {
 
     /// The signing key this machine knows a machine by: the network's, else the one it was pinned with, unless a person
     /// removed the entry that it was pinned with.
-    fn known_key(&self, state: &AppState, machine_id: &str) -> Option<String> {
+    pub fn known_key(&self, state: &AppState, machine_id: &str) -> Option<String> {
         if let Some(membership) = state.network.membership()
             && let Some(entry) = membership.projection().entry(machine_id)
         {
@@ -849,7 +897,7 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
     };
     let gone: Vec<Entry> = {
         let mut inner = connect.lock();
-        let own_key = inner.key.as_ref().map(|key| B64.encode(public(key)));
+        let own_key = inner.key.as_ref().map(|key| B64.encode(public_key(key)));
         let live_invites = inner.invites.iter().map(|invite| invite.expires_at).filter(|at| *at > connect.now()).max();
         let (expected, revoked) = (inner.expected.clone(), inner.keep.revoked.clone());
         let Some(saved) = inner.saved.as_mut() else { return false };
@@ -992,7 +1040,7 @@ pub async fn sign_in(state: &AppState) -> Result<ConnectSignIn, RpcError> {
     let mut key = [0u8; 32];
     rand::rng().fill(&mut key);
     let service = service(connect);
-    let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public(&key));
+    let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public_key(&key));
     let mut login = connect.api.login(&service, &join).await.map_err(|error| refusal(problem_for(&error.code, connect.now())))?;
     login.expires_at = login.expires_at.min(after(connect.now(), LONGEST_SIGN_IN));
     let answer = ConnectSignIn { url: login.url.clone(), code: login.code.clone(), expires_at: login.expires_at };
@@ -1071,7 +1119,7 @@ async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined
         tracing::warn!(target: TARGET, reason, "the service signed this machine in with a list that can't be right");
         unexpected()
     })?;
-    let own = directory.machine(&machine_id).filter(|own| !own.key_changed && own.connect_key() == Some(public(&key)));
+    let own = directory.machine(&machine_id).filter(|own| !own.key_changed && own.connect_key() == Some(public_key(&key)));
     if directory.account.id != account.id || own.is_none_or(|own| own.signing_key != keys.signing_public_b64()) {
         return Err(unexpected());
     }
@@ -1205,17 +1253,26 @@ pub async fn sign_out(state: &AppState) {
         return;
     };
     write_register(state, &closed_register(&signed_in.machine_id), true);
-    let told = connect.api.remove(&signed_in.caller(), "machines", &signed_in.machine_id).await;
+    let leaving =
+        Leaving { service: signed_in.service.clone(), account: signed_in.account.clone(), machine_id: signed_in.machine_id.clone() };
+    {
+        let mut inner = connect.lock();
+        inner.keep.leaving.push(leaving.clone());
+        inner.leave_again = Some(after(connect.now(), LEAVE_RETRY));
+        connect.save_keep(&inner);
+    }
+    // Here first: the service ends the link of a machine that leaves, which would read as a removal by somebody else.
     forget(state, None);
+    let told = connect.api.remove(&signed_in.caller(), "machines", &signed_in.machine_id).await;
     if let Err(error) = told
         && !matches!(error.code.as_str(), "unauthorized" | "not_found")
     {
         tracing::info!(target: TARGET, code = %error.code, "signed out here; the service is told later");
-        let mut inner = connect.lock();
-        inner.keep.leaving.push(Leaving { service: signed_in.service, account: signed_in.account, machine_id: signed_in.machine_id });
-        inner.leave_again = Some(after(connect.now(), LEAVE_RETRY));
-        connect.save_keep(&inner);
+        return;
     }
+    let mut inner = connect.lock();
+    inner.keep.leaving.retain(|other| *other != leaving);
+    connect.save_keep(&inner);
 }
 
 /// Before this machine gets another identity: only the one it has now can take it off the account.
@@ -1233,6 +1290,9 @@ async fn delete_account(state: &AppState) -> Result<(), RpcError> {
     connect.api.delete_account(&signed_in.caller()).await.map_err(|error| refusal(problem_for(&error.code, connect.now())))?;
     write_register(state, &closed_register(&signed_in.machine_id), true);
     forget(state, None);
+    // The link may have heard of it first, as of a removal.
+    connect.lock().problem = None;
+    connect.announce(state);
     Ok(())
 }
 
@@ -1344,7 +1404,10 @@ fn set(state: &AppState, params: ConnectSetParams) -> Result<(), RpcError> {
         write_register(state, APPROVAL_REGISTER, on);
         follow_register(state);
     }
-    if next.allowed != before.allowed {
+    if params.try_again {
+        connect.lock().problem = None;
+    }
+    if params.try_again || next.allowed != before.allowed {
         connect.with_link(|link| link.refresh());
     }
     if !params.seen.is_empty() {
@@ -1509,7 +1572,7 @@ pub async fn take_offer(state: &AppState, from: &str, params: PeerConnectOfferPa
     let service = super::api::base(&offer.service, local).filter(|_| offer.invite.len() <= 2048).ok_or_else(bad)?;
     let mut key = [0u8; 32];
     rand::rng().fill(&mut key);
-    let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public(&key));
+    let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public_key(&key));
     let joined = match connect.api.redeem(&service, &offer.invite, &join).await {
         Ok(joined) => complete(state, &service, key, joined, false).await,
         Err(error) => Err(error),
@@ -1535,7 +1598,8 @@ pub async fn run(state: AppState) {
         return;
     }
     let mut network = state.network.subscribe_changes();
-    state.connect.with_link(|link| link.refresh());
+    let link = super::start(state.clone(), Arc::new(state.clone()));
+    state.connect.attach_link(&link);
     loop {
         let wait = tick(&state).await;
         tokio::select! {
@@ -1545,6 +1609,7 @@ pub async fn run(state: AppState) {
             _ = tokio::time::sleep(wait) => {}
         }
     }
+    state.network.connect.clear();
 }
 
 /// One look at everything, and how long until the next is due at the latest.
@@ -1713,6 +1778,8 @@ impl AppState {
     fn ticket_failed(&self, error: ConnectError) -> ConnectError {
         match error.code.as_str() {
             "unauthorized" => lost(self),
+            // One call that failed while the link holds says nothing about the connection.
+            "offline" | "unavailable" | "clock" if self.connect.lock().link == LinkState::Online => {}
             "offline" | "unavailable" | "clock" | "person_limit" | "service_limit" | "relay_off" => {
                 self.connect.lock().problem = Some(problem_for(&error.code, self.connect.now()));
                 self.connect.announce(self);
@@ -1764,7 +1831,7 @@ impl Accounts for AppState {
         let listed = listed.ok_or_else(|| ConnectError::new("not_found"))?;
         // Looked at again: the network may have learned the machine's key after the list came.
         if listed.key_changed || self.connect.known_key(self, machine_id).is_some_and(|known| known != listed.signing_key) {
-            return Err(ConnectError::new("machine_key_changed"));
+            return Err(ConnectError::new("key_changed"));
         }
         let peer = PeerId { kind: PeerKind::Machine, id: machine_id.to_string() };
         let entry = self.connect.standing(self, &peer).ok_or_else(|| ConnectError::new("not_found"))?;

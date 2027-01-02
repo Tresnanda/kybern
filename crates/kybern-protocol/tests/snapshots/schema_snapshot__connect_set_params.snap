@@ -27,6 +27,10 @@ expression: schema_for!(ConnectSetParams)
       "items": {
         "type": "string"
       }
+    },
+    "try_again": {
+      "description": "Connect to the service again now, also after it said to stop.",
+      "type": "boolean"
     }
   }
 }

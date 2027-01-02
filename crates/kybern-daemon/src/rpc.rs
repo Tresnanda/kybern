@@ -1689,7 +1689,7 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         }
         NetworkRoutes::NAME => {
             let p: NetworkRoutesParams = parse(params)?;
-            ok(NetworkRoutesResult { routes: crate::network::client_grant::routes(state, &p.machine_id).await })
+            ok(NetworkRoutesResult { routes: crate::network::client_grant::routes(state, &ctx.principal, &p.machine_id).await })
         }
         NetworkAllowSet::NAME => {
             let p: NetworkAllowSetParams = parse(params)?;

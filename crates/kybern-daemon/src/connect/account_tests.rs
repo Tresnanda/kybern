@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::account::{self, LinkControl};
 use super::fake_service::{ACCOUNT, Phone, Service};
-use super::{Accounts, Admission, LinkState, PeerId, PeerKind, SessionToken};
+use super::{Accounts, Admission, ConnectError, LinkState, PeerId, PeerKind, SessionToken};
 use crate::network::MachineKeys;
 use crate::network::harness::*;
 use crate::state::AppState;
@@ -44,7 +44,7 @@ impl Recorder {
 }
 
 /// Wait for a status, as a client hears of it.
-async fn until(state: &AppState, what: &str, wanted: impl Fn(&ConnectStatus) -> bool) -> ConnectStatus {
+pub(super) async fn until(state: &AppState, what: &str, wanted: impl Fn(&ConnectStatus) -> bool) -> ConnectStatus {
     let mut changes = state.connect.subscribe();
     let waiting = async {
         let mut status = account::status(state);
@@ -56,7 +56,7 @@ async fn until(state: &AppState, what: &str, wanted: impl Fn(&ConnectStatus) -> 
     tokio::time::timeout(WAIT, waiting).await.unwrap_or_else(|_| panic!("never heard: {what}"))
 }
 
-async fn sign_in(service: &Service, state: &AppState) {
+pub(super) async fn sign_in(service: &Service, state: &AppState) {
     state.connect.use_service(&service.url);
     account::sign_in(state).await.unwrap();
     service.approve(ACCOUNT);
@@ -70,11 +70,11 @@ async fn one() -> (Cluster, Node, Service, Arc<Recorder>) {
     let service = Service::start().await;
     sign_in(&service, &node.state).await;
     let link = Arc::new(Recorder::default());
-    node.state.connect.attach_link(link.clone());
+    node.state.connect.attach_link(&link);
     (cluster, node, service, link)
 }
 
-async fn call<M: Method>(state: &AppState, params: M::Params) -> Result<M::Result, RpcError>
+pub(super) async fn call<M: Method>(state: &AppState, params: M::Params) -> Result<M::Result, RpcError>
 where
     M::Params: serde::Serialize,
     M::Result: serde::de::DeserializeOwned,
@@ -83,7 +83,7 @@ where
     Ok(serde_json::from_value(answer).unwrap())
 }
 
-async fn require_approval(state: &AppState, on: bool) {
+pub(super) async fn require_approval(state: &AppState, on: bool) {
     call::<ConnectSet>(state, ConnectSetParams { require_approval: Some(on), ..Default::default() }).await.unwrap();
 }
 
@@ -120,7 +120,7 @@ fn refused(admission: Admission) -> bool {
     matches!(admission, Admission::Refused)
 }
 
-fn works(state: &AppState, token: &SessionToken) -> bool {
+pub(super) fn works(state: &AppState, token: &SessionToken) -> bool {
     crate::auth::authenticate(&state.store, &token.token).unwrap().is_some()
 }
 
@@ -129,7 +129,7 @@ fn kind_of(error: &RpcError) -> ProblemKind {
 }
 
 /// What a QR code made by this machine holds.
-async fn scan(state: &AppState) -> Value {
+pub(super) async fn scan(state: &AppState) -> Value {
     let link = call::<ConnectInvite>(state, Empty {}).await.unwrap().url;
     let (page, secret) = link.split_once('#').unwrap();
     let held: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(secret).unwrap()).unwrap();
@@ -199,6 +199,7 @@ async fn a_sign_in_can_be_canceled_unless_the_browser_was_faster() {
     assert!(!service.lists_machine(&node.id()));
 
     call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    eventually("it waits for the browser", WAIT, || service.waited_for()).await;
     service.approve(ACCOUNT);
     call::<ConnectSignInCancel>(state, Empty {}).await.unwrap();
     until(state, "it counts", |status| status.account.is_some()).await;
@@ -459,8 +460,8 @@ async fn a_machine_with_another_key_is_refused_out_loud() {
     let stranger = MachineKeys::generate();
     for lie in [entry(&stranger, connect_key, connect_key), entry(&studio, [6; 32], connect_key)] {
         Accounts::directory(state, list(lie)).await;
-        assert_eq!(state.host_key("studio").err().unwrap().code, "machine_key_changed");
-        assert_eq!(state.host_ticket("studio").await.err().unwrap().code, "machine_key_changed");
+        assert_eq!(state.host_key("studio").err().unwrap().code, "key_changed");
+        assert_eq!(state.host_ticket("studio").await.err().unwrap().code, "key_changed");
         assert!(state.peer_key(&machine("studio")).is_none());
         assert!(refused(state.admit(&machine("studio"), "Studio", None).await));
         let problem = account::status(state).problem.unwrap();
@@ -474,7 +475,7 @@ async fn a_machine_with_another_key_is_refused_out_loud() {
     // Leaving it out for a while doesn't make the service free to name another key.
     hear(&service, state).await;
     Accounts::directory(state, list(entry(&stranger, connect_key, connect_key))).await;
-    assert_eq!(state.host_key("studio").err().unwrap().code, "machine_key_changed");
+    assert_eq!(state.host_key("studio").err().unwrap().code, "key_changed");
     // A person removing it does.
     call::<ConnectRemove>(state, ConnectRemoveParams { kind: ConnectKind::Machine, id: "studio".into() }).await.unwrap();
     Accounts::directory(state, list(entry(&stranger, [7; 32], [7; 32]))).await;
@@ -552,8 +553,23 @@ async fn signing_out_works_offline_and_the_service_hears_later() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_link_says_how_things_are_and_off_means_off() {
+async fn leaving_is_no_removal_when_the_link_hears_first() {
     let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    let link = state.clone();
+    service.when_leaving(move || link.link_state(LinkState::Stopped { code: 4003 }));
+    call::<ConnectSignOut>(state, Empty {}).await.unwrap();
+    let status = account::status(state);
+    assert_eq!((status.state, status.problem), (ConnectState::SignedOut, None));
+    assert!(!service.lists_machine(&node.id()));
+    sign_in(&service, state).await;
+    call::<ConnectAccountDelete>(state, Empty {}).await.unwrap();
+    assert_eq!(account::status(state).problem, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_link_says_how_things_are_and_off_means_off() {
+    let (_cluster, node, service, link) = one().await;
     let state = &node.state;
     state.link_state(LinkState::Online);
     assert_eq!(account::status(state).state, ConnectState::Online);
@@ -570,8 +586,17 @@ async fn the_link_says_how_things_are_and_off_means_off() {
             assert!(at > chrono::Utc::now() && at.timestamp() % 86_400 == 0);
         }
     }
+    // "Try again" doesn't wait for the next day.
+    let before = link.refreshed.load(Ordering::SeqCst);
+    call::<ConnectSet>(state, ConnectSetParams { try_again: true, ..Default::default() }).await.unwrap();
+    assert!(link.refreshed.load(Ordering::SeqCst) == before + 1 && account::status(state).problem.is_none());
     state.link_state(LinkState::Online);
     assert!(account::status(state).problem.is_none());
+    // One call that fails while the link holds is no news.
+    service.break_with(Some((StatusCode::BAD_GATEWAY, "unavailable")));
+    assert_eq!(state.link_ticket().await.err().unwrap().code, "unavailable");
+    assert!(account::status(state).problem.is_none());
+    service.break_with(None);
 
     let phone = Phone::new("p1");
     service.add_phone(&phone);
@@ -590,6 +615,29 @@ async fn the_link_says_how_things_are_and_off_means_off() {
 
     state.link_state(LinkState::Stopped { code: 4003 });
     assert_eq!(account::status(state).problem.unwrap().kind, ProblemKind::ConnectRemoved);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_desktop_hears_why_another_computer_is_out_of_reach() {
+    let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    service.add_machine("studio", &MachineKeys::generate(), &[5u8; 32]);
+    hear(&service, state).await;
+    let why = |code: &str, shown| {
+        let problem = account::no_grant(state, "studio", &ConnectError::new(code), shown).problem().unwrap();
+        (problem.kind, problem.title.unwrap())
+    };
+    let waiting = account::no_grant(state, "studio", &ConnectError::new("waiting"), Some("0417"));
+    assert_eq!(waiting.data.as_ref().unwrap()["code"], "0417");
+    assert_eq!(why("waiting", Some("0417")), (ProblemKind::WaitingForApproval, "Allow this computer on studio".into()));
+    assert_eq!(why("refused", None), (ProblemKind::Permission, "studio doesn't let this computer in".into()));
+    assert_eq!(why("key_changed", None).0, ProblemKind::MachineKeyChanged);
+    assert_eq!(why("person_limit", None).0, ProblemKind::ConnectPersonLimit);
+    assert_eq!(why("removed", None).0, ProblemKind::ConnectRemoved);
+    // Whose connection it is depends on whether this computer has one.
+    assert_eq!(why("offline", None).0, ProblemKind::ConnectOffline);
+    state.link_state(LinkState::Online);
+    assert_eq!(why("offline", None), (ProblemKind::Offline, "studio can't be reached right now".into()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -691,7 +739,7 @@ async fn one_answer_counts_for_every_member_also_for_one_that_was_away() {
 
     // Removed on a while b is away: b still has its old list, and refuses as soon as it hears from a.
     let recorder = Arc::new(Recorder::default());
-    b.state.connect.attach_link(recorder.clone());
+    b.state.connect.attach_link(&recorder);
     call::<ConnectRemove>(&a.state, ConnectRemoveParams { kind: ConnectKind::Device, id: "p1".into() }).await.unwrap();
     assert!(!works(&a.state, &on_a) && works(&b.state, &on_b));
     catch_up(&a, &b);

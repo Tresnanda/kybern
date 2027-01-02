@@ -26,7 +26,7 @@ export class Login extends DurableObject<Env> {
   }
 
   /** GitHub said who is at the browser. The first one counts. */
-  async finish(person: Account): Promise<{ name: string } | { error: Code; kind?: Kind }> {
+  async finish(person: Account): Promise<{ name: string; kind: Kind } | { error: Code; kind?: Kind }> {
     const login = this.login()
     if (!login) return { error: 'expired' }
     if (login.at !== 'open') return { error: 'used' }
@@ -44,7 +44,7 @@ export class Login extends DurableObject<Env> {
       : { at: 'done', account: person.id, id: join.id, code, expires }
     if (this.login()) this.ctx.storage.kv.put('login', ended)
     this.say('error' in joined ? { t: 'failed', code: joined.error } : { t: 'done', ...joined })
-    return 'error' in joined ? { error: joined.error, kind: join.kind } : { name: join.name }
+    return 'error' in joined ? { error: joined.error, kind: join.kind } : { name: join.name, kind: join.kind }
   }
 
   /** The socket of whoever is waiting. It sleeps with the object. */

@@ -5721,6 +5721,8 @@ export interface ConnectSetParams {
   allowed?: boolean;
   /** Ids of `ConnectStatus.joined` that were shown: no client hears of them again. */
   seen?: string[];
+  /** Connect to the service again now, also after it said to stop. What "Try again" of a `connect_*` problem does. */
+  try_again?: boolean;
 }
 /** `Settings.connect`. Read it there, change it with `connect.set`: a saved settings document leaves it as it is. */
 export interface ConnectSettings {

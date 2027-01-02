@@ -12,6 +12,7 @@
 //! member mints for a revoked device again. `peer.device.revoke` still tells connected members at once.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -25,6 +26,8 @@ use uuid::Uuid;
 use super::peers::PeerLink;
 use super::{Network, TARGET};
 use crate::auth::Principal;
+use crate::connect::dial::{Dialer, Granted};
+use crate::connect::{Accounts, ConnectError};
 use crate::state::AppState;
 
 const MAX_DEVICE_ID: usize = 80;
@@ -118,8 +121,22 @@ pub async fn grant(
     }
     let projection = membership.projection();
     let me = membership.machine_id();
+    // A token minted through Connect belongs to this machine's own sign-in there, and revoking a phone that got it from
+    // here would not reach it. So Connect is for the app on this machine alone; a phone signs in with Connect itself.
+    let connect = || crate::auth::is_bootstrap(state, principal).then(|| super::relay::connect_route(state, &params.machine_id)).flatten();
+    // A machine with another key than before is never dialed, and the person hears why.
+    let key_changed = |machine_id: &str| {
+        let error = state.host_key(machine_id).err().filter(|error| error.code == "key_changed")?;
+        crate::auth::is_bootstrap(state, principal).then(|| crate::connect::account::no_grant(state, machine_id, &error, None))
+    };
     let Some(entry) = projection.entry(&params.machine_id).filter(|entry| entry.removed.is_none()) else {
-        return Err(RpcError::not_found("machine"));
+        return match connect() {
+            Some(dialer) => {
+                let signing_key = state.connect.known_key(state, &params.machine_id);
+                grant_through_connect(state, &dialer, principal, &params.machine_id, signing_key).await
+            }
+            None => Err(key_changed(&params.machine_id).unwrap_or_else(|| RpcError::not_found("machine"))),
+        };
     };
     let origin = state.store.token_origin(principal.token_id).map_err(RpcError::internal)?.unwrap_or_default();
     // The device that is asking is now a known device on this machine too, so revoking it here
@@ -150,7 +167,17 @@ pub async fn grant(
         if entry.paused {
             return Err(RpcError::new(codes::NOT_AVAILABLE, format!("{} is paused. Resume it to connect.", entry.descriptor.name)));
         }
-        let link = network.peers.link(&params.machine_id).ok_or_else(|| {
+        let link = network.peers.link(&params.machine_id);
+        if link.is_none()
+            && let Some(dialer) = connect()
+        {
+            let signing_key = Some(entry.descriptor.signing_key.clone());
+            return grant_through_connect(state, &dialer, principal, &params.machine_id, signing_key).await;
+        }
+        let link = link.ok_or_else(|| {
+            if let Some(changed) = key_changed(&params.machine_id) {
+                return changed;
+            }
             RpcError::new(
                 codes::NOT_AVAILABLE,
                 format!("{} is not connected to this machine right now. Try again when it is online.", entry.descriptor.name),
@@ -174,9 +201,35 @@ pub async fn grant(
     Ok(NetworkClientGrantResult {
         token,
         scopes: crate::access::paired_scopes(),
-        routes: routes(state, &params.machine_id).await,
+        routes: routes(state, principal, &params.machine_id).await,
         signing_key: Some(entry.descriptor.signing_key.clone()),
     })
+}
+
+/// A token for `machine_id` asked for over its Connect channel: the machine lets this one in, or someone there has to
+/// allow it first.
+async fn grant_through_connect(
+    state: &AppState,
+    dialer: &Arc<Dialer>,
+    principal: &Principal,
+    machine_id: &str,
+    signing_key: Option<String>,
+) -> Result<NetworkClientGrantResult, RpcError> {
+    let label = match principal.label.as_str() {
+        crate::auth::BOOTSTRAP_LABEL => crate::rpc::hostname(),
+        label => base_label(label).to_string(),
+    };
+    match dialer.session(machine_id, &label).await {
+        Ok(Granted::Token(granted)) => {
+            tracing::info!(target: TARGET, machine = %machine_id, "got a client token through Kybern Connect");
+            let routes = routes(state, principal, machine_id).await;
+            Ok(NetworkClientGrantResult { token: granted.token, scopes: granted.scopes, routes, signing_key })
+        }
+        Ok(Granted::Waiting { code }) => {
+            Err(crate::connect::account::no_grant(state, machine_id, &ConnectError::new("waiting"), Some(&code)))
+        }
+        Err(error) => Err(crate::connect::account::no_grant(state, machine_id, &error, None)),
+    }
 }
 
 /// `peer.client_token.mint`: member A asks this machine for a token for one of A's clients; the
@@ -280,9 +333,21 @@ pub async fn revoke_device_everywhere(state: &AppState, device_id: &str) {
     }
 }
 
-/// The ways to reach `machine_id` from a client of this machine (§3.4): a direct tailnet address,
-/// and a relay through this machine when it holds a session to it.
-pub async fn routes(state: &AppState, machine_id: &str) -> Vec<Route> {
+/// The ways to reach `machine_id` from a client of this machine (§3.4): a direct tailnet address, a relay through this
+/// machine when it holds a session to it, and last, for the app on this machine, this daemon's Connect channel to it.
+pub async fn routes(state: &AppState, principal: &Principal, machine_id: &str) -> Vec<Route> {
+    let mut routes = member_routes(state, machine_id).await;
+    if crate::auth::is_bootstrap(state, principal)
+        && super::relay::connect_route(state, machine_id).is_some()
+        && let Ok(own) = super::relay::local_addr(state)
+    {
+        let url = format!("http://{own}/relay/{machine_id}");
+        routes.push(Route { kind: RouteKind::Connect, url, via: state.network.machine_id() });
+    }
+    routes
+}
+
+async fn member_routes(state: &AppState, machine_id: &str) -> Vec<Route> {
     let network = &state.network;
     let Some(membership) = network.membership() else { return Vec::new() };
     let me = membership.machine_id();

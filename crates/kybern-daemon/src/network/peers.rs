@@ -1059,6 +1059,9 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
         PeerConnectOffer::NAME => ok(crate::connect::account::take_offer(state, &link.machine_id, parse(params)?).await?),
         PeerDeviceRevoke::NAME => {
             let revoke: PeerDeviceRevokeParams = parse(params)?;
+            if crate::connect::account::is_pass(&revoke.device_id) {
+                state.connect.bar(state, &revoke.device_id);
+            }
             let count = super::client_grant::revoke_device_local(state, &revoke.device_id);
             tracing::info!(target: SESSION_TARGET, machine = %link.machine_id, count, "revoked a device on a member's request");
             ok(Empty {})

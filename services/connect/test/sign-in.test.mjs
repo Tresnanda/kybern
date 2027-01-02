@@ -12,13 +12,13 @@ test('a machine signs in through the page, and the one that waits is told', asyn
 
   const browser = new Browser(service)
   const page = await browser.open(login.url)
-  assert.equal(heading(page), 'Add this computer?')
+  assert.equal(heading(page), 'Add mac-mini?')
   assert.match(page.html, /mac-mini/)
   assert.ok(page.html.includes(login.code))
   assert.equal(service.github.asked.length, 0, 'nobody reaches GitHub before they saw the page')
 
   const last = await browser.press()
-  assert.equal(heading(last), 'mac-mini was added')
+  assert.equal(heading(last), 'mac-mini is connected')
   assert.match(last.html, /You can close this page/)
   const done = await waiting.next()
   assert.equal(done.t, 'done')

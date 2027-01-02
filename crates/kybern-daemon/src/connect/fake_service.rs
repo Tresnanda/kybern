@@ -51,14 +51,17 @@ struct Books {
     ahead: i64,
     /// Say `expired` without saying what time it is.
     no_date: bool,
-    most_machines: usize,
     calls: Vec<String>,
+    /// Runs before somebody who leaves has an answer, when the real service ends their link.
+    leaving: Option<Box<dyn Fn() + Send>>,
 }
 
 #[derive(Clone)]
 pub struct Service {
     books: Arc<Mutex<Books>>,
     pub url: String,
+    /// The sockets go to the rooms of [`super::testing`], whose tickets say who comes.
+    relays: bool,
 }
 
 fn refuse(status: StatusCode, code: &str) -> Response {
@@ -97,7 +100,7 @@ impl Books {
         }
         self.made += 1;
         let added = DateTime::from_timestamp(1_800_000_000 + self.made as i64, 0).unwrap().to_rfc3339();
-        let most = if self.most_machines == 0 { 10 } else { self.most_machines };
+        let most = 10;
         let books = self.accounts.entry(account.to_string()).or_default();
         let machine = text(join, "kind") == "machine";
         let list = if machine { &mut books.machines } else { &mut books.devices };
@@ -224,7 +227,12 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
         }
         ("GET", ["directory"]) => axum::Json(books.directory(&account)).into_response(),
         ("POST", ["tickets"]) => {
-            let mut answer = json!({ "url": format!("{}/v1/relay", service.url.replacen("http", "ws", 1)), "ticket": "payload.mac" });
+            let ticket = match body["host"].as_str() {
+                _ if !service.relays => "payload.mac".to_string(),
+                Some(host) => format!("peer~{host}~machine~{caller}"),
+                None => format!("link~{caller}"),
+            };
+            let mut answer = json!({ "url": format!("{}/v1/relay", service.url.replacen("http", "ws", 1)), "ticket": ticket });
             if body["link"] == json!(true) {
                 answer["directory"] = books.directory(&account);
             }
@@ -237,10 +245,16 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
             StatusCode::NO_CONTENT.into_response()
         }
         ("DELETE", ["account"]) => {
+            if let Some(leaving) = &books.leaving {
+                leaving();
+            }
             books.accounts.remove(&account);
             StatusCode::NO_CONTENT.into_response()
         }
         ("DELETE", [list, id]) => {
+            if let Some(leaving) = books.leaving.as_ref().filter(|_| *id == caller) {
+                leaving();
+            }
             let books = books.accounts.get_mut(&account).unwrap();
             let list = if *list == "machines" { &mut books.machines } else { &mut books.devices };
             if list.remove(*id).is_none() {
@@ -263,9 +277,14 @@ pub struct Phone {
 impl Phone {
     pub fn new(id: &str) -> Self {
         let keys = MachineKeys::generate();
-        // Any 32 bytes do: nothing here makes a channel.
+        // Any 32 bytes do where nothing makes a channel.
         let connect_key = MachineKeys::generate().sealing_public();
         Self { id: id.into(), keys, connect_key }
+    }
+
+    /// A phone that can open a channel, with the private key for it.
+    pub fn with_key(id: &str, key: &[u8; 32]) -> Self {
+        Self { connect_key: super::noise::public_key(key), ..Self::new(id) }
     }
 
     fn join(&self) -> Value {
@@ -280,7 +299,37 @@ pub const ACCOUNT: &str = "4242";
 impl Service {
     pub async fn start() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let service = Self { books: Default::default(), url: format!("http://{}", listener.local_addr().unwrap()) };
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        Self { books: Default::default(), url, relays: false }.serve(listener)
+    }
+
+    /// The same service with its rooms, at one address as the real one.
+    pub async fn with_rooms(rooms: &super::testing::Service) -> Self {
+        let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let calls = listener.local_addr().unwrap().to_string();
+        let sockets = rooms.url.trim_start_matches("ws://").split('/').next().unwrap().to_string();
+        let url = format!("http://{}", front.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = front.accept().await {
+                let (calls, sockets) = (calls.clone(), sockets.clone());
+                tokio::spawn(async move {
+                    let mut start = [0u8; 13];
+                    while stream.peek(&mut start).await.is_ok_and(|read| read > 0 && read < start.len()) {
+                        tokio::task::yield_now().await;
+                    }
+                    let to = if &start == b"GET /v1/relay" { sockets } else { calls };
+                    if let Ok(mut behind) = tokio::net::TcpStream::connect(to).await {
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut behind).await;
+                    }
+                });
+            }
+        });
+        Self { books: Default::default(), url, relays: true }.serve(listener)
+    }
+
+    fn serve(self, listener: tokio::net::TcpListener) -> Self {
+        let service = self;
         let app = axum::Router::new()
             .route("/v1/logins", post(start_login))
             .route("/v1/logins/{id}", axum::routing::delete(cancel_login))
@@ -309,6 +358,11 @@ impl Service {
             };
             books.logins[&id].end.send_replace(Some(end));
         }
+    }
+
+    /// Whether a daemon holds the socket its newest sign-in ends on.
+    pub fn waited_for(&self) -> bool {
+        self.books.lock().unwrap().logins.values().any(|login| login.end.borrow().is_none() && login.end.receiver_count() > 0)
     }
 
     pub fn fail_logins(&self, code: &str) {
@@ -372,8 +426,8 @@ impl Service {
         self.books.lock().unwrap().accounts.get_mut(ACCOUNT).unwrap().machines.get_mut(id).unwrap()["online"] = json!(true);
     }
 
-    pub fn allow_machines(&self, most: usize) {
-        self.books.lock().unwrap().most_machines = most;
+    pub fn when_leaving(&self, run: impl Fn() + Send + 'static) {
+        self.books.lock().unwrap().leaving = Some(Box::new(run));
     }
 
     pub fn calls(&self, call: &str) -> usize {

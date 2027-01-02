@@ -142,6 +142,9 @@ pub struct ConnectSetParams {
     /// Ids of `ConnectStatus::joined` that a client showed: no client is told about them again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen: Vec<String>,
+    /// Connect to the service again now, also after it said to stop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub try_again: bool,
 }
 
 /// `peer.connect.offer`: a member that signed in offers its account to one that hasn't.

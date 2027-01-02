@@ -67,8 +67,8 @@ Ed25519 over `"kybern-connect-api-v1\0" ‖ METHOD ‖ "\n" ‖ path with query 
 Accepted within 60 s either way. `<account>` routes the call to its account object without a lookup. Format, time and rate
 are checked before that object is touched, the signature in it, as the key is there.
 
-The login secret travels as `Authorization: Bearer <secret>`, or as the subprotocol `secret.<secret>` where headers can't be
-set.
+The login secret travels as `Authorization: Bearer <secret>`, or, where headers can't be set, as the subprotocols
+`kybern.connect.v1` and `secret.<secret>`; the service answers the first, as on a relay socket.
 
 | Call | Who | What |
 | --- | --- | --- |

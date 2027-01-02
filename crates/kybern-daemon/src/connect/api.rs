@@ -28,7 +28,7 @@ const JOIN_DOMAIN: &[u8] = b"kybern-connect-join-v1\0";
 type Result<T, E = ConnectError> = std::result::Result<T, E>;
 
 fn unexpected(what: &str) -> ConnectError {
-    tracing::warn!(target: super::account::TARGET, what, "the service answered something unexpected");
+    tracing::warn!(target: super::TARGET, what, "the service answered something unexpected");
     ConnectError::new("unexpected_answer")
 }
 
@@ -163,7 +163,7 @@ impl Api {
     /// One request: the answer's JSON, or the error the service names.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
         let response = request.send().await.map_err(|error| {
-            tracing::debug!(target: super::account::TARGET, error = %error.without_url(), "the service can't be reached");
+            tracing::debug!(target: super::TARGET, error = %error.without_url(), "the service can't be reached");
             ConnectError::offline()
         })?;
         let status = response.status();
@@ -208,7 +208,7 @@ impl Api {
                 if now == before {
                     return Err(error);
                 }
-                tracing::warn!(target: super::account::TARGET, seconds = now, "this computer's clock is off; signing with the service's");
+                tracing::warn!(target: super::TARGET, seconds = now, "this computer's clock is off; signing with the service's");
                 self.signed_once(caller, &method, &url, &body, now).await
             }
             other => other,
