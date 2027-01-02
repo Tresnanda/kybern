@@ -7,9 +7,9 @@ const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.char
 // Everything is drawn in CSS and inline SVG, because the page may load nothing. No `style` attributes: the CSP refuses them.
 const style = `
 :root{color-scheme:light dark;--paper:#fff;--ink:#1d1d1f;--soft:#6e6e73;--window:#fff;--window-ink:#1d1d1f;--line:rgb(0 0 0/.1);
---metal:linear-gradient(#e9e9ec,#c9c9ce 60%,#a9a9b0);--notch:#b4b4ba;--ground:rgb(0 0 0/.16);--good:#248a3d;--wall:radial-gradient(120% 130% at 50% -10%,#eaf1fb,#bcd0ec 58%,#8fadd8)}
+--metal:linear-gradient(#e9e9ec,#c9c9ce 60%,#a9a9b0);--notch:#b4b4ba;--ground:rgb(0 0 0/.16);--good:#248a3d;--sky:#fbfbfd;--mist:#bcd2ff;--sea:#3f7dff;--deep:#101814}
 @media (prefers-color-scheme:dark){:root{--paper:#101011;--ink:#f5f5f7;--soft:#a1a1a6;--window:#1c1c1e;--window-ink:#f5f5f7;--line:rgb(255 255 255/.14);
---metal:linear-gradient(#77777c,#4c4c51 60%,#333337);--notch:#2c2c2f;--ground:rgb(0 0 0/.6);--good:#30d158;--wall:radial-gradient(120% 130% at 50% -10%,#3a5b8c,#1d3050 52%,#0e1726)}}
+--metal:linear-gradient(#77777c,#4c4c51 60%,#333337);--notch:#2c2c2f;--ground:rgb(0 0 0/.6);--good:#30d158;--sky:#0c1222;--mist:#24479c;--sea:#3f7dff;--deep:#070b0a}}
 @media (prefers-contrast:more){:root{--soft:var(--ink);--line:var(--ink)}}
 *{box-sizing:border-box;margin:0}
 html{-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
@@ -30,10 +30,14 @@ font:600 1.0625rem/1.3 system-ui,sans-serif;text-decoration:none;cursor:pointer;
 .thing{position:relative;flex:none;margin-bottom:44px}
 .thing::after{content:"";position:absolute;z-index:-1;inset:auto 4% -14px;height:22px;border-radius:50%;background:var(--ground);filter:blur(14px)}
 .screen{display:grid;place-items:center;background:#0b0b0c;box-shadow:inset 0 0 0 1px rgb(255 255 255/.16)}
-.wall{display:grid;place-items:center;width:100%;height:100%;
-background:var(--wall)}
-.off{--wall:#d6d6db}
-@media (prefers-color-scheme:dark){.off{--wall:#232326}}
+.wall{position:relative;isolation:isolate;overflow:hidden;display:grid;place-items:center;width:100%;height:100%;background:var(--sky)}
+.wave,.grain{position:absolute;z-index:-1;display:block}
+.wave{left:-40px;bottom:-30px;width:960px;height:calc(100% + 30px);filter:blur(13px)}
+.mist{fill:var(--mist)}.sea{fill:var(--sea)}.deep{fill:var(--deep)}
+.grain{inset:0;width:100%;height:100%;mix-blend-mode:overlay;opacity:.42}
+.off .grain{opacity:.2}
+.off{--sky:#ececef;--mist:#dcdce0;--sea:#c3c3c9;--deep:#a2a2a9}
+@media (prefers-color-scheme:dark){.off{--sky:#242427;--mist:#333337;--sea:#414146;--deep:#19191b}}
 .computer{width:min(320px,calc(100vw - 88px))}
 .computer .screen{aspect-ratio:16/10.2;padding:8px;border-radius:16px 16px 3px 3px}
 .computer .wall{border-radius:8px 8px 2px 2px}
@@ -52,10 +56,12 @@ background:var(--wall)}
 @media (max-height:680px){.device .screen{width:132px;height:212px;padding:5px;border-radius:28px}.device .window{min-height:52px;padding:10px 9px;border-radius:13px}.device .code{font-size:.875rem}.thing{margin-bottom:32px}}
 @media (max-height:560px){.computer{width:220px}.computer .code{font-size:1.25rem}}
 @media (prefers-reduced-motion:no-preference){
+.thing:not(.off) .wave{animation:drift 38s linear infinite}.thing:not(.off) .sea{animation-duration:26s}.thing:not(.off) .deep{animation-duration:32s;animation-direction:reverse}
 .thing,.words,.act{animation:rise 300ms ease-out both}.words{animation-delay:100ms}.act{animation-delay:200ms}
 .good path{stroke-dasharray:24;animation:draw 350ms 350ms ease-out both}
 }
 @media (prefers-reduced-motion:reduce){.go{transition:opacity 150ms ease-out}.go:active{scale:none;opacity:.8}}
+@keyframes drift{to{translate:-320px}}
 @keyframes rise{from{opacity:0;translate:0 12px;filter:blur(4px)}}
 @keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 `
@@ -69,10 +75,18 @@ const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M1
 const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6.5 12.5 12 18l5.5-5.5"/></svg>'
 const ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v7M12 17.5v.01"/></svg>'
 
+/** One wave, 320 wide and repeated, so that drifting by 320 has no seam. `top` and `low` are its crest and trough in percent. */
+const wave = (name: string, low: number, top: number) => {
+  const line = [0, 320, 640].map(x => `C${x + 60} ${low} ${x + 100} ${top} ${x + 160} ${top}S${x + 260} ${low} ${x + 320} ${low}`).join('')
+  return `<svg class="wave ${name}" viewBox="0 0 960 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 ${low}${line}V120H0Z"/></svg>`
+}
+const WAVES = wave('mist', 52, 26) + wave('sea', 66, 40) + wave('deep', 90, 68)
+  + '<svg class="grain" aria-hidden="true"><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="1.37" numOctaves="3"/><feColorMatrix values="2.6 0 0 0 -.8 2.6 0 0 0 -.8 2.6 0 0 0 -.8 0 0 0 0 1"/></filter><rect width="100%" height="100%" filter="url(#grain)"/></svg>'
+
 /** The computer or phone this is about, with `inside` in a window on its screen. Grey when nothing will come of it. */
 const drawn = (kind: Kind | undefined, inside: string, off = false) => {
   const what = kind === 'device' ? 'device' : 'computer'
-  return `<div class="thing ${what}${off ? ' off' : ''}"><div class="screen"><div class="wall"><div class="window">${inside}</div></div></div>${what === 'computer' ? '<div class="base"></div>' : ''}</div>`
+  return `<div class="thing ${what}${off ? ' off' : ''}"><div class="screen"><div class="wall">${WAVES}<div class="window">${inside}</div></div></div>${what === 'computer' ? '<div class="base"></div>' : ''}</div>`
 }
 
 let styleHash: Promise<string> | undefined
