@@ -155,7 +155,7 @@ export function connectStepProblem(error: unknown, step: ConnectStep, context: P
   const say = (kind: ProblemKind, title: string, body: string, detail = ""): ProblemModel => ({ kind, subject: CONNECT_SUBJECT, ...problemLook(kind), title, body, actions: retry, detail });
   if (step === "link" && (code === "expired" || code === "not_found")) return say("sign_in_expired", "This code has expired", NEW_CODE);
   if (step === "link" && code === "used") return say("sign_in_expired", "This code was already used", NEW_CODE);
-  if (step === "sign_in" && (code === "expired" || code === "used" || code === "not_found")) return say("sign_in_expired", "The sign-in took too long", "Nothing changed. Try again to get a new code.");
+  if (step === "sign_in" && (code === "expired" || code === "used" || code === "not_found")) return say("sign_in_expired", "The sign-in took too long", "Nothing changed.");
   const words = STEP_WORDS[code];
   if (words) return say("conflict", ...words);
   if (code === "offline" || code === "unavailable" || code === "bad_request")

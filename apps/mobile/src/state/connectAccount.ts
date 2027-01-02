@@ -11,12 +11,7 @@ import { connectStepProblem, type ConnectStep, type ProblemModel } from "./probl
 import { getState, machineHub, phoneConnect, subscribeApp } from "./runtime";
 
 /** Another service for a build of one's own, as `KYBERN_CONNECT_URL` is for the daemon. */
-const SERVICE = process.env.EXPO_PUBLIC_KYBERN_CONNECT_URL || CONNECT_SERVICE;
-/** The address in a computer's code, before the `#`. */
-export const CONNECT_PAGE = `${SERVICE}/c`;
-/** The code is on screen for a moment before the browser covers it: the page asks whether the phone shows the same. */
-const READ_CODE_MS = 1_200;
-
+export const CONNECT_ADDRESS = process.env.EXPO_PUBLIC_KYBERN_CONNECT_URL || CONNECT_SERVICE;
 /** How long a link waits for the computer's answer. */
 const ANSWER_MS = 8_000;
 
@@ -56,7 +51,7 @@ export const connectProblemFor = (error: unknown, step: ConnectStep, machine?: s
 export type SignInState =
   | { step: "idle" }
   | { step: "starting" }
-  | { step: "browser"; code: string; url: string }
+  | { step: "browser"; url: string }
   | { step: "failed"; problem: ProblemModel };
 
 const signIn = store<SignInState>({ step: "idle" });
@@ -69,27 +64,25 @@ export function openSignInPage() {
   if (state.step === "browser") void Linking.openURL(state.url).catch(() => {});
 }
 
-/** Get a code, show it, open the page, and wait until the person is done there. */
+/** Open the page in the browser, and wait until the person is done there. */
 export async function startSignIn(): Promise<void> {
   const step = signIn.get().step;
   if (step === "starting" || step === "browser") return;
   const mine = ++run;
   const over = () => mine !== run;
   signIn.set({ step: "starting" });
-  let opens: ReturnType<typeof setTimeout> | undefined;
   try {
     await ready();
-    const started = await phoneConnect().signIn(SERVICE);
+    const started = await phoneConnect().signIn(CONNECT_ADDRESS);
     if (over()) return started.cancel();
     current = started;
-    signIn.set({ step: "browser", code: started.code, url: started.url });
-    opens = setTimeout(openSignInPage, READ_CODE_MS);
+    signIn.set({ step: "browser", url: started.url });
+    openSignInPage();
     await started.done;
     if (!over()) signIn.set({ step: "idle" });
   } catch (error) {
     if (!over()) signIn.set({ step: "failed", problem: connectProblemFor(error, "sign_in") });
   } finally {
-    clearTimeout(opens);
     if (!over()) current = undefined;
   }
 }
