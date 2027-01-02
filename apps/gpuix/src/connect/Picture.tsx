@@ -1,10 +1,11 @@
 // The picture of the Connect scene: this computer, with the sign-in page's waves on its screen, and the phone beside it. What the
-// person needs next is on the computer's screen (the code, then the QR code), so the picture does the explaining. The same family as
+// person needs next is on the computer's screen (the browser, then the QR code), so the picture does the explaining. The same family as
 // the page in the browser (`services/connect/src/pages.ts`): grey waves and a sign when nothing came of it.
 import { fileURLToPath } from 'node:url'
 import { useMemo, type ReactNode } from 'react'
 import { pairingQrMatrix, pairingQrSvg } from '../environments/qr.ts'
-import { Icon } from '../icons.tsx'
+import { GithubIcon } from '@hugeicons/core-free-icons'
+import { glyph, Icon } from '../icons.tsx'
 import { Spinner } from '../kit/Spinner.tsx'
 import { Presence } from '../motion/Presence.tsx'
 import { EASE } from '../motion/tokens.ts'
@@ -16,6 +17,7 @@ import type { Step } from './model.ts'
 const asset = (name: string) => fileURLToPath(new URL(`../assets/connect/${name}.jpg`, import.meta.url))
 const WAVES = { light: asset('waves-light'), dark: asset('waves-dark'), lightOff: asset('waves-light-off'), darkOff: asset('waves-dark-off') }
 
+const GITHUB = glyph(GithubIcon)
 const RATIO = 16 / 10.2
 /** The computer's screen and its base. */
 export const pictureHeight = (width: number) => Math.round(width / RATIO) + BASE
@@ -79,7 +81,9 @@ export function Picture({ step, width }: { step: Step; width: number }) {
   const check = <Icon source={N.check} size={30} color={t.variant === 'dark' ? '#30d158' : '#248a3d'} />
   return <div style={{ position: 'relative', display: 'flex', width: width + 40, height, flexShrink: 0 }}>
     <Computer width={width} off={step.kind === 'problem'}>
-      {step.kind === 'browser' && <OnScreen id={step.code} padding={[26, 20]}><Label color={t.text} size={Math.round(width * 0.068)} lineHeight={Math.round(width * 0.08)} weight={600} style={{ whiteSpace: 'nowrap', userSelect: 'text' }}>{step.code}</Label></OnScreen>}
+      {step.kind === 'browser' && <OnScreen id="browser" padding={[16, 16]}><Icon source={N.globe} size={30} color={t.text} /></OnScreen>}
+      {step.kind === 'question' && <OnScreen id="question" padding={[16, 16]}><Icon source={GITHUB} size={30} color={t.text} /></OnScreen>}
+      {step.kind === 'allow' && <OnScreen id={step.code} padding={[26, 20]}><Label color={t.text} size={Math.round(width * 0.068)} lineHeight={Math.round(width * 0.08)} weight={600} style={{ whiteSpace: 'nowrap', userSelect: 'text' }}>{step.code}</Label></OnScreen>}
       {step.kind === 'scan' && (step.link ? <Qr url={step.link.url} room={height - BASE - BEZEL * 2 - 20} /> : <OnScreen id="wait" padding={[16, 16]}><Spinner size={20} color={t.textSecondary} /></OnScreen>)}
       {step.kind === 'connected' && step.name === null && <OnScreen id="check" padding={[16, 16]}>{check}</OnScreen>}
       {step.kind === 'problem' && <OnScreen id="sign" padding={[16, 16]}><Icon source={N.alert} size={26} color={t.textSecondary} /></OnScreen>}

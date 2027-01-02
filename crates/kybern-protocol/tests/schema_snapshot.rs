@@ -631,6 +631,7 @@ fn connect_schemas_are_stable_and_an_older_settings_file_allows_it() {
     insta::assert_json_snapshot!("connect_sign_in_params", schema_for!(ConnectSignInParams));
     insta::assert_json_snapshot!("connect_sign_in_answer_params", schema_for!(ConnectSignInAnswerParams));
     insta::assert_json_snapshot!("connect_invite", schema_for!(ConnectInviteResult));
+    insta::assert_json_snapshot!("token_info", schema_for!(TokenInfo));
     insta::assert_json_snapshot!("connect_set_params", schema_for!(ConnectSetParams));
     insta::assert_json_snapshot!("peer_connect_offer_params", schema_for!(PeerConnectOfferParams));
     insta::assert_json_snapshot!("peer_connect_offer_result", schema_for!(PeerConnectOfferResult));

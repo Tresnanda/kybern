@@ -329,9 +329,10 @@ type ConnectSignIn = { url: string; code: string; expires_at: string; by_link?: 
 ```
 
 **For the desktop.** Call `connect.sign_in {}`, open `url` in the browser of this computer, and wait for `connect.changed`: the
-daemon takes the code itself. Offer `{by_link: true}` for a browser on another computer; then show `signed_in` as a question and
-`allow` as what to wait for. `waiting` is one list and one card: `connect` asks to use this computer, `join` to be added to the
-account. Both are answered with `connect.decide`.
+daemon takes the code itself. That needs the browser and the daemon on one computer, so an app that is at a daemon elsewhere
+(`KYBERN_URL`) calls it with `{by_link: true}`, shows `signed_in` as a question, where Return is no answer, and `allow` as what to
+wait for. `waiting` is one list and one card, the longest first: `connect` asks to use this computer ("Allow Pixel 9?"), `join` to be
+added to the account ("Add build-server?"). Both are answered with `connect.decide` and the `code` that was shown.
 
 **For the phone.** `ConnectClient.signIn(service)` → `{url, code, expiresAt, done, cancel}`; open `url`. Hand every address the
 system opens the app with to `connect.returned(address)`: `"signed_in"`, or `"not_mine"` for anything that isn't the end of this
@@ -342,6 +343,9 @@ host `connect.usekybern.dev` and the paths `/c` and `/c/back`.
 Problem kinds, subject `connect`: `connect_offline`, `file_too_big`, `connect_person_limit`, `connect_service_limit`
 (both with when it starts again), `connect_relay_off`, `connect_too_many_machines`, `sign_in_expired`, `waiting_for_approval`,
 `machine_key_changed`, `connect_removed`, and with the daemon's own words: not allowed, nobody answered, too many wait. Words come from `problems.ts`.
+
+`access.tokens.list` says with `connect: {kind, id}` which entry of the account a paired device's token was given to. A name is no
+proof of that, so clients match by name only tokens without it.
 
 CLI: `kybern connect` (signs in by link, asks whether it is you, and waits to be allowed), `kybern connect --as <GitHub name>` (answers
 that beforehand; another name ends it. Without a terminal it is needed), `kybern connect status | devices | allow <code> | remove <name> | sign-out`.

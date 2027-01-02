@@ -550,6 +550,7 @@ impl Store {
                     created_at: created.parse()?,
                     last_used_at: last.map(|l| l.parse()).transpose()?,
                     revoked,
+                    connect: None,
                 });
             }
             Ok(out)

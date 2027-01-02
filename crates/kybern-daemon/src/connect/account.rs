@@ -22,7 +22,7 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use kybern_protocol::methods::{
     ConnectAccountDelete, ConnectDecide, ConnectInvite, ConnectRemove, ConnectSet, ConnectSignInAnswer, ConnectSignInCancel,
-    ConnectSignInStart, ConnectSignOut, ConnectStatusMethod, Empty, Method as _, PeerConnectOffer,
+    ConnectSignInStart, ConnectSignOut, ConnectStatusMethod, Empty, Method as _, PeerConnectOffer, TokenConnect, TokenInfo,
 };
 use kybern_protocol::*;
 use kybern_store::Store;
@@ -923,6 +923,25 @@ pub fn status(state: &AppState) -> ConnectStatus {
     status
 }
 
+/// The paired devices, each with the entry of the account it belongs to: a name is no proof of that.
+pub fn paired(state: &AppState) -> anyhow::Result<Vec<TokenInfo>> {
+    let mut tokens = state.store.tokens_list()?;
+    let entries: HashMap<String, TokenConnect> = match &state.connect.lock().saved {
+        Some(saved) => saved
+            .directory
+            .entries
+            .iter()
+            .map(|entry| (entry.pass(), TokenConnect { kind: entry.kind.into(), id: entry.id.clone() }))
+            .collect(),
+        None => return Ok(tokens),
+    };
+    let devices = state.store.token_devices()?;
+    for token in &mut tokens {
+        token.connect = devices.get(&token.id).and_then(|pass| entries.get(pass)).cloned();
+    }
+    Ok(tokens)
+}
+
 // ---- the directory ----
 
 /// Take in what the service says is on the account. Returns whether it was believed.
@@ -966,10 +985,7 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             let news =
                 !before.contains(&pass) && entry.id != saved.machine_id && !offered && !revoked.contains(&pass) && !welcome.contains(&pass);
             if news && !saved.joined.iter().any(|new| new.pass == pass) {
-                let kind = match entry.kind {
-                    PeerKind::Machine => ConnectKind::Machine,
-                    PeerKind::Device => ConnectKind::Device,
-                };
+                let kind = entry.kind.into();
                 let joined = ConnectJoined { kind, id: entry.id.clone(), name: entry.name.clone(), at: entry.added_at };
                 let held_until = live_invites.filter(|_| entry.kind == PeerKind::Device);
                 saved.joined.push(NewEntry { joined, pass, held_until });

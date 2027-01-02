@@ -429,6 +429,10 @@ async fn a_device_on_the_account_gets_in_and_holds_one_token() {
     assert_eq!((first.scopes.clone(), first.machine_id.clone()), (crate::access::paired_scopes(), node.id()));
     let listed = state.store.tokens_list().unwrap();
     assert!(listed.iter().any(|token| token.label == "Pixel 9 [2J"), "listed under the paired devices");
+    state.store.token_insert(uuid::Uuid::now_v7(), "paired-by-code", "Pixel 9", &crate::access::paired_scopes()).unwrap();
+    let of = |label: &str| account::paired(state).unwrap().into_iter().find(|token| token.label == label).unwrap().connect;
+    assert_eq!(of("Pixel 9 [2J"), Some(TokenConnect { kind: ConnectKind::Device, id: "p1".into() }));
+    assert_eq!(of("Pixel 9"), None, "a name is no proof");
     let second = token(state.admit(&device(&phone), "Pixel 9", None).await);
     assert!(!works(state, &first) && works(state, &second));
 }
