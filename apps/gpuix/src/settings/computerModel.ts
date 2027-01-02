@@ -73,16 +73,16 @@ export function checkTitle(name: string): string {
   return CHECK_TITLES[name.toLowerCase()] ?? name.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 }
 
-/** Agents that get Kybern's computer tools here: Codex keeps OpenAI's own on macOS and Windows. */
+/** Agents that get Kybern's computer tools here: Codex keeps OpenAI's own on macOS. */
 export function readyHint(os: OsName): string {
-  return os === 'linux'
-    ? 'Ready.'
-    : 'Ready. Codex uses its own.'
+  return os === 'macos'
+    ? 'Ready. Codex uses its own.'
+    : 'Ready.'
 }
 
 /** What agents can never reach here, and who keeps their own tools (mirrors the daemon's `policy.rs`). */
 export function safetyNote(os: OsName): string {
-  if (os === 'windows') return 'Codex uses its own computer use. Password managers, Credential Manager, Windows Security, Settings and Registry Editor are never available to agents. Changes apply to new conversations.'
+  if (os === 'windows') return 'Password managers, Credential Manager, Windows Security, Settings and Registry Editor are never available to agents. Changes apply to new conversations.'
   if (os === 'linux') return 'Password managers, Passwords and Keys, KWallet and system settings are never available to agents. Changes apply to new conversations.'
   return 'Codex uses its own computer use. Password managers, Keychain Access, and System Settings are never available to agents. Changes apply to new conversations.'
 }

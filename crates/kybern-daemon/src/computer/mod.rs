@@ -1,5 +1,5 @@
 //! Desktop computer use for every harness except Codex where Codex has its own
-//! plugin (macOS and Windows), and for people on any OS through the machine
+//! plugin (macOS), and for people on any OS through the machine
 //! network.
 //!
 //! The tool contract is Kybern's own and is designed to be cheap: accessibility
@@ -240,9 +240,9 @@ fn agent_desktop_backend(data_dir: &Path) -> Arc<dyn ComputerBackend> {
 }
 
 /// Whether this provider keeps its own computer-use plugin on this OS: OpenAI's
-/// exists for macOS and Windows, not Linux.
+/// exists for macOS. On Windows Codex now brings only one for browsers.
 fn keeps_own_plugin(os: Os, provider: ProviderKind) -> bool {
-    provider == ProviderKind::Codex && matches!(os, Os::Mac | Os::Windows)
+    provider == ProviderKind::Codex && os == Os::Mac
 }
 
 impl ComputerUse {
