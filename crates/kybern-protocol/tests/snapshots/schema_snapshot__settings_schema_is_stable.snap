@@ -236,6 +236,14 @@ expression: schema_for!(Settings)
         "keep_network_data": true
       }
     },
+    "connect": {
+      "description": "Kybern Connect. Changed through `connect.set`.",
+      "$ref": "#/$defs/ConnectSettings",
+      "default": {
+        "allowed": true,
+        "require_approval": false
+      }
+    },
     "compaction": {
       "description": "When long threads are compacted.",
       "$ref": "#/$defs/CompactionSettings",
@@ -859,6 +867,22 @@ expression: schema_for!(Settings)
           "description": "Keep bounded, read-only copies of peer lists on this machine.",
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    "ConnectSettings": {
+      "description": "Kybern Connect on this machine. Changed through `connect.set` only.",
+      "type": "object",
+      "properties": {
+        "allowed": {
+          "description": "Connect may be used on this machine.",
+          "type": "boolean",
+          "default": true
+        },
+        "require_approval": {
+          "description": "New devices wait until someone allows them. Follows the network's own register.",
+          "type": "boolean",
+          "default": false
         }
       }
     },

@@ -1,0 +1,32 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectSetParams)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectSetParams",
+  "type": "object",
+  "properties": {
+    "require_approval": {
+      "description": "For every machine of the network.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "allowed": {
+      "description": "For this machine alone.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "seen": {
+      "description": "Ids of `ConnectStatus::joined` that a client showed: no client is told about them again.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

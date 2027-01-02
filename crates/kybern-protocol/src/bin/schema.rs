@@ -84,6 +84,7 @@ fn main() {
     add::<OpBody>(&mut types, "OpBody");
     add::<MachineCard>(&mut types, "MachineCard");
     add::<NetworkStatus>(&mut types, "NetworkStatus");
+    add::<ConnectStatus>(&mut types, "ConnectStatus");
     add::<FoundMachine>(&mut types, "FoundMachine");
     add::<NetworkSetupCandidate>(&mut types, "NetworkSetupCandidate");
     add::<Route>(&mut types, "Route");
@@ -424,6 +425,16 @@ fn main() {
     method::<PeerPresenceMethod>(&mut methods);
     method::<PeerClientTokenMint>(&mut methods);
     method::<PeerDeviceRevoke>(&mut methods);
+    method::<ConnectStatusMethod>(&mut methods);
+    method::<ConnectSignInStart>(&mut methods);
+    method::<ConnectSignInCancel>(&mut methods);
+    method::<ConnectSignOut>(&mut methods);
+    method::<ConnectInvite>(&mut methods);
+    method::<ConnectRemove>(&mut methods);
+    method::<ConnectDecide>(&mut methods);
+    method::<ConnectSet>(&mut methods);
+    method::<ConnectAccountDelete>(&mut methods);
+    method::<PeerConnectOffer>(&mut methods);
     method::<PeerRelayOpen>(&mut methods);
     method::<PeerRelayData>(&mut methods);
     method::<PeerRelayClose>(&mut methods);

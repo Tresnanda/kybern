@@ -1,0 +1,19 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(PeerConnectOfferParams)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PeerConnectOfferParams",
+  "description": "`peer.connect.offer`: a member that signed in offers its account to one that hasn't.",
+  "type": "object",
+  "properties": {
+    "sealed": {
+      "description": "JSON `{\"invite\",\"service\"}`, sealed to the receiving machine's key; standard base64.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "sealed"
+  ]
+}

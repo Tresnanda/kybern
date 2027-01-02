@@ -126,6 +126,9 @@ pub async fn rejoin(state: &AppState) -> Result<(), JoinError> {
     let network = &state.network;
     let membership =
         network.membership().ok_or_else(|| JoinError::Unavailable("The machine network is unavailable on this machine.".into()))?;
+    if membership.self_removed() {
+        crate::connect::account::before_new_identity(state).await;
+    }
     match membership.rejoin() {
         Ok(reset) => {
             tracing::info!(target: TARGET, old = %reset.old_machine_id, new = %reset.new_machine_id, "rejoined with a new identity; restarting");

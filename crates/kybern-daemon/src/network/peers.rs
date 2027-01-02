@@ -1056,6 +1056,7 @@ pub async fn dispatch(state: &AppState, link: &Arc<PeerLink>, method: &str, para
             ok(crate::harness_updates::start_local(state, &request.kinds))
         }
         PeerClientTokenMint::NAME => ok(super::client_grant::mint_for_peer(state, link, parse(params)?)?),
+        PeerConnectOffer::NAME => ok(crate::connect::account::take_offer(state, &link.machine_id, parse(params)?).await?),
         PeerDeviceRevoke::NAME => {
             let revoke: PeerDeviceRevokeParams = parse(params)?;
             let count = super::client_grant::revoke_device_local(state, &revoke.device_id);

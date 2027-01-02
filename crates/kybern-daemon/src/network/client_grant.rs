@@ -80,13 +80,13 @@ fn ancestry(origin: &kybern_store::TokenOrigin) -> Vec<String> {
 
 /// Make a device token on this machine for a client. Any older token this machine issued to the
 /// same device for the same requester goes, so a client that asks again holds one.
-fn mint_local(
+pub(crate) fn mint_local(
     state: &AppState,
     device_id: &str,
     label: &str,
     via: Option<&str>,
     lineage: &[String],
-) -> Result<(String, Vec<Scope>), RpcError> {
+) -> Result<(String, Vec<Scope>, Uuid), RpcError> {
     let store = &state.store;
     let internal = |error: anyhow::Error| RpcError::internal(format!("{error:#}"));
     if let Some(via) = via {
@@ -101,7 +101,7 @@ fn mint_local(
     let label = if crate::auth::is_reserved_label(label) { "paired device" } else { label };
     store.token_insert(id, &crate::auth::hash(&token), &clip(label, MAX_LABEL), &scopes).map_err(internal)?;
     store.token_set_device(id, device_id, via, lineage).map_err(internal)?;
-    Ok((token, scopes))
+    Ok((token, scopes, id))
 }
 
 /// `network.client_grant`: a device token for `machine_id`, for the client `principal`.
@@ -219,7 +219,7 @@ pub fn mint_for_peer(state: &AppState, link: &PeerLink, params: PeerClientTokenM
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| RpcError::internal("the requesting machine's sealing key is not valid"))?;
-    let (token, mut scopes) = mint_local(state, &params.device_id, &params.label, Some(&link.machine_id), &lineage)?;
+    let (token, mut scopes, _) = mint_local(state, &params.device_id, &params.label, Some(&link.machine_id), &lineage)?;
     // A daemon from before `accounts:write` can't read a scope list naming it, and would lose this machine.
     let understands = network
         .peers
@@ -256,6 +256,10 @@ pub fn revoke_device_local(state: &AppState, device_id: &str) -> usize {
 /// Revoke a device here and on every member: the `device.<id>.revoked` register reaches members
 /// that are offline when they next sync, and `peer.device.revoke` tells the connected ones at once.
 pub async fn revoke_device_everywhere(state: &AppState, device_id: &str) {
+    if crate::connect::account::is_pass(device_id) {
+        // Its tokens are easy to get again through Kybern Connect, so the entry itself is barred first.
+        state.connect.bar(state, device_id);
+    }
     revoke_device_local(state, device_id);
     if let Some(membership) = state.network.membership()
         && membership.has_network()

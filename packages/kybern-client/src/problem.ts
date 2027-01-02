@@ -4,6 +4,8 @@ import type { Problem, ProblemKind } from "./types.ts"
 const KINDS: ReadonlySet<string> = new Set<ProblemKind>([
   "tool_missing", "signed_out", "permission", "offline", "conflict", "invalid_input", "not_found", "update_needed", "internal",
   "mcp_sign_in_required", "mcp_server_failed", "mcp_missing_variable", "mcp_upstream_redirect", "machine_offline",
+  "connect_offline", "file_too_big", "connect_person_limit", "connect_service_limit", "connect_relay_off", "connect_too_many_machines",
+  "sign_in_expired", "waiting_for_approval", "machine_key_changed", "connect_removed",
 ])
 
 /** The `data.problem` of a daemon error (an `RpcCallError` or anything with `data`), or `null` when it has none Kybern knows. */

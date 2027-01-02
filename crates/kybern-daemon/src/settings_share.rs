@@ -90,6 +90,8 @@ classify!(SETTINGS_FIELDS, every_settings_field_is_classified, Settings, {
     ask_deadlines => Shared,
     preview_allowed_folders => PerMachine,
     network => PerMachine,
+    // `require_approval` is a register of the network (`connect::account`); `allowed` is each machine's own.
+    connect => PerMachine,
     compaction => Shared,
     older_after => Shared,
     // The same on every machine, but kept in step by its own exchange (`network::accounts_sync`), never by a patch.

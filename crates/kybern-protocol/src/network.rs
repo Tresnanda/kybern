@@ -207,9 +207,11 @@ pub mod features {
     /// Several accounts per server (design `mcp-gateway` §10): `mcp.accounts.*`, `mcp.signin` `account` and
     /// `add_account`, and `McpSelection.account` honoured.
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
+    /// Kybern Connect: `connect.*` and `peer.connect.offer`.
+    pub const CONNECT_V1: &str = "connect.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 46] = [
+    pub const ALL: [&str; 47] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -256,6 +258,7 @@ pub mod features {
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,
         SCHEDULES_FRESH_SESSION_V1,
+        CONNECT_V1,
     ];
 }
 

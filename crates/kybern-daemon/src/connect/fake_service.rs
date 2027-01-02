@@ -1,0 +1,359 @@
+//! A small service for tests that follows "Service API" in `docs/design/connect.md` over real HTTP: signatures,
+//! certificates and invites are checked as the real one does. It has no GitHub and no relay. A test plays the browser
+//! ([`Service::approve`]), and can make the service lie ([`Service::lie`]).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Bytes;
+use axum::extract::ws::{Message, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get, post};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+
+use super::directory::cert_message;
+use crate::network::{MachineKeys, keys};
+
+struct Login {
+    join: Value,
+    secret: String,
+    end: watch::Sender<Option<Value>>,
+}
+
+#[derive(Default)]
+struct Account {
+    revision: u64,
+    machines: BTreeMap<String, Value>,
+    devices: BTreeMap<String, Value>,
+}
+
+type Lie = Box<dyn Fn(&mut Value) + Send>;
+
+#[derive(Default)]
+struct Books {
+    logins: BTreeMap<String, Login>,
+    accounts: BTreeMap<String, Account>,
+    /// Invite to account and kind.
+    invites: BTreeMap<String, (String, String)>,
+    made: u64,
+    /// Changes every directory on its way out.
+    lie: Option<Lie>,
+    /// Answer everything with this.
+    broken: Option<(StatusCode, String)>,
+    /// Seconds the service's clock is ahead.
+    ahead: i64,
+    most_machines: usize,
+    calls: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Service {
+    books: Arc<Mutex<Books>>,
+    pub url: String,
+}
+
+fn refuse(status: StatusCode, code: &str) -> Response {
+    (status, axum::Json(json!({ "error": { "code": code } }))).into_response()
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap_or_default()
+}
+
+fn join_is_sound(join: &Value) -> bool {
+    let Ok(key) = B64.decode(text(join, "connect_key")) else { return false };
+    let Ok(connect_key) = <[u8; 32]>::try_from(key) else { return false };
+    let signed = |field: &str, message: &[u8]| {
+        B64.decode(text(join, field)).is_ok_and(|sig| keys::verify_signature(text(join, "signing_key"), message, &sig).is_ok())
+    };
+    let (kind, id) = (text(join, "kind"), text(join, "id"));
+    let proof = [b"kybern-connect-join-v1\0", kind.as_bytes(), b"\0", id.as_bytes(), b"\0", &connect_key].concat();
+    signed("proof", &proof) && (kind != "machine" || signed("cert", &cert_message(id, &connect_key)))
+}
+
+impl Books {
+    fn directory(&self, account: &str) -> Value {
+        let books = &self.accounts[account];
+        let mut directory = json!({ "revision": books.revision, "account": { "id": account, "login": "octo" },
+            "machines": books.machines.values().collect::<Vec<_>>(), "devices": books.devices.values().collect::<Vec<_>>() });
+        if let Some(lie) = &self.lie {
+            lie(&mut directory);
+        }
+        directory
+    }
+
+    fn join(&mut self, account: &str, join: &Value) -> Result<Value, &'static str> {
+        if !join_is_sound(join) {
+            return Err("bad_request");
+        }
+        self.made += 1;
+        let added = DateTime::from_timestamp(1_800_000_000 + self.made as i64, 0).unwrap().to_rfc3339();
+        let most = if self.most_machines == 0 { 10 } else { self.most_machines };
+        let books = self.accounts.entry(account.to_string()).or_default();
+        let machine = text(join, "kind") == "machine";
+        let list = if machine { &mut books.machines } else { &mut books.devices };
+        let id = text(join, "id").to_string();
+        match list.get(&id) {
+            Some(held) if held["signing_key"] != join["signing_key"] => return Err("id_taken"),
+            None if machine && list.len() >= most => return Err("too_many_machines"),
+            _ => {}
+        }
+        let mut entry = join.clone();
+        let fields = entry.as_object_mut().unwrap();
+        fields.remove("proof");
+        fields.remove("kind");
+        fields.insert("added_at".into(), json!(added));
+        fields.insert("last_active_at".into(), json!(added));
+        fields.insert("online".into(), json!(false));
+        list.insert(id, entry);
+        books.revision += 1;
+        Ok(json!({ "account": { "id": account, "login": "octo" }, "directory": self.directory(account) }))
+    }
+
+    /// The account and id of a signed call.
+    fn signed(&self, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<(String, String)> {
+        let value = headers.get("authorization")?.to_str().ok()?.strip_prefix("Kybern1 ")?;
+        let (rest, signature) = value.rsplit_once('.')?;
+        let (rest, seconds) = rest.rsplit_once('.')?;
+        let (account, id) = rest.split_once('.')?;
+        if (Utc::now().timestamp() + self.ahead - seconds.parse::<i64>().ok()?).abs() > 60 {
+            return None;
+        }
+        let books = self.accounts.get(account)?;
+        let caller = books.machines.get(id).or_else(|| books.devices.get(id))?;
+        let hash: String = Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect();
+        let message = format!("kybern-connect-api-v1\0{method}\n{}\n{seconds}\n{hash}", uri.path_and_query()?);
+        keys::verify_signature(text(caller, "signing_key"), message.as_bytes(), &URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
+        Some((account.to_string(), id.to_string()))
+    }
+}
+
+async fn start_login(State(service): State<Service>, body: Bytes) -> Response {
+    let mut books = service.books.lock().unwrap();
+    if let Some((status, code)) = &books.broken {
+        return refuse(*status, code);
+    }
+    let join: Value = serde_json::from_slice(&body).unwrap_or_default();
+    if !join_is_sound(&join) {
+        return refuse(StatusCode::BAD_REQUEST, "bad_request");
+    }
+    books.made += 1;
+    let (id, secret) = (format!("login{}", books.made), format!("secret{}", books.made));
+    let answer = json!({ "login_id": id, "secret": secret, "url": format!("{}/login/{id}", service.url), "code": "AB12-CD34",
+        "expires_at": Utc::now() + chrono::Duration::minutes(10) });
+    books.logins.insert(id, Login { join, secret, end: watch::channel(None).0 });
+    axum::Json(answer).into_response()
+}
+
+fn login_of(books: &Books, id: &str, headers: &HeaderMap) -> Option<watch::Receiver<Option<Value>>> {
+    let login = books.logins.get(id)?;
+    let secret = headers.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")?;
+    (secret == login.secret).then(|| login.end.subscribe())
+}
+
+async fn wait_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap, socket: WebSocketUpgrade) -> Response {
+    let Some(mut end) = login_of(&service.books.lock().unwrap(), &id, &headers) else {
+        return refuse(StatusCode::NOT_FOUND, "not_found");
+    };
+    socket.on_upgrade(move |mut socket| async move {
+        let end = end.wait_for(Option::is_some).await.ok().and_then(|end| end.clone());
+        if let Some(end) = end {
+            let _ = socket.send(Message::Text(end.to_string().into())).await;
+        }
+    })
+}
+
+async fn cancel_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let mut books = service.books.lock().unwrap();
+    let Some(end) = login_of(&books, &id, &headers) else { return refuse(StatusCode::NOT_FOUND, "not_found") };
+    if end.borrow().is_some() {
+        return refuse(StatusCode::CONFLICT, "used");
+    }
+    books.logins.remove(&id);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn redeem(State(service): State<Service>, body: Bytes) -> Response {
+    let mut books = service.books.lock().unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some((account, kind)) = books.invites.remove(text(&body, "invite")) else { return refuse(StatusCode::CONFLICT, "used") };
+    if kind != text(&body["join"], "kind") {
+        return refuse(StatusCode::BAD_REQUEST, "bad_request");
+    }
+    match books.join(&account, &body["join"]) {
+        Ok(joined) => axum::Json(joined).into_response(),
+        Err(code) => refuse(StatusCode::CONFLICT, code),
+    }
+}
+
+/// Every signed call.
+async fn signed(State(service): State<Service>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let mut books = service.books.lock().unwrap();
+    books.calls.push(format!("{method} {}", uri.path()));
+    if let Some((status, code)) = &books.broken {
+        return refuse(*status, code);
+    }
+    let Some((account, caller)) = books.signed(&method, &uri, &headers, &body) else {
+        let date = (Utc::now() + chrono::Duration::seconds(books.ahead)).to_rfc2822();
+        return ([("date", date)], refuse(StatusCode::UNAUTHORIZED, "unauthorized")).into_response();
+    };
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let path: Vec<&str> = uri.path().trim_start_matches("/v1/").split('/').collect();
+    match (method.as_str(), path.as_slice()) {
+        ("POST", ["invites"]) => {
+            books.made += 1;
+            let invite = format!("invite{}", books.made);
+            books.invites.insert(invite.clone(), (account, text(&body, "for").to_string()));
+            axum::Json(json!({ "invite": invite, "expires_at": Utc::now() + chrono::Duration::minutes(5) })).into_response()
+        }
+        ("POST", ["tickets"]) => {
+            let mut answer = json!({ "url": format!("{}/v1/relay", service.url.replacen("http", "ws", 1)), "ticket": "payload.mac" });
+            if body["link"] == json!(true) {
+                answer["directory"] = books.directory(&account);
+            }
+            axum::Json(answer).into_response()
+        }
+        ("PATCH", ["self"]) => {
+            let books = books.accounts.get_mut(&account).unwrap();
+            books.machines.get_mut(&caller).unwrap()["name"] = body["name"].clone();
+            books.revision += 1;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("DELETE", ["account"]) => {
+            books.accounts.remove(&account);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ("DELETE", [list, id]) => {
+            let books = books.accounts.get_mut(&account).unwrap();
+            let list = if *list == "machines" { &mut books.machines } else { &mut books.devices };
+            if list.remove(*id).is_none() {
+                return refuse(StatusCode::NOT_FOUND, "not_found");
+            }
+            books.revision += 1;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => refuse(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+/// A phone of the account, with the keys it would have.
+pub struct Phone {
+    pub id: String,
+    pub keys: MachineKeys,
+    pub connect_key: [u8; 32],
+}
+
+impl Phone {
+    pub fn new(id: &str) -> Self {
+        let keys = MachineKeys::generate();
+        // Any 32 bytes do: nothing here makes a channel.
+        let connect_key = MachineKeys::generate().sealing_public();
+        Self { id: id.into(), keys, connect_key }
+    }
+
+    fn join(&self) -> Value {
+        let proof = [b"kybern-connect-join-v1\0device\0", self.id.as_bytes(), b"\0", &self.connect_key].concat();
+        json!({ "kind": "device", "id": self.id, "name": format!("Phone {}", self.id), "os": "android",
+            "signing_key": self.keys.signing_public_b64(), "connect_key": B64.encode(self.connect_key), "proof": B64.encode(self.keys.sign(&proof)) })
+    }
+}
+
+pub const ACCOUNT: &str = "4242";
+
+impl Service {
+    pub async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Self { books: Default::default(), url: format!("http://{}", listener.local_addr().unwrap()) };
+        let app = axum::Router::new()
+            .route("/v1/logins", post(start_login))
+            .route("/v1/logins/{id}", axum::routing::delete(cancel_login))
+            .route("/v1/logins/{id}/wait", get(wait_login))
+            .route("/v1/invites/redeem", post(redeem))
+            .route("/v1/{*path}", any(signed))
+            .with_state(service.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        service
+    }
+
+    /// The person finishes in the browser: every open sign-in joins `account`.
+    pub fn approve(&self, account: &str) {
+        let mut books = self.books.lock().unwrap();
+        for id in books.logins.keys().cloned().collect::<Vec<_>>() {
+            if books.logins[&id].end.borrow().is_some() {
+                continue;
+            }
+            let join = books.logins[&id].join.clone();
+            let end = match books.join(account, &join) {
+                Ok(mut joined) => {
+                    joined["t"] = json!("done");
+                    joined
+                }
+                Err(code) => json!({ "t": "failed", "code": code }),
+            };
+            books.logins[&id].end.send_replace(Some(end));
+        }
+    }
+
+    pub fn fail_logins(&self, code: &str) {
+        for login in self.books.lock().unwrap().logins.values() {
+            login.end.send_replace(Some(json!({ "t": "failed", "code": code })));
+        }
+    }
+
+    /// A phone signs in with GitHub by itself.
+    pub fn add_phone(&self, phone: &Phone) {
+        self.books.lock().unwrap().join(ACCOUNT, &phone.join()).unwrap();
+    }
+
+    /// A phone uses the service's half of a link.
+    pub fn redeem_phone(&self, invite: &str, phone: &Phone) -> Result<(), &'static str> {
+        let mut books = self.books.lock().unwrap();
+        let (account, kind) = books.invites.remove(invite).ok_or("used")?;
+        assert_eq!(kind, "device");
+        books.join(&account, &phone.join()).map(|_| ())
+    }
+
+    /// Somebody takes an entry off the account from elsewhere.
+    pub fn drop_entry(&self, id: &str) {
+        let mut books = self.books.lock().unwrap();
+        let books = books.accounts.get_mut(ACCOUNT).unwrap();
+        assert!(books.machines.remove(id).is_some() || books.devices.remove(id).is_some());
+        books.revision += 1;
+    }
+
+    pub fn directory(&self) -> Value {
+        self.books.lock().unwrap().directory(ACCOUNT)
+    }
+
+    pub fn lists_machine(&self, id: &str) -> bool {
+        self.books.lock().unwrap().accounts.get(ACCOUNT).is_some_and(|books| books.machines.contains_key(id))
+    }
+
+    /// Change every directory from now on, as a service that was taken over could.
+    pub fn lie(&self, lie: impl Fn(&mut Value) + Send + 'static) {
+        self.books.lock().unwrap().lie = Some(Box::new(lie));
+    }
+
+    pub fn break_with(&self, answer: Option<(StatusCode, &str)>) {
+        self.books.lock().unwrap().broken = answer.map(|(status, code)| (status, code.to_string()));
+    }
+
+    pub fn set_ahead(&self, seconds: i64) {
+        self.books.lock().unwrap().ahead = seconds;
+    }
+
+    pub fn allow_machines(&self, most: usize) {
+        self.books.lock().unwrap().most_machines = most;
+    }
+
+    pub fn calls(&self, call: &str) -> usize {
+        self.books.lock().unwrap().calls.iter().filter(|made| *made == call).count()
+    }
+}

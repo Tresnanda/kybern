@@ -488,7 +488,7 @@ fn an_older_daemon_info_and_project_still_parse_and_the_network_defaults_to_off(
         NetworkSettings { configured: true, enabled: true, port: DEFAULT_PORT, keep_reachable: true, keep_network_data: true }
     );
     assert_eq!(NETWORK_PROTOCOL, 1);
-    assert_eq!(features::ALL.len(), 46);
+    assert_eq!(features::ALL.len(), 47);
 }
 
 #[test]
@@ -622,4 +622,23 @@ fn rpc_error_problem_wire_example() {
     // A very long detail (a command quoting a whole PR body) is cut.
     let long = Problem::new(ProblemKind::Internal, "é".repeat(PROBLEM_DETAIL_MAX));
     assert!(long.detail.unwrap().len() <= PROBLEM_DETAIL_MAX + '…'.len_utf8());
+}
+
+#[test]
+fn connect_schemas_are_stable_and_an_older_settings_file_allows_it() {
+    insta::assert_json_snapshot!("connect_status", schema_for!(ConnectStatus));
+    insta::assert_json_snapshot!("connect_sign_in", schema_for!(ConnectSignIn));
+    insta::assert_json_snapshot!("connect_invite", schema_for!(ConnectInviteResult));
+    insta::assert_json_snapshot!("connect_set_params", schema_for!(ConnectSetParams));
+    insta::assert_json_snapshot!("peer_connect_offer_params", schema_for!(PeerConnectOfferParams));
+    insta::assert_json_snapshot!("peer_connect_offer_result", schema_for!(PeerConnectOfferResult));
+    let settings: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(settings.connect, ConnectSettings { allowed: true, require_approval: false });
+    // Reading needs `network:read`; whatever changes who gets in needs `network:admin`.
+    for method in METHODS.iter().filter(|method| method.name.starts_with("connect.")) {
+        let wanted = if method.name == "connect.status" { Scope::NetworkRead } else { Scope::NetworkAdmin };
+        assert_eq!(method.scope, Some(wanted), "{}", method.name);
+    }
+    assert!(Scope::CLIENT.contains(&Scope::NetworkRead));
+    assert_eq!(CONNECT_CHANGED_NOTIFICATION, "connect.changed");
 }
