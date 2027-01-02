@@ -1,0 +1,16 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectSignInParams)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectSignInParams",
+  "description": "`connect.sign_in`.",
+  "type": "object",
+  "properties": {
+    "by_link": {
+      "description": "For a browser on another computer. Who signed in there has to be confirmed here.",
+      "type": "boolean"
+    }
+  }
+}

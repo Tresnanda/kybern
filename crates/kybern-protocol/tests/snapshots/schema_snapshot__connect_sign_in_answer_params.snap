@@ -1,0 +1,24 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectSignInAnswerParams)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectSignInAnswerParams",
+  "description": "`connect.sign_in.answer`: is the account in `ConnectSignIn::signed_in` the one of whoever sits here?",
+  "type": "object",
+  "properties": {
+    "account_id": {
+      "description": "The account the person was shown. Nothing happens when it is another one by now.",
+      "type": "string"
+    },
+    "yes": {
+      "description": "A no ends the sign-in and adds nothing.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "account_id",
+    "yes"
+  ]
+}

@@ -60,4 +60,6 @@ export const accountOf = (env: Env, id: string) => env.ACCOUNTS.get(env.ACCOUNTS
 /** A room belongs to one account's machine: another account can claim the same machine id and never meets this room. */
 export const roomOf = (env: Env, account: string, host: string) => env.ROOMS.get(env.ROOMS.idFromName(`${account}/${host}`))
 export const loginOf = (env: Env, id: string) => env.LOGINS.get(env.LOGINS.idFromName(id))
+/** The same object by the id it knows itself by. */
+export const loginAt = (env: Env, id: string) => env.LOGINS.get(env.LOGINS.idFromString(id))
 export const meterOf = (env: Env) => env.METER.get(env.METER.idFromName('service'))

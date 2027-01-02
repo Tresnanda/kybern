@@ -1,5 +1,5 @@
 import { clock } from './clock.ts'
-import { cleanName, isId, type Join, type Kind } from './wire.ts'
+import { cleanName, isId, type Join, type Kind, type Way } from './wire.ts'
 
 const utf8 = new TextEncoder()
 
@@ -30,6 +30,15 @@ export function decode(text: string): Uint8Array<ArrayBuffer> | undefined {
 
 export const random = (length: number): Uint8Array<ArrayBuffer> => crypto.getRandomValues(new Uint8Array(length))
 
+/** What two people compare across a room. Every number is as likely as the others. */
+export function fourDigits(): string {
+  for (;;) {
+    const [high = 0, low = 0] = random(2)
+    const number = high << 8 | low
+    if (number < 60_000) return String(number % 10_000).padStart(4, '0')
+  }
+}
+
 const sha256 = async (data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', data))
 export const sha256url = async (text: string): Promise<string> => base64url(await sha256(bytes(text)))
@@ -50,11 +59,11 @@ export async function verify(key: string, signature: Uint8Array<ArrayBuffer>, me
   }
 }
 
-/** What an API signature covers, without the body itself. */
+/** What an API signature covers, without the body itself. The origin makes it worthless at another service. */
 export const signedText = async (request: Request, seconds: string, body: Uint8Array<ArrayBuffer>): Promise<string> => {
-  const { pathname, search } = new URL(request.url)
+  const { origin, pathname, search } = new URL(request.url)
   const hash = [...await sha256(body)].map(byte => byte.toString(16).padStart(2, '0')).join('')
-  return `kybern-connect-api-v1\0${request.method}\n${pathname}${search}\n${seconds}\n${hash}`
+  return `kybern-connect-api-v1\0${origin}\n${request.method}\n${pathname}${search}\n${seconds}\n${hash}`
 }
 
 /** A join somebody sent, checked completely: shapes, the key's proof, and a machine's certificate. */
@@ -101,6 +110,8 @@ export async function unseal<T extends { e: number }>(secret: string, purpose: s
 }
 
 const MAC = 16
+/** A sign-in's id holds a name of 80 characters, of up to four bytes each. */
+const LONGEST_ID = 600
 /** The same for the ids people see in links and codes: short, and always 12 random bytes and an expiry at the end. */
 async function mint(secret: string, purpose: string, head: Uint8Array, expires: number): Promise<{ token: string; nonce: string }> {
   const nonce = random(12)
@@ -109,10 +120,11 @@ async function mint(secret: string, purpose: string, head: Uint8Array, expires: 
   return { token: base64url(bytes(body, (await hmac(secret, purpose, body)).subarray(0, MAC))), nonce: base64url(nonce) }
 }
 
-async function readMinted(secret: string, purpose: string, token: string, headLength: number) {
-  const data = token.length <= 100 ? decode(token) : undefined
+async function readMinted(secret: string, purpose: string, token: string) {
+  const data = token.length <= LONGEST_ID ? decode(token) : undefined
+  const headLength = (data?.length ?? 0) - 16 - MAC
   // Base64 has several spellings of the same bytes. Only the one that was handed out names the object.
-  if (data?.length !== headLength + 16 + MAC || base64url(data) !== token) return undefined
+  if (!data || headLength < 0 || base64url(data) !== token) return undefined
   const body = data.slice(0, -MAC)
   if (!sameBytes(data.slice(-MAC), (await hmac(secret, purpose, body)).slice(0, MAC))) return undefined
   return {
@@ -122,8 +134,28 @@ async function readMinted(secret: string, purpose: string, token: string, headLe
   }
 }
 
-export const mintLogin = async (secret: string, expires: number): Promise<string> => (await mint(secret, 'login', new Uint8Array(), expires)).token
-export const readLogin = async (secret: string, id: string): Promise<{ expires: number } | undefined> => readMinted(secret, 'login', id, 0)
+/** A sign-in is its id: all the service knows of it until GitHub answered, so that starting one stores nothing. */
+export type SignIn = { way: Way; kind: Kind; name: string; /** Of `desktop`. */ port: number; nonce: string; expires: number }
+
+const WAYS: Way[] = ['phone', 'desktop', 'link']
+export async function mintLogin(secret: string, { way, name, port, expires }: Pick<SignIn, 'way' | 'name' | 'port' | 'expires'>): Promise<string> {
+  const head = bytes(new Uint8Array([WAYS.indexOf(way), port >> 8, port & 255]), name)
+  return (await mint(secret, 'login', head, expires)).token
+}
+export async function readLogin(secret: string, id: string): Promise<SignIn | undefined> {
+  const read = await readMinted(secret, 'login', id)
+  const way = WAYS[read?.head[0] ?? -1]
+  if (!read || !way) return undefined
+  const { head, nonce, expires } = read
+  return {
+    way, kind: way === 'phone' ? 'device' : 'machine', port: head[1]! << 8 | head[2]!, name: new TextDecoder().decode(head.subarray(3)), nonce, expires,
+  }
+}
+/** Shown by the page and by whoever started the sign-in: forty bits, without letters that look alike. */
+export async function loginCode(secret: string, id: string): Promise<string> {
+  const letters = [...(await hmac(secret, 'login-code', bytes(id))).subarray(0, 8)].map(byte => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[byte % 32])
+  return `${letters.slice(0, 4).join('')}-${letters.slice(4).join('')}`
+}
 /** Whoever started a sign-in holds this. It is computed from the id, so nothing has to be looked up to check it. */
 export const loginSecret = async (secret: string, id: string): Promise<string> => base64url(await hmac(secret, 'login-secret', bytes(id)))
 export const isLoginSecret = async (secret: string, id: string, given: string): Promise<boolean> =>
@@ -137,8 +169,8 @@ export function mintInvite(secret: string, account: string, kind: Kind, expires:
 }
 
 export async function readInvite(secret: string, invite: string) {
-  const read = await readMinted(secret, 'invite', invite, 9)
-  if (!read) return undefined
+  const read = await readMinted(secret, 'invite', invite)
+  if (read?.head.length !== 9) return undefined
   const account = String(new DataView(read.head.slice().buffer).getBigUint64(0))
   return { account, kind: (read.head[8] === 1 ? 'machine' : 'device') as Kind, nonce: read.nonce, expires: read.expires }
 }

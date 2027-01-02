@@ -1,4 +1,5 @@
 import { limits, type Env } from './env.ts'
+import type { SignIn } from './crypto.ts'
 import type { Code, Kind } from './wire.ts'
 
 const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
@@ -93,9 +94,9 @@ let styleHash: Promise<string> | undefined
 const hashed = () => styleHash ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(style))
   .then(digest => btoa(String.fromCharCode(...new Uint8Array(digest))))
 
-type Page = { /** `%` stands for `name`. */ title: string; name?: string; picture: string; next?: string; action?: string; status?: number; /** Where the button's form may lead. */ github?: string }
+type Page = { /** `%` stands for `name`. */ title: string; name?: string; picture: string; next?: string; action?: string; status?: number; /** Where the button's form may lead, also by way of GitHub. */ leads?: string[] }
 
-async function page({ title, name = '', picture, next, action, status = 200, github }: Page): Promise<Response> {
+async function page({ title, name = '', picture, next, action, status = 200, leads }: Page): Promise<Response> {
   const html = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -116,7 +117,7 @@ ${action ? `<div class="act">${action}</div>` : ''}
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
-      'content-security-policy': `default-src 'none'; style-src 'sha256-${await hashed()}'; form-action ${github ? `'self' ${github}` : "'none'"}; frame-ancestors 'none'; base-uri 'none'`,
+      'content-security-policy': `default-src 'none'; style-src 'sha256-${await hashed()}'; form-action ${leads ? `'self' ${leads.join(' ')}` : "'none'"}; frame-ancestors 'none'; base-uri 'none'`,
       // The browser leaves the page's own origin out of the button's request with "no-referrer", and that is checked.
       'referrer-policy': 'same-origin',
       'x-content-type-options': 'nosniff',
@@ -129,14 +130,26 @@ ${action ? `<div class="act">${action}</div>` : ''}
 
 const thing = (kind: Kind | undefined) => kind === 'device' ? 'phone' : 'computer'
 
-export const confirmPage = (id: string, { kind, name, code }: { kind: Kind; name: string; code: string }, github: string) => page({
+export const confirmPage = (id: string, { kind, name, way }: Pick<SignIn, 'kind' | 'name' | 'way'>, code: string, leads: string[]) => page({
   title: 'Add %?', name, picture: drawn(kind, `<span class="code">${escape(code)}</span>`),
-  next: `Continue only if your ${thing(kind)} shows this code.`,
-  action: `<form method="post" action="/login/${escape(id)}"><button class="go">${GITHUB}Continue with GitHub</button></form>`, github,
+  next: way === 'link'
+    ? 'Continue only if you started this yourself just now, and the computer shows this code.'
+    : `Continue only if your ${thing(kind)} shows this code.`,
+  action: `<form method="post" action="/login/${escape(id)}"><button class="go">${GITHUB}Continue with GitHub</button></form>`, leads,
 })
 
 const CLOSE = 'You can close this page.'
-export const addedPage = (name: string, kind?: Kind) => page({ title: '% is connected', name, picture: drawn(kind, CHECK), next: CLOSE })
+/** A computer's own app finished the sign-in and sends the browser here. */
+export const donePage = () => page({ title: 'Your computer is connected', picture: drawn('machine', CHECK), next: CLOSE })
+/** By link: whoever started it has to say that this is them. */
+export const answerPage = (name: string) => page({ title: 'Now go back to %', name, picture: drawn('machine', CHECK), next: 'It asks if this is you. Nothing is added before you answer.' })
+/** The end of a phone's sign-in, for a browser that didn't open the app by itself. Only the app there can use the code. */
+export const backPage = (address: string, android: boolean) => android
+  ? page({
+    title: 'Go back to Kybern', picture: drawn('device', CHECK), next: 'It finishes the sign-in.',
+    action: `<a class="go" href="${escape(`${address.replace(/^https?/, 'intent')}#Intent;scheme=${address.split(':')[0]};package=dev.kybern.mobile;end`)}">Open Kybern</a>`,
+  })
+  : page({ title: 'Finish on your phone', picture: drawn('device', ALERT, true), next: 'Open the link on the phone that started this. Nothing was added.' })
 export const finishedPage = (kind?: Kind) => page({ title: 'This sign-in is finished', picture: drawn(kind, CHECK), next: CLOSE, status: 409 })
 
 const APP = 'https://github.com/Tresnanda/kybern/releases/download/mobile-android/kybern.apk'
@@ -159,6 +172,7 @@ export function problemPage(code: Code, env: Env, kind?: Kind): Promise<Response
     case 'too_many_devices': return say(`You already have ${devices} devices`, 'Remove one in Kybern, then sign in again.', 409)
     case 'id_taken': return say(`This ${thing(kind)} was added before with another key`, 'Remove it in Kybern, then sign in again.', 409)
     case 'sign_up_off': return say('New accounts are paused', 'Try again later.', 403, PAUSE)
+    case 'refused': return say('This computer wasn’t allowed', 'Nothing was added.', 403, CROSS)
     case 'rate_limited': return say('Too many tries', 'Wait a minute, then try again.', 429, CLOCK)
     case 'not_found': return say('This page doesn’t exist', 'Start again in Kybern.', 404)
     case 'bad_request': return say('This sign-in didn’t start here', 'Open the link from Kybern again.', 400)

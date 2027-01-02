@@ -5,7 +5,7 @@ expression: schema_for!(ConnectSignIn)
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ConnectSignIn",
-  "description": "A sign-in that waits for the browser, on this computer or any other.",
+  "description": "A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`.",
   "type": "object",
   "properties": {
     "url": {
@@ -18,11 +18,77 @@ expression: schema_for!(ConnectSignIn)
     "expires_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "by_link": {
+      "description": "The browser may be on any computer. Otherwise it has to be on this one.",
+      "type": "boolean"
+    },
+    "signed_in": {
+      "description": "Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConnectAccount"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "allow": {
+      "description": "After the yes: a computer that is on the account already has to allow this one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConnectAllow"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "url",
     "code",
     "expires_at"
-  ]
+  ],
+  "$defs": {
+    "ConnectAccount": {
+      "description": "The GitHub user that signed in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "GitHub's numeric id.",
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "login"
+      ]
+    },
+    "ConnectAllow": {
+      "description": "What it takes for this computer to be added to an account that has one.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Four digits; the computer that can allow it shows the same.",
+          "type": "string"
+        },
+        "machines": {
+          "description": "What the computers are called that can.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "machines"
+      ]
+    }
+  }
 }

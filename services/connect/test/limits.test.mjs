@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { framed, HOUR, NOON, Service } from './service.mjs'
+import { framed, HOUR, NOON, SECOND, Service } from './service.mjs'
 
 async function pair(t, vars, user) {
   const service = t instanceof Service ? t : await Service.start(t, vars)
@@ -54,6 +54,7 @@ test('deleting the account and signing up again doesn’t start the day anew', a
   assert.deepEqual(await pour(peer, link, 50), { arrived: 20, code: 4004 })
   await link.close()
   await mac.call('DELETE', '/v1/account')
+  await service.wait(SECOND)
   const again = await pair(service)
   assert.equal((await again.phone.call('POST', '/v1/tickets', { host: again.mac.id })).code, 'person_limit')
 
