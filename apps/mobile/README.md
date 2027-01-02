@@ -128,7 +128,11 @@ channel, the service's calls and the route are in `packages/kybern-client/src/co
 - After GitHub the browser opens the app with `…/c/back?…`, which goes the same way to `/back` (`app/back.tsx`).
   `state/connectReturn.ts` gives it to `phoneConnect().returned` and says what came of it. Anybody can send such a link, so
   one that isn't this phone's own changes nothing. Android starts an app it ended with the link of the last time: which
-  ones had their answer is in `kybern-connect-returns.json`.
+  ones had their answer is in `kybern-connect-returns.json`. `plugins/withAndroidLateLink.js` keeps the link that brings such an
+  app back, which Expo drops. A new sign-in from `/back` goes on in that page: the browser opens at once, and a change of
+  pages would stand still behind it and go on when the app is back.
+- To try the link without the released certificate: `adb shell pm set-app-links --package dev.kybern.mobile 1
+  connect.usekybern.dev`. Without it the browser stays on its page, whose button opens the app.
 - Live previews and live visuals need an address, which Connect has none of: `useOverConnect` tells a screen to say so.
 - `EXPO_PUBLIC_KYBERN_CONNECT_URL` names another service for a build, as `KYBERN_CONNECT_URL` does for the daemon. To try
   it on an emulator: `node services/connect/local/serve.mjs`, `adb reverse tcp:8787 tcp:8787`, and the same for the port

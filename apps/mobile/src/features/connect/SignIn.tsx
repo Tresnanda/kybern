@@ -5,16 +5,8 @@ import { GitHubMark } from "../../ui/GitHubMark";
 import { Button } from "../../ui/primitives";
 import { IconWindow, ProblemStage, Stage } from "./Stage";
 
-export const GitHubButton = ({ busy, label = "Continue with GitHub", onPress }: { busy?: boolean; label?: string; onPress?: () => void }) => (
-  <Button
-    role="prominent"
-    busy={busy}
-    mark={(color) => <GitHubMark color={color} />}
-    onPress={() => {
-      void startSignIn();
-      onPress?.();
-    }}
-  >
+export const GitHubButton = ({ busy, label = "Continue with GitHub" }: { busy?: boolean; label?: string }) => (
+  <Button role="prominent" busy={busy} mark={(color) => <GitHubMark color={color} />} onPress={() => void startSignIn()}>
     {label}
   </Button>
 );
