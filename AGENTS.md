@@ -594,6 +594,8 @@ catalogs, safe to delete).
 
 For Kybern promotional images, screenshot presentations, and illustrated feature
 cards, reuse `assets/release-background.png` as the background.
-It is the same artwork as `/Users/mymac/Downloads/Frame 7 (1).png`, already used
-by the update notice. Prefer the repository asset so visuals remain reproducible
-and consistent with the website. Keep functional UI previews and content readable.
+It is the waves artwork (white, blue and near-black with film grain) that the update
+notice and the network introduction show; `scripts/waves-artwork.py` draws it in every
+size. The orange and purple artwork before it is retired: don't bring it back. Prefer
+the repository asset so visuals remain reproducible. Keep functional UI previews and
+content readable.
