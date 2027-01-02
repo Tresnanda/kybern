@@ -228,6 +228,8 @@ impl AgentDriver for ClaudeDriver {
         let mut cmd = crate::binary::command(&bin).no_window();
         cmd.current_dir(&config.cwd)
             .args(["--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages"])
+            // Each message comes back when Claude Code takes it in (`handle_user`).
+            .arg("--replay-user-messages")
             .args(["--permission-prompt-tool", "stdio"]);
         match (&config.resume_session_id, config.fork) {
             (Some(id), false) => {
@@ -1043,6 +1045,8 @@ struct TurnState {
     last_assistant_uuid: Option<String>,
     /// Our uuid for the current turn's user message.
     current_user_uuid: Option<String>,
+    /// Claude Code took that message in (its replay came): the next result answers it, whatever started the run.
+    current_user_taken: bool,
     /// An automatic notification can finish before a newly sent user message
     /// is consumed. Carry its accounting until that explicit request finishes.
     queued_usage: Option<kybern_protocol::TurnUsage>,
@@ -2418,6 +2422,10 @@ impl ClaudeSession {
 
     async fn handle_user(&self, v: &Value) {
         if v.get("isReplay").and_then(|r| r.as_bool()).unwrap_or(false) {
+            let mut st = self.state.lock().await;
+            if st.current_user_uuid.is_some() && v.get("uuid").and_then(Value::as_str) == st.current_user_uuid.as_deref() {
+                st.current_user_taken = true;
+            }
             return;
         }
         let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) else { return };
@@ -2493,6 +2501,7 @@ impl ClaudeSession {
             if subtype == "success"
                 && v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
                 && st.current_user_uuid.is_some()
+                && !st.current_user_taken
             {
                 match st.queued_usage.as_mut() {
                     Some(queued) => queued.merge(&turn_usage),
@@ -2898,7 +2907,11 @@ impl AgentSession for SessionHandle {
 
     async fn send_message(&self, message_id: &str, message: &UserMessage) -> Result<()> {
         let session_id = self.0.session_id.lock().await.clone();
-        self.0.state.lock().await.current_user_uuid = Some(message_id.to_string());
+        {
+            let mut st = self.0.state.lock().await;
+            st.current_user_uuid = Some(message_id.to_string());
+            st.current_user_taken = false;
+        }
         self.0
             .child
             .write(&json!({
@@ -2916,6 +2929,8 @@ impl AgentSession for SessionHandle {
         // work is active. A task-notification result may arrive before Claude
         // consumes this prompt; handle_result keeps that notification as a
         // response boundary and leaves current_user_uuid attached to this input.
+        // A prompt Claude took in while it worked on the notification is answered
+        // by that same result, and no other follows.
         self.send_message(message_id, message).await
     }
 
@@ -3196,6 +3211,21 @@ mod tests {
         let reported = turn_usage.and_then(|usage| usage.reported_cost).expect("the reported cost");
         assert!((reported.usd - 0.2).abs() < 1e-10);
         assert_eq!(duration_ms, 50);
+
+        // Recorded from Claude Code 2.1.354: a message that arrives while a tool of the notification's run works is taken
+        // in there (its replay), and the one result that follows, still the notification's, answers both.
+        handle.steer("third-user", &UserMessage::text("Also say banana")).await.unwrap();
+        session
+            .handle_frame(json!({"type":"user", "isReplay":true, "uuid":"third-user", "parent_tool_use_id":null,
+            "message":{"role":"user", "content":"Also say banana"}}))
+            .await;
+        session
+            .handle_frame(json!({"type":"result", "subtype":"success", "origin":{"kind":"task-notification"},
+            "total_cost_usd":0.4, "duration_ms":40, "usage":{"input_tokens":4}}))
+            .await;
+        assert!(
+            matches!(rx.recv().await, Some(DriverEvent::TurnCompleted { anchors, .. }) if anchors.turn_id.as_deref() == Some("third-user"))
+        );
 
         handle.send_message("interrupted-user", &UserMessage::text("queued during background work")).await.unwrap();
         session

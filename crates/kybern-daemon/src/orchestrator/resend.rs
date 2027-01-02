@@ -58,6 +58,12 @@ impl ResendEntry {
         self.turn_id
     }
 
+    /// The id the message goes out with. A renewed login reopens the same conversation, which already holds the
+    /// message: Claude Code skips an id it has seen without a word, and the turn would wait forever.
+    pub(super) fn provider_message_id(&self, message_id: MessageId) -> MessageId {
+        if self.reason == ResendReason::RejectedLogin { Uuid::now_v7() } else { message_id }
+    }
+
     /// Add what a failed attempt used.
     pub(super) fn carry(&self, part: super::UsagePart) {
         super::join_usage(&mut self.carried.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), Some(part));

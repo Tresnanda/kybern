@@ -3669,7 +3669,8 @@ impl Orchestrator {
                     if !self.commit_resent_turn(turn_id, &live, resend.as_ref()).await {
                         return Ok(());
                     }
-                    let sent = live.session.send_message(&message_id.to_string(), &provider_message).await;
+                    let sent_id = resend.as_ref().map_or(message_id, |entry| entry.provider_message_id(message_id));
+                    let sent = live.session.send_message(&sent_id.to_string(), &provider_message).await;
                     if sent.is_ok() {
                         if sandbox_note.is_some() {
                             self.sandbox_note_sent(thread.id);
