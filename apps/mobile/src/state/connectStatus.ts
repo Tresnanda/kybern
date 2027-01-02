@@ -46,8 +46,8 @@ function follow() {
   for (const [id, connection] of connections) {
     if (!LIVE.has(connection.status) || !connection.features.has(CONNECT_FEATURE)) {
       read.delete(id);
-      // Nobody can be let in through a computer that doesn't answer.
-      changed = statuses.delete(id) || changed;
+      // Nobody can be let in through a computer that doesn't answer. Back from the background it is only being dialed.
+      if (!connection.connecting) changed = statuses.delete(id) || changed;
       continue;
     }
     if (read.has(id)) continue;

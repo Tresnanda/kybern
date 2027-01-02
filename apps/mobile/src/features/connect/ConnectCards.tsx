@@ -1,7 +1,7 @@
 // What an account's other devices need from this phone: one that waits to be let in, and one that just signed in.
 import { usePathname, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import type { ConnectKind } from "../../../../../packages/kybern-client/src/types";
 import { connectProblemFor } from "../../state/connectAccount";
 import { decideDevice, markSeen, removeFromAccount, useConnectNews } from "../../state/connectStatus";
@@ -100,10 +100,11 @@ export const confirmRemoval = (kind: ConnectKind, name: string, onConfirm: () =>
 type Answer = { title: string; label: string; busy: boolean; onPress: () => void };
 /** Two answers side by side; under each other when large text needs the width. */
 function Choice({ quiet, main, disabled }: { quiet: Answer; main: Answer; disabled: boolean }) {
+  const { fontScale } = useWindowDimensions();
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap-reverse", gap: space.sm }}>
       {[quiet, main].map((answer) => (
-        <View key={answer.title} style={{ flexGrow: 1, flexBasis: 120 }}>
+        <View key={answer.title} style={{ flexGrow: 1, flexBasis: 120 * fontScale }}>
           <Button size="medium" role={answer === main ? "prominent" : "tinted"} label={answer.label} busy={answer.busy} disabled={disabled} onPress={answer.onPress}>
             {answer.title}
           </Button>
