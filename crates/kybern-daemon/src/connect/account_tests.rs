@@ -605,10 +605,10 @@ async fn looking_at_an_old_list_asks_for_a_new_one() {
     eventually("asked once", WAIT, || service.calls("GET /v1/directory") == 1).await;
     service.set_online("studio");
     look().await.unwrap();
-    assert!(!look().await.unwrap().machines.iter().any(|machine| machine.online), "it was fresh");
+    assert!(!look().await.unwrap().machines.iter().any(|machine| machine.online && !machine.this_machine), "it was fresh");
     state.connect.advance(Duration::from_secs(61));
     look().await.unwrap();
-    until(state, "studio came online", |status| status.machines.iter().any(|machine| machine.online)).await;
+    until(state, "studio came online", |status| status.machines.iter().any(|machine| machine.online && !machine.this_machine)).await;
     assert_eq!(service.calls("GET /v1/directory"), 2);
     // Without the link nobody says what changed, so a look a few seconds later asks again.
     state.link_state(LinkState::Connecting);
