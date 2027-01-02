@@ -12,6 +12,8 @@
 - **It stays optional.** Wi-Fi, Tailscale and pairing codes work as before.
 - **Calmer Machines settings.** Each computer has one row, and its details are one click away.
 - **Fixed:** Codex can use apps on Windows again.
+- **Fixed:** Kybern no longer runs out of open files on a Mac. Before, every machine could show "No checkout" until Kybern was restarted.
+- **New artwork** in the update notice and the network introduction.
 
 The phone app needs version 0.4.0, which the code offers to download on Android. There is no iPhone app yet.
 
