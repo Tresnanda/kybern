@@ -311,16 +311,16 @@ async fn with_approval_on_a_new_device_waits_for_a_person() {
     state.connect.advance(Duration::from_secs(11 * 60));
     account::tick(state).await;
     assert_eq!(account::status(state).waiting[0].code, asked);
-    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true }).await.unwrap();
+    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true, code: None }).await.unwrap();
     assert!(works(state, &token(open.await.unwrap())));
     assert!(account::status(state).waiting.is_empty());
     token(state.admit(&device(&phone), "Pixel 9", None).await);
 
     code(state.admit(&device(&other), "Other", None).await);
-    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p2".into(), allow: false }).await.unwrap();
+    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p2".into(), allow: false, code: None }).await.unwrap();
     assert!(refused(state.wait_admission(&device(&other)).await));
     assert!(refused(state.admit(&device(&other), "Other", None).await), "a no counts for a while");
-    let gone = call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p2".into(), allow: true }).await.unwrap_err();
+    let gone = call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p2".into(), allow: true, code: None }).await.unwrap_err();
     assert_eq!(kind_of(&gone), ProblemKind::NotFound);
     state.connect.advance(Duration::from_secs(11 * 60));
     code(state.admit(&device(&other), "Other", None).await);
@@ -402,7 +402,7 @@ async fn a_lying_service_gets_nobody_in_while_approval_is_on() {
     service.add_phone(&phone);
     hear(&service, state).await;
     code(state.admit(&device(&phone), "Pixel", None).await);
-    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true }).await.unwrap();
+    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true, code: None }).await.unwrap();
     let held = token(state.admit(&device(&phone), "Pixel", None).await);
 
     // A device nobody listed.
@@ -483,6 +483,40 @@ async fn a_machine_with_another_key_is_refused_out_loud() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_service_cannot_try_keys_until_the_code_is_the_one_on_the_phone() {
+    let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    require_approval(state, true).await;
+    let phone = Phone::new("p1");
+    service.add_phone(&phone);
+    hear(&service, state).await;
+    let shown = code(state.admit(&device(&phone), "Pixel", None).await);
+    let listed = service.directory();
+    // Another key under the phone's name, and it asks in the phone's place.
+    let swap = async |tried: u8| {
+        let mut lie = listed.clone();
+        lie["devices"][0]["connect_key"] = json!(B64.encode([tried; 32]));
+        Accounts::directory(state, lie).await;
+        state.admit(&device(&phone), "Pixel", None).await
+    };
+    let mut asked = 1;
+    while matches!(swap(asked).await, Admission::Waiting { .. }) {
+        asked += 1;
+        assert!(asked < 100, "it goes on");
+    }
+    assert!(asked >= 32, "{asked}");
+    state.connect.advance(Duration::from_secs(10 * 60 + 1));
+    let other = code(swap(200).await);
+
+    // A yes to the code on the phone is none for what waits under its name now.
+    if other != shown {
+        let yes = |code: &str| ConnectDecideParams { device_id: "p1".into(), allow: true, code: Some(code.into()) };
+        assert_eq!(kind_of(&call::<ConnectDecide>(state, yes(&shown)).await.unwrap_err()), ProblemKind::NotFound);
+        call::<ConnectDecide>(state, yes(&other)).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn whoever_got_in_is_told_about_also_when_it_left_again() {
     let (_cluster, node, service, _link) = one().await;
     let state = &node.state;
@@ -519,7 +553,7 @@ async fn a_removed_device_is_out_at_once_and_may_sign_in_again() {
     service.add_phone(&phone);
     hear(&service, state).await;
     code(state.admit(&device(&phone), "Pixel", None).await);
-    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true }).await.unwrap();
+    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p1".into(), allow: true, code: None }).await.unwrap();
     let held = token(state.admit(&device(&phone), "Pixel", None).await);
 
     // The service can't be reached: the error says so, and the device is out all the same.
@@ -757,7 +791,7 @@ async fn one_answer_counts_for_every_member_also_for_one_that_was_away() {
     code(a.state.admit(&device(&phone), "Pixel", None).await);
     code(b.state.admit(&device(&phone), "Pixel", None).await);
 
-    call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "p1".into(), allow: true }).await.unwrap();
+    call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "p1".into(), allow: true, code: None }).await.unwrap();
     let on_a = token(a.state.admit(&device(&phone), "Pixel", None).await);
     code(b.state.admit(&device(&phone), "Pixel", None).await);
     catch_up(&a, &b);

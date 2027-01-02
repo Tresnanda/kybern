@@ -127,7 +127,7 @@ async fn a_phone_waits_for_a_yes_and_is_out_when_its_token_is_revoked() {
     assert_eq!((status, &said["waiting"]), (202, &json!(true)));
     let shown = until(&a.state, "somebody asks", |status| !status.waiting.is_empty()).await;
     assert_eq!(json!(shown.waiting[0].code), said["code"], "both show the same code");
-    let yes = call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "pixel".into(), allow: true });
+    let yes = call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "pixel".into(), allow: true, code: None });
     let (answer, yes) = tokio::join!(phone.request("GET", "/connect/session/wait", None, b""), yes);
     yes.unwrap();
     let (status, body) = answer.unwrap();

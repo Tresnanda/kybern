@@ -189,7 +189,8 @@ peer gets the encrypted `unknown_peer` and then 4007; 4003 is for a removal only
 token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
 approval is needed the answer is `202 {"waiting":true,"code":"1234"}` and the peer then asks `GET /connect/session/wait`,
 which stays open until someone decides and answers like the `200` above, or `403 {"code":"refused"}`. If the channel ends
-first, the peer starts again with `POST /connect/session`; the code stays the same for ten minutes.
+first, the peer starts again with `POST /connect/session`; the code stays the same for ten minutes. A daemon makes at most 32 codes in ten minutes: the service can put another key under
+a waiting device's id, and could otherwise go on until the code is the one on the device.
 
 ## Who gets in
 
@@ -245,7 +246,7 @@ the whole `ConnectStatus`.
 | `connect.sign_out` | This machine leaves the account. |
 | `connect.invite` | → `{url, expires_at}`: the link above, for a QR code. |
 | `connect.remove` | `{kind, id}` |
-| `connect.decide` | `{device_id, allow}` for a waiting device |
+| `connect.decide` | `{device_id, allow, code?}` for a waiting device. Send the `code` the person compared: if another device waits under that id by then, nothing is decided. |
 | `connect.set` | `{require_approval?, allowed?}`. `allowed` is this machine's alone. |
 | `connect.account.delete` | |
 
