@@ -102,9 +102,9 @@ export const confirmRemoval = (kind: ConnectKind, name: string, onConfirm: () =>
     onConfirm,
   });
 
-type Answer = { title: string; label: string; busy: boolean; onPress: () => void };
+type Answer = { title: string; label?: string; busy?: boolean; onPress: () => void };
 /** Two answers side by side; under each other when large text needs the width. */
-function Choice({ quiet, main, disabled }: { quiet: Answer; main: Answer; disabled: boolean }) {
+export function Choice({ quiet, main, disabled }: { quiet: Answer; main: Answer; disabled?: boolean }) {
   const { fontScale } = useWindowDimensions();
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap-reverse", gap: space.sm }}>

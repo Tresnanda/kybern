@@ -1,6 +1,7 @@
 patchedDependencies:
   expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
   expo-navigation-bar@58.0.4: patches/expo-navigation-bar@58.0.4.patch
+  expo-updates@58.0.23: patches/expo-updates@58.0.23.patch
   react-native-keyboard-controller@1.22.7: patches/react-native-keyboard-controller@1.22.7.patch
   react-native-screen-transitions@4.2.0: patches/react-native-screen-transitions@4.2.0.patch
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch

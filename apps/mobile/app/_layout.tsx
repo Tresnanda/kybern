@@ -20,6 +20,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { replyPlainText } from "../src/kui/plainText";
 import { setRowPlainText } from "../src/state/rowFacts";
 import { boot } from "../src/state/runtime";
+import { startAppUpdates } from "../src/state/useAppUpdates";
 import {
   hydrateLayout,
   SIDEBAR_MAX_WIDTH,
@@ -220,6 +221,7 @@ function Navigation() {
     setRowPlainText(replyPlainText);
     void boot();
     hydrateLayout();
+    return startAppUpdates();
   }, []);
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);

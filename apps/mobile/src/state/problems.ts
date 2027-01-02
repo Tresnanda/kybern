@@ -12,6 +12,7 @@ import { connectCode, ConnectError, type ConnectErrorCode } from "../../../../pa
 import type { MachineError } from "../../../../packages/kybern-client/src/machines.ts";
 import { CONNECT_SUBJECT, SANDBOX_SUBJECTS, type Problem, type ProblemKind, type ProviderKind } from "../../../../packages/kybern-client/src/types.ts";
 import type { IconName } from "../ui/icons.ts";
+import { NotPublished } from "./appFile.ts";
 
 export type ProblemTone = "info" | "warning" | "danger" | "neutral";
 
@@ -162,6 +163,27 @@ export function connectStepProblem(error: unknown, step: ConnectStep, context: P
     return say("connect_offline", step === "account" ? "Couldn't change your account" : "Can't sign in right now", "Check your connection, then try again.", `connect: ${errorMessage(error)}`);
   return problemModel(error, context);
 }
+
+// ---- the app's own updates ----
+
+/** The app couldn't find out whether there is a newer Kybern. Another connection doesn't help when the answer itself was no use. */
+export const updateCheckProblem = (error: unknown): ProblemModel => ({
+  kind: "offline",
+  ...problemLook("offline"),
+  title: "Couldn't check for updates",
+  body: error instanceof NotPublished ? "Try again in a few minutes." : "Check your internet connection, then try again.",
+  actions: [{ id: "retry", label: "Try again" }],
+  detail: errorMessage(error),
+});
+
+export const downloadProblem = (error: unknown): ProblemModel => ({
+  kind: "internal",
+  ...problemLook("internal"),
+  title: "Couldn't open the download",
+  body: "Install or turn on a browser, then try again.",
+  actions: [{ id: "retry", label: "Try again" }],
+  detail: errorMessage(error),
+});
 
 /** A scanned or opened link of a computer on another account. Only the person leaves the account this phone is on. */
 export const otherAccountProblem = (machine: string, login?: string): ProblemModel => ({

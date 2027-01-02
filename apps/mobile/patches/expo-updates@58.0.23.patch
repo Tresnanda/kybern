@@ -1,0 +1,100 @@
+diff --git a/android/src/main/java/expo/modules/updates/db/BuildData.kt b/android/src/main/java/expo/modules/updates/db/BuildData.kt
+index 5c91b3d4e98868a1ae27b4abca56e7a9a91abbde..de8a8683b69ab06595a8dc14619657b8993bd49a 100644
+--- a/android/src/main/java/expo/modules/updates/db/BuildData.kt
++++ b/android/src/main/java/expo/modules/updates/db/BuildData.kt
+@@ -83,8 +83,9 @@ object BuildData {
+   }
+ 
+   private fun getBuildDataFromConfig(updatesConfiguration: UpdatesConfiguration): JSONObject {
++    // Those of the build. An update downloaded for another channel stays: the selection policies compare its own headers.
+     val requestHeadersJSON = JSONObject().apply {
+-      for ((key, value) in updatesConfiguration.requestHeaders) put(key, value)
++      for ((key, value) in updatesConfiguration.originalEmbeddedRequestHeaders) put(key, value)
+     }
+     val buildData = JSONObject().apply {
+       put(UpdatesConfiguration.UPDATES_CONFIGURATION_UPDATE_URL_KEY, updatesConfiguration.updateUrl.toString())
+diff --git a/android/src/main/java/expo/modules/updates/manifest/EmbeddedUpdate.kt b/android/src/main/java/expo/modules/updates/manifest/EmbeddedUpdate.kt
+index 3778c7ec354f526725e40a3f08231484d6ae17ea..1f6c0ef288060e332f2c4191fb2def19dd881f7b 100644
+--- a/android/src/main/java/expo/modules/updates/manifest/EmbeddedUpdate.kt
++++ b/android/src/main/java/expo/modules/updates/manifest/EmbeddedUpdate.kt
+@@ -1,6 +1,5 @@
+ package expo.modules.updates.manifest
+ 
+-import android.net.Uri
+ import android.util.Log
+ import expo.modules.jsonutils.getNullable
+ import expo.modules.updates.UpdatesConfiguration
+@@ -25,12 +24,12 @@ class EmbeddedUpdate private constructor(
+   private val scopeKey: String,
+   private val commitTime: Date,
+   private val runtimeVersion: String,
+-  private val assets: JSONArray?,
+-  private val url: Uri,
+-  private val requestHeaders: Map<String, String>
++  private val assets: JSONArray?
+ ) : Update {
+   override val updateEntity: UpdateEntity by lazy {
+-    UpdateEntity(id, commitTime, runtimeVersion, scopeKey, this@EmbeddedUpdate.manifest.getRawJson(), url, requestHeaders).apply {
++    // Without an address and headers of its own the selection policies take it on every channel. With those of the build it
++    // would not start once the app follows another channel, and where that one has no update nothing would.
++    UpdateEntity(id, commitTime, runtimeVersion, scopeKey, this@EmbeddedUpdate.manifest.getRawJson(), null, null).apply {
+       status = UpdateStatus.EMBEDDED
+     }
+   }
+@@ -91,9 +90,7 @@ class EmbeddedUpdate private constructor(
+       configuration.scopeKey,
+       commitTime = Date(manifest.getCommitTimeLong()),
+       runtimeVersion = configuration.getRuntimeVersion(),
+-      assets = manifest.getAssets(),
+-      url = configuration.originalEmbeddedUpdateUrl,
+-      requestHeaders = configuration.originalEmbeddedRequestHeaders
++      assets = manifest.getAssets()
+     )
+   }
+ }
+diff --git a/ios/EXUpdates/Database/UpdatesBuildData.swift b/ios/EXUpdates/Database/UpdatesBuildData.swift
+index 69cc630960821e24fe76e4cd0df0142a2393ce35..258f98f77e7d06ae848e38fa22511abd2a7e15b4 100644
+--- a/ios/EXUpdates/Database/UpdatesBuildData.swift
++++ b/ios/EXUpdates/Database/UpdatesBuildData.swift
+@@ -63,7 +63,8 @@ internal final class UpdatesBuildData {
+   static func getBuildDataFromConfig(_ config: UpdatesConfig) -> [String: Any] {
+     return [
+       "EXUpdatesURL": config.updateUrl.absoluteString,
+-      "EXUpdatesRequestHeaders": config.requestHeaders,
++      // Those of the build. An update downloaded for another channel stays: the selection policies compare its own headers.
++      "EXUpdatesRequestHeaders": config.originalEmbeddedRequestHeaders,
+       "EXUpdatesHasEmbeddedUpdate": config.hasEmbeddedUpdate
+     ]
+   }
+diff --git a/ios/EXUpdates/Database/UpdatesDatabase.swift b/ios/EXUpdates/Database/UpdatesDatabase.swift
+index 7e5fb88f1ab80659687f03a302fbdd61ed1d09d5..0a397807f1f10d5c07b845258c8ffe13f1385b8c 100644
+--- a/ios/EXUpdates/Database/UpdatesDatabase.swift
++++ b/ios/EXUpdates/Database/UpdatesDatabase.swift
+@@ -154,8 +154,8 @@ public final class UpdatesDatabase: NSObject {
+         update.lastAccessed,
+         update.successfulLaunchCount,
+         update.failedLaunchCount,
+-        config.updateUrl.absoluteString,
+-        Self.encodeRequestHeaders(config.requestHeaders)
++        update.url?.absoluteString,
++        update.requestHeaders.flatMap(Self.encodeRequestHeaders)
+       ]
+     )
+   }
+diff --git a/ios/EXUpdates/Update/EmbeddedUpdate.swift b/ios/EXUpdates/Update/EmbeddedUpdate.swift
+index 9928539348ae9fb5aabf2c9bc7f99abac5d7eb6d..ec1e70a4ca45565cf0bd224ccc76ccbce1d36dbc 100644
+--- a/ios/EXUpdates/Update/EmbeddedUpdate.swift
++++ b/ios/EXUpdates/Update/EmbeddedUpdate.swift
+@@ -58,8 +58,10 @@ public final class EmbeddedUpdate: Update {
+       status: UpdateStatus.StatusEmbedded,
+       isDevelopmentMode: false,
+       assetsFromManifest: processedAssets,
+-      url: config.originalEmbeddedUpdateUrl,
+-      requestHeaders: config.originalEmbeddedRequestHeaders
++      // Without an address and headers of its own the selection policies take it on every channel. With those of the build it
++      // would not start once the app follows another channel, and where that one has no update nothing would.
++      url: nil,
++      requestHeaders: nil
+     )
+   }
+ }
