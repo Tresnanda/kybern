@@ -28,7 +28,8 @@ export async function start({ entry = 'src/worker.ts', vars = {}, port = 0, log 
   files.sort((a, b) => Number(b === entry) - Number(a === entry))
   const objects = config.durable_objects.bindings
   const bindings = [
-    ...Object.entries({ ...config.vars, ...vars }).filter(([, value]) => value !== undefined)
+    // Locally sign-ups are open, whatever the live switch says.
+    ...Object.entries({ ...config.vars, SIGN_UP: 'on', ...vars }).filter(([, value]) => value !== undefined)
       .map(([name, value]) => `(name = ${quote(name)}, text = ${quote(value)})`),
     ...objects.map(({ name, class_name }) => `(name = ${quote(name)}, durableObjectNamespace = ${quote(class_name)})`),
   ]

@@ -26,7 +26,8 @@
   ],
   "vars": {
     "RELAY": "on",
-    "SIGN_UP": "on",
+    // Off until the security review is done: accounts that exist keep working, new ones are refused.
+    "SIGN_UP": "off",
     "MACHINES": "10",
     "DEVICES": "32",
     "PEERS": "16",
