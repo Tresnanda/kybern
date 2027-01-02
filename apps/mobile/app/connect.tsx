@@ -90,7 +90,7 @@ export default function Connect() {
           <T variant="title" accessibilityRole="header">
             Pair a computer
           </T>
-          <T tone="secondary">Create a pairing invitation in Kybern on your computer, under Machines.</T>
+          <T tone="secondary">On your computer, choose Pair a device in Kybern’s Settings.</T>
         </View>
         <Button
           icon="qrcode.viewfinder"

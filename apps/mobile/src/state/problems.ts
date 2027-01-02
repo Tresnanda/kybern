@@ -178,12 +178,14 @@ export const otherAccountProblem = (machine: string, login?: string): ProblemMod
 export function machineConnectProblem(error: MachineError | undefined, machine: string): ProblemModel | undefined {
   if (!error) return undefined;
   const as = (code: ConnectErrorCode) => problemModel(new ConnectError(code, error.message, error.until), { action: `reach ${machine}`, machine });
+  // The words say all there is to know: nothing technical is left for Show details.
+  const plain = (code: ConnectErrorCode) => ({ ...as(code), detail: "" });
   switch (error.code) {
     case "key_changed": return as("key_changed");
-    case "connect_person_limit": return as("person_limit");
-    case "connect_service_limit": return as("service_limit");
-    case "connect_relay_off": return as("relay_off");
-    case "connect_removed": return as("removed");
+    case "connect_person_limit": return plain("person_limit");
+    case "connect_service_limit": return plain("service_limit");
+    case "connect_relay_off": return plain("relay_off");
+    case "connect_removed": return plain("removed");
     case "waiting_for_approval":
       return { kind: "waiting_for_approval", subject: CONNECT_SUBJECT, ...problemLook("waiting_for_approval"), title: `Allow this phone on ${machine}`, body: error.approvalCode ? `Open Kybern there and check that it shows ${error.approvalCode}.` : "Open Kybern there and check that it shows the same code.", actions: [], detail: "" };
     // Its no counts for 10 minutes; the secret in its code gets past it.
