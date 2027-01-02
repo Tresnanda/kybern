@@ -5,8 +5,7 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { WELL_KNOWN_PATH, wellKnownProofMessage } from '../../../../packages/kybern-client/src/machineRoutes.ts'
 import path from 'node:path'
-import { EVENTS_FOLLOW_FEATURE, PROTOCOL_VERSION, type ConnectDevice, type ConnectMachine, type ConnectStatus, type MachineCard, type NetworkStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { CHOICE_FILE } from './choice.ts'
+import { EVENTS_FOLLOW_FEATURE, PROTOCOL_VERSION, type ConnectDevice, type ConnectMachine, type ConnectStatus, type ConnectWaiting, type MachineCard, type NetworkStatus } from '../../../../packages/kybern-client/src/types.ts'
 
 for (const key of ['KYBERN_DATA_DIR', 'KYBERN_CLIENT_CONFIG_DIR', 'KYBERN_GPUIX_CREDENTIALS_DIR']) if (!process.env[key]) throw Error(`The Connect fixture requires ${key}`)
 
@@ -42,7 +41,8 @@ const SIGN_IN = { url: 'https://connect.usekybern.dev/c#K7QM-2XRD', code: 'K7QM-
 const account = { id: '1', login: LONG ? 'a-login-as-long-as-github-allows-it-xx' : 'octocat' }
 const empty: ConnectStatus = { state: 'signed_out', machines: [], devices: [], waiting: [], joined: [], require_approval: false, allowed: true }
 const online: ConnectStatus = { ...empty, state: 'online', account, machines: machines(), devices }
-const waiting = { kind: 'connect' as const, device_id: 'd-new', name: 'Galaxy S24', os: 'android', code: '4821', asked_at: ago(0) }
+const waiting: ConnectWaiting = { kind: 'connect', device_id: 'd-new', name: 'Galaxy S24', os: 'android', code: '4821', asked_at: ago(1) }
+const joining: ConnectWaiting = { kind: 'join', device_id: 'm-new', name: LONG ? 'The build server that stands behind the door of the old storage room' : 'build-server', os: 'linux', code: '0375', asked_at: ago(0) }
 const STATUS: Record<string, ConnectStatus> = {
   'signed-out': empty,
   'signing-in': { ...empty, state: 'signing_in', sign_in: SIGN_IN },
@@ -51,6 +51,11 @@ const STATUS: Record<string, ConnectStatus> = {
   connected: { ...online, machines: machines().slice(0, 1), devices: [PIXEL] },
   online,
   connecting: { ...online, state: 'connecting' },
+  question: { ...empty, state: 'signing_in', sign_in: { ...SIGN_IN, by_link: true, signed_in: account } },
+  allow: { ...empty, state: 'signing_in', sign_in: { ...SIGN_IN, by_link: true, signed_in: account, allow: { code: '0375', machines: ['Studio PC'] } } },
+  'allow-many': { ...empty, state: 'signing_in', sign_in: { ...SIGN_IN, by_link: true, signed_in: account, allow: { code: '0375', machines: ['Studio PC', 'Mac mini'] } } },
+  joining: { ...online, waiting: [joining] },
+  'both-waiting': { ...online, require_approval: true, waiting: [waiting, joining] },
   approval: { ...online, require_approval: true, waiting: [waiting] },
   joined: { ...online, joined: [{ kind: 'device', id: PIXEL.id, name: PIXEL.name, at: ago(0) }] },
   'joined-many': { ...online, joined: [PIXEL, devices[1]!].map(({ id, name }) => ({ kind: 'device' as const, id, name, at: ago(0) })).concat([{ kind: 'machine' as never, id: 'fixture-0', name: 'Studio PC', at: ago(0) }]) },
@@ -126,9 +131,11 @@ const handlers = (id: string, { params }: Call): Record<string, () => unknown> =
   'connect.sign_in': () => {
     if (process.env.CONNECT_SIGN_IN === 'hang') return later({}, 600_000)
     if (process.env.CONNECT_SIGN_IN) fail(process.env.CONNECT_SIGN_IN)
-    change({ state: 'signing_in', sign_in: SIGN_IN, problem: undefined })
-    return { url: SIGN_IN.url, code: SIGN_IN.code, expires_at: SIGN_IN.expires_at }
+    const sign_in = { ...SIGN_IN, ...(params.by_link ? { by_link: true } : {}) }
+    change({ state: 'signing_in', sign_in, problem: undefined })
+    return sign_in
   },
+  'connect.sign_in.answer': () => { change(params.yes ? STATUS.allow! : { state: 'signed_out', sign_in: undefined }); return {} },
   'connect.sign_in.cancel': () => { change({ state: 'signed_out', sign_in: undefined }); return {} },
   'connect.invite': () => {
     if (process.env.CONNECT_INVITE === 'hang') return later({}, 600_000)
@@ -138,7 +145,16 @@ const handlers = (id: string, { params }: Call): Record<string, () => unknown> =
     return { url: `https://connect.usekybern.dev/c#${Buffer.from(JSON.stringify(link)).toString('base64url')}`, expires_at: new Date(Date.now() + 300_000).toISOString() }
   },
   'connect.remove': () => { change(params.kind === 'device' ? { devices: status.devices.filter((item) => item.id !== params.id) } : { machines: status.machines.filter((item) => item.id !== params.id) }); return {} },
-  'connect.decide': () => { change({ waiting: [], ...(params.allow ? { devices: [...status.devices, phone('d-new', 'Galaxy S24', 'android', 0)] } : {}) }); return {} },
+  'connect.decide': () => {
+    // `CONNECT_DECIDE=gone`: it ran out a moment before. `=again`: it asked anew, with another code.
+    if (process.env.CONNECT_DECIDE) {
+      change({ waiting: process.env.CONNECT_DECIDE === 'again' ? status.waiting.map((item) => ({ ...item, code: '9134' })) : [] })
+      fail('not_found', { title: 'Nobody waits with this code any more', hint: 'Open Kybern on it to ask again.' })
+    }
+    const asked = status.waiting.find((item) => item.device_id === params.device_id && item.code === params.code)
+    change({ waiting: status.waiting.filter((item) => item !== asked), ...(params.allow && asked?.kind === 'join' ? { machines: [...status.machines, machine('m-new', 'build-server', 'linux')] } : params.allow ? { devices: [...status.devices, phone('d-new', 'Galaxy S24', 'android', 0)] } : {}) })
+    return {}
+  },
   'connect.set': () => { const { seen, try_again: _, ...rest } = params; change({ ...rest, ...(seen ? { joined: status.joined?.filter((item) => !seen.includes(item.id)) } : {}) }); return {} },
   'connect.sign_out': () => { change({ ...empty }); return {} },
   'connect.account.delete': () => { change({ ...empty }); return {} },
@@ -177,6 +193,12 @@ const server = Bun.serve<{ id: string }>({
   },
 })
 
+// `CONNECT_ELSEWHERE=1`: at a daemon on another computer, which only an address says. Before anything of the app loads, which reads it once.
+if (process.env.CONNECT_ELSEWHERE === '1') {
+  process.env.KYBERN_URL = `ws://127.0.0.1:${server.port}/ws`
+  process.env.KYBERN_TOKEN = 'fixture'
+}
+const { CHOICE_FILE } = await import('./choice.ts')
 const config = process.env.KYBERN_CLIENT_CONFIG_DIR!
 mkdirSync(config, { recursive: true })
 if (process.env.CONNECT_NOTICE === '1' || process.env.KYBERN_ONBOARDING === '1') writeFileSync(path.join(config, CHOICE_FILE), '{}')
@@ -185,7 +207,5 @@ const data = process.env.KYBERN_DATA_DIR!
 mkdirSync(data, { recursive: true })
 writeFileSync(path.join(data, 'daemon.port'), String(server.port))
 writeFileSync(path.join(data, 'daemon.token'), 'fixture', { mode: 0o600 })
-process.env.KYBERN_URL = `ws://127.0.0.1:${server.port}/ws`
-process.env.KYBERN_TOKEN = 'fixture'
 await import('../main.tsx')
 process.stdin.on('end', () => { server.stop(true); process.exit(0) })

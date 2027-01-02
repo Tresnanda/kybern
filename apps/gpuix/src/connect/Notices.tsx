@@ -1,5 +1,5 @@
 // What the other devices of the account do, while the app is open: one that signed in is said once, with Remove; one that waits for
-// approval asks at the top right until somebody answers on any computer. And the one confirmation for removing either.
+// approval, or to be added, asks at the top right until somebody answers on any computer. And the one confirmation for removing either.
 import { useEffect, useState } from 'react'
 import type { ConnectJoined, ConnectKind, ConnectWaiting } from '../../../../packages/kybern-client/src/types.ts'
 import { Button } from '../kit/Button.tsx'
@@ -9,14 +9,14 @@ import { isWindowVisible, onWindowVisibility } from '../native/visibility.ts'
 import { Dialog } from '../nav/overlay.tsx'
 import { useFlow } from '../onboarding/flow.ts'
 import { createStore } from '../onboarding/store.ts'
-import { problemLine } from '../problems/describe.ts'
+import { describe, problemLine } from '../problems/describe.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { revokeLeft } from '../settings/access.ts'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { toast } from '../shell/toasts.tsx'
 import { Label, useTheme } from '../ui.tsx'
-import { joinedNames } from './model.ts'
-import { connectFlow, decideDevice, removeFromConnect, setConnect, useConnect } from './store.ts'
+import { inTurn, joinedNames, questionOf, shortName, tooLate } from './model.ts'
+import { connectFlow, connectStore, decideDevice, refreshConnect, removeFromConnect, setConnect, useConnect } from './store.ts'
 
 /** Mounted once in `App.tsx`. */
 export function ConnectNotices() {
@@ -53,34 +53,53 @@ function Joined() {
 const openMachines = (section: string) => { void import('../settings/SettingsScreen.tsx').then(({ openSettings }) => openSettings({ tab: 'machines', section })).catch(() => {}) }
 export const openConnectSettings = () => openMachines('Kybern Connect')
 
-// ---- a device that waits ----
+// ---- a device that wants in, or a computer that wants to be added ----
+
+const WORDS = {
+  connect: { title: (name: string) => `Allow ${name}?`, body: 'Allow it only if it shows this code.', no: 'Don’t allow', yes: 'Allow', doing: (name: string) => `allow ${name}`, not: (name: string) => `turn ${name} away` },
+  join: { title: (name: string) => `Add ${name}?`, body: 'Add it only if it shows this code.', no: 'Don’t add', yes: 'Add computer', doing: (name: string) => `add ${name}`, not: (name: string) => `turn ${name} away` },
+}
 
 function Waiting() {
-  const waiting = useConnect()?.waiting ?? []
-  const first = waiting[0]
+  const first = inTurn(useConnect()?.waiting ?? [])[0]
   const [last, setLast] = useState<ConnectWaiting | undefined>(first)
   if (first && first !== last) setLast(first)
   const shown = first ?? last
-  return shown ? <CornerLayer show={!!first}><WaitingCard key={shown.device_id} device={shown} /></CornerLayer> : null
+  return shown ? <CornerLayer show={!!first}><WaitingCard key={questionOf(shown)} device={shown} /></CornerLayer> : null
 }
 
-export function WaitingCard({ device }: { device: ConnectWaiting }) {
+function WaitingCard({ device }: { device: ConnectWaiting }) {
   const t = useTheme()
-  return <CornerCard testId="connect-waiting" title={`Allow ${device.name}?`} body="Allow it only if it shows this code.">
+  const words = WORDS[device.kind]
+  return <CornerCard testId="connect-waiting" title={words.title(shortName(device.name, 32))} body={words.body}>
     <Label color={t.text} size={28} lineHeight={34} weight={600} style={{ textAlign: 'center' }}>{device.code}</Label>
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><Decide device={device} /></div>
   </CornerCard>
 }
 
-export function Decide({ device }: { device: ConnectWaiting }) {
+/** One question follows another in the same place, so a second press so soon was meant for the one before. */
+const SETTLE_MS = 400
+
+function Decide({ device }: { device: ConnectWaiting }) {
+  const words = WORDS[device.kind], name = shortName(device.name)
   const [busy, setBusy] = useState<boolean | null>(null)
-  const decide = (allow: boolean) => {
+  const [since] = useState(() => Date.now())
+  const decide = async (allow: boolean) => {
+    if (Date.now() - since < SETTLE_MS) return
     setBusy(allow)
-    void decideDevice(device.device_id, allow).catch((error) => toastProblem(error, { action: allow ? `allow ${device.name}` : `turn ${device.name} away` })).finally(() => setBusy(null))
+    try { await decideDevice(device, allow) }
+    catch (error) {
+      const context = { action: allow ? words.doing(name) : words.not(name) }
+      if (describe(error, context).kind !== 'not_found') return void toastProblem(error, context)
+      // It ran out, was answered elsewhere, or asks with another code: the card follows, and this says why.
+      await refreshConnect()
+      const late = tooLate(device, name, allow, connectStore.get().status || null)
+      if (late) toast.info(late.title, { id: 'connect-too-late', description: late.description, duration: 8000 })
+    } finally { setBusy(null) }
   }
   return <>
-    <Button testId={`connect-deny-${device.device_id}`} size="sm" disabled={busy !== null} onClick={() => decide(false)}>Don’t allow</Button>
-    <Button testId={`connect-allow-${device.device_id}`} size="sm" variant="primary" busy={busy === true} disabled={busy === false} onClick={() => decide(true)}>Allow</Button>
+    <Button testId={`connect-deny-${device.device_id}`} size="sm" busy={busy === false} disabled={busy === true} onClick={() => void decide(false)}>{words.no}</Button>
+    <Button testId={`connect-allow-${device.device_id}`} size="sm" variant="primary" busy={busy === true} disabled={busy === false} onClick={() => void decide(true)}>{words.yes}</Button>
   </>
 }
 

@@ -16,8 +16,8 @@ import { Label, useTheme } from '../ui.tsx'
 import { offerChoice, recordOffer } from './choice.ts'
 import { offerConnect } from './model.ts'
 import { Picture, pictureHeight } from './Picture.tsx'
-import { CopyLink, Details, sceneAction, sceneWords, useFreshLink } from './Scene.tsx'
-import { closeConnectSheet, connectFlow, connectStore, openConnectSheet, useConnect, useConnectStep, type SheetKind } from './store.ts'
+import { Details, sceneAction, sceneWayOut, sceneWords, useElsewhere, useFreshLink } from './Scene.tsx'
+import { cancelSignIn, closeConnectSheet, connectFlow, connectStore, openConnectSheet, startsAtOnce, useConnect, useConnectStep, type SheetKind } from './store.ts'
 
 const GITHUB = glyph(GithubIcon)
 /** After the app connects, the notice waits this long so it never lands on the app's first frames. */
@@ -52,7 +52,7 @@ function Sheet({ sheet, status }: { sheet: SheetKind; status: ConnectStatus }) {
   const size = useWindowSize({ intervalMs: 250 })
   const step = useConnectStep(status, sheet === 'phone')
   useFreshLink(step)
-  const words = sceneWords(step, status)
+  const words = sceneWords(step, status, useElsewhere())
   const action = sceneAction(step, status)
   const width = Math.min(560, size.width - 32)
   const picture = Math.min(width - 104, 400, Math.max(320, Math.round((size.height - 250) * 1.57)))
@@ -61,24 +61,23 @@ function Sheet({ sheet, status }: { sheet: SheetKind; status: ConnectStatus }) {
     if (sheet === 'notice') recordOffer(configDir(), status.account ? 'signed-in' : 'later')
     closeConnectSheet()
   }
+  // Back to the offer, where the sheet has one.
+  const out = sceneWayOut(step, startsAtOnce(sheet) ? close : cancelSignIn)
   return <Dialog onClose={close} width={width} radius={24} testId="connect-sheet">
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxHeight: size.height - 32, minHeight: 0, overflowY: 'scroll', paddingLeft: 24, paddingRight: 24, paddingTop: 36, paddingBottom: 20 }}>
       <div style={{ display: 'flex', flexShrink: 0, height: pictureHeight(picture) }}><Picture step={step} width={picture} /></div>
       <div key={words.title} role="status" aria-live="polite" paintTransform={riseTransform({ y: 4, duration: 0.25 })} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0, gap: 8, width: '100%', minHeight: sheet === 'phone' && step.kind !== 'problem' ? 28 : 92, marginTop: 32 }}>
         <Label color={t.text} size={22} lineHeight={28} weight={600} style={{ textAlign: 'center' }}>{words.title}</Label>
         {words.body && <Label color={t.textSecondary} size={14} lineHeight={21} style={{ textAlign: 'center', maxWidth: 380 }}>{words.body}</Label>}
-        <CopyLink step={step} />
         <Details words={words} />
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0, width: '100%', marginTop: sheet === 'phone' ? 24 : 12 }}>
         {/* The one other way to add a phone, which needs no account. */}
         {sheet === 'phone' && (step.kind === 'offer' || step.kind === 'scan' || step.kind === 'problem') && <><Button size="lg" variant="ghost" testId="connect-use-code" onClick={() => { close(); showEnvironmentDialog({ kind: 'pair' }) }}>Add without GitHub</Button><div style={{ flexGrow: 1 }} /></>}
-        {action
-          ? <>
-            <Button size="lg" variant="ghost" testId="connect-later" onClick={close}>{sheet === 'notice' ? 'Not now' : 'Cancel'}</Button>
-            <Button size="lg" variant="primary" testId={action.testId} busy={action.busy} icon={action.github ? GITHUB : undefined} onClick={action.run}>{action.label}</Button>
-          </>
-          : <Button size="lg" variant={step.kind === 'connected' ? 'primary' : 'secondary'} testId="connect-done" onClick={close}>Done</Button>}
+        {out ? <Button key="out" size="lg" variant={action ? 'ghost' : 'secondary'} testId={out.testId} disabled={action?.busy} onClick={out.run}>{out.label}</Button>
+          : action && <Button size="lg" variant="ghost" testId="connect-later" onClick={close}>{sheet === 'notice' ? 'Not now' : 'Cancel'}</Button>}
+        {action ? <Button key={action.testId} size="lg" variant="primary" testId={action.testId} busy={action.busy} icon={action.github ? GITHUB : undefined} onClick={action.run}>{action.label}</Button>
+          : !out && <Button size="lg" variant={step.kind === 'connected' ? 'primary' : 'secondary'} testId="connect-done" onClick={close}>Done</Button>}
       </div>
     </div>
   </Dialog>

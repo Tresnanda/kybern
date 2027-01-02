@@ -37,9 +37,7 @@ export function AccountSection({ first }: { first: boolean }) {
     {!status.allowed ? <OpenRow key="off" testId="connect-account" title="Off on this computer" onOpen={open} />
       : status.account ? <OpenRow key="account" testId="connect-account" title={status.account.login} lead={<Icon source={GITHUB} size={18} color={t.text} />} {...(status.state === 'connecting' && !status.problem ? { detail: <RowDetail>Connecting…</RowDetail> } : {})} onOpen={open} />
         : <Row key="sign-in" title="Reach your computers from anywhere" description="Only your devices can read what’s sent.">
-          {status.sign_in
-            ? <Button testId="connect-show-code" onClick={() => openConnectSheet('sign-in')}>Show code</Button>
-            : <Button testId="connect-sign-in" variant={first ? 'primary' : 'secondary'} icon={GITHUB} onClick={() => openConnectSheet('sign-in')}>Continue with GitHub</Button>}
+          <Button testId="connect-sign-in" variant={first ? 'primary' : 'secondary'} icon={GITHUB} onClick={() => openConnectSheet('sign-in')}>Continue with GitHub</Button>
           <Menu testId="connect-more" align="end" minWidth={200} trigger={() => <IconButton label="More for Kybern Connect" icon={N.ellipsis} />}>
             <MenuItem id="off" testId="connect-turn-off" label="Turn off on this computer" onSelect={() => void allowHere(false)} />
           </Menu>
