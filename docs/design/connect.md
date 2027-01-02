@@ -64,7 +64,11 @@ JSON over HTTPS under the service's base address. Errors are `{"error":{"code":"
 
 **Signed calls** carry `Authorization: Kybern1 <account>.<id>.<unix seconds>.<signature b64url>`, where the signature is
 Ed25519 over `"kybern-connect-api-v1\0" ‖ METHOD ‖ "\n" ‖ path with query ‖ "\n" ‖ seconds ‖ "\n" ‖ hex sha256 of the body`.
-Accepted within 60 s either way. `<account>` routes the call to its account object without a lookup.
+Accepted within 60 s either way. `<account>` routes the call to its account object without a lookup. Format, time and rate
+are checked before that object is touched, the signature in it, as the key is there.
+
+The login secret travels as `Authorization: Bearer <secret>`, or as the subprotocol `secret.<secret>` where headers can't be
+set.
 
 | Call | Who | What |
 | --- | --- | --- |
@@ -83,7 +87,7 @@ Accepted within 60 s either way. `<account>` routes the call to its account obje
 
 ```ts
 type Join = { kind: "machine" | "device"; id: string; name: string; os: string; signing_key: string; connect_key: string;
-  cert?: string /* machines */; proof: string /* Ed25519 over "kybern-connect-join-v1\0" ‖ kind ‖ "\0" ‖ id ‖ "\0" ‖ connect_key */ }
+  cert?: string /* machines */; proof: string /* Ed25519 over "kybern-connect-join-v1\0" ‖ kind ‖ "\0" ‖ id ‖ "\0" ‖ connect_key (32 bytes) */ }
 type Joined = { account: Account; directory: Directory }
 type Account = { id: string /* GitHub's numeric id */; login: string }
 type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[] }
@@ -92,9 +96,13 @@ type Machine = { id: string; name: string; os: string; signing_key: string; conn
 type Device = { id: string; name: string; os: string; connect_key: string; signing_key: string; added_at: string; last_active_at: string }
 ```
 
+`revision` is a 64-bit number that only rises. Links get a new directory when an entry is added, changed or removed, not when
+`online` or `last_active_at` change; `GET /v1/directory` has those. Machines and devices share one set of ids.
+
 An id that exists in the account with another signing key is refused (`id_taken`), never replaced. Error codes: `bad_request`,
 `unauthorized`, `not_found`, `expired`, `used`, `id_taken`, `too_many_machines`, `too_many_devices`, `sign_up_off`,
-`relay_off`, `person_limit`, `service_limit`, `rate_limited`.
+`relay_off`, `person_limit`, `service_limit`, `rate_limited`, `unavailable`. A signed call by someone who was removed gets
+`unauthorized`; `expired` with status 401 means the caller's clock is wrong.
 
 GitHub is asked for no scopes. Its token is used for one `GET /user` and dropped.
 
@@ -119,10 +127,13 @@ ticket is `<payload b64url>.<HMAC-SHA256 b64url>` with the room, the role, the p
 | peer | `{"t":"waiting"}` | The host is not linked. Keep the socket; `ready` follows when it returns. |
 
 Binary on the link is `ch (u32 BE) ‖ relay message`; on a peer's socket it is the relay message alone. A new link replaces
-the old one, and every waiting peer gets `ready`.
+the old one, and every waiting peer gets `ready`. Bytes of an old channel can still reach the new host: until a valid
+message 1 came on a channel, the host drops what it can't read instead of ending the channel.
 
 Close codes: 4001 replaced, 4003 removed, 4004 `person_limit`, 4005 `service_limit`, 4006 `relay_off`, 4007 bad message,
-4008 too many peers. After 4003 nobody dials again by itself. After 4004, 4005 and 4006 a client waits until 00:00 UTC or a
+4008 too many peers, 1001 the host was removed from the account, 1013 try again soon. A newer socket of the same peer
+replaces the older one with 4001. The close frame is the end of a socket; the connection under it may linger for seconds.
+After 4003 nobody dials again by itself. After 4004, 4005 and 4006 a client waits until 00:00 UTC or a
 person's tap. Otherwise reconnect at 1, 2, 4 … 300 s, each with a random spread of half.
 
 ## Channel

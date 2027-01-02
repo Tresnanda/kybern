@@ -44,6 +44,7 @@ jobs:
     #            and daemon visuals script the client tests load
     #   engine   the sources, build script and committed module of the engine
     #            Kybern UI blocks run in
+    #   connect  the hosted service of Kybern Connect
     name: changes
     runs-on: ubuntu-24.04
     permissions:
@@ -57,6 +58,7 @@ jobs:
       release: ${{ steps.paths.outputs.release }}
       gpuix: ${{ steps.paths.outputs.gpuix }}
       engine: ${{ steps.paths.outputs.engine }}
+      connect: ${{ steps.paths.outputs.connect }}
       full: ${{ steps.paths.outputs.full }}
       tree: ${{ steps.paths.outputs.tree }}
       # The runners the test job uses: Linux always, macOS on full runs.
@@ -324,6 +326,32 @@ jobs:
         working-directory: apps/gpuix
         run: bun src/ui/engine/wasm/build.ts --check --sdk "$RUNNER_TEMP/wasi-sdk"
 
+  connect:
+    # The hosted service of Kybern Connect on workerd, Cloudflare's own runtime. Its cost rules are tests: a room with
+    # sleeping sockets has to leave memory, and forwarding has to leave storage alone.
+    name: connect (workerd)
+    needs: changes
+    if: needs.changes.outputs.connect == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/connect
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+      - run: pnpm typecheck
+      - name: test
+        run: pnpm test
+      - name: test again, with every object put to sleep before each step
+        run: pnpm test:asleep
+
   ci:
     # One check that is red when any job failed or was cancelled, and green when
     # the jobs a change does not need were skipped. A branch protection
@@ -331,7 +359,7 @@ jobs:
     # never lets a pull request merge between "ready" and the Rust jobs' start.
     name: ${{ github.event.pull_request.draft && 'CI (draft)' || 'CI' }}
     if: always()
-    needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper, ui-engine]
+    needs: [changes, fmt, clippy, test, windows-check, release, gpuix, keychain-helper, ui-engine, connect]
     runs-on: ubuntu-24.04
     steps:
       - env:

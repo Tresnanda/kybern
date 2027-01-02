@@ -1,0 +1,3 @@
+# workerd's install script only checks that the binary for this platform is there, which starting it does too.
+allowBuilds:
+  workerd: false
