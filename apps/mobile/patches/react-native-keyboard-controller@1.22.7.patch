@@ -1,0 +1,26 @@
+diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/modules/statusbar/StatusBarManagerCompatModuleImpl.kt b/android/src/main/java/com/reactnativekeyboardcontroller/modules/statusbar/StatusBarManagerCompatModuleImpl.kt
+index a3c84b0a0536b5fc3bf307a0a79f96c158428aa2..b1c067f01810ab5825303c0023a36623940aee5a 100644
+--- a/android/src/main/java/com/reactnativekeyboardcontroller/modules/statusbar/StatusBarManagerCompatModuleImpl.kt
++++ b/android/src/main/java/com/reactnativekeyboardcontroller/modules/statusbar/StatusBarManagerCompatModuleImpl.kt
+@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
+ import android.annotation.SuppressLint
+ import android.app.Activity
+ import android.os.Build
++import android.view.WindowInsetsController
+ import androidx.core.view.WindowInsetsCompat
+ import androidx.core.view.WindowInsetsControllerCompat
+ import com.facebook.react.bridge.ReactApplicationContext
+@@ -103,6 +104,13 @@ class StatusBarManagerCompatModuleImpl(
+ 
+     UiThreadUtil.runOnUiThread {
+       getController()?.isAppearanceLightStatusBars = style == "dark-content"
++      // Below Android 15 the line above sets the old view flags, which Android ignores once anything has set the appearance
++      // of a bar the new way.
++      if (Build.VERSION.SDK_INT > Build.VERSION_CODES.R) {
++        val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
++        mReactContext.currentActivity?.window?.insetsController
++          ?.setSystemBarsAppearance(if (style == "dark-content") lightBars else 0, lightBars)
++      }
+     }
+   }
+ 

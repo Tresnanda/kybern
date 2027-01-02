@@ -1,0 +1,26 @@
+diff --git a/android/src/main/java/expo/modules/navigationbar/NavigationBarModule.kt b/android/src/main/java/expo/modules/navigationbar/NavigationBarModule.kt
+index 534443d9c0c62194594c8ce7acdc8b4b9aa16753..636e43fc162fc8fc368559c8badc64bff92218e6 100644
+--- a/android/src/main/java/expo/modules/navigationbar/NavigationBarModule.kt
++++ b/android/src/main/java/expo/modules/navigationbar/NavigationBarModule.kt
+@@ -7,6 +7,7 @@ import android.util.TypedValue
+ import android.view.View
+ import android.view.Window
+ import android.view.WindowInsets
++import android.view.WindowInsetsController
+ import androidx.core.view.ViewCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -50,6 +51,13 @@ internal fun Window.setNavigationBarStyle(
+   WindowInsetsControllerCompat(this, decorView).run {
+     isAppearanceLightNavigationBars = hasLightBackground
+   }
++
++  // Below Android 15 the line above sets the old view flags. Android ignores those of both bars once anything has set the
++  // appearance of one the new way, which React Native's StatusBar does, and the buttons kept the colour they started with.
++  if (Build.VERSION.SDK_INT > Build.VERSION_CODES.R) {
++    val lightBars = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
++    insetsController?.setSystemBarsAppearance(if (hasLightBackground) lightBars else 0, lightBars)
++  }
+ }
+ 
+ internal fun Window.setNavigationBarHidden(hidden: Boolean) {
