@@ -46,7 +46,7 @@ impl World {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_older_daemon_gives_way_before_a_thread_starts_when_the_others_are_idle() {
-    let world = World::new().await;
+    let world = World::kept().await;
     world.keeps_memory();
     let idle = world.thread("say one").await;
     world.says(idle, "one").await;
