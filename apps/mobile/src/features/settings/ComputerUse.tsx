@@ -48,7 +48,7 @@ function ComputerUseBody() {
             : !computer.enabled
               ? "Agents can read an app's window and click and type in it. You approve each app the first time a conversation uses it."
               : status?.ready
-                ? "Ready. Ask any agent except Codex to use an app."
+                ? "Ready. Ask any agent to use an app."
                 : "Set up on your computer to start: Kybern needs CuaDriver and two macOS permissions."
         }
       >
