@@ -2,15 +2,27 @@
 // well-known identity check that must pass before any credential is sent to an
 // address (machine-network design §3.2 and §3.4). Pure; no sockets, no timers.
 import { httpBase } from "./address.ts";
+import { isConnectUrl, parseConnectUrl } from "./connect/route.ts";
 import type { MachineId, Route, RouteKind } from "./types.ts";
 
-/** Tried in this order: tailnet, advertised HTTPS, a saved SSH tunnel, then a relay through a member. */
+/**
+ * Tried in this order: tailnet, advertised HTTPS, a saved SSH tunnel, a relay through a member, then Kybern Connect.
+ * A relay through a member this client itself reaches over Connect comes last (`rank`): the machine's own channel is better.
+ */
 const KIND_RANK: Record<RouteKind, number> = {
   direct_tailnet: 0,
   direct_advertised: 1,
   ssh: 2,
   relay: 3,
+  connect: 4,
 };
+const rank = (route: Route) => (route.kind === "relay" && isConnectUrl(route.url) ? 5 : KIND_RANK[route.kind]);
+
+/**
+ * The route goes through another daemon's `/relay/<id>`, which wants its caller's own token beside the machine's: a
+ * relay, or the desktop's Connect route, where that daemon is the local one.
+ */
+export const isRelayed = (route: Route): boolean => route.kind === "relay" || (route.kind === "connect" && !isConnectUrl(route.url));
 
 /** The most routes kept per machine, learned and configured together. */
 export const MAX_ROUTES_PER_MACHINE = 12;
@@ -65,6 +77,8 @@ function parse(url: string): URL | undefined {
 
 /** Why a route may not carry a credential; `undefined` when it may. */
 export function routeRefusal(route: Route): string | undefined {
+  if (isConnectUrl(route.url))
+    return parseConnectUrl(route.url) && (route.kind === "connect" || route.kind === "relay") ? undefined : "This address is not valid";
   const url = parse(route.url);
   if (!url) return "This address is not valid";
   if (url.username || url.password || url.search || url.hash)
@@ -117,7 +131,7 @@ export function orderRoutes(...lists: readonly (readonly Route[] | undefined)[])
     }
   return all
     .map((route, index) => ({ route, index }))
-    .sort((a, b) => KIND_RANK[a.route.kind] - KIND_RANK[b.route.kind] || a.index - b.index)
+    .sort((a, b) => rank(a.route) - rank(b.route) || a.index - b.index)
     .map((entry) => entry.route);
 }
 
@@ -128,12 +142,15 @@ export function relayRoute(viaUrl: string, via: MachineId, target: MachineId): R
 
 /** Where the unauthenticated identity document of a route is served. */
 export function wellKnownUrl(route: Route, nonce: string): string {
-  const at = route.kind === "relay" ? `/http${WELL_KNOWN_PATH}` : WELL_KNOWN_PATH;
+  const at = isRelayed(route) ? `/http${WELL_KNOWN_PATH}` : WELL_KNOWN_PATH;
   return `${base(route.url)}${at}?nonce=${encodeURIComponent(nonce)}`;
 }
 
 /** The `host` the proof covers: the authority the client asked for. */
 export function routeHost(route: Route): string {
+  // Over a channel there is no address: the machine id of the one that answers stands in, and is sent as `Host`.
+  const connect = isConnectUrl(route.url) ? parseConnectUrl(route.url) : undefined;
+  if (connect) return connect.machineId;
   return parse(route.url)?.host ?? "";
 }
 

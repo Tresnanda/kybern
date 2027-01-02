@@ -12,6 +12,7 @@ import {
   type EventHandler,
   type PageOptions,
   type ReplayState,
+  type SnapshotHandler,
   type Subscription,
 } from "./client.ts";
 import type { EventsSubscribeParams, MethodName, ParamsOf, ResultOf } from "./types.ts";
@@ -39,6 +40,7 @@ interface RoutedSubscription {
   handler: EventHandler;
   onSubscribed?: (headSeq: number, replay: ReplayState) => void;
   onReady?: (headSeq: number, resumed: boolean) => void;
+  onSnapshot?: SnapshotHandler;
   inner: Subscription | undefined;
   /** The cursor handed on when the connection changes. */
   lastSeq: number | undefined;
@@ -187,8 +189,9 @@ export class MachineClientProxy extends KybernClient {
     handler: EventHandler,
     onSubscribed?: (headSeq: number, replay: ReplayState) => void,
     onReady?: (headSeq: number, resumed: boolean) => void,
+    onSnapshot?: SnapshotHandler,
   ): Subscription {
-    const sub: RoutedSubscription = { params, handler, onSubscribed, onReady, inner: undefined, lastSeq: params.after_seq };
+    const sub: RoutedSubscription = { params, handler, onSubscribed, onReady, onSnapshot, inner: undefined, lastSeq: params.after_seq };
     this.routedSubs.add(sub);
     if (this.inner) this.subscribeOn(this.inner, sub);
     return {
@@ -255,6 +258,7 @@ export class MachineClientProxy extends KybernClient {
       },
       sub.onSubscribed,
       sub.onReady,
+      sub.onSnapshot,
     );
   }
 
