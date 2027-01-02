@@ -69,7 +69,7 @@ export interface ServiceOptions {
 
 const CODES: ReadonlySet<string> = new Set<ConnectErrorCode>([
   "bad_request", "unauthorized", "not_found", "expired", "used", "id_taken", "too_many_machines", "too_many_devices",
-  "sign_up_off", "relay_off", "person_limit", "service_limit", "rate_limited",
+  "sign_up_off", "relay_off", "person_limit", "service_limit", "rate_limited", "unavailable",
 ]);
 
 /** 00:00 UTC after `now`: when the daily allowances start again. */

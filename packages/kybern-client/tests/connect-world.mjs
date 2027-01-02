@@ -423,7 +423,7 @@ export class TestWorld {
     }
     const caller = this.caller(request, body);
     if (!caller) return error("unauthorized", 401);
-    if (this.refuse) return error(this.refuse, 429);
+    if (this.refuse) return error(this.refuse, 401);
     if (request.url === "/v1/directory") return ok(this.directory());
     if (request.url === "/v1/tickets") {
       if (!this.account.machines.some((machine) => machine.id === data.host)) return error("not_found", 404);
@@ -468,7 +468,7 @@ export class TestWorld {
     const list = kind === "machine" ? "machines" : "devices";
     this.account = { ...this.account, [list]: this.account[list].filter((each) => each.id !== id) };
     this.revision++;
-    for (const [host, room] of this.rooms) for (const peer of [...room.peers.values()]) if (kind === "machine" ? host === id : peer.peer.id === id) peer.ws.close(4003);
+    for (const [host, room] of this.rooms) for (const peer of [...room.peers.values()]) if (kind === "machine" ? host === id : peer.peer.id === id) peer.ws.close(kind === "machine" ? 1001 : 4003);
   }
 
   // the rooms

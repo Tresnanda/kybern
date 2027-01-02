@@ -289,10 +289,38 @@ test("close 4003: a removed device never dials again by itself", async (t) => {
   connect.retry();
   await w.settle();
   assert.equal(w.dials, dials);
-  assert.ok(w.calls.length <= calls + 1, "at most one look at the directory");
+  assert.equal(w.calls.length, calls, "and nothing was asked");
 });
 
-test("close 4003 because the machine was removed: it leaves the list, the others stay", async (t) => {
+test("a phone removed while it was away learns it from its first call", async (t) => {
+  const w = await world(t);
+  w.machine("studio");
+  const { set, connect } = await w.phone();
+  void set.ensureAll();
+  await w.until(online(set, "studio"));
+  connect.suspend();
+  await w.until(() => w.rooms.get("studio").peers.size === 0);
+  w.remove("device", "phone-1");
+  connect.resume();
+  void set.networkChanged();
+  await w.until(() => code(set, "studio") === "connect_removed");
+  const calls = w.calls.length;
+  await w.pass(60_000);
+  assert.equal(w.calls.length, calls);
+});
+
+test("a phone whose clock is wrong says so, and goes on trying", async (t) => {
+  const w = await world(t);
+  w.machine("studio");
+  const { set } = await w.phone();
+  w.refuse = "expired";
+  void set.ensureAll();
+  await w.until(() => code(set, "studio") === "clock");
+  w.refuse = undefined;
+  await w.until(online(set, "studio"));
+});
+
+test("close 1001, the machine was removed: it leaves the list, the others stay", async (t) => {
   const w = await world(t);
   w.machine("studio");
   w.machine("mini");
@@ -304,7 +332,7 @@ test("close 4003 because the machine was removed: it leaves the list, the others
   await w.until(online(set, "mini"));
 });
 
-for (const close of [4001, 4007, 4008, 1011])
+for (const close of [4001, 4007, 4008, 1013])
   test(`close ${close} is tried again, each time later`, async (t) => {
     const w = await world(t);
     w.machine("studio");

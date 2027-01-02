@@ -245,6 +245,16 @@ export class Room {
     const now = this.context.clock.now();
     const limit: Partial<Record<number, ConnectErrorCode>> = { 4004: "person_limit", 4005: "service_limit", 4006: "relay_off" };
     const daily = limit[code];
+    if (code === 1001) {
+      // The machine is off the account, this device is not.
+      this.stop("stopped");
+      this.state = "idle";
+      this.halted = true;
+      this.error = new ConnectError("not_found");
+      this.context.stopped(this.error, this);
+      this.settle();
+      return;
+    }
     if (daily || code === 4003) {
       const error = new ConnectError(daily ?? "removed", undefined, daily ? nextUtcDay(now) : undefined);
       this.stop("stopped");
@@ -260,10 +270,11 @@ export class Room {
 
   /** This try is over; the next one comes after the backoff. */
   private fail(error: ConnectError) {
-    const daily = error.code === "person_limit" || error.code === "service_limit" || error.code === "relay_off" || error.code === "unauthorized";
+    const final = error.code === "person_limit" || error.code === "service_limit" || error.code === "relay_off" || error.code === "unauthorized";
     this.stop(error.code);
-    if (daily) {
+    if (final) {
       this.state = "idle";
+      this.halted = error.code === "unauthorized";
       this.error = error;
       this.context.stopped(error, this);
       this.settle();

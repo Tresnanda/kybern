@@ -625,6 +625,9 @@ const CONNECT_ERRORS: Partial<Record<ConnectErrorCode, MachineErrorCode>> = {
   service_limit: "connect_service_limit",
   relay_off: "connect_relay_off",
   removed: "connect_removed",
+  unauthorized: "connect_removed",
+  // The service refused a signed call for its time.
+  expired: "clock",
 };
 
 const ERROR_RANK: Record<MachineErrorCode, number> = {

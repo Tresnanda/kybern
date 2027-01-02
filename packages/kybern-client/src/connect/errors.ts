@@ -4,7 +4,7 @@
 export type ConnectErrorCode =
   // The service's (docs/design/connect.md, "Service API").
   | "bad_request" | "unauthorized" | "not_found" | "expired" | "used" | "id_taken" | "too_many_machines" | "too_many_devices"
-  | "sign_up_off" | "relay_off" | "person_limit" | "service_limit" | "rate_limited"
+  | "sign_up_off" | "relay_off" | "person_limit" | "service_limit" | "rate_limited" | "unavailable"
   // This side's.
   /** The service did not answer, or not in a way that makes sense. */
   | "offline"
@@ -12,7 +12,7 @@ export type ConnectErrorCode =
   | "waiting"
   /** The app is in the background: nothing is dialed. */
   | "suspended"
-  /** This device, or the machine, was removed from the account. */
+  /** This device, or the machine, was removed from the account. A signed call then answers `unauthorized`. */
   | "removed"
   | "signed_out"
   /** The machine's key is not the one this device knows, or its certificate does not hold. */

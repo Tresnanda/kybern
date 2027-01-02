@@ -197,7 +197,13 @@ export class ConnectClient implements ConnectRoutes {
     this.refreshing ??= (async () => {
       const { service, account, me } = this.signedIn();
       this.directoryAt = this.clock.now();
-      const directory = await service.directory(me, account);
+      let directory: Directory;
+      try {
+        directory = await service.directory(me, account);
+      } catch (error) {
+        if (connectCode(error) === "unauthorized" && this.service === service) this.removed();
+        throw error;
+      }
       if (this.service === service) await this.keep({ v: 1, service: service.base, directory });
     })().finally(() => (this.refreshing = undefined));
     return this.refreshing;
@@ -505,36 +511,35 @@ export class ConnectClient implements ConnectRoutes {
     } else this.sessions.delete(machineId);
   }
 
+  /** This device is off the account. Nothing is dialed again until someone signs in. */
+  private removed() {
+    this.openGate();
+    this.gate = new ConnectError("removed");
+    for (const room of this.rooms.values()) room.drop("removed");
+    this.emit({ kind: "limit" });
+  }
+
   private stopped(error: ConnectError, room: Room) {
-    if (error.code === "removed" || error.code === "unauthorized") {
-      if (this.gate) return;
-      this.gate = error;
-      // Either this device or only that machine was removed: the directory tells them apart.
-      if (error.code === "removed")
-        void this.refresh().then(
-          () => {
-            if (this.gate !== error) return;
-            this.openGate();
-            // Only that machine is gone. The others go on; the removed one is not dialed again.
-            for (const other of this.rooms.values()) other.redial();
-          },
-          (reason) => {
-            if (connectCode(reason) !== "unauthorized" && connectCode(reason) !== "not_found" && this.gate === error) this.openGate();
-          },
-        );
-    } else {
-      this.gate = error;
-      this.clock.clearTimeout(this.gateTimer);
-      const until = error.until ?? this.clock.now();
-      // Not everyone in the same second.
-      const spread = this.context.random() * 60_000;
-      this.gateTimer = this.clock.setTimeout(() => {
-        if (this.gate !== error) return;
-        this.openGate();
-        for (const other of this.rooms.values()) other.redial();
-        this.emit({ kind: "limit" });
-      }, until - this.clock.now() + spread);
+    if (error.code === "unauthorized" || error.code === "removed") {
+      this.removed();
+      return;
     }
+    if (error.code === "not_found") {
+      // The machine left the account: the directory says so, and it leaves the list.
+      void this.refresh().catch(() => {});
+      return;
+    }
+    this.gate = error;
+    this.clock.clearTimeout(this.gateTimer);
+    const until = error.until ?? this.clock.now();
+    // Not everyone in the same second.
+    const spread = this.context.random() * 60_000;
+    this.gateTimer = this.clock.setTimeout(() => {
+      if (this.gate !== error) return;
+      this.openGate();
+      for (const other of this.rooms.values()) other.redial();
+      this.emit({ kind: "limit" });
+    }, until - this.clock.now() + spread);
     for (const other of this.rooms.values()) if (other !== room) other.drop(error.code);
     this.emit({ kind: "limit" });
   }
