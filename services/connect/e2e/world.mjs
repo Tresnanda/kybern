@@ -1,9 +1,10 @@
 // Everything between a phone and an agent, for real: `kybernd` processes, the service on workerd, and the phone's own
 // client. Pretended are only GitHub, Tailscale and the agent. All of it lives in a folder of its own.
+import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { KybernClient } from '../../../packages/kybern-client/src/client.ts'
 import { ConnectClient } from '../../../packages/kybern-client/src/connect/connect.ts'
@@ -20,6 +21,7 @@ import { startTap } from './tap.mjs'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const KYBERND = process.env.KYBERND ?? join(root, 'target/debug/kybernd')
+const KYBERN = join(dirname(KYBERND), 'kybern')
 const AGENT = fileURLToPath(new URL('agent.mjs', import.meta.url))
 /** How long anything may take before the test says what it waited for. Nothing takes this long. */
 const PATIENCE = Number(process.env.E2E_PATIENCE_MS ?? 30_000)
@@ -62,13 +64,18 @@ export class World {
     return response.json()
   }
 
-  /** A person with a browser: opens the page, and presses "Continue with GitHub". */
+  /**
+   * A person with a browser: opens the page, and presses "Continue with GitHub". Where the browser then leaves for an app, a
+   * computer's app on this device has its own port, and `back` is what the system gives to a phone's.
+   */
   async approveInBrowser(url) {
-    const request = (method, at, { headers }) => fetch(at, { method, headers, redirect: 'manual' })
-    const browser = new Browser({ url: this.url, request })
-    await browser.open(url)
-    return browser.press()
+    const page = await this.browser().approve(url, this.github.user)
+    return page.back?.pathname === '/connect/back' ? this.visit(page.back.href) : page
   }
+  /** As far as the address the browser is about to open. */
+  leaveGithub = async url => (await this.browser().approve(url, this.github.user)).back
+  visit = url => this.browser().visit(url)
+  browser = () => new Browser({ url: this.url, github: this.github, request: (method, at, { headers }) => fetch(at, { method, headers, redirect: 'manual' }) })
 
   daemon = (name, options) => Daemon.start(this, name, options)
   /** Every byte the service got and every byte it kept, as text to search. */
@@ -227,6 +234,40 @@ export class Daemon {
     await this.world.approveInBrowser(url)
     return this.online()
   }
+  /** As `kybern connect` does: a link for a browser anywhere. */
+  startByLink = () => this.call('connect.sign_in', { by_link: true })
+  async signInByLink() {
+    await this.world.approveInBrowser((await this.startByLink()).url)
+    const { sign_in } = await this.connectStatus('who signed in', status => status.sign_in?.signed_in)
+    await this.call('connect.sign_in.answer', { account_id: sign_in.signed_in.id, yes: true })
+    return this.online()
+  }
+  /** Runs `kybern` on this computer, in a terminal of its own (`script` of util-linux) or without one. */
+  cli(args, { terminal = false } = {}) {
+    const command = [KYBERN, '--data-dir', this.dir, ...args]
+    const [file, ...rest] = terminal ? ['script', '-qec', command.map(part => `'${part}'`).join(' '), '/dev/null'] : command
+    const child = spawn(file, rest, { env: { ...cleanEnv(this.home), NO_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
+    running.add(child)
+    if (!terminal) child.stdin.end()
+    let said = ''
+    const looks = new Set()
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', text => {
+        said += text
+        looks.forEach(look => look())
+      })
+    }
+    const ended = new Promise(resolve => child.once('close', code => {
+      running.delete(child)
+      resolve({ code, said })
+    }))
+    this.world.closers.push(() => void child.kill())
+    const says = what => until(() => `kybern ${args.join(' ')} to say ${what}. It says ${said}`, () => typeof what === 'string' ? said.includes(what) : said.match(what), look => {
+      looks.add(look)
+      return () => looks.delete(look)
+    })
+    return { ended, says, text: () => said, type: text => child.stdin.write(text), link: async () => (await says(/(http\S+\/login\/[\w-]+)\s/))[1] }
+  }
   invite = async () => (await this.call('connect.invite')).url
 
   async project() {
@@ -303,7 +344,8 @@ export class Phone {
 
   async signIn() {
     const signIn = await this.connect.signIn(this.world.url)
-    await this.world.approveInBrowser(signIn.url)
+    const { back } = await this.world.approveInBrowser(signIn.url)
+    assert.equal(await this.connect.returned(back.href), 'signed_in')
     await signIn.done
   }
   /** This phone's public keys as an account lists them. */

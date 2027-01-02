@@ -385,8 +385,8 @@ jobs:
       - name: Linux credential-store dependencies
         timeout-minutes: 15
         run: scripts/ci-apt-install.sh libdbus-1-dev
-      - name: build kybernd
-        run: cargo build -p kybern --bin kybernd
+      - name: build kybernd and kybern
+        run: cargo build -p kybern --bins
       - run: corepack enable
       - name: install the service
         working-directory: services/connect
