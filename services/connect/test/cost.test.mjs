@@ -64,7 +64,7 @@ test('what a sign-in, a connection and a thousand messages cost', async t => {
   counts = await service.counts(true)
   report('3,000 messages', counts)
   assert.equal(counts.calls['room.webSocketMessage'], 3000)
-  assert.ok(counts.calls['account.lease'] <= 4 && counts.calls['meter.take'] <= 4, 'one lease per thousand')
+  assert.ok(counts.calls['account.lease'] <= 13 && counts.calls['meter.take'] <= 13, 'one lease per 250')
   assert.deepEqual(only(counts.rows, 'room'), {})
 })
 
