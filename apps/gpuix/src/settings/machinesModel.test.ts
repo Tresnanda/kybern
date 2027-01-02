@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { KeepReachableStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
+import type { ConnectMachine, KeepReachableStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
 import type { MachineRow } from '../machines/index.ts'
 import { footerText } from '../machines/format.ts'
 import { buildCards, doctorRows, doctorSummary, outboxRows, reachableRow, unnamedMachines } from './machinesModel.ts'
@@ -140,4 +140,24 @@ test('the header counts offline machines of the network, not a saved one that is
   const cards = buildCards({ rows, members: [member({ machine_id: 'mac', name: 'Mac' }), member({ machine_id: 'sat', name: 'SatyaMas' })], infos: {} })
   expect(footerText(cards.map((card) => card.row))).toBe('4 machines · 1 paused')
   expect(footerText(rows)).toBe('4 machines · 1 offline · 1 paused')
+})
+
+test('a computer of the Connect account is one card in the list, and says how it is reached or what it waits for', () => {
+  const account = (id: string, name: string, over: Partial<ConnectMachine> = {}): ConnectMachine => ({ id, name, os: 'linux', online: true, last_active_at: '2027-01-01T10:00:00Z', this_machine: false, member: false, ...over })
+  const cards = buildCards({
+    rows: [
+      row({ machineId: 'mac', name: 'This computer', isLocal: true, member: false }),
+      row({ machineId: 'studio', name: 'Studio PC', member: false, connect: true, overConnect: true }),
+      row({ machineId: 'asks', name: 'Office PC', member: false, connect: true, status: 'offline', offline: true, errorCode: 'waiting_for_approval', approvalCode: '0427' }),
+    ],
+    members: [], infos: {}, selfName: 'MacBook Pro', now: Date.parse('2027-01-01T12:00:00Z'),
+    account: [account('mac', 'MacBook Pro', { this_machine: true }), account('studio', 'Studio PC'), account('asks', 'Office PC'), account('away', 'Home server', { online: false })],
+  })
+  expect(cards.map((card) => [card.name, card.status])).toEqual([
+    ['MacBook Pro', 'Online'],
+    ['Studio PC', 'Online over Kybern Connect'],
+    ['Office PC', 'Waiting to be allowed there · code 0427'],
+    // This app has no way to it, and it is on the account all the same.
+    ['Home server', 'Offline · last seen 2h ago'],
+  ])
 })

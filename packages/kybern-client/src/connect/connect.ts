@@ -52,6 +52,11 @@ interface SavedAccount {
   v: 1;
   service: string;
   directory: Directory;
+  /**
+   * The signing key each machine is known by: the one in the link that was scanned, else the first it proved. The
+   * service can leave a machine out and list it again, so a key stays until a person removes the machine or signs out.
+   */
+  keys: Record<MachineId, string>;
 }
 
 /** A scanned link's secret lets this device in for five minutes. */
@@ -77,7 +82,7 @@ export class ConnectClient implements ConnectRoutes {
   private isLoaded = false;
   private readonly rooms = new Map<MachineId, Room>();
   private readonly sessions = new Map<MachineId, ConnectSession>();
-  private readonly links = new Map<MachineId, { secret: string; until: number }>();
+  private readonly links = new Map<MachineId, { secret: string; signingKey: string; until: number }>();
   private readonly listeners = new Set<(change: ConnectChange) => void>();
   private gate: ConnectError | undefined;
   private gateTimer: unknown;
@@ -106,10 +111,12 @@ export class ConnectClient implements ConnectRoutes {
           throw error;
         }
       },
-      invite: (id) => {
+      invite: (id, signingKey) => {
         const link = this.links.get(id);
-        return link && link.until > this.clock.now() ? link.secret : undefined;
+        return link && link.signingKey === signingKey && link.until > this.clock.now() ? link.secret : undefined;
       },
+      known: (id) => this.keyOf(id),
+      proved: (id, signingKey) => this.proved(id, signingKey),
       refusal: () => (this.suspended ? new ConnectError("suspended") : this.gate),
       stopped: (error, room) => this.stopped(error, room),
       changed: (room, kind) => this.changed(room, kind),
@@ -173,11 +180,16 @@ export class ConnectClient implements ConnectRoutes {
     const api = this.api(link.service);
     const me = await this.identity();
     // Remembered first: the machine may be dialed as soon as the account is known.
-    this.links.set(link.machineId, { secret: link.secret, until: this.clock.now() + LINK_MS });
+    this.links.set(link.machineId, { secret: link.secret, signingKey: link.signingKey, until: this.clock.now() + LINK_MS });
     const joined = await api.redeem(link.invite, me);
+    if (this.saved && this.saved.directory.account.id !== joined.account.id) {
+      // Somebody else's link, or another account of this person: a scan must not move the phone there unasked.
+      await api.remove(me, joined.account.id, "device", me.id).catch(() => {});
+      throw new ConnectError("id_taken", "Sign out before joining another account");
+    }
     const named = joined.directory.machines.find((machine) => machine.id === link.machineId);
     if (named && named.signing_key !== link.signingKey) throw new ConnectError("key_changed", "The account lists another key for this machine");
-    await this.joined(api, me, joined);
+    await this.joined(api, me, joined, { [link.machineId]: link.signingKey });
   }
 
   /** Reads the directory again. */
@@ -193,7 +205,7 @@ export class ConnectClient implements ConnectRoutes {
         if (connectCode(error) === "unauthorized" && this.service === service) this.removed();
         throw error;
       }
-      if (this.service === service) await this.keep({ v: 1, service: service.base, directory });
+      if (this.service === service) await this.keep({ v: 1, service: service.base, directory, keys: this.saved?.keys ?? {} });
     })().finally(() => (this.refreshing = undefined));
     return this.refreshing;
   }
@@ -202,6 +214,8 @@ export class ConnectClient implements ConnectRoutes {
   async remove(kind: "machine" | "device", id: string): Promise<void> {
     const { service, account, me } = this.signedIn();
     await service.remove(me, account, kind, id);
+    // A person said so: it may come back with another key.
+    if (kind === "machine" && this.saved) delete this.saved.keys[id];
     await this.refresh();
   }
 
@@ -366,12 +380,26 @@ export class ConnectClient implements ConnectRoutes {
     if (this.service?.base !== saved.service) this.service = this.api(saved.service);
   }
 
-  private async joined(api: ConnectService, me: ConnectIdentity, joined: Joined) {
+  private keyOf(machineId: MachineId): string | undefined {
+    const keys = this.saved?.keys;
+    return keys && Object.hasOwn(keys, machineId) ? keys[machineId] : undefined;
+  }
+
+  private proved(machineId: MachineId, signingKey: string) {
+    if (!this.saved || this.keyOf(machineId)) return;
+    this.saved = { ...this.saved, keys: { ...this.saved.keys, [machineId]: signingKey } };
+    void this.options.storage.writeAccount(JSON.stringify(this.saved)).catch(() => {});
+  }
+
+  private async joined(api: ConnectService, me: ConnectIdentity, joined: Joined, scanned: Record<MachineId, string> = {}) {
     this.service = api;
     this.directoryAt = this.clock.now();
     this.openGate();
-    for (const room of this.rooms.values()) room.redial(true);
-    this.use(me, { v: 1, service: api.base, directory: joined.directory });
+    this.use(me, { v: 1, service: api.base, directory: joined.directory, keys: { ...this.saved?.keys, ...scanned } });
+    for (const [id, room] of this.rooms) {
+      if (scanned[id] && room.signingKey !== scanned[id]) room.drop("key_changed");
+      room.redial(true);
+    }
     await this.options.storage.writeAccount(JSON.stringify(this.saved));
     this.emit({ kind: "account" });
   }
@@ -554,7 +582,8 @@ function parseAccount(text: string | null | undefined): SavedAccount | undefined
     const saved = JSON.parse(text) as Partial<SavedAccount>;
     const service = serviceBase(saved.service);
     const directory = parseDirectory(saved.directory);
-    return saved.v === 1 && service && directory ? { v: 1, service, directory } : undefined;
+    const keys = Object.entries(saved.keys ?? {}).filter(([id, key]) => isConnectId(id) && typeof key === "string");
+    return saved.v === 1 && service && directory ? { v: 1, service, directory, keys: Object.fromEntries(keys) } : undefined;
   } catch {
     return undefined;
   }

@@ -7144,7 +7144,7 @@ export interface Methods {
   "connect.sign_out": [Empty, Empty];
   "connect.invite": [Empty, ConnectInviteResult];
   "connect.remove": [{ kind: ConnectKind; id: string }, Empty];
-  "connect.decide": [{ device_id: string; allow: boolean }, Empty];
+  "connect.decide": [{ device_id: string; allow: boolean; /** The code the person compared. */ code?: string }, Empty];
   "connect.set": [ConnectSetParams, Empty];
   "connect.account.delete": [Empty, Empty];
   "peer.connect.offer": [{ sealed: string }, { outcome: "joined" | "signed_in" | "left" | "not_allowed" | "failed" }];

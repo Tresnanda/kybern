@@ -39,7 +39,9 @@ import {
   type ProofInput,
   type WellKnownAnswer,
 } from "./machineRoutes.ts";
+import { problemOf } from "./problem.ts";
 import {
+  CONNECT_FEATURE,
   NETWORK_FEATURES,
   type DaemonInfo,
   type MachineCard,
@@ -455,6 +457,8 @@ const REDIAL_MS = 30_000;
  * device should keep trying, but not with a full route search every sync (a phone off the tailnet, ADE-121).
  */
 const ONLINE_RETRY_MAX_MS = 120_000;
+/** How often the desktop asks again while a machine on the Connect account waits for someone to allow this one. */
+const APPROVAL_RETRY_MS = 8_000;
 /** How long `reach` waits for a machine to connect before it gives up (default). */
 const REACH_TIMEOUT_MS = 20_000;
 const LIVE: ReadonlySet<MachineConnectionStatus> = new Set(["online", "relaying", "needs-update"]);
@@ -629,6 +633,28 @@ const CONNECT_ERRORS: Partial<Record<ConnectErrorCode, MachineErrorCode>> = {
   // The service refused a signed call for its time.
   expired: "clock",
 };
+
+/** Why the daemon this device is at got no token over Kybern Connect. Anything it has no kind for reads as offline. */
+function grantError(error: unknown, machine: string): MachineError {
+  const problem = problemOf(error);
+  const params = problem?.action?.params as { code?: unknown } | undefined;
+  const failed = (code: MachineErrorCode, more: Partial<MachineError> = {}): MachineError => ({ code, message: errorMessage(code, machine), ...more });
+  switch (problem?.kind) {
+    case "waiting_for_approval":
+      return failed("waiting_for_approval", typeof params?.code === "string" ? { approvalCode: params.code } : {});
+    case "machine_key_changed":
+      return failed("key_changed");
+    case "permission":
+      return failed("approval_refused");
+    case "connect_person_limit":
+    case "connect_service_limit":
+    case "connect_relay_off":
+    case "connect_removed":
+      return failed(problem.kind);
+    default:
+      return failed("unreachable");
+  }
+}
 
 const ERROR_RANK: Record<MachineErrorCode, number> = {
   key_changed: 9,
@@ -1713,6 +1739,17 @@ export class MachineSet {
         note(identity.code, route, identity.until !== undefined ? { until: identity.until } : {});
         continue;
       }
+      if (route.kind === "connect" && isConnectUrl(route.url) && !record.signingKey) {
+        // Paired at its own address, so nothing here says which key is the machine's: whoever the account lists under its
+        // id could be anyone. The token from that pairing stays here; the machine at the other end gives one of its own.
+        const own = await this.connectToken(slot);
+        if (gen !== slot.gen || race?.over) return { kind: "none" };
+        if (typeof own !== "string") {
+          note(own?.code ?? "unreachable", route, own);
+          continue;
+        }
+        token = { value: own };
+      }
       let retried = false;
       for (;;) {
         const tried = token.value;
@@ -1761,6 +1798,17 @@ export class MachineSet {
   }
 
   /**
+   * This device's token for the machine a relayed route goes through. The daemon the app is at has none in the store: its
+   * token is the one of the app's own connection, and it goes to that connection's address only, whatever a route says.
+   */
+  private async relayToken(route: Route): Promise<string | undefined> {
+    if (!route.via) return undefined;
+    const via = this.slots.get(route.via);
+    if (via?.external && via.inner && new URL(httpUrlOf(via.inner.endpoint.url)).origin === new URL(route.url).origin) return via.inner.endpoint.token || undefined;
+    return (await this.options.credentials.get(route.via)) || undefined;
+  }
+
+  /**
    * The identity check of design §3.2. Nothing carrying a credential is sent to
    * an address before this passes. A machine that is not a member (a daemon
    * older than the network) has no identity document; it is left to the client's
@@ -1780,7 +1828,7 @@ export class MachineSet {
     // verified when it connected, so its token goes only to the machine it was minted by.
     let headers: Record<string, string> | undefined;
     if (isRelayed(route)) {
-      const relayToken = route.via ? await this.options.credentials.get(route.via) : undefined;
+      const relayToken = await this.relayToken(route);
       if (!relayToken) return { ok: false, code: "unreachable" };
       headers = relayHeadersFor(relayToken);
     }
@@ -1822,7 +1870,7 @@ export class MachineSet {
   }
 
   /** The machine's own channel: open, and held by the key this device pinned (the first one it proves, when none was). */
-  private async openChannel(slot: Slot): Promise<{ ok: true; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
+  private async openChannel(slot: Slot): Promise<{ ok: true; signingKey: string; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
     const { record } = slot;
     const { connect } = this.options;
     if (!connect) return { ok: false, code: "unreachable" };
@@ -1830,11 +1878,12 @@ export class MachineSet {
     const opened = await connect.open(record.machineId, record.signingKey);
     if (opened.kind === "closed") return { ok: false, code: CONNECT_ERRORS[opened.code] ?? "unreachable", ...(opened.until !== undefined ? { until: opened.until } : {}) };
     if (record.signingKey && record.signingKey !== opened.signingKey) return { ok: false, code: "key_changed" };
-    if (!record.signingKey) {
+    // Not while there is a token from another way to it: that one was never given to the holder of this key.
+    if (!record.signingKey && !(await this.options.credentials.get(record.machineId))) {
       record.signingKey = opened.signingKey;
       this.persist();
     }
-    return { ok: true, ...(opened.latencyMs !== undefined ? { latencyMs: opened.latencyMs } : {}) };
+    return { ok: true, signingKey: opened.signingKey, ...(opened.latencyMs !== undefined ? { latencyMs: opened.latencyMs } : {}) };
   }
 
   private async connectProbe(url: string, headers: Record<string, string>): Promise<unknown> {
@@ -1860,7 +1909,7 @@ export class MachineSet {
     // token for the relay itself (design §3.4).
     let relayToken: string | undefined;
     if (isRelayed(route)) {
-      relayToken = (route.via ? await this.options.credentials.get(route.via) : undefined) || undefined;
+      relayToken = await this.relayToken(route);
       if (!relayToken) return { kind: "failed" };
     }
     try {
@@ -2066,6 +2115,8 @@ export class MachineSet {
     let delay = FAILURE_DELAYS_MS[Math.min(slot.failures++, FAILURE_DELAYS_MS.length - 1)]!;
     // The daemon the user is at reaches it: keep trying more often than for a machine nobody sees.
     if (slot.daemonSaw === "online") delay = Math.min(delay, ONLINE_RETRY_MAX_MS);
+    // Someone is about to press Allow there, and only asking again tells the daemon's client so.
+    if (error?.code === "waiting_for_approval" && !this.options.connect) delay = Math.min(delay, APPROVAL_RETRY_MS);
     this.retryIn(slot, delay);
   }
 
@@ -2189,12 +2240,27 @@ export class MachineSet {
     if (session.kind === "waiting") return failed("waiting_for_approval", { approvalCode: session.code });
     if (session.kind === "failed") return failed(CONNECT_ERRORS[session.code] ?? "unreachable");
     await this.options.credentials.set(record.machineId, session.token);
+    if (!record.signingKey) {
+      record.signingKey = channel.signingKey;
+      this.persist();
+    }
     slot.mintedAt = this.clock.now();
     return session.token;
   }
 
-  private async grantedToken(slot: Slot): Promise<string | undefined | typeof MINT_LATER> {
+  /**
+   * Who is asked for a token: a member, or, for a machine that only the Connect account knows, the daemon this device is
+   * at, which needs no network for it.
+   */
+  private granter(slot: Slot): Slot | undefined {
     const member = this.bestMember(slot);
+    if (member || !slot.record.connect || this.options.connect) return member;
+    const local = this.localId ? this.slots.get(this.localId) : undefined;
+    return local !== slot && local?.inner && LIVE.has(local.status) && local.inner.info?.features?.includes(CONNECT_FEATURE) ? local : undefined;
+  }
+
+  private async grantedToken(slot: Slot): Promise<string | undefined | typeof MINT_LATER | MachineError> {
+    const member = this.granter(slot);
     if (!member?.inner) return undefined;
     const now = this.clock.now();
     const wait = slot.mintWaitMs ?? MINT_MIN_INTERVAL_MS;
@@ -2214,8 +2280,11 @@ export class MachineSet {
       this.learn(slot, grant.routes);
       this.persist();
       return grant.token;
-    } catch {
-      return undefined;
+    } catch (error) {
+      if (!slot.record.connect || slot.record.member || this.options.connect) return undefined;
+      // Nothing was minted, so nothing was revoked: the next attempt may ask again.
+      slot.mintedAt = undefined;
+      return grantError(error, slot.record.name);
     }
   }
 

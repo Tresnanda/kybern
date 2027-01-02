@@ -7,6 +7,7 @@ import { Channel, WINDOW } from "../src/connect/channel.ts";
 import { randomSecret } from "../src/connect/crypto.ts";
 import { FRAME, FrameReader, MAX_RELAY_MESSAGE, encodeFrame, splitRecords } from "../src/connect/frames.ts";
 import { MAX_BODY, channelFetch } from "../src/connect/http.ts";
+import { CONNECT_SERVICE } from "../src/connect/address.ts";
 import { connectLink, parseConnectLink, serviceBase } from "../src/connect/link.ts";
 import { HostHandshake, PeerHandshake, connectPrologue, keyPair } from "../src/connect/noise.ts";
 import { ConnectService, nextUtcDay } from "../src/connect/service.ts";
@@ -304,7 +305,9 @@ test("a scanned link is read strictly", () => {
   assert.deepEqual(parseConnectLink(` ${link}\n`), LINK);
   const bad = [
     link.replace("https://", "http://"),
-    link.replace("connect.usekybern.dev", "connect.usekybern.dev.evil.example"),
+    link.replace("connect.example.com", "connect.example.com.evil.example"),
+    // Our own page, which a phone opens in the app, with another service inside.
+    link.replace("https://connect.example.com", CONNECT_SERVICE),
     link.replace("/c#", "/c?x=1#"),
     `${link}!`,
     `${link}=`,

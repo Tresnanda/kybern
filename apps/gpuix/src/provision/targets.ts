@@ -2,7 +2,7 @@
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import type { MachineId } from '../../../../packages/kybern-client/src/types.ts'
 import { completeProvisionProject, provisionSource, provisionTargets, type ProvisionTarget } from '../../../../packages/kybern-client/src/provision.ts'
-import { machineHub } from '../machines/index.ts'
+import { machineHub, sendsToMachines } from '../machines/index.ts'
 
 export interface ProvisionInstance { machineId: MachineId; machineName: string; projectId: string; online: boolean }
 
@@ -37,7 +37,7 @@ export function provisionContextOf(projectId: string, machineId?: MachineId | nu
   const nameOf = (id: MachineId) => hub.set.displayName(id) ?? id
   const onlineOf = (id: MachineId) => LIVE.has(connections.find((connection) => connection.record.machineId === id)?.status ?? '')
   const reference = logical.instances.find((instance) => instance.project.id === projectId)?.project ?? logical.primary.project
-  const instances = logical.instances.filter((instance) => completeProvisionProject(reference, instance.project)).map((instance) => ({ machineId: instance.machineId, machineName: nameOf(instance.machineId), projectId: instance.project.id, online: !instance.offline && onlineOf(instance.machineId) }))
+  const instances = logical.instances.filter((instance) => completeProvisionProject(reference, instance.project) && sendsToMachines(instance.machineId)).map((instance) => ({ machineId: instance.machineId, machineName: nameOf(instance.machineId), projectId: instance.project.id, online: !instance.offline && onlineOf(instance.machineId) }))
   const source = provisionSource(instances, sourceOverride ?? owner)
   const members = connections.map((connection) => ({
     machineId: connection.record.machineId,
@@ -48,7 +48,7 @@ export function provisionContextOf(projectId: string, machineId?: MachineId | nu
   }))
   const sourceProject = logical.instances.find((instance) => instance.machineId === source)?.project
   const having = logical.instances.filter((instance) => completeProvisionProject(sourceProject, instance.project)).map((instance) => instance.machineId)
-  return { name: logical.name, instances, targets: source ? provisionTargets(members, new Set(having), source) : [], source }
+  return { name: logical.name, instances, targets: source && sendsToMachines(source) ? provisionTargets(members, new Set(having), source) : [], source }
 }
 
 /** Whether "Add to another machine…" belongs in a project's menu: another member exists that lacks it. */

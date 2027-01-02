@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import type { KybernClient } from '../../../../packages/kybern-client/src/client.ts'
 import { OfflineError, type MachineTransport } from '../../../../packages/kybern-client/src/machines.ts'
-import type { Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { ConnectMachine, Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { EnvironmentProfile } from '../environments/registry.ts'
 import { MachineHub, type MachineHubOptions } from './hub.ts'
 import { LEGACY_PREFIX, recordOfProfile, recordsFromRegistry } from './records.ts'
@@ -475,3 +475,33 @@ test('reachMachine dials a machine that is not connected and hands back its clie
   expect(client).toBe(hub.clientFor('pc-1'))
 })
 
+test('the computers of the Connect account come and go with it, reached through the daemon of this computer', async () => {
+  const machine = (id: string, over: Partial<ConnectMachine> = {}): ConnectMachine => ({ id, name: id, os: 'linux', online: true, last_active_at: '2027-01-01T00:00:00Z', this_machine: false, member: false, ...over })
+  const studio = new FakeDaemon('studio', { 'projects.list': () => ({ projects: [] }), 'threads.list': () => ({ threads: [] }) }, ['network.v1'])
+  const dialed: { route: string; relayToken?: string }[] = []
+  const tokens = new Map<string, string>()
+  const { hub } = makeHub([], {
+    credentials: { get: async (id) => tokens.get(id), set: async (id, token) => { tokens.set(id, token) }, delete: async (id) => { tokens.delete(id) } },
+    transport: { createClient: ({ route, relayToken }) => { dialed.push({ route: route.url, ...(relayToken ? { relayToken } : {}) }); return studio.asClient() } } as Partial<MachineTransport>,
+  })
+  const daemon = new FakeDaemon('mac-1', { 'network.client_grant': () => ({ token: 'tok-studio', scopes: [], routes: [] }) }, ['connect.v1'])
+  daemon.endpoint = { url: 'ws://127.0.0.1:4173/ws', token: 'tok-mac' }
+  await openPrimary(hub, daemon)
+  await hub.followAccount([machine('mac-1', { this_machine: true }), machine('studio'), machine('joined', { member: true })])
+  await settle()
+  expect(hub.connections().map((c) => [c.record.machineId, c.status, c.route?.kind])).toEqual([['mac-1', 'needs-update', 'direct_advertised'], ['studio', 'online', 'connect']])
+  // The daemon asks for its own token on the way through it, and that one isn't saved anywhere.
+  expect(dialed).toEqual([{ route: 'http://127.0.0.1:4173/relay/studio', relayToken: 'tok-mac' }])
+  await hub.followAccount(null)
+  await settle()
+  expect(hub.connections().map((c) => c.record.machineId)).toEqual(['mac-1'])
+})
+
+test('an app at a daemon on another computer has no way through its Connect', async () => {
+  const { hub } = makeHub([saved('vps', { environment_id: 'vps-1' })])
+  await openPrimary(hub, new FakeDaemon('vps-1', {}, ['connect.v1']), { id: 'vps', name: 'vps' })
+  const before = hub.connections().map((c) => c.record.machineId)
+  await hub.followAccount([{ id: 'studio', name: 'Studio PC', os: 'linux', online: true, last_active_at: '', this_machine: false, member: false }])
+  await settle()
+  expect(hub.connections().map((c) => c.record.machineId)).toEqual(before)
+})

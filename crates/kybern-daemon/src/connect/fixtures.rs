@@ -55,14 +55,17 @@ fn key(text: &str) -> [u8; 32] {
     unhex(text).try_into().unwrap()
 }
 
-/// What a case is made from. A message is its frames and the size its records are cut to, 0 for as few as possible.
+/// A message: its frames, and the size its records are cut to, 0 for as few as possible.
+type Planned = (Vec<(Kind, u32, Vec<u8>)>, usize);
+
+/// What a case is made from.
 struct Plan {
     name: &'static str,
     ids: (&'static str, &'static str),
     seed: u8,
     payloads: (&'static str, &'static str),
-    peer_to_host: Vec<(Vec<(Kind, u32, Vec<u8>)>, usize)>,
-    host_to_peer: Vec<(Vec<(Kind, u32, Vec<u8>)>, usize)>,
+    peer_to_host: Vec<Planned>,
+    host_to_peer: Vec<Planned>,
 }
 
 fn plans() -> Vec<Plan> {
@@ -140,7 +143,7 @@ fn plans() -> Vec<Plan> {
     ]
 }
 
-fn write(transport: &mut Transport, plan: &[(Vec<(Kind, u32, Vec<u8>)>, usize)]) -> Vec<Sent> {
+fn write(transport: &mut Transport, plan: &[Planned]) -> Vec<Sent> {
     plan.iter()
         .map(|(frames, cut)| {
             let (mut plain, mut message) = (BytesMut::new(), Vec::new());

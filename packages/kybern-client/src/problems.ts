@@ -264,7 +264,7 @@ function connectCopy(problem: Problem, context: ProblemContext): Copy | null {
     case "file_too_big":
       return { title: "This file is too big for Kybern Connect", body: "It carries files up to 25 MB. Open it on the computer itself, or from the same network.", retryable: false }
     case "connect_too_many_machines":
-      return { title: "Your account has no room for another computer", body: "Remove a computer you no longer use from Kybern Connect, then sign in again.", action: settings, secondary: retry(), retryable: true }
+      return { title: "No room for another computer", body: "Open Kybern on a computer that's signed in and remove one in Settings → Machines. Then sign in again.", action: retry(), retryable: true }
     case "sign_in_expired":
       return { title: "The sign-in took too long", body: "Nothing changed. Sign in again to get a new link.", action: signIn, retryable: true }
     case "waiting_for_approval":

@@ -6,19 +6,16 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { RADIUS } from '../kit/controls.ts'
 import { N } from '../nav/glyphs.ts'
 import { useNav } from '../nav/store.ts'
-import { surfaceShadow } from '../composer/Menu.tsx'
-import { enterTransform, fadeTransform } from '../motion/kit.tsx'
-import { Presence } from '../motion/Presence.tsx'
-import { REDUCED_MOTION, Label, useTheme } from '../ui.tsx'
-import { frostBackdrop, settingsCardStyle, useGlass } from '../platform/glass.ts'
+import { CornerCard, CornerLayer } from '../kit/CornerCard.tsx'
+import { Label, useTheme } from '../ui.tsx'
+import { settingsCardStyle, useGlass } from '../platform/glass.ts'
 import { GlassEdge } from '../kit/GlassEdge.tsx'
 import { PageBlock } from '../settings/controls.tsx'
 import { useDialog } from '../dialogs/store.ts'
 import { useFlow } from '../onboarding/flow.ts'
+import { connectFlow, connectStore } from '../connect/store.ts'
 import { useIntro } from '../machines/intro.ts'
 import { useApp } from '../state.ts'
-import { useNativeWindowSize } from '../native/layout-hooks.ts'
-import { WebCover } from '../native/WebCover.tsx'
 import { AccountMarkStack } from '../usage/AccountMark.tsx'
 import { acceptOffer, answerOffer } from './actions.ts'
 import { nextCard, offerCopy, type Offer } from './offers.ts'
@@ -44,7 +41,6 @@ function OfferAccounts({ offer, view }: { offer: Offer; view: UnifiedView }) {
 
 // ── On opening ───────────────────────────────────────────────────────────────
 
-const LAYER_BACKING = { blur: 0 }
 /** After the app connects, the card waits this long so it never lands on the app's first frames. */
 const SETTLE_MS = 1500
 const handledThisRun = new Set<string>()
@@ -53,7 +49,10 @@ export function AccountOffersSurface({ settleMs = SETTLE_MS }: { settleMs?: numb
   const connected = useApp((s) => s.status === 'open')
   const onboarding = useFlow((s) => s.open || s.releasing)
   const intro = useIntro((s) => s.open)
-  if (!connected || onboarding || intro) return null
+  const connect = connectFlow.use((s) => s.sheet !== null)
+  // A device that waits is somebody standing there: its card comes first.
+  const waiting = connectStore.use((s) => !!s.status && s.status.waiting.length > 0)
+  if (!connected || onboarding || intro || connect || waiting) return null
   return <Opening settleMs={settleMs} />
 }
 
@@ -73,35 +72,22 @@ function Cards() {
   const handle = (taken: Offer) => { handledThisRun.add(`${taken.id}:${taken.fingerprint}`); setHandled((n) => n + 1) }
   // Never over a dialog, and not on Settings, whose Accounts page lists the same offers.
   const show = !!offer && !dialog && !settings
-  // Resize events, not a poll: this stays mounted all session, and a polled read is a waited bridge call every 500 ms.
-  const size = useNativeWindowSize()
   const [last, setLast] = useState<Offer | null>(offer)
   if (offer && offer !== last) setLast(offer)
   const card = offer ?? last
   if (!card) return null
-  // The layer takes the card's radius and no blur of its own, as the toasts' layers do: without it the corners paint black.
-  // Below the large picture and video (4): it dims with the rest of the window behind them.
-  return <anchored position={{ x: size.width - 12, y: 54 }} anchor="topRight" fit="snap" snapMargin={8} deferred priority={3} occlude={show} backdrop={LAYER_BACKING} style={{ borderRadius: RADIUS.xl }}>
-    <WebCover stack="card" radius={RADIUS.xl}><Presence show={show} enter={REDUCED_MOTION ? fadeTransform() : { ...enterTransform('panel')!, initial: { opacity: 0, translateY: -8 } }} exit={{ to: { opacity: 0, translateY: -8 }, duration: 0.15 }}>
-      <OfferCard key={card.id} offer={card} view={view}
-        onAccept={(answer) => { handle(card); void acceptOffer(view, card, answer) }}
-        onLater={() => { handle(card); void answerOffer(card, 'later') }}
-        onNever={() => { handle(card); void answerOffer(card, 'never') }} />
-    </Presence></WebCover>
-  </anchored>
+  return <CornerLayer show={show}>
+    <OfferCard key={card.id} offer={card} view={view}
+      onAccept={(answer) => { handle(card); void acceptOffer(view, card, answer) }}
+      onLater={() => { handle(card); void answerOffer(card, 'later') }}
+      onNever={() => { handle(card); void answerOffer(card, 'never') }} />
+  </CornerLayer>
 }
 
 export function OfferCard({ offer, view, onAccept, onLater, onNever }: { offer: Offer; view: UnifiedView; onAccept: (answer: 'accept' | 'change') => void; onLater: () => void; onNever: () => void }) {
-  const t = useTheme()
-  const g = useGlass()
   const copy = offerCopy(offer, nameOf(view))
   const clash = offer.kind === 'migration_clash'
-  // The toast's material: frosted in a glass window (no shadow under a translucent fill), else the popover surface.
-  return <div testId={`offer-card-${offer.kind}`} role="status" aria-label={copy.title} backdrop={frostBackdrop(g, 'pills', RADIUS.xl)} style={{ display: 'flex', flexDirection: 'column', gap: 12, width: 340, padding: 14, borderRadius: RADIUS.xl, borderWidth: 1, borderColor: g.on ? g.frostRim : t.border, backgroundColor: g.on ? g.denseFloat : t.popover, ...(g.on ? {} : { boxShadow: surfaceShadow(t) }) }}>
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <Label color={t.text} size={14} lineHeight={20} weight={600}>{copy.title}</Label>
-      {copy.body && <Label color={t.textSecondary} size={13} lineHeight={19}>{copy.body}</Label>}
-    </div>
+  return <CornerCard testId={`offer-card-${offer.kind}`} title={copy.title} body={copy.body}>
     <OfferAccounts offer={offer} view={view} />
     {clash
       ? <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -114,7 +100,7 @@ export function OfferCard({ offer, view, onAccept, onLater, onNever }: { offer: 
         <Button testId="offer-later" size="sm" variant="ghost" onClick={onLater}>Not now</Button>
         <Button testId="offer-accept" size="sm" variant="primary" onClick={() => onAccept('accept')}>{copy.action}</Button>
       </div>}
-  </div>
+  </CornerCard>
 }
 
 // ── On the Accounts page ─────────────────────────────────────────────────────

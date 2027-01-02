@@ -36,6 +36,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { tab: 'projects', title: 'Worktrees', words: 'disk space clean' },
   { tab: 'computer', title: 'Let agents use phones', words: 'iphone simulator android emulator' },
   { tab: 'computer', title: 'App notes' },
+  { tab: 'machines', title: 'Kybern Connect', words: 'phone add iphone ipad android qr github sign in out account delete anywhere remote devices turn off' },
+  { tab: 'machines', title: 'Require approval for new devices', words: 'allow code connect security' },
   { tab: 'machines', title: 'Phones and tablets', words: 'pair iphone ipad android qr' },
   { tab: 'machines', title: 'Let your machines find each other', words: 'network tailscale' },
   { tab: 'machines', title: 'Keep this machine reachable when Kybern is closed', words: 'background login start' },

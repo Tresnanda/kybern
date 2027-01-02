@@ -48,11 +48,11 @@ connect()
 
 /** Each mode sets what the daemon answers, then opens the surface it shows. */
 const MODES: Record<string, () => void> = {
-  intro: () => { enabled = false; tailscale = { installed: true, running: true }; openIntro(false) },
-  'intro-stopped': () => { enabled = false; tailscale = { installed: true, running: false }; openIntro(false) },
-  'intro-missing': () => { enabled = false; tailscale = { installed: false, running: false }; openIntro(false) },
-  on: () => { enabled = true; members = [SELF]; openIntro(false, 'on') },
-  'on-joined': () => { enabled = true; members = [SELF, card('intro-fixture-win', 'Windows PC', 'windows'), card('intro-fixture-kdi', 'os-kdi', 'linux')]; openIntro(false, 'on') },
+  intro: () => { enabled = false; tailscale = { installed: true, running: true }; openIntro() },
+  'intro-stopped': () => { enabled = false; tailscale = { installed: true, running: false }; openIntro() },
+  'intro-missing': () => { enabled = false; tailscale = { installed: false, running: false }; openIntro() },
+  on: () => { enabled = true; members = [SELF]; openIntro('on') },
+  'on-joined': () => { enabled = true; members = [SELF, card('intro-fixture-win', 'Windows PC', 'windows'), card('intro-fixture-kdi', 'os-kdi', 'linux')]; openIntro('on') },
   settings: () => { enabled = false; tailscale = { installed: true, running: true } },
   'settings-missing': () => { enabled = false; tailscale = { installed: false, running: false } },
   'settings-on': () => { enabled = true; members = [SELF]; tailscale = { installed: true, running: true } },

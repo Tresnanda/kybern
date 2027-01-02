@@ -214,7 +214,7 @@ mkdirSync(config, { recursive: true })
 writeMachineRecords(config, cards.map((card) => ({ machineId: card.machine_id, name: card.name, member: true, routes: [route(card.machine_id)], signingKey: card.signing_key!, legacyProfileId: card.machine_id === 'mac' ? 'local' : card.machine_id })))
 for (const id of ids) await writeCredential(`machine:${id}`, 'fixture')
 // The sidebar opens on the thread at its limit; the network intro was answered.
-writeFileSync(path.join(config, 'network-intro.json'), JSON.stringify({ choice: 'later' }))
+writeFileSync(path.join(config, 'connect-offer.json'), JSON.stringify({ choice: 'later' }))
 process.env.KYBERN_URL = `${route('mac').url.replace('http', 'ws')}/ws`
 process.env.KYBERN_TOKEN = 'fixture'
 process.env.KYBERN_GPUIX_THREAD = thread.id

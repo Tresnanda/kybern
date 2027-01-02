@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MachineSet, RefreshTimeoutError, UnknownMachineError } from "../src/machines.ts";
+import { RpcCallError } from "../src/client.ts";
 import { MachineCache } from "../src/machineCache.ts";
 import { FakeClient, fakeWorld, manualClock, memoryCacheStorage, memoryCredentials, memoryStore, verifyProof } from "./machine-fakes.mjs";
 
@@ -395,5 +396,31 @@ test("alternateRoutes: the other direct addresses of an app-owned machine that p
   assert.deepEqual(await set.alternateRoutes("nobody"), []);
   // Without `except` the saved address counts too: it still proves it is the Mac.
   assert.deepEqual((await set.alternateRoutes("mac")).map((route) => route.url), [FRESH, STALE]);
+  set.dispose();
+});
+
+test("a computer that only the Connect account knows is reached through the app's own daemon, which gets its token at its own address alone", async () => {
+  const route = { kind: "connect", url: "http://127.0.0.1:4173/relay/studio", via: "mac" };
+  const { world, set } = setup({ records: [rec("studio", [route], { connect: true }), rec("lured", [{ ...route, url: "http://10.0.0.9:4173/relay/lured" }], { connect: true })], credentials: { lured: "tok-lured" } });
+  world.host(route.url, "studio");
+  world.host("http://10.0.0.9:4173/relay/lured", "lured");
+  world.on("mac", "network.client_grant", ({ machine_id }) => ({ token: `tok-${machine_id}`, scopes: [], routes: [] }));
+  await set.adoptConnection(rec("mac"), appClient(world, "mac", ["connect.v1"]), { autoRefresh: false });
+  set.setLocalMachine("mac");
+  await set.reach("studio");
+  await set.reach("lured").catch(() => {});
+  assert.equal(set.connection("studio").status, "online");
+  assert.deepEqual(world.clients.map(({ machineId, token, relayToken }) => [machineId, token, relayToken]), [["studio", "tok-studio", "app-token"]]);
+  set.dispose();
+});
+
+test("what the daemon says about a computer on the account is what its row says", async () => {
+  const { world, set } = setup({ records: [rec("studio", [{ kind: "connect", url: "http://127.0.0.1:4173/relay/studio", via: "mac" }], { connect: true })] });
+  world.on("mac", "network.client_grant", () => { throw new RpcCallError({ code: -32004, message: "x", data: { problem: { kind: "waiting_for_approval", subject: "connect", action: { id: "wait", label: "", params: { code: "0427" } } } } }); });
+  await set.adoptConnection(rec("mac"), appClient(world, "mac", ["connect.v1"]), { autoRefresh: false });
+  set.setLocalMachine("mac");
+  await set.reach("studio").catch(() => {});
+  const { status, error } = set.connection("studio");
+  assert.deepEqual([status, error.code, error.approvalCode], ["offline", "waiting_for_approval", "0427"]);
   set.dispose();
 });

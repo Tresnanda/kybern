@@ -54,6 +54,9 @@ are in the issue. What they mean for the code:
 `cert` = Ed25519 by the machine signing key over `"kybern-connect-key-v1\0" ‖ machine_id ‖ "\0" ‖ connect_key (32 bytes)`.
 A peer checks it, and pins the signing key: from the QR link, from the network's membership set, from a saved
 `MachineRecord.signingKey`, or else from the directory the first time. A different key later is refused (`key_changed`).
+A pin stays while the service leaves the machine out, and across sign-ins; a person removing the machine ends it. A phone
+that knows a computer only by its address has no key for it, so it never sends that computer's token over Connect: it asks
+for one of its own.
 
 All keys and signatures on the wire are standard base64 unless said otherwise. Ids are strings of 1 to 80 characters from
 `[A-Za-z0-9._:-]`.
@@ -83,7 +86,7 @@ The login secret travels as `Authorization: Bearer <secret>`, or, where headers 
 | `POST /v1/tickets` | signed | `{host: machine_id}` or `{link: true}` → `{url, ticket, directory?}`. `url` is the WebSocket, the ticket lasts 60 s. `directory` comes with a link ticket. |
 | `PATCH /v1/self` | signed | `{name}` |
 | `DELETE /v1/machines/{id}`, `/v1/devices/{id}` | signed | Removes it, closes its sockets, tells every linked machine. |
-| `DELETE /v1/account` | signed | Deletes everything stored about the account. |
+| `DELETE /v1/account` | signed | Deletes everything stored about the account. Only how much of the day it used stays until 00:00 UTC, or deleting would start the day anew. |
 
 ```ts
 type Join = { kind: "machine" | "device"; id: string; name: string; os: string; signing_key: string; connect_key: string;
@@ -186,7 +189,8 @@ peer gets the encrypted `unknown_peer` and then 4007; 4003 is for a removal only
 token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
 approval is needed the answer is `202 {"waiting":true,"code":"1234"}` and the peer then asks `GET /connect/session/wait`,
 which stays open until someone decides and answers like the `200` above, or `403 {"code":"refused"}`. If the channel ends
-first, the peer starts again with `POST /connect/session`; the code stays the same for ten minutes.
+first, the peer starts again with `POST /connect/session`; the code stays the same for ten minutes. A daemon makes at most 32 codes in ten minutes: the service can put another key under
+a waiting device's id, and could otherwise go on until the code is the one on the device.
 
 ## Who gets in
 
@@ -204,7 +208,8 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 ## The link in the code
 
 `https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
-Everything secret is behind `#`, which browsers don't send. The service answers `GET /c` with a page that opens the app or
+Everything secret is behind `#`, which browsers don't send. The address before `#` is the
+service's own (`s` ‖ `/c`); a phone refuses a link where the two differ, because any web page can open one. The service answers `GET /c` with a page that opens the app or
 leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly (the certificate of the
 released APK). The page never reads what is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
@@ -241,7 +246,7 @@ the whole `ConnectStatus`.
 | `connect.sign_out` | This machine leaves the account. |
 | `connect.invite` | → `{url, expires_at}`: the link above, for a QR code. |
 | `connect.remove` | `{kind, id}` |
-| `connect.decide` | `{device_id, allow}` for a waiting device |
+| `connect.decide` | `{device_id, allow, code?}` for a waiting device. Send the `code` the person compared: if another device waits under that id by then, nothing is decided. |
 | `connect.set` | `{require_approval?, allowed?}`. `allowed` is this machine's alone. |
 | `connect.account.delete` | |
 
@@ -252,7 +257,7 @@ type ConnectStatus = {
   machines: { id, name, os, online, last_active_at, this_machine: boolean, member: boolean }[];
   devices: { id, name, os, last_active_at, added_at }[];
   waiting: { device_id, name, os, code, asked_at }[];
-  joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"
+  joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"; also one that got in and left
   require_approval: boolean; allowed: boolean;
   problem?: Problem;                      // the daemon's usual shape
 }

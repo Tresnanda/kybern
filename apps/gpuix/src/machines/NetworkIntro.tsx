@@ -1,32 +1,27 @@
-// The machine network's intro dialog (`intro.ts` decides when). Two steps in one card, the update details' frame (artwork, 24 px
+// The machine network's intro dialog, opened from Settings → Machines. Two steps in one card, the update details' frame (artwork, 24 px
 // corners): what the network is with the four things it unlocks, each drawn with the app's own pieces (machine badges, the
-// composer's machine chip), the one requirement and Turn on / Not now; then, once it is on, what happens next and the machines
+// composer's machine chip), the one requirement and Turn on; then, once it is on, what happens next and the machines
 // as they join. Mounted once in `App.tsx`, beside the update surface.
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { useEffect, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useWindowSize } from '@gpuix/react'
 import { ArrowRight02Icon, ArrowUp01Icon, ArrowUpRight01Icon, ComputerTerminal01Icon, GitForkIcon } from '@hugeicons/core-free-icons'
 import type { MachineGlyph } from '../../../../packages/kybern-client/src/machineMerge.ts'
 import { machineGlyph } from '../../../../packages/kybern-client/src/machineMerge.ts'
-import type { NetworkStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { glyph, Icon } from '../icons.tsx'
 import { Dialog, muted } from '../nav/overlay.tsx'
 import { surfaceShadow } from '../composer/Menu.tsx'
 import { Spinner } from '../shell/Connection.tsx'
 import { Button } from '../kit/Button.tsx'
-import { toast } from '../shell/toasts.tsx'
 import { toastProblem } from '../problems/toast.ts'
 import { openUrl } from '../pulls/PrStates.tsx'
 import { ink, Label, useTheme } from '../ui.tsx'
 import { riseTransform } from '../onboarding/motion.tsx'
-import { useFlow } from '../onboarding/flow.ts'
-import { useApp, getClient } from '../state.ts'
-import { configDir } from '../environments/registry.ts'
 import { MachineBadge } from '../sidebar/MachineBadge.tsx'
 import { StatusDot } from '../sidebar/MachineFilter.tsx'
-import { closeIntro, intro, introAction, introChoice, openIntro, recordIntroChoice, tailscaleNote, useIntro, type IntroStep } from './intro.ts'
+import { closeIntro, intro, tailscaleNote, useIntro, type IntroStep } from './intro.ts'
 import { setNetworkEnabled, useNetwork } from './network.ts'
 
 const ICON = { arrowUp: glyph(ArrowUp01Icon), arrowRight: glyph(ArrowRight02Icon), arrowUpRight: glyph(ArrowUpRight01Icon), terminal: glyph(ComputerTerminal01Icon), fork: glyph(GitForkIcon) }
@@ -46,51 +41,19 @@ const EXAMPLE = {
   laptop: { name: 'MacBook', glyph: machineGlyph({ machineId: 'example-macbook', name: 'MacBook' }) },
 }
 
-/** `KYBERN_NETWORK_INTRO=1` opens it once per run whatever was answered (screenshots, development); `=on` opens the second step. */
-const FORCED = process.env.KYBERN_NETWORK_INTRO
-/** After the onboarding hands off (or the app connects), the intro waits this long so it never lands on the app's first frames. */
-const SETTLE_MS = 1200
-
-/** Decide once per connection whether the intro shows, and mount it while it does. */
+/** Mounted while it is open. It opens from Settings → Machines: what the app offers by itself is Kybern Connect (`connect/`). */
 export function NetworkIntroSurface() {
-  const open = useIntro((s) => s.open)
-  const connected = useApp((s) => s.status === 'open')
-  const onboarding = useFlow((s) => s.open || s.releasing)
-  useEffect(() => {
-    if (!connected || onboarding) return
-    let gone = false
-    const timer = setTimeout(() => void check(() => gone), SETTLE_MS)
-    return () => { gone = true; clearTimeout(timer) }
-  }, [connected, onboarding])
-  return open ? <NetworkIntro /> : null
-}
-
-let forcedShown = false
-async function check(gone: () => boolean) {
-  if (FORCED && !forcedShown) { forcedShown = true; return openIntro(false, FORCED === 'on' ? 'on' : 'intro') }
-  const dir = configDir()
-  if (intro.get().open || introChoice(dir)) return
-  const client = getClient()
-  if (!client || client.status !== 'open') return
-  let status: NetworkStatus | false
-  try { status = await client.call('network.status', {}) } catch { status = false }
-  if (gone()) return
-  const action = introAction({ decided: !!introChoice(dir), status, onboarding: false })
-  if (action === 'record-on') recordIntroChoice(dir, 'already-on')
-  if (action === 'show') openIntro(false)
+  return useIntro((s) => s.open) ? <NetworkIntro /> : null
 }
 
 function NetworkIntro() {
   const step = useIntro((s) => s.step)
-  const fromSettings = useIntro((s) => s.fromSettings)
   const size = useWindowSize({ intervalMs: 250 })
-  // Escape, a press outside and the X are "Not now" when it opened by itself.
-  const dismiss = () => { if (!fromSettings && step === 'intro') recordIntroChoice(configDir(), 'later'); closeIntro() }
-  return <Dialog onClose={dismiss} width={Math.min(560, size.width - 32)} radius={24} testId="network-intro">
+  return <Dialog onClose={closeIntro} width={Math.min(560, size.width - 32)} radius={24} testId="network-intro">
     <div style={{ display: 'flex', flexDirection: 'column', position: 'relative', maxHeight: size.height - 32, minHeight: 0 }}>
       <Hero step={step} />
       <div key={step} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flexShrink: 1 }}>
-        {step === 'intro' ? <IntroStepView onDismiss={dismiss} /> : <OnStepView />}
+        {step === 'intro' ? <IntroStepView /> : <OnStepView />}
       </div>
     </div>
   </Dialog>
@@ -169,16 +132,12 @@ function Feature({ title, piece, index }: { title: string; piece: ReactNode; ind
   </div>
 }
 
-function IntroStepView({ onDismiss }: { onDismiss: () => void }) {
+function IntroStepView() {
   const t = useTheme()
   const net = useNetwork()
-  const fromSettings = useIntro((s) => s.fromSettings)
   const busy = net.busy === 'enabled'
   const note = tailscaleNote(net.status?.tailscale)
-  const turnOn = () => void setNetworkEnabled(true).then(() => {
-    if (!intro.get().fromSettings) recordIntroChoice(configDir(), 'on')
-    intro.set({ step: 'on' })
-  }, (e) => toastProblem(e, { action: 'turn on the network' }))
+  const turnOn = () => void setNetworkEnabled(true).then(() => intro.set({ step: 'on' }), (e) => toastProblem(e, { action: 'turn on the network' }))
   return <>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingLeft: 24, paddingRight: 24, paddingTop: 20, paddingBottom: 4, minHeight: 0, flexShrink: 1, overflowY: 'scroll' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -195,7 +154,7 @@ function IntroStepView({ onDismiss }: { onDismiss: () => void }) {
       {net.status?.enabled
         ? <Button size="lg" variant="primary" testId="network-intro-done" onClick={closeIntro}>Done</Button>
         : <>
-          <Button size="lg" variant="ghost" testId="network-intro-later" onClick={onDismiss}>{fromSettings ? 'Close' : 'Not now'}</Button>
+          <Button size="lg" variant="ghost" testId="network-intro-later" onClick={closeIntro}>Close</Button>
           <Button size="lg" variant="primary" testId="network-intro-on" busy={busy} onClick={turnOn}>Turn on</Button>
         </>}
     </div>

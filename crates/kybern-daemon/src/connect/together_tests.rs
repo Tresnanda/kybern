@@ -67,14 +67,14 @@ async fn app(node: &Node) -> Client {
     Client::connect(&Endpoint { url: node.ws_url(), token: node.state.bootstrap_token.clone() }).await.unwrap()
 }
 
-async fn grant(via: &Node, target: &str) -> Result<NetworkClientGrantResult, Problem> {
+async fn grant(via: &Node, target: &str) -> Result<NetworkClientGrantResult, Box<Problem>> {
     let mut app = local_on(via, &via.state.bootstrap_token).await;
     let answer = raw(&mut app, "network.client_grant", json!({ "machine_id": target, "device_id": "desktop" })).await;
     let read = |value: &Value| serde_json::from_value(value.clone()).unwrap_or_else(|_| panic!("{answer}"));
     if answer["error"].is_null() {
         Ok(read(&answer["result"]))
     } else {
-        Err(serde_json::from_value(answer["error"]["data"]["problem"].clone()).unwrap())
+        Err(Box::new(serde_json::from_value(answer["error"]["data"]["problem"].clone()).unwrap()))
     }
 }
 
@@ -127,7 +127,7 @@ async fn a_phone_waits_for_a_yes_and_is_out_when_its_token_is_revoked() {
     assert_eq!((status, &said["waiting"]), (202, &json!(true)));
     let shown = until(&a.state, "somebody asks", |status| !status.waiting.is_empty()).await;
     assert_eq!(json!(shown.waiting[0].code), said["code"], "both show the same code");
-    let yes = call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "pixel".into(), allow: true });
+    let yes = call::<ConnectDecide>(&a.state, ConnectDecideParams { device_id: "pixel".into(), allow: true, code: None });
     let (answer, yes) = tokio::join!(phone.request("GET", "/connect/session/wait", None, b""), yes);
     yes.unwrap();
     let (status, body) = answer.unwrap();
