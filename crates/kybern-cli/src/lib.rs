@@ -1,6 +1,7 @@
 mod accounts;
 mod acp;
 mod cleanup;
+mod connect;
 mod continue_on;
 mod coordinator;
 mod credentials;
@@ -483,6 +484,14 @@ enum Cmd {
     Machines {
         #[command(subcommand)]
         cmd: machines::MachinesCmd,
+    },
+    /// Reach this computer from anywhere: sign in with GitHub, in a browser on any computer.
+    Connect {
+        /// Your GitHub name, which answers beforehand whether it is you that signed in. Needed without a terminal.
+        #[arg(long = "as", value_name = "GITHUB_NAME")]
+        name: Option<String>,
+        #[command(subcommand)]
+        cmd: Option<connect::ConnectCmd>,
     },
     /// Give another machine a copy of a thread's work: a hand-off note, its branch and your uncommitted changes.
     Fork(fork::ForkArgs),
@@ -2442,6 +2451,7 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Spaces { cmd } => spaces::run(&client, cmd, json).await?,
         Cmd::Machines { cmd } => machines::run(&client, cmd, json).await?,
+        Cmd::Connect { cmd, name } => connect::run(&client, cmd, name, json).await?,
         Cmd::Fork(args) => fork::run(&client, args, json).await?,
         Cmd::Continue(args) => continue_on::run(&client, args, json).await?,
         Cmd::ContinueAbandon(args) => continue_on::abandon(&client, args, json).await?,
@@ -2511,7 +2521,7 @@ pub async fn run() -> Result<()> {
                             thread_id: None,
                             after_seq: None,
                             include_tool_output: None,
-                            gap_snapshot: None,
+                            ..Default::default()
                         })
                         .await?,
                 )
@@ -2556,7 +2566,7 @@ pub async fn run() -> Result<()> {
                             thread_id: Some(thread_id),
                             after_seq: None,
                             include_tool_output: None,
-                            gap_snapshot: None,
+                            ..Default::default()
                         })
                         .await?,
                 )
@@ -2784,7 +2794,7 @@ pub async fn run() -> Result<()> {
                     thread_id,
                     after_seq: after,
                     include_tool_output: None,
-                    gap_snapshot: None,
+                    ..Default::default()
                 })
                 .await?;
             render::watch(&client, sub.subscription_id, json).await?;

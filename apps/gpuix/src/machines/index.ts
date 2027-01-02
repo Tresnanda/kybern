@@ -12,6 +12,7 @@ import type { MachineConnectionStatus, MergedView } from '../../../../packages/k
 import { configDir, localProfile, readLegacyRegistry } from '../environments/registry.ts'
 import { readCredential, removeCredential, writeCredential } from '../environments/credentials.ts'
 import { ensureSshTunnel } from '../environments/ssh.ts'
+import type { RouteKind } from '../../../../packages/kybern-client/src/types.ts'
 import { MachineHub } from './hub.ts'
 import { fileCacheStorage, machineCredentials, migrateEnvironments, writeMachineRecords, type GpuixMachineRecord } from './store.ts'
 import { staleSelfRecords } from './staleSelf.ts'
@@ -77,6 +78,13 @@ export interface MachineRow {
   relayVia?: string
   version?: string
   error?: string
+  /** On the Kybern Connect account of this computer. */
+  connect?: boolean
+  /** The way this app reaches it now. */
+  route?: RouteKind
+  errorCode?: string
+  /** The code to compare while somebody has to allow this computer there. */
+  approvalCode?: string
   /** This app is connecting to it now. */
   connecting?: boolean
   /** This app reaches it, but the daemon of this computer has no session to it (`daemonLinkDown`). */
@@ -108,6 +116,10 @@ export function machineRows(h: MachineHub): MachineRow[] {
       ...(connection.relayVia ? { relayVia: connection.relayVia } : {}),
       ...(connection.info?.version ? { version: connection.info.version } : {}),
       ...(connection.error ? { error: connection.error.message } : {}),
+      ...(connection.error ? { errorCode: connection.error.code } : {}),
+      ...(connection.error?.approvalCode ? { approvalCode: connection.error.approvalCode } : {}),
+      ...(connection.record.connect ? { connect: true } : {}),
+      ...(connection.route ? { route: connection.route.kind } : {}),
       ...(connection.connecting ? { connecting: true } : {}),
     }
   })
@@ -121,6 +133,15 @@ export function useMachines(): MachineRow[] {
   const h = machineHub()
   const version = useSyncExternalStore(h.onMachinesChanged.bind(h), () => h.set.version)
   return useMemo(() => machineRows(h), [h, version])
+}
+
+/** The machines other machines can work with: send a file to, read the clipboard of, move a thread to. One that is only on the Connect account
+ *  is reached by this app alone, so nothing that goes from machine to machine is offered for it. */
+export const inNetwork = <T extends Pick<MachineRow, 'member' | 'connect'>>(rows: readonly T[]): T[] => rows.filter((row) => row.member || !row.connect)
+/** Whether the machine that keeps a thread can itself send to others. */
+export function sendsToMachines(machineId: string | undefined): boolean {
+  const record = machineId ? machineHub().set.connection(machineId)?.record : undefined
+  return !record?.connect || record.member
 }
 
 let glyphMemo: { version: number; glyphs: Map<string, MachineGlyph> } | undefined

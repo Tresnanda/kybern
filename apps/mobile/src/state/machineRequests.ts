@@ -4,6 +4,10 @@
 // header all come from that machine's client. This is the one place that builds such a request.
 import { assetPath } from "../../../../packages/kybern-client/src/responseImages";
 import { fetch as expoFetch } from "expo/fetch";
+import { File } from "expo-file-system";
+import { fileTooBig } from "../../../../packages/kybern-client/src/connect/errors";
+import { MAX_BODY } from "../../../../packages/kybern-client/src/connect/http";
+import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
 import type { KybernClient } from "../../../../packages/kybern-client/src/client";
 import type { MachinePage } from "../machines/hub";
 import type { MachineId } from "../../../../packages/kybern-client/src/types";
@@ -96,12 +100,16 @@ export async function uploadAsset(
   const client = ownerClient(owner) ?? hub.memberClient() ?? currentClient() ?? null;
   if (!client) throw new Error("Connect your computer, then attach the file again.");
   const request = client.request("/assets");
-  const response = await expoFetch(request.url, {
+  const headers = {
+    "content-type": meta.mimeType ?? "application/octet-stream",
+    "x-kybern-filename": encodeURIComponent(meta.name),
+  };
+  // Over Kybern Connect there is no address to post to: the file goes through the machine's channel.
+  const response = isConnectUrl(request.url) ? await client.fetch("/assets", { method: "POST", headers, body: await fileBytes(body), ...(meta.signal ? { signal: meta.signal } : {}) }) : await expoFetch(request.url, {
     method: "POST",
     headers: {
       ...request.headers,
-      "content-type": meta.mimeType ?? "application/octet-stream",
-      "x-kybern-filename": encodeURIComponent(meta.name),
+      ...headers,
     },
     body: body as never,
     ...(meta.signal ? { signal: meta.signal } : {}),
@@ -111,6 +119,13 @@ export async function uploadAsset(
   const after = ownerClient(owner) ?? hub.memberClient() ?? currentClient() ?? null;
   if (after !== client) throw new Error("The connected computer changed. Attach the file again.");
   return result;
+}
+
+async function fileBytes(body: Blob | { uri: string }): Promise<Uint8Array<ArrayBuffer>> {
+  const file = "arrayBuffer" in body ? body : new File(body.uri);
+  // Known up front: nothing is read into memory, or sent, for a file that is refused anyway.
+  if (file.size > MAX_BODY) throw fileTooBig();
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 /** A ticket page of a machine, loadable by a WebView. */

@@ -22,11 +22,16 @@ import {
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
-import { createNativeSocket } from "./nativeSocket";
+import { createConnectSocket, createNativeSocket } from "./nativeSocket";
 import { getRandomValues, randomUUID } from "expo-crypto";
 import { ItemCache } from "../../../../packages/kybern-client/src/itemCache";
 import { defaultTranscriptStore as itemStore } from "./transcriptDisk";
 import { MachineCache } from "../../../../packages/kybern-client/src/machineCache";
+import { ConnectClient } from "../../../../packages/kybern-client/src/connect/connect";
+import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
+import { nobleConnectCrypto } from "../machines/connectCrypto";
+import { connectStorage } from "../machines/connectStorage";
+import { SetPrimary } from "../machines/setPrimary";
 import { MachineHub } from "../machines/hub";
 import { machineCacheFile } from "../machines/cacheFile";
 import { computerOfRecord, routeUrl } from "../machines/records";
@@ -260,6 +265,8 @@ const prefetch = createPrefetchQueue({
   run: (id) => ensureThread(id, { prefetch: true }),
   skip: (id) => {
     if (threadListeners.has(id) || loads.has(id) || newChats.uncreated(id)) return true;
+    // Over Kybern Connect a thread that isn't shown falls behind at once: only the one under the finger is worth it.
+    if (id !== pressed && !followed(id)) return true;
     if (!threadConnection(id).open) return true;
     const listed = listedThread(id);
     const current = snapshots.get(id);
@@ -326,7 +333,43 @@ export async function warmLikelyThreads(): Promise<void> {
 export function warmThread(id: string) {
   if (!id) return;
   void restoreThread(id);
+  pressed = id;
   prefetch.bump(id);
+}
+let pressed: string | undefined;
+
+// ---- only what is on screen (Kybern Connect counts messages, docs/design/connect.md "What a client follows") ----
+
+/** Left the screen a moment ago: a step back and forth between two threads tells the machine nothing. */
+const LEAVE_MS = 1_000;
+let leaving: ReturnType<typeof setTimeout> | undefined;
+
+/** Whether every event of this thread arrives. Over Kybern Connect only those of the threads shown do. */
+function followed(id: string): boolean {
+  const machineId = cacheMachine(id);
+  return (machineId ? hub?.set.connection(machineId)?.client.follows(id) : undefined) ?? true;
+}
+/** Tell each machine which of its threads are on screen or being read; the copies of the others fall behind from here. */
+function followShown() {
+  if (!hub) return;
+  clearTimeout(leaving);
+  leaving = undefined;
+  const shown = new Map<MachineId, string[]>();
+  for (const id of new Set([...threadListeners.keys(), ...hydrating.keys()])) {
+    const machineId = id ? cacheMachine(id) : undefined;
+    if (machineId) shown.set(machineId, [...(shown.get(machineId) ?? []), id]);
+  }
+  for (const { record, client: machine } of hub.connections()) machine.showThreads(shown.get(record.machineId) ?? []);
+  for (const id of snapshots.keys()) if (!followed(id)) fallBehind(id);
+}
+function unfollowSoon() {
+  leaving ??= setTimeout(followShown, LEAVE_MS);
+}
+/** A whole copy whose thread's events no longer all arrive: it stays readable, and catches up from its cursor when shown. */
+function fallBehind(id: string) {
+  if (!snapshots.get(id)?.loaded || (snapshots.isStale(id) && !snapshots.canReplay(id))) return;
+  snapshots.invalidate(id);
+  restored.add(id);
 }
 /** Disk copies read for row previews per session at most, newest first, one at a time. */
 const BACKFILL_ROWS = 40;
@@ -496,6 +539,7 @@ export function useThreadValue<T>(
       const set = threadListeners.get(id) ?? new Set();
       set.add(fn);
       threadListeners.set(id, set);
+      if (set.size === 1) followShown();
       // A thread of another machine follows that machine's events from the moment it shows,
       // whether or not the computer the phone is at answers (#245).
       const owner = id ? remoteOwner(id) : undefined;
@@ -517,6 +561,7 @@ export function useThreadValue<T>(
         if (!set.size) {
           threadListeners.delete(id);
           if (id) linger.release(id);
+          unfollowSoon();
           trimSnapshots();
         }
       };
@@ -555,6 +600,27 @@ const randomId = () => {
   getRandomValues(bytes);
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
+// ---- Kybern Connect (`packages/kybern-client/src/connect`) ----
+
+let connectClient: ConnectClient | undefined;
+/** The phone's side of Kybern Connect: its account, and the encrypted channels to the machines on it. */
+export function phoneConnect(): ConnectClient {
+  connectClient ??= new ConnectClient({
+    storage: connectStorage(secureKv, fileStorage("kybern-connect.json")),
+    crypto: nobleConnectCrypto((bytes) => {
+      getRandomValues(bytes);
+    }),
+    device: { id: () => phoneDeviceId, name: phoneName(), os: Platform.OS },
+    socket: createConnectSocket,
+  });
+  return connectClient;
+}
+/** What the computers' lists call this phone. */
+function phoneName(): string {
+  const constants = (Platform as unknown as { constants?: { Model?: string; interfaceIdiom?: string } }).constants;
+  return constants?.Model ?? (Platform.OS === "ios" ? (constants?.interfaceIdiom === "pad" ? "iPad" : "iPhone") : "Phone");
+}
+
 /** This phone's id for `network.client_grant`, read at boot. */
 let phoneDeviceId = "kybern-mobile";
 /** Boot's read of the saved machines, handed to the hub's first load so the secure store is read once. */
@@ -589,6 +655,7 @@ export function machineHub(): MachineHub {
         getRandomValues(bytes);
       },
       socket: Platform.OS === "web" ? undefined : createNativeSocket,
+      ...(Platform.OS === "web" ? {} : { connect: phoneConnect() }),
       onRekey: (oldId, newId) => {
         // The daemon answered with its real id: the saved computer follows it.
         publish({
@@ -601,15 +668,47 @@ export function machineHub(): MachineHub {
     hub.subscribe(() => syncRemoteApprovals());
     hub.onHomeChange(() => homeMoved());
     hub.set.onChange((event) => {
+      // A machine opened, perhaps on another route: whether its threads are followed changes with that.
+      if (event.type === "status") followShown();
       if (event.type === "status" || event.type === "records") syncHomeStatus();
+      if (event.type === "records") syncAccountMachines();
     });
   }
   return hub;
+}
+/**
+ * The machines of the Connect account are computers the phone can be at, like paired ones. The first one becomes the
+ * computer the phone works through; the one it is at changes hands when it joins or leaves the account, because then
+ * the machine set dials it, or the phone does.
+ */
+function syncAccountMachines() {
+  if (!hub || !state.ready) return;
+  const records = new Map(hub.connections().map((connection) => [connection.record.machineId, connection.record]));
+  const environments = state.environments.filter((e) => !isConnectUrl(e.url) || records.get(e.id)?.connect);
+  for (const record of records.values()) {
+    const computer = record.connect && !environments.some((e) => e.id === record.machineId) ? computerOfRecord(record, undefined) : undefined;
+    if (computer) environments.push(computer);
+  }
+  const same = environments.length === state.environments.length && environments.every((e, i) => e === state.environments[i]);
+  if (!same) {
+    // A machine that left the account takes its transcripts with it, as a removed one does.
+    for (const gone of state.environments) if (!environments.some((e) => e.id === gone.id)) forgetCopies(gone.id, environments.length > 0);
+    publish({ environments });
+  }
+  const active = state.activeId && environments.some((e) => e.id === state.activeId) ? state.activeId : (environments[0]?.id ?? null);
+  const managed = !!active && !!records.get(active)?.connect;
+  if (active === state.activeId && (!active || managed === client instanceof SetPrimary)) return;
+  // Not inside the set's own change: it may still be working through its list.
+  queueMicrotask(() => {
+    if (state.activeId !== active || managed !== client instanceof SetPrimary) connect(active);
+  });
 }
 /** Tests: forget the hub so the next use builds a fresh one. */
 export function resetMachineHub() {
   hub?.dispose();
   hub = undefined;
+  connectClient?.dispose();
+  connectClient = undefined;
 }
 /** The merged projects and threads of every machine. */
 export function useMachineView() {
@@ -1059,6 +1158,7 @@ export async function boot() {
     const reading = loadMachines(secureKv);
     savedRead = reading;
     const hubLoad = machineHub().set.load().catch(() => {});
+    if (Platform.OS !== "web") void phoneConnect().load().catch(() => {});
     const [device, saved] = await Promise.all([loadDeviceId(secureKv, randomId), reading]);
     phoneDeviceId = device;
     const credentials = machineCredentials(secureKv);
@@ -1072,6 +1172,7 @@ export async function boot() {
     publish({ environments, activeId: environments.some((e) => e.id === saved.activeId) ? saved.activeId : null });
     publish({ ready: true });
     if (state.activeId) connect(state.activeId);
+    syncAccountMachines();
   } catch {
     publish({
       ready: true,
@@ -1082,9 +1183,12 @@ export async function boot() {
     if (next === "active") {
       // Sockets rarely survive a trip to the background. Reconnect at once and keep everything on screen; the
       // grace (`reconnectGrace.ts`) keeps "offline" away unless the machine really does not come back.
+      connectClient?.resume();
       void hub?.foreground().catch(() => {});
       void client?.checkConnection({ resume: true });
     } else {
+      // Every message over Connect counts against the day's allowance: nothing streams to a phone nobody looks at.
+      if (next === "background") connectClient?.suspend();
       cacheFile?.flush();
       listCache().flush();
       rowFacts().flush();
@@ -1214,16 +1318,9 @@ export async function pairEnvironment(
     );
   }
 }
-/** Forget a machine on this phone: its token, cached lists and record. The computer itself is untouched. */
-export async function removeMachine(id: string) {
-  const environments = state.environments.filter((e) => e.id !== id);
-  const wasActive = state.activeId === id;
-  const next = wasActive ? (environments[0]?.id ?? null) : state.activeId;
-  if (wasActive) connect(null);
-  publish({ environments });
-  await machineHub().removeMachine(id);
-  // Its transcripts and lists leave the phone with it; forgetting the last machine leaves nothing behind.
-  if (environments.length) {
+/** A machine's transcripts and lists leave the phone with it; forgetting the last machine leaves nothing behind. */
+function forgetCopies(id: string, others: boolean) {
+  if (others) {
     void transcriptDisk()?.wipeMachine(id);
     listCache().wipeMachine(id);
     rowFacts().wipeMachine(id);
@@ -1232,9 +1329,19 @@ export async function removeMachine(id: string) {
     listCache().clear();
     rowFacts().clear();
   }
-  for (const key of [...diskSeqs.keys()]) if (!environments.length || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
+  for (const key of [...diskSeqs.keys()]) if (!others || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
   // Notes kept in memory for a quick reopen (`noteSession.ts`) go with it.
   savedNotes.clear();
+}
+/** Forget a machine on this phone: its token, cached lists and record. The computer itself is untouched. */
+export async function removeMachine(id: string) {
+  const environments = state.environments.filter((e) => e.id !== id);
+  const wasActive = state.activeId === id;
+  const next = wasActive ? (environments[0]?.id ?? null) : state.activeId;
+  if (wasActive) connect(null);
+  publish({ environments });
+  await machineHub().removeMachine(id);
+  forgetCopies(id, environments.length > 0);
   if (wasActive) {
     await saveActive(secureKv, next);
     connect(next);
@@ -1275,6 +1382,8 @@ export function connect(id: string | null) {
   historyLoads.clear();
   hydrating.clear();
   restored.clear();
+  clearTimeout(leaving);
+  leaving = undefined;
   closeResumes();
   listCursor = undefined;
   if (state.activeId !== id) resumable.clear();
@@ -1306,11 +1415,11 @@ export function connect(id: string | null) {
   const thisGeneration = generation;
   let appliedDefaults = false;
   let earlyRead = false;
-  const next = new KybernClient(env, {
+  const machines = machineHub();
+  const next = machines.setClient(env.id) ?? new KybernClient(env, {
     createSocket: Platform.OS === "web" ? undefined : createNativeSocket,
   });
   client = next;
-  const machines = machineHub();
   void machines.beginPrimary(next, { machineId: env.id, name: env.name, url: env.url }).catch(() => {});
   // Empty until the first refresh answers: the set keeps the machine's cached lists until then (#245).
   machines.setPrimaryLists(next, () => ({ projects: state.projects, threads: state.threads, activity: state.activity }), { ready: false });
@@ -1336,6 +1445,8 @@ export function connect(id: string | null) {
   next.onStatus((status, detail) => {
     if (generation !== thisGeneration) return;
     pairedDetail = status === "open" ? null : (detail ?? null);
+    // Before its first event: what this connection sends depends on the way it goes.
+    if (status === "open") followShown();
     hub?.observePrimary();
     // While a member serves as home the screens keep its status and no "can't reach" detail.
     publish({ pairedStatus: status, status: homeStatusNow(), error: status === "open" || hub?.awayHomeId ? null : pairedDetail });
@@ -1365,6 +1476,7 @@ export function connect(id: string | null) {
     {},
     (event) => {
       if (generation !== thisGeneration) return;
+      if (!followed(event.thread_id)) fallBehind(event.thread_id);
       hydrating.get(event.thread_id)?.push(event);
       historyLoads.get(event.thread_id)?.events.push(event);
       const snapshot = snapshots.get(event.thread_id);
@@ -1498,7 +1610,8 @@ let offFailoverWatch: (() => void) | undefined;
  * (verified as that computer by the machine set first), and move the saved computer to the first that opens.
  */
 function tryOtherAddresses(thisGeneration: number, env: Environment, current: KybernClient) {
-  if (generation !== thisGeneration || client !== current || !hub) return;
+  // A machine the set dials is moved between its addresses by the set.
+  if (generation !== thisGeneration || client !== current || !hub || current instanceof SetPrimary) return;
   const now = Date.now();
   if (!shouldTryOtherAddresses({ status: current.status, failure: current.failure, downSince: failover.downSince, lastTry: failover.lastTry, trying: failover.trying, now })) return;
   const round = failover;
@@ -1792,6 +1905,7 @@ function ensureRemoteEvents(machineId: MachineId) {
       (event) => {
         if (generation !== thisGeneration) return;
         eventHooks.forEach((tap) => tap(event, machineId));
+        if (!followed(event.thread_id)) fallBehind(event.thread_id);
         hydrating.get(event.thread_id)?.push(event);
         historyLoads.get(event.thread_id)?.events.push(event);
         const snapshot = snapshots.get(event.thread_id);
@@ -1834,6 +1948,8 @@ export async function loadThread(id: string, options: { prefetch?: boolean } = {
   let superseded = false;
   const buffer: ThreadEvent[] = [];
   hydrating.set(id, buffer);
+  // Before it is read, so that nothing is missing between what is read and what follows.
+  if (!threadListeners.has(id)) followShown();
   const previous = snapshots.get(id);
   // Reconnects retain already loaded history. Large, fully browsed threads use
   // the legacy full snapshot instead of dropping the user's reading position.
@@ -1869,6 +1985,7 @@ export async function loadThread(id: string, options: { prefetch?: boolean } = {
       if (epoch === generation) {
         loads.delete(id);
         hydrating.delete(id);
+        if (!threadListeners.has(id)) unfollowSoon();
         trimSnapshots();
         // A reconnect may have acknowledged a new subscription while this old
         // request was pending. Catch up once more without clearing visible rows.
@@ -1913,6 +2030,7 @@ function rememberOwner(threadId: string, machineId: MachineId) {
   if (!hub) return;
   hub.rememberThreadOwner(threadId, machineId);
   locateMisses.delete(threadId);
+  followShown();
   // Screens re-read the thread's connection (`useThreadLive`) and load it from its machine.
   publish({});
 }
@@ -2030,6 +2148,8 @@ function resumeThread(id: string): Promise<void> {
   const revision = snapshots.revision(id);
   const buffer: ThreadEvent[] = [];
   hydrating.set(id, buffer);
+  // Before it is read, so that nothing is missing between what is read and what follows.
+  if (!threadListeners.has(id)) followShown();
   const request = new Promise<void>((resolve, reject) => {
     let done = false;
     let subscription: { unsubscribe(): void } | undefined;
@@ -2076,6 +2196,7 @@ function resumeThread(id: string): Promise<void> {
     if (epoch !== generation) return;
     loads.delete(id);
     hydrating.delete(id);
+    if (!threadListeners.has(id)) unfollowSoon();
     trimSnapshots();
   });
   loads.set(id, request);

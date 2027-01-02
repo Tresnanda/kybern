@@ -20,6 +20,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { replyPlainText } from "../src/kui/plainText";
 import { setRowPlainText } from "../src/state/rowFacts";
 import { boot } from "../src/state/runtime";
+import { startAppUpdates } from "../src/state/useAppUpdates";
 import {
   hydrateLayout,
   SIDEBAR_MAX_WIDTH,
@@ -43,6 +44,7 @@ import { DialogHost } from "../src/ui/Alert";
 import { FontGate } from "../src/ui/fonts";
 import { sheetOptions } from "../src/ui/Sheet";
 import { ToastHost } from "../src/ui/Toast";
+import { ConnectRequests } from "../src/features/connect/ConnectCards";
 import { PreviewRequests } from "../src/features/Preview";
 
 // A sheet opened from a deep link still needs a destination to dismiss to.
@@ -219,6 +221,7 @@ function Navigation() {
     setRowPlainText(replyPlainText);
     void boot();
     hydrateLayout();
+    return startAppUpdates();
   }, []);
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);
@@ -297,7 +300,7 @@ function Navigation() {
         <Stack.Screen
           name="connect"
           options={{
-            title: "Connect a computer",
+            title: "",
             ...(Platform.OS === "android" ? sheet : { presentation: "modal" as const }),
           }}
         />
@@ -333,7 +336,12 @@ function Navigation() {
         />
         <Stack.Screen name="artifact" options={page({ title: "Artifact" }, withHeader)} />
         <Stack.Screen name="visual" options={{ title: "Visual", presentation: "fullScreenModal" }} />
-        <Stack.Screen name="scan-pairing" options={page({ title: "Scan QR code" }, withHeader)} />
+        <Stack.Screen name="sign-in" options={page({ headerShown: false })} />
+        <Stack.Screen name="c" options={page({ headerShown: false })} />
+        {/* The browser hands over to it, and under it is often the page that waits for the browser: it stands there at once. */}
+        <Stack.Screen name="back" options={ANDROID ? page({ headerShown: false }, pushOptions({ reduced, instant: true })) : { headerShown: false, animation: "none" }} />
+        <Stack.Screen name="connect-device" options={{ title: "Device", ...smallSheet }} />
+        <Stack.Screen name="scan-pairing" options={page({ title: "" }, withHeader)} />
         <Stack.Screen
           name="project-picker"
           options={{
@@ -427,6 +435,7 @@ function Navigation() {
       </Shell>
       </NavigationTheme>
       <PreviewRequests />
+      <ConnectRequests />
       <ToastHost />
       <DialogHost />
     </View>

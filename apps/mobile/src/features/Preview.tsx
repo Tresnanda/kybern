@@ -15,7 +15,8 @@ import {
 import type { PreviewServer } from "../state/protocol";
 import { closePreview, openPreview, type PreviewPage } from "../state/previews";
 import { onPreviewRequested, usePreviewRequest } from "../state/previewRequests";
-import { errorText, getState, knownThread, rpc, useApp } from "../state/runtime";
+import { useOverConnect } from "../state/connectBlock";
+import { errorText, getState, knownThread, rpc, useApp, useThreadConnection } from "../state/runtime";
 import { useLayout } from "../state/layout";
 import { showToast } from "../ui/Toast";
 import { MenuButton, type MenuItem } from "../ui/ActionMenu";
@@ -34,6 +35,8 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
   const app = useApp();
   const { colors } = useTheme();
   const sandbox = !!knownThread(threadId)?.sandbox;
+  const machine = useThreadConnection(threadId);
+  const overConnect = useOverConnect(machine.machineId);
   const [address, setAddress] = useState(initialTarget ?? "");
   const [page, setPage] = useState<PreviewPage | null>(null);
   const [opening, setOpening] = useState(false);
@@ -139,6 +142,7 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
     </View>
   );
 
+  if (overConnect && !page) return <PreviewAway machine={machine.name} />;
   if (!page)
     return (
       <View style={{ flex: 1 }}>
@@ -254,6 +258,13 @@ export function PreviewPane({ threadId, initialTarget }: { threadId: string; ini
     </View>
   );
 }
+
+/** A web view needs an address, and Kybern Connect has none to give. The pane fills by itself once there is one. */
+export const PreviewAway = ({ machine }: { machine: string }) => (
+  <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+    <Empty icon="globe" title="Live previews need the same network" detail={`Join the same Wi-Fi as ${machine}, or use Tailscale on both.`} />
+  </ScrollView>
+);
 
 /**
  * Mounted once in the root layout: a page an agent opens shows in the inspector when its

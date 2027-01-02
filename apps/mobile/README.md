@@ -32,7 +32,7 @@ For a standalone simulator build without Metro:
 pnpm exec expo run:ios --configuration Release --device
 ```
 
-Connect using a pairing invitation from the desktop environment menu or an access
+Connect using a pairing invitation from the desktop (Settings → Machines → Add phone → Add without GitHub) or an access
 token. `kybern://pair?...` invitations fill the connection sheet. Pairing credentials are saved in device secure storage as soon as the invitation
 is redeemed, so a failed live connection can be retried from Settings → Machines.
 Every live connection verifies the daemon identity before exposing its data.
@@ -106,6 +106,45 @@ each machine's last lists for "Offline · last seen".
   touches it, and pin and archive show before the machine answers.
 - Screen: Settings → Machines (`app/machines.tsx`): status, Pause, Remove (forget on this
   phone, remove from the network, lost or stolen), Found on your tailnet · Add, Add by code.
+
+## Kybern Connect
+
+The way to a machine that no address reaches. The contract is [docs/design/connect.md](../../docs/design/connect.md); the
+channel, the service's calls and the route are in `packages/kybern-client/src/connect`, without dependencies. The phone adds:
+
+- `src/machines/connectCrypto.ts`: the primitives, on `@noble`. `connectStorage.ts`: the keys in SecureStore
+  (`kybern.ink.connect.keys`, this device only), the account and its directory in `kybern-connect.json`.
+- `phoneConnect()` in `state/runtime.ts` is the one client; the machine set has it as its last route. Its sockets close
+  when the app goes to the background.
+- `state/connectAccount.ts` is what screens call: the sign-in with its steps (`useSignIn`), the scanned or opened link
+  (`handConnectLink`, `joinByLink`) and the account's directory. `connectStatus.ts` follows what each computer says
+  (`connect.status`): devices that wait, devices that just signed in, the approval switch. `connectBlock.ts` is why a
+  machine doesn't let this phone in, as a problem with its button.
+- Screens: `features/connect`. `firstScreenModel.ts` decides what stands in Home's place while no computer lets the phone
+  in; `Stage.tsx` is the page they share, on waves drawn by `scripts/connect-waves.py`. `/sign-in`, `/c` and `/back` use it too.
+  Settings → Kybern Connect is `features/settings/Connect.tsx`, and `ConnectCards.tsx` has the cards on Home.
+- `https://connect.usekybern.dev/c#…` opens the app (an intent filter in `app.json`, so a native build). What is behind
+  `#` is secret: `app/+native-intent.ts` keeps it in memory and sends the router to `/c` without it.
+- After GitHub the browser opens the app with `…/c/back?…`, which goes the same way to `/back` (`app/back.tsx`).
+  `state/connectReturn.ts` gives it to `phoneConnect().returned` and says what came of it. Anybody can send such a link, so
+  one that isn't this phone's own changes nothing. Android starts an app it ended with the link of the last time: which
+  ones had their answer is in `kybern-connect-returns.json`. `plugins/withAndroidLateLink.js` keeps the link that brings such an
+  app back, which Expo drops. A new sign-in from `/back` goes on in that page: the browser opens at once, and a change of
+  pages would stand still behind it and go on when the app is back.
+- To try the link without the released certificate: `adb shell pm set-app-links --package dev.kybern.mobile 1
+  connect.usekybern.dev`. Without it the browser stays on its page, whose button opens the app.
+- Live previews and live visuals need an address, which Connect has none of: `useOverConnect` tells a screen to say so.
+- `EXPO_PUBLIC_KYBERN_CONNECT_URL` names another service for a build, as `KYBERN_CONNECT_URL` does for the daemon. To try
+  it on an emulator: `node services/connect/local/serve.mjs`, `adb reverse tcp:8787 tcp:8787`, and the same for the port
+  of the pretend GitHub that it prints.
+- A computer on the account is dialed by the machine set, also when it is the one the phone is at
+  (`src/machines/setPrimary.ts`), so it moves between its address and Connect by itself.
+- Requests over Connect have a `connect://<machine>/…` address. Only `client.fetch` and `loadToFile`
+  (`state/assetFile.ts`) know it: show a machine's picture with `AuthedImage`, never with a plain `Image`.
+- Every message counts against a daily allowance. Don't poll, and tell the machine what is on screen (`followShown` in
+  `state/runtime.ts`): it sends those threads in full and of the others what lists show.
+
+`pnpm test:e2e` in `services/connect` runs the machine set and this app's runtime against real daemons and the real service.
 
 ## Workflows
 
@@ -552,18 +591,28 @@ Run these commands from `apps/mobile`:
 ```sh
 # Installable Android development app (connects to Metro):
 npx eas-cli@latest build --platform android --profile development
-# Android APK that runs without Metro:
+# Android APK that runs without Metro, for the Dev track or for Stable:
+npx eas-cli@latest build --platform android --profile dev
 npx eas-cli@latest build --platform android --profile preview
 # iOS simulator development app:
 npx eas-cli@latest build --platform ios --profile development-simulator
 # Store builds:
 npx eas-cli@latest build --platform all --profile production
-# Compatible JavaScript update for installed preview builds:
-npx eas-cli@latest update --channel preview --environment preview --platform android --message "Describe the fix"
+# Compatible JavaScript update, to the Dev track first:
+npx eas-cli@latest update --channel dev --environment preview --platform android --message "Describe the fix"
 ```
 
-Mobile 0.1.1 includes EAS Update. Preview and production builds use their matching
-channels; runtime compatibility uses the native fingerprint. Native dependencies,
+Settings → App updates chooses the update track: Stable is the channel `preview`
+(every install from before 0.4.0 follows it, so it keeps that name), Dev the
+channel `dev`. The channel in the build is only the default. The person's choice is
+the channel override expo-updates keeps, so it outlives a new APK, and
+`patches/expo-updates@58.0.23.patch` keeps the update inside the APK startable on
+both. New native parts need a new APK: the app reads its track's `kybern.json`,
+which `scripts/app-file.mjs` writes. How an update and an APK get to Dev and then
+to Stable is in [RELEASING.md](../../RELEASING.md#the-phone-app).
+
+Production builds use their own channel; runtime compatibility uses the native
+fingerprint, which is the same for builds of both tracks from one commit. Native dependencies,
 plugins, and configuration changes need a new binary. Do not override the
 fingerprint to force incompatible updates. APKs built before OTA was enabled need
 one new install. Updates download on launch without blocking startup and apply on

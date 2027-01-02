@@ -39,7 +39,15 @@ import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
 import { useLayout } from "../src/state/layout";
 import { Brand } from "../src/ui/Brand";
-import { Button, Icon, T, Tap, styles } from "../src/ui/primitives";
+import { AppFileCard } from "../src/features/AppFile";
+import { ConnectCards } from "../src/features/connect/ConnectCards";
+import { firstScreen } from "../src/features/connect/firstScreenModel";
+import { FirstScreenView, tryAgain } from "../src/features/connect/FirstScreen";
+import { useConnectDirectory, useConnectKnown, useConnectRemoved } from "../src/state/connectAccount";
+import { useAnyConnectBlock } from "../src/state/connectBlock";
+import type { ProblemModel } from "../src/state/problems";
+import { useLists } from "../src/state/useLists";
+import { Button, ErrorBanner, Icon, T, Tap, styles } from "../src/ui/primitives";
 import { FloatingHeader, GlassButtonGroup, GlassCircleButton, HEADER_ROW, ProgressiveEdge } from "../src/ui/glass";
 import { useTheme } from "../src/ui/theme";
 import { useSendTransition } from "../src/components/liquid/SendTransition";
@@ -102,7 +110,28 @@ const EDGE_CLEAR_AT = 0.5;
 /** Room between Home's last content and the composer card once scrolled to the end. */
 const DOCK_CLEARANCE = 16;
 
+/** Home, or the page that gets a computer while there is none that lets this phone in. */
 export default function Home() {
+  const app = useApp();
+  const view = useMachineView();
+  const { projects, threads } = useLists(null);
+  const { reachable } = homeReach(app.status, view.machines, usePrimaryPhase());
+  const known = useConnectKnown() && app.ready;
+  const block = useAnyConnectBlock(app.activeId);
+  const screen = firstScreen({
+    known,
+    hasComputer: !!app.activeId || app.environments.length > 0,
+    signedIn: !!useConnectDirectory(),
+    removed: useConnectRemoved(),
+    // A computer that answers, or one that is on its way: only a real refusal takes Home's place.
+    reachable: app.status === "open" || (reachable && !block),
+    hasCopies: projects.length > 0 || threads.length > 0,
+    ...(block ? { problem: block.problem } : {}),
+  });
+  return screen === "home" ? <HomePage block={block?.problem} /> : <FirstScreenView screen={screen} problem={block?.problem} machine={block?.name} code={block?.code} />;
+}
+
+function HomePage({ block }: { block?: ProblemModel }) {
   const app = useApp();
   // Every linked machine's threads in the active space: the bento counts these, and Activity lists the same (`useSpaceLive`).
   const { lists, spaceProjects, live, isWorking } = useSpaceLive();
@@ -373,22 +402,6 @@ export default function Home() {
             threadId={outgoing.threadId}
             provisional
           />
-        ) : !app.activeId ? (
-          // Never paired: the welcome, and the one way forward.
-          <View style={{ flex: 1, justifyContent: "center", paddingBottom: 16 }}>
-            <View style={{ marginBottom: 24 }}>
-              <Brand size={52} />
-            </View>
-            <T variant="display">What are we{`\n`}building?</T>
-            <T tone="secondary" style={{ marginTop: 18, maxWidth: 300 }}>
-              Work with your coding agents from anywhere.
-            </T>
-            <View style={{ marginTop: 30, alignSelf: "flex-start" }}>
-              <Button onPress={() => router.push("/connect")} icon="arrow.right">
-                Connect your computer
-              </Button>
-            </View>
-          </View>
         ) : (
           <View>
             {/* The mark, the bold greeting and one caption line. */}
@@ -398,6 +411,11 @@ export default function Home() {
             <T variant="largeTitle" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
               {greeting(new Date(now))}
             </T>
+            {!reachable && !reconnecting && block ? (
+              <View style={{ marginTop: 8 }}>
+                <ErrorBanner error={block} onRetry={tryAgain} />
+              </View>
+            ) : (
             <T variant="footnote" tone="secondary" style={{ marginTop: 6 }}>
               {reachable
                 ? homeCaption(new Date(now), counts, tasksToDo(spaceTasks))
@@ -405,7 +423,8 @@ export default function Home() {
                   ? `Reconnecting to ${activeEnvironment()?.name ?? "your computer"}…`
                   : `${activeEnvironment()?.name ?? "Your computer"} is offline. Your threads are safe; Kybern reconnects when it's back.`}
             </T>
-            {!reachable && !reconnecting ? (
+            )}
+            {!reachable && !reconnecting && !block ? (
               <View style={{ marginTop: 16, alignSelf: "flex-start" }}>
                 <Button size="medium" onPress={() => router.push("/settings")} icon="arrow.right">
                   Check connection
@@ -413,6 +432,8 @@ export default function Home() {
               </View>
             ) : null}
             <View style={{ marginTop: 24 }}>
+              <ConnectCards />
+              <AppFileCard />
               <HomeBento bento={bento} onOpen={openColumn} />
             </View>
             <SectionHeader

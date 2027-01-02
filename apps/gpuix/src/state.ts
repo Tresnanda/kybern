@@ -341,8 +341,22 @@ const linger = createLinger({
   },
 })
 const isShown = (key: string) => [...panes.values()].some(p => p.selectedId && paneSessionKey(p) === key)
+/** Over Kybern Connect, which counts messages, a thread no pane of this window shows stays subscribed only this long: a step back and forth costs nothing. */
+const UNFOLLOW_MS = 1_000
+const unfollowed = (session: Session) => sessionClient(session)?.follows?.(session.threadId) === false
+let unfollowing: ReturnType<typeof setTimeout> | undefined
+/** Hidden threads of a machine that is on that route now end; their copies catch up from their cursor when they are opened. */
+function unfollowHidden() {
+  clearTimeout(unfollowing)
+  unfollowing = undefined
+  for (const [key, session] of [...sessions]) if (!isShown(key) && unfollowed(session)) { linger.hold(key); dropSession(key) }
+}
+function unfollowSoon() {
+  if (!unfollowing && [...sessions].some(([key, session]) => !isShown(key) && unfollowed(session))) unfollowing = setTimeout(unfollowHidden, UNFOLLOW_MS)
+}
 function releaseUnused() {
   const hidden: string[] = []
+  unfollowSoon()
   for (const [key, session] of [...sessions]) if (!isShown(key)) {
     // One that never drew the daemon's content (left before it loaded) is not worth keeping.
     if (!session.stream?.fresh) { linger.hold(key); dropSession(key); continue }
@@ -398,6 +412,10 @@ const prefetch = createThreadPrefetch({
   hasSession: (key) => sessions.has(key),
 })
 const PREFETCH_AFTER_LAUNCH_MS = 1500
+/** Over Kybern Connect only the thread under the pointer is worth fetching ahead. */
+function countsMessages(machineId: MachineId, id: ThreadId) {
+  try { return machineHub().clientFor(machineId).follows?.(id) === false } catch { return false }
+}
 /** Fetch a thread's first page ahead of a click (a hovered sidebar row). */
 export function prefetchThread(id: ThreadId, machineId?: MachineId) {
   if (process.env.KYBERN_THREAD_PREFETCH !== '0') prefetch.hover(id, machineOfThreadId(id, machineId))
@@ -408,7 +426,7 @@ let prefetchSettled = false
 /** The sidebar's rows on screen are fetched ahead: at most 6, two at a time, never before launch settled. */
 export function prefetchVisible(threads: readonly StateThread[]) {
   visibleRows = threads
-  if (prefetchSettled && process.env.KYBERN_THREAD_PREFETCH !== '0') prefetch.top(threads.filter(t => t.status !== 'archived'))
+  if (prefetchSettled && process.env.KYBERN_THREAD_PREFETCH !== '0') prefetch.top(threads.filter(t => t.status !== 'archived' && !(t.machineId && countsMessages(t.machineId, t.id))))
 }
 export function closePaneState(id: string) {
   if (panes.size <= 1 || !panes.has(id)) return
@@ -692,6 +710,8 @@ function watchMachines() {
     if (several && !viewStop) viewStop = hub.subscribe(remoteChanged)
     if (!several && viewStop) { viewStop(); viewStop = undefined }
     remoteChanged()
+    // A machine may have moved to Kybern Connect with threads still open behind the scenes.
+    unfollowSoon()
   }
   if (!machinesStop) {
     const stops = [hub.onMachinesChanged(sync), remoteChildStore.subscribe(remoteChanged), remoteDelegationStore.subscribe(remoteChanged)]

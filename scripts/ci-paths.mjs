@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 // scripts/check-release-ci.mjs, requires them) and changes to CI itself run them.
 // `engine` rebuilds the desktop's block engine with a 190 MB toolchain, so it runs only when the module or what it is
 // built from changed (or when the changes are unknown), never for its own sake on a full run.
-const all = { rust: true, release: true, gpuix: true, engine: true, full: false }
+const all = { rust: true, release: true, gpuix: true, engine: true, connect: true, e2e: true, full: false }
 const everything = { ...all, engine: false, full: true }
 const self = /^(\.github\/(workflows\/ci\.yml|actions\/setup-pnpm-apps\/)|scripts\/ci-paths\.(mjs|test\.mjs)$)/
 const paths = {
@@ -17,6 +17,9 @@ const paths = {
   engine: /^(apps\/gpuix\/src\/ui\/engine\/wasm\/|apps\/mobile\/modules\/kybern-ui-sandbox\/(cpp|vendor)\/)/,
   // The desktop's block engine is built from the phone's sandbox core: its tests fail when the two drift apart.
   gpuix: /^(apps\/gpuix\/|apps\/mobile\/modules\/kybern-ui-sandbox\/|packages\/|scripts\/ui-redteam\/|assets\/release-background\.png$|fixtures\/|crates\/kybern-daemon\/src\/visuals\/)/,
+  connect: /^services\/connect\//,
+  // Kybern Connect from end to end: the service, the daemon and all it is built from, the shared client, and the phone's runtime.
+  e2e: /^(services\/connect\/|crates\/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.cargo\/|packages\/kybern-client\/|apps\/mobile\/(src\/(state|machines)\/|tests\/native-mocks\.mjs$))/,
 }
 
 export function affectedJobs(files) {
@@ -108,7 +111,7 @@ export function selectJobs(eventName, event, repository, run = command) {
 // A job that only runs when its group does, so its success says that the group passed.
 const proof = {
   rust: 'test (ubuntu-24.04, daemon)', release: 'release checks', gpuix: 'gpuix (typecheck + test)',
-  engine: 'ui engine (reproduce)', full: 'test (macos-15, daemon)',
+  engine: 'ui engine (reproduce)', connect: 'connect (workerd)', e2e: 'connect (end to end)', full: 'test (macos-15, daemon)',
 }
 
 // The groups that already passed for exactly this code. A successful CI run leaves an artifact named after the git tree
@@ -147,10 +150,10 @@ export function withoutPassed(eventName, jobs, passed) {
   return left.rust ? { ...left, full: jobs.full } : left
 }
 
-// A draft runs no Rust jobs: marking it ready does.
+// A draft runs no Rust jobs, nor the one that builds the daemon for Connect: marking it ready does.
 export function planJobs(eventName, event, repository, tree, run = command) {
   const jobs = selectJobs(eventName, event, repository, run)
-  if (eventName === 'pull_request' && event.pull_request?.draft === true) Object.assign(jobs, { rust: false, full: false })
+  if (eventName === 'pull_request' && event.pull_request?.draft === true) Object.assign(jobs, { rust: false, e2e: false, full: false })
   return withoutPassed(eventName, jobs, passedJobs(tree, repository, run))
 }
 

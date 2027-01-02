@@ -5,7 +5,6 @@ import { parsePairingInvitation } from "../src/state/protocol";
 import { addEnvironment, pairEnvironment, problemFor } from "../src/state/runtime";
 import type { ProblemModel } from "../src/state/problems";
 import type { ErrorValue } from "../src/ui/Problem";
-import { Brand } from "../src/ui/Brand";
 import {
   Button,
   ErrorBanner,
@@ -86,15 +85,13 @@ export default function Connect() {
           ),
         }}
       />
-      <View style={{ paddingTop: 22, gap: 16, paddingBottom: 32 }}>
-        <Brand size={45} />
-        <T variant="title">Connect your computer.</T>
-        <T tone="secondary">
-          Open Kybern on your computer, choose its environment menu, then create
-          a pairing invitation.
-        </T>
-      </View>
-      <View style={{ gap: 22 }}>
+      <View style={{ gap: 22, paddingTop: 8 }}>
+        <View style={{ gap: 8 }}>
+          <T variant="title" accessibilityRole="header">
+            Pair a computer
+          </T>
+          <T tone="secondary">On your computer, choose Add phone in Kybern’s Settings, then Add without GitHub.</T>
+        </View>
         <Button
           icon="qrcode.viewfinder"
           onPress={() => router.push("/scan-pairing")}
@@ -147,10 +144,6 @@ export default function Connect() {
         >
           Connect computer
         </Button>
-        <T variant="caption" tone="secondary">
-          Use the address from your pairing invitation. For connections away
-          from home, keep both devices on the same Tailscale network.
-        </T>
         <Tap
           label={advanced ? "Use a pairing code" : "Use an access token"}
           onPress={() => {

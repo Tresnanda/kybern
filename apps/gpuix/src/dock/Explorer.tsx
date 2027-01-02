@@ -20,12 +20,12 @@ import { toast } from '../shell/toasts.tsx'
 import { N } from '../nav/glyphs.ts'
 import { ContextMenu, Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
 import { sendTargets } from '../../../../packages/kybern-client/src/machineUtilities.ts'
-import { useMachines } from '../machines/index.ts'
+import { inNetwork, sendsToMachines, useMachines } from '../machines/index.ts'
 import { sendPath } from '../machines/utilities.ts'
 import { IconButton } from '../kit/IconButton.tsx'
 import { SearchField } from '../kit/SearchField.tsx'
 import { Button } from '../kit/Button.tsx'
-import { callThread, ownProjectId, threadClientOrNull, useApp } from '../state.ts'
+import { callThread, machineOfThreadId, ownProjectId, threadClientOrNull, useApp } from '../state.ts'
 import { cachedMarkdownTheme } from '../transcript/kit.tsx'
 import { copyText } from '../transcript/store.ts'
 import { FONT_MONO } from '../theme.ts'
@@ -367,8 +367,8 @@ export const FileViewer = memo(function FileViewer({ projectId, threadId, path, 
 
 /** "Send to…" (U1): the other machines, an offline one still selectable. Nothing renders with a single machine. */
 function SendToMenu({ thread, path, separated = false }: { thread?: { id: string; project_id: string; ownProjectId?: string }; path: string; separated?: boolean }) {
-  const targets = sendTargets(useMachines())
-  if (!thread || !targets.length) return null
+  const targets = sendTargets(inNetwork(useMachines()))
+  if (!thread || !sendsToMachines(machineOfThreadId(thread.id)) || !targets.length) return null
   const client = threadClientOrNull(thread.id)
   return <>
     {separated && <MenuSeparator />}

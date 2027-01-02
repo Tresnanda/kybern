@@ -11,15 +11,23 @@ const environment = (kind: string, ready: string): Step => async app => {
   await pointer(app, 'rail-settings')
   await pointer(app, 'settings-tab-machines')
   if (kind === 'add') await pointer(app, 'machines-add-open')
-  await pointer(app, kind === 'add' ? 'machines-add-ssh' : `paired-devices-open`)
+  if (kind === 'add') { await pointer(app, 'machines-other-ways'); await pointer(app, 'machines-add-ssh') }
+  else {
+    await pointer(app, 'phone-add')
+    // A daemon that can sign in with GitHub offers that first.
+    for (const end = Date.now() + 15000; !(await app.getByTestId(ready).count()); await new Promise(resolve => setTimeout(resolve, 100))) {
+      if (await app.getByTestId('connect-use-code').count()) await pointer(app, 'connect-use-code')
+      if (Date.now() > end) throw Error('Add phone did not open')
+    }
+  }
   await app.getByTestId(ready).waitFor({ timeoutMs: 15000 })
   await park(app)
 }
 export const screens: Record<string, Step> = {
   'environment-add-ssh': environment('add', 'environment-machine'),
   'environment-add-address': async (app, fx) => { await screens['environment-add-ssh']!(app, fx); await app.getByText('Address or invitation', { exact: true }).click(); await app.getByTestId('environment-address').waitFor(); await park(app) },
-  'environment-pair-empty': environment('pair', 'pairing-create'),
-  'environment-pair-invitation': async (app, fx) => { await screens['environment-pair-empty']!(app, fx); await pointer(app, 'pairing-create'); await app.getByTestId('pairing-address').waitFor(); await app.getByTestId('pairing-address').fill('http://192.0.2.10:4219'); await app.getByTestId('pairing-qr').waitFor(); await park(app) },
+  'environment-pair-empty': environment('pair', 'pairing-code'),
+  'environment-pair-invitation': async (app, fx) => { await screens['environment-pair-empty']!(app, fx); await app.getByTestId('pairing-address').waitFor(); await app.getByTestId('pairing-address').fill('http://192.0.2.10:4219'); await app.getByTestId('pairing-qr').waitFor(); await park(app) },
 }
 
 export const entries = { 'composer-uploaded-images': { entry: 'src/main.tsx', env: { KYBERN_GPUIX_THREAD: 'Empty conversation' } } }

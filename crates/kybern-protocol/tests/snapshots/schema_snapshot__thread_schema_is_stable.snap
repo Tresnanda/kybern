@@ -1428,7 +1428,9 @@ expression: schema_for!(Thread)
             "invalid_input",
             "not_found",
             "update_needed",
-            "internal"
+            "internal",
+            "connect_too_many_machines",
+            "sign_in_expired"
           ]
         },
         {
@@ -1475,6 +1477,46 @@ expression: schema_for!(Thread)
           "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
           "type": "string",
           "const": "machine_offline"
+        },
+        {
+          "description": "The service can't be reached.",
+          "type": "string",
+          "const": "connect_offline"
+        },
+        {
+          "description": "A file over the size that Connect carries.",
+          "type": "string",
+          "const": "file_too_big"
+        },
+        {
+          "description": "This account used up today's messages. The action's `at` is when it starts again.",
+          "type": "string",
+          "const": "connect_person_limit"
+        },
+        {
+          "description": "The service is full for today. The action's `at` is when it starts again.",
+          "type": "string",
+          "const": "connect_service_limit"
+        },
+        {
+          "description": "Forwarding is switched off for everyone.",
+          "type": "string",
+          "const": "connect_relay_off"
+        },
+        {
+          "description": "This device waits until someone allows it.",
+          "type": "string",
+          "const": "waiting_for_approval"
+        },
+        {
+          "description": "A machine shows another key than before, or a Connect key it didn't sign (`title` names it).",
+          "type": "string",
+          "const": "machine_key_changed"
+        },
+        {
+          "description": "This machine was removed from its account.",
+          "type": "string",
+          "const": "connect_removed"
         }
       ]
     },

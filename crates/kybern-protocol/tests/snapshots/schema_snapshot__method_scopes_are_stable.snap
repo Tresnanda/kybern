@@ -578,6 +578,8 @@ expression: scopes
   - "orchestration:read"
 - - events.subscribe
   - "orchestration:read"
+- - events.follow
+  - "orchestration:read"
 - - events.unsubscribe
   - "orchestration:read"
 - - events.range
@@ -645,6 +647,28 @@ expression: scopes
 - - peer.client_token.mint
   - "machine:peer"
 - - peer.device.revoke
+  - "machine:peer"
+- - connect.status
+  - "network:read"
+- - connect.sign_in
+  - "network:admin"
+- - connect.sign_in.answer
+  - "network:admin"
+- - connect.sign_in.cancel
+  - "network:admin"
+- - connect.sign_out
+  - "network:admin"
+- - connect.invite
+  - "network:admin"
+- - connect.remove
+  - "network:admin"
+- - connect.decide
+  - "network:admin"
+- - connect.set
+  - "network:admin"
+- - connect.account.delete
+  - "network:admin"
+- - peer.connect.offer
   - "machine:peer"
 - - peer.relay.open
   - "machine:relay"

@@ -6,18 +6,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { affectedJobs, passedJobs, planJobs, selectJobs, withoutPassed, withoutWorkspaceVersion, workspaceVersion } from './ci-paths.mjs'
 
-const all = { rust: true, release: true, gpuix: true, engine: true, full: false }
+const all = { rust: true, release: true, gpuix: true, engine: true, connect: true, e2e: true, full: false }
 // `full` adds the macOS test legs on top of every job but the engine's rebuild, which follows its own files alone.
 const everything = { ...all, engine: false, full: true }
-const none = { rust: false, release: false, gpuix: false, engine: false, full: false }
+const none = { rust: false, release: false, gpuix: false, engine: false, connect: false, e2e: false, full: false }
+// What the daemon is built from also runs Connect's test from end to end, which starts a daemon.
+const rust = { ...none, rust: true, e2e: true }
 const manifest = version => `[workspace]\nmembers = []\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n[workspace.dependencies]\n`
 
 test('ordinary changes run only affected jobs, including cache inputs', () => {
   assert.deepEqual(affectedJobs(['README.md', 'docs/architecture.md']), none)
-  assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/lib.rs']), { ...none, rust: true })
+  assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/lib.rs']), rust)
   assert.deepEqual(affectedJobs(['apps/gpuix/src/App.tsx']), { ...none, gpuix: true })
-  assert.deepEqual(affectedJobs(['packages/kybern-client/src/types.ts']), { ...none, gpuix: true })
-  assert.deepEqual(affectedJobs(['Cargo.lock', '.cargo/config.toml']), { ...none, rust: true })
+  assert.deepEqual(affectedJobs(['packages/kybern-client/src/types.ts']), { ...none, gpuix: true, e2e: true })
+  assert.deepEqual(affectedJobs(['Cargo.lock', '.cargo/config.toml']), rust)
   // The test jobs read nextest's profiles and run the flaky-test reporter.
   assert.deepEqual(affectedJobs(['.config/nextest.toml']), { ...none, rust: true })
   assert.deepEqual(affectedJobs(['scripts/report-flaky-tests.mjs']), { ...none, rust: true, release: true })
@@ -27,8 +29,10 @@ test('ordinary changes run only affected jobs, including cache inputs', () => {
   assert.deepEqual(affectedJobs(['apps/gpuix/src/ui/engine/wasm/kui_sandbox.wasm']), { ...none, gpuix: true, engine: true })
   assert.deepEqual(affectedJobs(['apps/gpuix/src/ui/engine/sandbox.ts']), { ...none, gpuix: true })
   assert.deepEqual(affectedJobs(['apps/mobile/app/index.tsx']), none)
+  assert.deepEqual(affectedJobs(['services/connect/src/room.ts']), { ...none, connect: true, e2e: true })
+  assert.deepEqual(affectedJobs(['apps/mobile/src/state/runtime.ts']), { ...none, e2e: true })
   assert.deepEqual(affectedJobs(['scripts/release.sh']), { ...none, release: true })
-  assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/visuals/test.ts']), { ...none, rust: true, gpuix: true })
+  assert.deepEqual(affectedJobs(['crates/kybern-daemon/src/visuals/test.ts']), { ...rust, gpuix: true })
   for (const file of ['.github/workflows/ci.yml', '.github/actions/setup-pnpm-apps/action.yml', 'scripts/ci-paths.mjs', 'scripts/ci-paths.test.mjs']) {
     assert.deepEqual(affectedJobs([file]), { ...everything, engine: true }, file)
   }
@@ -48,7 +52,7 @@ test('PR pagination retains deleted and previous filenames', () => {
       [{ filename: 'apps/gpuix/deleted.ts', status: 'removed' }],
     ])
   })
-  assert.deepEqual(jobs, { ...none, rust: true, gpuix: true })
+  assert.deepEqual(jobs, { ...rust, gpuix: true })
 })
 
 const lock = version => `version = 4\n\n[[package]]\nname = "kybern"\nversion = "${version}"\ndependencies = [\n "serde",\n]\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "ab"\n`
@@ -83,12 +87,12 @@ test('a pull request that only bumps the version runs no test jobs; main runs th
   })
   assert.deepEqual(pr(['Cargo.toml', 'Cargo.lock', 'CHANGELOG.md']), none)
   // Other files in the same pull request are filtered as usual.
-  assert.deepEqual(pr(['Cargo.toml', 'Cargo.lock', 'CHANGELOG.md', 'crates/kybern-drivers/src/lib.rs']), { ...none, rust: true })
+  assert.deepEqual(pr(['Cargo.toml', 'Cargo.lock', 'CHANGELOG.md', 'crates/kybern-drivers/src/lib.rs']), rust)
   // A dependency change in the lock file, or a manifest that cannot be read, is a real change.
-  assert.deepEqual(pr(['Cargo.toml', 'Cargo.lock'], { [`Cargo.lock@${'c'.repeat(40)}`]: lock('1.1.0') + '\n[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "registry+x"\n' }), { ...none, rust: true })
-  assert.deepEqual(pr(['Cargo.toml'], { [`Cargo.toml@${'c'.repeat(40)}`]: '[package]\nname = "x"\n' }), { ...none, rust: true, release: true })
-  assert.deepEqual(pr(['Cargo.lock'], { [`Cargo.lock@${'c'.repeat(40)}`]: lock('1.0.0') }), { ...none, rust: true })
-  assert.deepEqual(selectJobs('pull_request', { number: 9 }, 'owner/repo', () => JSON.stringify([[{ filename: 'Cargo.toml' }]])), { ...none, rust: true, release: true })
+  assert.deepEqual(pr(['Cargo.toml', 'Cargo.lock'], { [`Cargo.lock@${'c'.repeat(40)}`]: lock('1.1.0') + '\n[[package]]\nname = "x"\nversion = "1.0.0"\nsource = "registry+x"\n' }), rust)
+  assert.deepEqual(pr(['Cargo.toml'], { [`Cargo.toml@${'c'.repeat(40)}`]: '[package]\nname = "x"\n' }), { ...rust, release: true })
+  assert.deepEqual(pr(['Cargo.lock'], { [`Cargo.lock@${'c'.repeat(40)}`]: lock('1.0.0') }), rust)
+  assert.deepEqual(selectJobs('pull_request', { number: 9 }, 'owner/repo', () => JSON.stringify([[{ filename: 'Cargo.toml' }]])), { ...rust, release: true })
 })
 
 test('unknown or incomplete comparisons fall back to every job, and only manual runs add the macOS tests', () => {
@@ -126,7 +130,7 @@ test('main compares the entire push, fetches a shallow base, and runs full check
   commit('code')
   write('README.md', 'more docs')
   const head = commit('docs after code')
-  assert.deepEqual(jobs(docs, head), { ...none, rust: true })
+  assert.deepEqual(jobs(docs, head), rust)
 
   // A depth-one Actions checkout does not have the pre-push commit.
   const clone = join(root, 'shallow')
@@ -135,16 +139,16 @@ test('main compares the entire push, fetches a shallow base, and runs full check
   assert.deepEqual(jobs(docs, head, (bin, args) => {
     if (args[0] === 'fetch') fetched = true
     return run(bin, args, clone)
-  }), { ...none, rust: true })
+  }), rust)
   assert.equal(fetched, true)
 
   renameSync(join(repo, 'crates/old.rs'), join(repo, 'archived.txt'))
   const renamed = commit('move code out of crates')
-  assert.deepEqual(jobs(head, renamed), { ...none, rust: true })
+  assert.deepEqual(jobs(head, renamed), rust)
   write('Cargo.toml', manifest('1.0.1-dev.1'))
   const dev = commit('dev release')
   // A dev release needs only main's latest CI on its commit to pass, so its bump runs the affected jobs.
-  assert.deepEqual(jobs(renamed, dev), { ...none, rust: true, release: true })
+  assert.deepEqual(jobs(renamed, dev), { ...rust, release: true })
   write('Cargo.toml', manifest('1.0.1'))
   const release = commit('release')
   assert.deepEqual(jobs(dev, release), everything)
@@ -175,7 +179,6 @@ test('only a successful CI run of this repository proves that the same code pass
 })
 
 test('what passed is not run again, but manual runs and full pushes always run', () => {
-  const rust = { ...none, rust: true }
   assert.deepEqual(withoutPassed('push', { ...rust, gpuix: true }, rust), { ...none, gpuix: true })
   assert.deepEqual(withoutPassed('push', everything, everything), everything)
   assert.deepEqual(withoutPassed('workflow_dispatch', everything, everything), everything)
@@ -184,9 +187,9 @@ test('what passed is not run again, but manual runs and full pushes always run',
   assert.deepEqual(withoutPassed('pull_request', everything, all), { ...none, rust: true, full: true })
 })
 
-test('a draft runs no Rust jobs, and marking it ready runs what has not passed', () => {
+test('a draft builds nothing in Rust, and marking it ready runs what has not passed', () => {
   const event = draft => ({ number: 7, pull_request: { draft } })
   const files = ['crates/a.rs', 'apps/gpuix/a.ts']
   assert.deepEqual(planJobs('pull_request', event(true), 'owner/repo', tree, earlier({ files, jobs: [] })), { ...none, gpuix: true })
-  assert.deepEqual(planJobs('pull_request', event(false), 'owner/repo', tree, earlier({ files, jobs: ['gpuix (typecheck + test)'] })), { ...none, rust: true })
+  assert.deepEqual(planJobs('pull_request', event(false), 'owner/repo', tree, earlier({ files, jobs: ['gpuix (typecheck + test)'] })), rust)
 })

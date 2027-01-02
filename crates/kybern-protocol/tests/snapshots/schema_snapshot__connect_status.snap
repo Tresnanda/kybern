@@ -1,0 +1,530 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectStatus)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectStatus",
+  "description": "`connect.status`, and the params of `connect.changed`.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "$ref": "#/$defs/ConnectState"
+    },
+    "account": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConnectAccount"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sign_in": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConnectSignIn"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "machines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ConnectMachine"
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ConnectDevice"
+      }
+    },
+    "waiting": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ConnectWaiting"
+      }
+    },
+    "joined": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ConnectJoined"
+      }
+    },
+    "require_approval": {
+      "description": "New devices wait until someone allows them. One setting for every machine of the network.",
+      "type": "boolean"
+    },
+    "allowed": {
+      "description": "Connect may be used on this machine.",
+      "type": "boolean"
+    },
+    "problem": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Problem"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "machines",
+    "devices",
+    "waiting",
+    "require_approval",
+    "allowed"
+  ],
+  "$defs": {
+    "ConnectState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "signed_out",
+            "signing_in",
+            "connecting",
+            "online"
+          ]
+        },
+        {
+          "description": "Not allowed on this machine.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "The service ended the connection and it isn't dialed again by itself for now; `problem` says why.",
+          "type": "string",
+          "const": "stopped"
+        }
+      ]
+    },
+    "ConnectAccount": {
+      "description": "The GitHub user that signed in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "GitHub's numeric id.",
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "login"
+      ]
+    },
+    "ConnectSignIn": {
+      "description": "A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`.",
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "code": {
+          "description": "`XXXX-XXXX`; the page shows the same.",
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "by_link": {
+          "description": "The browser may be on any computer. Otherwise it has to be on this one.",
+          "type": "boolean"
+        },
+        "signed_in": {
+          "description": "Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectAccount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allow": {
+          "description": "After the yes: a computer that is on the account already has to allow this one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectAllow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "code",
+        "expires_at"
+      ]
+    },
+    "ConnectAllow": {
+      "description": "What it takes for this computer to be added to an account that has one.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Four digits; the computer that can allow it shows the same.",
+          "type": "string"
+        },
+        "machines": {
+          "description": "What the computers are called that can.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "machines"
+      ]
+    },
+    "ConnectMachine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "last_active_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "this_machine": {
+          "type": "boolean"
+        },
+        "member": {
+          "description": "It is a member of this machine's network too.",
+          "type": "boolean"
+        },
+        "unconfirmed": {
+          "description": "It came by link and no computer has allowed it yet: until one does, the others let it wait.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "os",
+        "online",
+        "last_active_at",
+        "this_machine",
+        "member"
+      ]
+    },
+    "ConnectDevice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "last_active_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "added_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "os",
+        "last_active_at",
+        "added_at"
+      ]
+    },
+    "ConnectWaiting": {
+      "description": "A device or computer that waits until someone allows it (`connect.decide`).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ConnectWaitingKind"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "code": {
+          "description": "Four digits; it shows the same.",
+          "type": "string"
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "kind",
+        "device_id",
+        "name",
+        "os",
+        "code",
+        "asked_at"
+      ]
+    },
+    "ConnectWaitingKind": {
+      "description": "What somebody waits for.",
+      "oneOf": [
+        {
+          "description": "A device or computer of the account that wants to use this computer.",
+          "type": "string",
+          "const": "connect"
+        },
+        {
+          "description": "A computer that wants to be added to the account.",
+          "type": "string",
+          "const": "join"
+        }
+      ]
+    },
+    "ConnectJoined": {
+      "description": "Something that signed in since a client last said it showed it (`connect.set` `seen`).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ConnectKind"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "name",
+        "at"
+      ]
+    },
+    "ConnectKind": {
+      "description": "What is on an account.",
+      "type": "string",
+      "enum": [
+        "machine",
+        "device"
+      ]
+    },
+    "Problem": {
+      "description": "What went wrong in terms a person can act on, sent as an RPC error's `data.problem` (and in\nresults that report per-item failures). Additive: `message` stays the readable fallback, and\nclients that don't know a `kind` show `message`. Clients prefer their own copy keyed by\n`kind` and `subject`; `title` and `hint` are the daemon's fallback copy.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProblemKind"
+        },
+        "subject": {
+          "description": "What the problem is about, e.g. `gh` for the GitHub CLI.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "description": "The one action that fixes it, when there is one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secondary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "description": "The full technical error, for a Details disclosure; never the headline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "description": "Trying the same call again can succeed once the cause is fixed.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "ProblemKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "conflict",
+            "invalid_input",
+            "not_found",
+            "update_needed",
+            "internal",
+            "connect_too_many_machines",
+            "sign_in_expired"
+          ]
+        },
+        {
+          "description": "A program Kybern needs isn't installed or can't be found.",
+          "type": "string",
+          "const": "tool_missing"
+        },
+        {
+          "description": "Nobody is signed in where the call needs an account.",
+          "type": "string",
+          "const": "signed_out"
+        },
+        {
+          "description": "The account is signed in but not allowed to do this.",
+          "type": "string",
+          "const": "permission"
+        },
+        {
+          "description": "A machine or service can't be reached.",
+          "type": "string",
+          "const": "offline"
+        },
+        {
+          "description": "An MCP gateway server needs Kybern to sign in to it (subject: the server).",
+          "type": "string",
+          "const": "mcp_sign_in_required"
+        },
+        {
+          "description": "An MCP gateway server failed to start or answer (subject: the server).",
+          "type": "string",
+          "const": "mcp_server_failed"
+        },
+        {
+          "description": "An MCP gateway server names an environment variable that isn't set (subject: the server).",
+          "type": "string",
+          "const": "mcp_missing_variable"
+        },
+        {
+          "description": "An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server).",
+          "type": "string",
+          "const": "mcp_upstream_redirect"
+        },
+        {
+          "description": "The machine that runs an MCP gateway server is offline (subject: the machine).",
+          "type": "string",
+          "const": "machine_offline"
+        },
+        {
+          "description": "The service can't be reached.",
+          "type": "string",
+          "const": "connect_offline"
+        },
+        {
+          "description": "A file over the size that Connect carries.",
+          "type": "string",
+          "const": "file_too_big"
+        },
+        {
+          "description": "This account used up today's messages. The action's `at` is when it starts again.",
+          "type": "string",
+          "const": "connect_person_limit"
+        },
+        {
+          "description": "The service is full for today. The action's `at` is when it starts again.",
+          "type": "string",
+          "const": "connect_service_limit"
+        },
+        {
+          "description": "Forwarding is switched off for everyone.",
+          "type": "string",
+          "const": "connect_relay_off"
+        },
+        {
+          "description": "This device waits until someone allows it.",
+          "type": "string",
+          "const": "waiting_for_approval"
+        },
+        {
+          "description": "A machine shows another key than before, or a Connect key it didn't sign (`title` names it).",
+          "type": "string",
+          "const": "machine_key_changed"
+        },
+        {
+          "description": "This machine was removed from its account.",
+          "type": "string",
+          "const": "connect_removed"
+        }
+      ]
+    },
+    "ProblemAction": {
+      "description": "A button a client can offer. `id` is what the client does (`install_tool`, `sign_in`,\n`retry`, ...); `params` carry what it needs, e.g. `{ \"tool\": \"gh\" }`.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    }
+  }
+}

@@ -290,6 +290,7 @@ expression: names
 - approvals.respond
 - approvals.list
 - events.subscribe
+- events.follow
 - events.unsubscribe
 - events.range
 - network.cached_lists
@@ -324,6 +325,17 @@ expression: names
 - peer.presence
 - peer.client_token.mint
 - peer.device.revoke
+- connect.status
+- connect.sign_in
+- connect.sign_in.answer
+- connect.sign_in.cancel
+- connect.sign_out
+- connect.invite
+- connect.remove
+- connect.decide
+- connect.set
+- connect.account.delete
+- peer.connect.offer
 - peer.relay.open
 - peer.relay.data
 - peer.relay.close

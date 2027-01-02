@@ -5,6 +5,8 @@
 //! The store only keeps bytes and indexes. Verifying signatures and folding
 //! operations into members is the daemon's job (`network/ops.rs`).
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use kybern_protocol::{MachineDescriptor, PeerPresence, ProjectId, ProjectRepoIdentity};
@@ -362,6 +364,15 @@ impl Store {
             }
             tx.commit()?;
             Ok(changed)
+        })
+    }
+
+    /// The device of every token that has one.
+    pub fn token_devices(&self) -> Result<HashMap<Uuid, String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, device_id FROM tokens WHERE device_id IS NOT NULL")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+            rows.map(|row| row.map_err(anyhow::Error::from).and_then(|(id, device)| Ok((id.parse()?, device)))).collect()
         })
     }
 

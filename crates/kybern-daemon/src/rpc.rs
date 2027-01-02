@@ -106,6 +106,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     }
                     features.push(kybern_protocol::features::SANDBOX_SCREEN_V1.to_string());
                     features.push(kybern_protocol::features::PHONES_V1.to_string());
+                    features.push(kybern_protocol::features::EVENTS_FOLLOW_V1.to_string());
                     features
                 },
             };
@@ -1064,7 +1065,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let p: ExposureSetParams = parse(params)?;
             ok(crate::access::set_exposure(state, p.tailscale).await.map_err(|e| internal(format!("{e:#}")))?)
         }
-        TokensList::NAME => ok(TokensListResult { tokens: state.store.tokens_list().map_err(internal)? }),
+        TokensList::NAME => ok(TokensListResult { tokens: crate::connect::account::paired(state).map_err(internal)? }),
         TokensRevoke::NAME => {
             let p: TokensRevokeParams = parse(params)?;
             if p.token_id == ctx.principal.token_id {
@@ -1077,6 +1078,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             state.network.pages.revoke_principal(p.token_id);
             // A device is revoked on every machine, not only the one it was revoked on (§3.4).
             if let Some(device) = device {
+                state.connect.seen(&device);
                 crate::network::client_grant::revoke_device_everywhere(state, &device).await;
             }
             ok(Empty {})
@@ -1547,7 +1549,7 @@ async fn dispatch_part_15(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let p: ApprovalsListParams = parse_or_default(params)?;
             ok(ApprovalsListResult { approvals: state.store.approvals_pending(p.thread_id).map_err(internal)? })
         }
-        // events.subscribe is handled by ws.rs, which acknowledges the
+        // events.subscribe and events.follow are handled by ws.rs, which acknowledges the
         // subscription before replay and serializes replay with live delivery.
         EventsUnsubscribe::NAME => {
             let p: EventsUnsubscribeParams = parse(params)?;
@@ -1689,7 +1691,7 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         }
         NetworkRoutes::NAME => {
             let p: NetworkRoutesParams = parse(params)?;
-            ok(NetworkRoutesResult { routes: crate::network::client_grant::routes(state, &p.machine_id).await })
+            ok(NetworkRoutesResult { routes: crate::network::client_grant::routes(state, &ctx.principal, &p.machine_id).await })
         }
         NetworkAllowSet::NAME => {
             let p: NetworkAllowSetParams = parse(params)?;
@@ -1720,6 +1722,7 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         | PeerPresenceMethod::NAME
         | PeerClientTokenMint::NAME
         | PeerDeviceRevoke::NAME
+        | PeerConnectOffer::NAME
         | PeerRelayOpen::NAME
         | PeerRelayData::NAME
         | PeerRelayClose::NAME
@@ -1807,6 +1810,7 @@ async fn dispatch_part_17(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             }
             ok(Empty {})
         }
+        method if crate::connect::account::is_method(method) => crate::connect::account::answer(state, method, params).await,
         method if crate::phones::rpc::is_method(method) => crate::phones::rpc::answer(state, ctx, method, params).await,
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),

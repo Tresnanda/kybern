@@ -3418,6 +3418,8 @@ pub struct Settings {
     pub preview_allowed_folders: Vec<String>,
     /// Joining and staying joined to the machine network.
     pub network: NetworkSettings,
+    /// Kybern Connect. Changed through `connect.set`.
+    pub connect: crate::ConnectSettings,
     /// When long threads are compacted.
     pub compaction: CompactionSettings,
     /// How long a thread goes without a turn before it moves to its project's Older group.
@@ -3936,6 +3938,7 @@ impl Default for Settings {
             ask_deadlines: AskDeadlineSettings::default(),
             preview_allowed_folders: Vec::new(),
             network: NetworkSettings::default(),
+            connect: Default::default(),
             compaction: CompactionSettings::default(),
             older_after: OlderAfter::default(),
             accounts_shared: AccountsShared::default(),

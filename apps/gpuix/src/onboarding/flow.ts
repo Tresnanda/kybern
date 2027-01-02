@@ -4,9 +4,9 @@ import { load, save } from '../shell/persist.ts'
 import { createStore } from './store.ts'
 import { isReturningUser, shouldOnboard, type GateInput } from './model.ts'
 
-export type SceneId = 'hero' | 'agents' | 'projects' | 'prefs'
-export const SCENE_ORDER: readonly SceneId[] = ['hero', 'agents', 'projects', 'prefs']
-export const SCENE_TITLE: Record<Exclude<SceneId, 'hero'>, string> = { agents: 'Agents', projects: 'Projects', prefs: 'Preferences' }
+export type SceneId = 'hero' | 'agents' | 'projects' | 'prefs' | 'connect'
+export const SCENE_ORDER: readonly SceneId[] = ['hero', 'agents', 'projects', 'prefs', 'connect']
+export const SCENE_TITLE: Record<Exclude<SceneId, 'hero'>, string> = { agents: 'Agents', projects: 'Projects', prefs: 'Preferences', connect: 'Devices' }
 
 /** How the flow ended, which the app's first screen and the toast read. */
 export type HandoffKind = 'built' | 'later' | 'free'
@@ -24,6 +24,8 @@ interface Flow {
   dir: 1 | -1
   /** The hero's one-time setpiece has played (it never replays on Back). */
   introPlayed: boolean
+  /** The last step, Kybern Connect, is part of this run. Once it is, signing in there doesn't take it away again. */
+  connect: boolean
   /** Set when the flow ends: the real app is on screen and this run never opens it again. */
   finished: boolean
   /** The app shell is being mounted under the still-opaque welcome (its first frames hitch where nobody sees them). */
@@ -32,7 +34,7 @@ interface Flow {
   shellReady: boolean
   handoff: Handoff | null
 }
-const INITIAL: Flow = { open: false, scene: 'hero', dir: 1, introPlayed: false, finished: false, releasing: false, shellReady: false, handoff: null }
+const INITIAL: Flow = { open: false, scene: 'hero', dir: 1, introPlayed: false, connect: false, finished: false, releasing: false, shellReady: false, handoff: null }
 export const flow = createStore<Flow>(INITIAL)
 
 const KEY = 'kybern.onboarding.completed'
@@ -63,8 +65,8 @@ export function wantsOnboarding(input: Omit<GateInput, 'completed' | 'forced'>):
 }
 
 /** Called from an effect when the gate first says yes. */
-/** `KYBERN_ONBOARDING_SCENE=agents|projects|prefs`: start on a later scene (screenshots, development). */
-const START = (['agents', 'projects', 'prefs'] as const).find((id) => id === process.env.KYBERN_ONBOARDING_SCENE)
+/** `KYBERN_ONBOARDING_SCENE=agents|projects|prefs|connect`: start on a later scene (screenshots, development). */
+const START = (['agents', 'projects', 'prefs', 'connect'] as const).find((id) => id === process.env.KYBERN_ONBOARDING_SCENE)
 export function openFlow() {
   if (!flow.get().open) flow.set({ ...INITIAL, open: true, ...(START ? { scene: START, introPlayed: true } : {}) })
 }

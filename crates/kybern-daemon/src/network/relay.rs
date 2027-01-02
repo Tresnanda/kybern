@@ -44,6 +44,7 @@ use tokio_util::sync::CancellationToken;
 use super::peers::{Direction, PeerLink};
 use super::relay_pages::{self, MAX_STREAMS_PER_PAGE, PageGrant};
 use crate::auth::Principal;
+use crate::connect::dial::Dialer;
 use crate::state::AppState;
 
 const TARGET: &str = "kybern::network::relay";
@@ -82,22 +83,22 @@ pub enum Chunk {
 
 /// Bytes a sender may still put on a stream. A message larger than the window is allowed once the
 /// balance is positive and leaves it in debt, so a WebSocket message is never split.
-pub(super) struct Credit {
+pub(crate) struct Credit {
     balance: AtomicI64,
     changed: Notify,
 }
 
 impl Credit {
-    fn new(window: i64) -> Self {
+    pub(crate) fn new(window: i64) -> Self {
         Self { balance: AtomicI64::new(window), changed: Notify::new() }
     }
 
-    pub(super) fn add(&self, bytes: i64) {
+    pub(crate) fn add(&self, bytes: i64) {
         self.balance.fetch_add(bytes, Ordering::SeqCst);
         self.changed.notify_waiters();
     }
 
-    pub(super) async fn take(&self, bytes: usize, cancel: &CancellationToken) -> bool {
+    pub(crate) async fn take(&self, bytes: usize, cancel: &CancellationToken) -> bool {
         loop {
             let notified = self.changed.notified();
             tokio::pin!(notified);
@@ -529,18 +530,19 @@ fn forwarded_headers(headers: &HeaderMap) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Paths a relay never reaches: anything but an origin-relative path, other relays (no onward hops) and the
-/// session handshake. See [`local_url`].
+/// Paths a relay never reaches: anything but an origin-relative path, other relays (no onward hops), the
+/// session handshake and what only this machine's own agents may ask. See [`local_url`].
 fn path_refused(path: &str) -> bool {
-    local_url("http", std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1)), path).is_none()
+    local_url("http", std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1)), path, false).is_none()
 }
 
 /// The URL B opens on its own listener at `addr` for a relayed `path` (with its query), or `None` when the path
 /// is refused. The path must be origin-relative (one leading `/`, no backslash, fragment or control character),
 /// so it can never turn the daemon's address into user-info and name another host or port; the parsed URL is
 /// checked to still point at `addr`. The deny list runs on the path the URL parser normalized (dot segments,
-/// `%2e` included), percent-decoded once more, because that is what the listener routes on.
-fn local_url(scheme: &str, addr: std::net::SocketAddr, path: &str) -> Option<reqwest::Url> {
+/// `%2e` included), percent-decoded once more, because that is what the listener routes on. `hop` lets a path through
+/// that asks this daemon to relay on, which only a Connect channel may.
+fn local_url(scheme: &str, addr: std::net::SocketAddr, path: &str, hop: bool) -> Option<reqwest::Url> {
     if !path.starts_with('/') || path.starts_with("//") || path.chars().any(|c| c == '\\' || c == '#' || c == ' ' || c.is_control()) {
         return None;
     }
@@ -562,7 +564,8 @@ fn local_url(scheme: &str, addr: std::net::SocketAddr, path: &str) -> Option<req
         return None;
     }
     let first = segments.next().unwrap_or_default().to_ascii_lowercase();
-    if first == "relay" || first == "network" {
+    // The agents' endpoints take any loopback caller for a process of this machine, and a relayed request comes from there.
+    if matches!(first.as_str(), "network" | "native-tools" | "mcp") || (first == "relay" && !hop) {
         return None;
     }
     Some(url)
@@ -631,10 +634,44 @@ pub(super) fn route_check(state: &AppState, target: &str) -> Result<Arc<PeerLink
     network.peers.link(target).ok_or((StatusCode::BAD_GATEWAY, "this machine has no open session to that machine"))
 }
 
-/// The link to the target, or the refusal to send.
+/// How a relayed request reaches its target.
+enum Way {
+    /// Over the session this machine holds with it.
+    Session(Arc<PeerLink>),
+    /// Through Kybern Connect: no session is open, and it is on the account.
+    Connect(Arc<Dialer>),
+}
+
+/// Kybern Connect to a target without an open session, if it is there to be used: it is another machine of the account,
+/// and not one the user paused.
+pub(super) fn connect_route(state: &AppState, target: &str) -> Option<Arc<Dialer>> {
+    let paused = state
+        .network
+        .membership()
+        .is_some_and(|membership| membership.projection().entry(target).is_some_and(|entry| entry.removed.is_none() && entry.paused));
+    if paused { None } else { state.network.connect.route_to(target) }
+}
+
+/// Whether anything relays to the target right now, or the status and message to refuse with.
+pub(super) fn reach_check(state: &AppState, target: &str) -> Result<(), (StatusCode, &'static str)> {
+    match route_check(state, target) {
+        Ok(_) => Ok(()),
+        Err(refusal) => connect_route(state, target).map(|_| ()).ok_or(refusal),
+    }
+}
+
+/// The way to the target, or the refusal to send. A request that came over a Connect channel goes on over an open session
+/// or not at all: this daemon never dials through the service for someone who came through it.
 #[allow(clippy::result_large_err)]
-fn route(state: &AppState, target: &str) -> Result<Arc<PeerLink>, Response> {
-    route_check(state, target).map_err(|(status, message)| refuse(status, message))
+fn route(state: &AppState, headers: &HeaderMap, target: &str) -> Result<Way, Response> {
+    let relayed =
+        headers.get(relay_pages::LOCAL_MARK_HEADER).is_some_and(|mark| mark.as_bytes() == state.network.pages.local_mark().as_bytes());
+    match route_check(state, target) {
+        Ok(link) => Ok(Way::Session(link)),
+        Err((status, message)) => {
+            connect_route(state, target).filter(|_| !relayed).map(Way::Connect).ok_or_else(|| refuse(status, message))
+        }
+    }
 }
 
 fn open_error(error: RpcError) -> Response {
@@ -654,7 +691,7 @@ fn open_error(error: RpcError) -> Response {
 
 /// A carrier for the WebSocket subprotocols a client offered; `sec-websocket-*` headers are per hop, so
 /// they travel under this name and B offers them to the server it connects to.
-const PROTOCOLS_HEADER: &str = "x-kybern-ws-protocols";
+pub(crate) const PROTOCOLS_HEADER: &str = "x-kybern-ws-protocols";
 
 fn requested_protocols(headers: &HeaderMap) -> Vec<String> {
     headers
@@ -693,18 +730,28 @@ async fn relay_ws(state: &AppState, target: &str, headers: &HeaderMap, path: Str
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    let link = match route(state, target) {
-        Ok(link) => link,
+    let way = match route(state, headers, target) {
+        Ok(way) => way,
         Err(response) => return response,
     };
-    open_ws(state, Limits::device(&principal.token_id.to_string()), link, headers, forwarded_headers(headers), path, ws).await
+    open_ws(state, Limits::device(&principal.token_id.to_string()), way, target, headers, forwarded_headers(headers), path, ws).await
 }
 
 /// What ends a page's stream besides the stream itself: its ticket's cancellation and hard cap.
 #[derive(Clone)]
-struct PageStop {
+pub(crate) struct PageStop {
     cancel: CancellationToken,
     deadline: Instant,
+}
+
+impl PageStop {
+    /// Resolves once the page is closed, revoked, evicted or past its hard cap.
+    pub(crate) async fn stopped(&self) {
+        tokio::select! {
+            _ = self.cancel.cancelled() => {}
+            _ = tokio::time::sleep_until(self.deadline.into()) => {}
+        }
+    }
 }
 
 /// The stream-limit key, limit and stop of a request: a device's own (`None`), or a page ticket's.
@@ -727,8 +774,7 @@ fn stop_with(link: &Arc<PeerLink>, stream: &Arc<Stream>, stop: Option<PageStop>)
     let stream = stream.clone();
     tokio::spawn(async move {
         tokio::select! {
-            _ = stop.cancel.cancelled() => {}
-            _ = tokio::time::sleep_until(stop.deadline.into()) => {}
+            _ = stop.stopped() => {}
             _ = stream.cancel.cancelled() => return,
         }
         tracing::debug!(target: TARGET, machine = %link.machine_id, stream = stream.id, "a page's ticket ended; closing its stream");
@@ -737,11 +783,13 @@ fn stop_with(link: &Arc<PeerLink>, stream: &Arc<Stream>, stop: Option<PageStop>)
     });
 }
 
-/// Relay a WebSocket over `link`: `forwarded` are the request headers to pass on, `limits` the stream-limit key.
+/// Relay a WebSocket to `target`: `forwarded` are the request headers to pass on, `limits` the stream-limit key.
+#[allow(clippy::too_many_arguments)]
 async fn open_ws(
     state: &AppState,
     limits: Limits<'_>,
-    link: Arc<PeerLink>,
+    way: Way,
+    target: &str,
     headers: &HeaderMap,
     mut forwarded: Vec<(String, String)>,
     path: String,
@@ -751,14 +799,18 @@ async fn open_ws(
     let Some(slot) = state.network.relays.acquire_wait(limits.client, limits.limit, QUEUE_WAIT, &CancellationToken::new()).await else {
         return refuse(StatusCode::TOO_MANY_REQUESTS, "too many relayed connections");
     };
-    let Some((stream, incoming)) = link.relays.create(None, StreamKind::Relay, None) else {
-        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "stream id clash");
-    };
-    stop_with(&link, &stream, limits.stop);
     let protocols = requested_protocols(headers);
     if !protocols.is_empty() {
         forwarded.push((PROTOCOLS_HEADER.to_string(), protocols.join(", ")));
     }
+    let link = match way {
+        Way::Session(link) => link,
+        Way::Connect(dialer) => return dialer.carry_ws(target, forwarded, path, ws.protocols(protocols), limits.stop, slot).await,
+    };
+    let Some((stream, incoming)) = link.relays.create(None, StreamKind::Relay, None) else {
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "stream id clash");
+    };
+    stop_with(&link, &stream, limits.stop);
     let open = PeerRelayOpenParams { stream_id: stream.id, kind: RelayStreamKind::Ws, path, method: None, headers: forwarded };
     let opened = tokio::time::timeout(OPEN_TIMEOUT, link.call::<PeerRelayOpen>(open)).await;
     match opened {
@@ -839,8 +891,8 @@ pub async fn serve_http(State(state): State<AppState>, Path((target, path)): Pat
         Ok(principal) => principal,
         Err(response) => return response,
     };
-    let link = match route(&state, &target) {
-        Ok(link) => link,
+    let way = match route(&state, &parts.headers, &target) {
+        Ok(way) => way,
         Err(response) => return response,
     };
     let path = format!("/{path}");
@@ -854,7 +906,8 @@ pub async fn serve_http(State(state): State<AppState>, Path((target, path)): Pat
     forward_http(
         &state,
         Limits::device(&principal.token_id.to_string()),
-        link,
+        way,
+        &target,
         parts.method.to_string(),
         forwarded_headers(&parts.headers),
         target_path,
@@ -863,12 +916,14 @@ pub async fn serve_http(State(state): State<AppState>, Path((target, path)): Pat
     .await
 }
 
-/// Carry one HTTP request over `link` and stream the answer back. `client` is the stream-limit key, `target_path`
+/// Carry one HTTP request to `target` and stream the answer back. `client` is the stream-limit key, `target_path`
 /// the origin-relative path and query on the target, already checked.
+#[allow(clippy::too_many_arguments)]
 async fn forward_http(
     state: &AppState,
     limits: Limits<'_>,
-    link: Arc<PeerLink>,
+    way: Way,
+    target: &str,
     method: String,
     headers: Vec<(String, String)>,
     target_path: String,
@@ -877,6 +932,13 @@ async fn forward_http(
     // A burst waits for a place (a page opens many connections at once); only a long wait is refused.
     let Some(slot) = state.network.relays.acquire_wait(limits.client, limits.limit, QUEUE_WAIT, &CancellationToken::new()).await else {
         return refuse(StatusCode::TOO_MANY_REQUESTS, "too many relayed connections");
+    };
+    let link = match way {
+        Way::Session(link) => link,
+        Way::Connect(dialer) => {
+            let idle = state.network.timing.relay_idle;
+            return dialer.carry_http(target, method, headers, target_path, body, idle, limits.stop, slot).await;
+        }
     };
     let Some((stream, mut incoming)) = link.relays.create(None, StreamKind::Relay, None) else {
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, "stream id clash");
@@ -1077,8 +1139,8 @@ pub async fn serve_page(
     if !state.store.token_is_active(page.token_id).unwrap_or(false) {
         return refuse(StatusCode::UNAUTHORIZED, "the device that opened this page was revoked");
     }
-    let link = match route(&state, &target) {
-        Ok(link) => link,
+    let way = match route(&state, &parts.headers, &target) {
+        Ok(way) => way,
         Err(response) => return response,
     };
     // The raw path keeps percent-encoding as the page wrote it; it is normalized and bound-checked below.
@@ -1090,7 +1152,7 @@ pub async fn serve_page(
         Some(query) => format!("{rest}?{query}"),
         None => rest.to_string(),
     };
-    let Some(url) = local_url("http", std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1)), &requested) else {
+    let Some(url) = local_url("http", std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1)), &requested, false) else {
         return refuse(StatusCode::FORBIDDEN, "the relay does not carry this path");
     };
     if !page.admits(url.path()) {
@@ -1112,10 +1174,10 @@ pub async fn serve_page(
             Err(rejection) => return rejection.into_response(),
         };
         let forwarded = page_headers(&state, &parts.headers, &base);
-        return open_ws(&state, limits, link, &parts.headers, forwarded, target_path, ws).await;
+        return open_ws(&state, limits, way, &target, &parts.headers, forwarded, target_path, ws).await;
     }
     let headers = page_headers(&state, &parts.headers, &base);
-    let mut response = forward_http(&state, limits, link, parts.method.to_string(), headers, target_path, body).await;
+    let mut response = forward_http(&state, limits, way, &target, parts.method.to_string(), headers, target_path, body).await;
     let scope = format!("{base}{}", page.bound);
     let cookies: Vec<String> = response
         .headers()
@@ -1133,7 +1195,7 @@ pub async fn serve_page(
     response
 }
 
-fn tokio_stream_from(
+pub(crate) fn tokio_stream_from(
     mut rx: mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
 ) -> impl futures::Stream<Item = Result<Vec<u8>, std::io::Error>> {
     futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
@@ -1142,7 +1204,7 @@ fn tokio_stream_from(
 // ---- B: the local end ----
 
 /// Where B reaches its own listener: its primary address with a wildcard mapped to loopback.
-fn local_addr(state: &AppState) -> Result<std::net::SocketAddr, RpcError> {
+pub(super) fn local_addr(state: &AppState) -> Result<std::net::SocketAddr, RpcError> {
     let mut addr = (*state.listen_addr.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
         .ok_or_else(|| RpcError::internal("the daemon is still starting"))?;
     if addr.ip().is_unspecified() {
@@ -1151,20 +1213,28 @@ fn local_addr(state: &AppState) -> Result<std::net::SocketAddr, RpcError> {
     Ok(addr)
 }
 
-/// `peer.relay.open`: open the local end of a stream M asked for.
-pub async fn handle_open(state: &AppState, link: &Arc<PeerLink>, params: PeerRelayOpenParams) -> Result<Value, RpcError> {
-    let addr = local_addr(state)?;
-    let scheme = match params.kind {
+/// The address on this daemon's own listener for a `path` another machine asked for, or the refusal of it.
+/// `hop`: whether the path may ask this daemon to relay on.
+pub(crate) fn local_target(state: &AppState, kind: RelayStreamKind, path: &str, hop: bool) -> Result<reqwest::Url, RpcError> {
+    let scheme = match kind {
         RelayStreamKind::Ws => "ws",
         RelayStreamKind::Http => "http",
     };
-    let Some(url) = local_url(scheme, addr, &params.path) else {
-        return Err(RpcError::new(codes::FORBIDDEN, "the relay does not carry this path"));
-    };
+    local_url(scheme, local_addr(state)?, path, hop).ok_or_else(|| RpcError::new(codes::FORBIDDEN, "the relay does not carry this path"))
+}
+
+/// Mark a request another machine sent as relayed, for this daemon's own listener. Only this process can: a mark that
+/// came with the request is not kept.
+pub(crate) fn mark_relayed(state: &AppState, headers: &mut Vec<(String, String)>) {
+    headers.retain(|(name, _)| !name.eq_ignore_ascii_case(relay_pages::LOCAL_MARK_HEADER));
+    headers.push((relay_pages::LOCAL_MARK_HEADER.to_string(), state.network.pages.local_mark().to_string()));
+}
+
+/// `peer.relay.open`: open the local end of a stream M asked for.
+pub async fn handle_open(state: &AppState, link: &Arc<PeerLink>, params: PeerRelayOpenParams) -> Result<Value, RpcError> {
+    let url = local_target(state, params.kind, &params.path, false)?;
     let mut params = params;
-    // Only this process can mark its own request as relayed; a mark the other machine sent is not kept.
-    params.headers.retain(|(name, _)| !name.eq_ignore_ascii_case(relay_pages::LOCAL_MARK_HEADER));
-    params.headers.push((relay_pages::LOCAL_MARK_HEADER.to_string(), state.network.pages.local_mark().to_string()));
+    mark_relayed(state, &mut params.headers);
     let slot = state
         .network
         .relays
@@ -1175,7 +1245,7 @@ pub async fn handle_open(state: &AppState, link: &Arc<PeerLink>, params: PeerRel
         .create(Some(params.stream_id), StreamKind::Relay, Some(Scope::MachineRelay))
         .ok_or_else(|| RpcError::invalid_params("that stream id is in use"))?;
     let result = match params.kind {
-        RelayStreamKind::Ws => open_local_ws(state, link, &stream, incoming, url, &params, slot).await,
+        RelayStreamKind::Ws => open_local_ws(link, &stream, incoming, url, &params, slot).await,
         RelayStreamKind::Http => open_local_http(link, &stream, incoming, url, params, slot).await,
     };
     if result.is_err() {
@@ -1194,8 +1264,70 @@ fn status_error(status: u16, message: String) -> RpcError {
     RpcError::new(code, message).with_data(json!({ "status": status }))
 }
 
+pub(crate) type LocalSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Open a WebSocket to this daemon's own listener with the headers another machine sent. A refusal carries the status.
+pub(crate) async fn open_local_socket(url: &reqwest::Url, headers: &[(String, String)]) -> Result<LocalSocket, RpcError> {
+    let mut request = url.as_str().into_client_request().map_err(RpcError::internal)?;
+    for (name, value) in headers {
+        if name == PROTOCOLS_HEADER {
+            if let Ok(value) = TValue::from_str(value) {
+                request.headers_mut().insert("sec-websocket-protocol", value);
+            }
+            continue;
+        }
+        if matches!(name.as_str(), "host" | "content-type" | "accept-encoding") || stays_behind(name, url) {
+            continue;
+        }
+        if let (Ok(name), Ok(value)) = (TName::from_bytes(name.as_bytes()), TValue::from_str(value)) {
+            request.headers_mut().insert(name, value);
+        }
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            let status = response.status().as_u16();
+            Err(status_error(status, format!("the machine refused the connection ({status})")))
+        }
+        Err(error) => Err(RpcError::internal(format!("could not open the local connection: {error}"))),
+    }
+}
+
+/// Whether a header another machine sent is not for the listener: the per-hop ones, except the credential of a relay when
+/// that is what is asked for.
+fn stays_behind(name: &str, url: &reqwest::Url) -> bool {
+    hop_by_hop(name) && !(name == RELAY_AUTH_HEADER && url.path().starts_with("/relay/"))
+}
+
+/// An HTTP request to this daemon's own listener with the headers another machine sent, and whether it has a body.
+pub(crate) fn local_request(
+    url: reqwest::Url,
+    method: Option<&str>,
+    headers: &[(String, String)],
+) -> Result<(reqwest::RequestBuilder, bool), RpcError> {
+    let method = reqwest::Method::from_bytes(method.unwrap_or("GET").as_bytes()).map_err(|_| RpcError::invalid_params("bad method"))?;
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(RpcError::internal)?;
+    let mut request = client.request(method.clone(), url.clone());
+    for (name, value) in headers {
+        if stays_behind(name, &url) {
+            continue;
+        }
+        // `Host` is kept: the well-known proof covers the host the client asked for.
+        request = request.header(name, value);
+    }
+    Ok((request, !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD | reqwest::Method::OPTIONS)))
+}
+
+/// The headers of an answer that travel back: all but the per-hop ones.
+pub(crate) fn answer_headers(headers: &HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(name, _)| !hop_by_hop(name.as_str()))
+        .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
+        .collect()
+}
+
 async fn open_local_ws(
-    _state: &AppState,
     link: &Arc<PeerLink>,
     stream: &Arc<Stream>,
     mut incoming: mpsc::Receiver<Chunk>,
@@ -1203,30 +1335,7 @@ async fn open_local_ws(
     params: &PeerRelayOpenParams,
     slot: Slot,
 ) -> Result<(), RpcError> {
-    let mut request = url.as_str().into_client_request().map_err(RpcError::internal)?;
-    for (name, value) in &params.headers {
-        if name == PROTOCOLS_HEADER {
-            if let Ok(value) = TValue::from_str(value) {
-                request.headers_mut().insert("sec-websocket-protocol", value);
-            }
-            continue;
-        }
-        if matches!(name.as_str(), "host" | "content-type" | "accept-encoding") || hop_by_hop(name) {
-            continue;
-        }
-        if let (Ok(name), Ok(value)) = (TName::from_bytes(name.as_bytes()), TValue::from_str(value)) {
-            request.headers_mut().insert(name, value);
-        }
-    }
-    let (socket, _) = match tokio_tungstenite::connect_async(request).await {
-        Ok(connected) => connected,
-        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
-            let status = response.status().as_u16();
-            return Err(status_error(status, format!("the machine refused the connection ({status})")));
-        }
-        Err(error) => return Err(RpcError::internal(format!("could not open the local connection: {error}"))),
-    };
-    let (mut sink, mut source) = socket.split();
+    let (mut sink, mut source) = open_local_socket(&url, &params.headers).await?.split();
     let link = link.clone();
     let stream = stream.clone();
     tokio::spawn(async move {
@@ -1274,18 +1383,7 @@ async fn open_local_http(
     params: PeerRelayOpenParams,
     slot: Slot,
 ) -> Result<(), RpcError> {
-    let method = params.method.as_deref().unwrap_or("GET");
-    let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| RpcError::invalid_params("bad method"))?;
-    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(RpcError::internal)?;
-    let mut request = client.request(method.clone(), url);
-    for (name, value) in &params.headers {
-        if hop_by_hop(name) {
-            continue;
-        }
-        // `Host` is kept: the well-known proof covers the host the client asked for.
-        request = request.header(name, value);
-    }
-    let has_body = !matches!(method, reqwest::Method::GET | reqwest::Method::HEAD | reqwest::Method::OPTIONS);
+    let (request, has_body) = local_request(url, params.method.as_deref(), &params.headers)?;
     let link = link.clone();
     let stream = stream.clone();
     tokio::spawn(async move {
@@ -1325,13 +1423,7 @@ async fn open_local_http(
         };
         match response {
             Ok(response) => {
-                let headers: Vec<Value> = response
-                    .headers()
-                    .iter()
-                    .filter(|(name, _)| !hop_by_hop(name.as_str()))
-                    .filter_map(|(name, value)| Some(json!([name.as_str(), value.to_str().ok()?])))
-                    .collect();
-                let head = json!({ "status": response.status().as_u16(), "headers": headers });
+                let head = json!({ "status": response.status().as_u16(), "headers": answer_headers(response.headers()) });
                 if send_data(&link, &stream, head.to_string().as_bytes(), true).await {
                     let mut body = response.bytes_stream();
                     while let Some(piece) = body.next().await {
@@ -1667,6 +1759,9 @@ mod tests {
     fn the_relay_carries_no_onward_hops_and_no_handshakes() {
         assert!(path_refused("/relay/abc/ws"));
         assert!(path_refused("/network/session"));
+        for path in ["/native-tools/askpass", "/Native-Tools/browser", "/%6Dcp/up/files", "/x/../mcp/up/files"] {
+            assert!(path_refused(path), "{path}: for this machine's own agents");
+        }
         assert!(!path_refused("/ws"));
         assert!(!path_refused("/.well-known/kybern/machine"));
         assert!(!path_refused("/preview-files/t/index.html"));
@@ -1693,13 +1788,13 @@ mod tests {
             "",
         ] {
             assert!(path_refused(path), "{path:?} is refused");
-            assert!(local_url("http", addr, path).is_none(), "{path:?} gets no URL");
+            assert!(local_url("http", addr, path, false).is_none(), "{path:?} gets no URL");
         }
         for path in ["/ws?token=abc", "/preview-files/t/index.html", "/.well-known/kybern/machine", "/api/x?q=a@b:c"] {
-            let url = local_url("http", addr, path).unwrap_or_else(|| panic!("{path:?} is carried"));
+            let url = local_url("http", addr, path, false).unwrap_or_else(|| panic!("{path:?} is carried"));
             assert_eq!((url.host_str(), url.port()), (Some("127.0.0.1"), Some(4199)));
         }
-        let ws = local_url("ws", std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 4199)), "/ws").unwrap();
+        let ws = local_url("ws", std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 4199)), "/ws", false).unwrap();
         assert_eq!(ws.as_str(), "ws://[::1]:4199/ws");
     }
 

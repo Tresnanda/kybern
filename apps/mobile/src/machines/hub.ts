@@ -32,10 +32,12 @@ import {
   type SocketFactory,
 } from "../../../../packages/kybern-client/src/machines";
 import { NETWORK_FEATURES, type MachineId, type Route, type Project, type Thread, type ThreadActivitySummary } from "../../../../packages/kybern-client/src/types";
+import type { ConnectRoutes } from "../../../../packages/kybern-client/src/connect/route";
 import { verifyMachineProof } from "./proof";
 import { isLegacyMachineId, routeUrl } from "./records";
 import { createReconnectGrace, type ReachPhase, type ReconnectGrace } from "../state/reconnectGrace";
 import { chooseHome } from "./home";
+import { SetPrimary } from "./setPrimary";
 
 export interface PrimaryProfile {
   /** The machine id the phone saved the computer under (a stand-in until the daemon answers). */
@@ -66,6 +68,8 @@ export interface MachineHubOptions {
    */
   randomFill?: RandomFill;
   operationId?: () => string;
+  /** Kybern Connect, the last way to a machine. */
+  connect?: ConnectRoutes;
   /** The socket other machines open (the native one on a phone). */
   socket?: SocketFactory;
   /** Replaces the sockets of non-primary machines (tests). */
@@ -85,6 +89,8 @@ interface Primary {
   client: KybernClient;
   profile: PrimaryProfile;
   machineId: MachineId;
+  /** The set dials it (`SetPrimary`): it is on the Connect account, so the way to it changes. */
+  managed: boolean;
   lists?: () => PrimaryLists;
   /**
    * The lists hold a real read. Until the primary's first refresh finished they are the empty
@@ -207,6 +213,7 @@ export class MachineHub {
       itemCache: options.itemCache,
       operationId: options.operationId,
       ...(options.socket ? { socket: options.socket } : {}),
+      ...(options.connect ? { connect: options.connect } : {}),
       transport: {
         ...options.transport,
         ...(!options.transport?.nonce && options.randomFill ? { nonce: () => randomNonce(options.randomFill) } : {}),
@@ -225,11 +232,19 @@ export class MachineHub {
    * connecting every other machine without waiting for it.
    */
   async beginPrimary(client: KybernClient, profile: PrimaryProfile): Promise<void> {
-    const primary: Primary = { client, profile, machineId: profile.machineId };
+    const managed = client instanceof SetPrimary;
+    const primary: Primary = { client, profile, machineId: profile.machineId, managed };
     this.primary = primary;
     this.updateHome();
     await this.set.load();
     if (this.primary !== primary || this.disposed) return;
+    if (managed) {
+      this.set.setLocalMachine(primary.machineId);
+      void this.set.manage(primary.machineId, { autoRefresh: false }).catch(() => {});
+      this.watchOthers();
+      this.connectOthers();
+      return;
+    }
     const known = this.set.connection(primary.machineId);
     await this.set.adoptConnection(
       {
@@ -253,6 +268,12 @@ export class MachineHub {
     const info = client.info;
     const machineId = info?.machine_id || info?.environment_id;
     if (!machineId) return;
+    if (primary.managed) {
+      this.dirty = true;
+      this.scheduleFlush();
+      this.connectOthers();
+      return;
+    }
     let adoptedAs = primary.machineId;
     if (machineId !== primary.machineId) {
       // Only a stand-in id is replaced; a saved computer that answers as another machine is refused by the client itself.
@@ -285,6 +306,8 @@ export class MachineHub {
   /** The primary client was closed (switching computers, a reconnect from scratch). */
   releasePrimary() {
     if (!this.primary) return;
+    // The set keeps the machine, and reads its lists again like every other's.
+    if (this.primary.managed && !this.disposed) void this.set.manage(this.primary.machineId).catch(() => {});
     this.primary = null;
     this.dirty = false;
     this.cancelFlush();
@@ -321,6 +344,14 @@ export class MachineHub {
     if (this.primary?.client !== client) return;
     this.dirty = true;
     this.scheduleFlush();
+  }
+
+  /**
+   * The client to work through for a machine on the Connect account, or undefined when the phone opens the machine
+   * itself. Hand it to `beginPrimary`.
+   */
+  setClient(machineId: MachineId): KybernClient | undefined {
+    return this.options.connect && this.set.connection(machineId)?.record.connect ? new SetPrimary(this.set, machineId) : undefined;
   }
 
   // ---- machines the user adds or removes ----

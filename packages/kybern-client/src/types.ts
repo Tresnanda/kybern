@@ -104,7 +104,26 @@ export type ProblemKind =
   /** An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server). */
   | "mcp_upstream_redirect"
   /** The machine that runs an MCP gateway server is offline (subject: the machine). */
-  | "machine_offline";
+  | "machine_offline"
+  // Kybern Connect (subject: `connect`).
+  /** The service can't be reached. */
+  | "connect_offline"
+  /** A file over the size that Connect carries. */
+  | "file_too_big"
+  /** This account used up today's messages. The action's `params.at` is when it starts again. */
+  | "connect_person_limit"
+  /** The service is full for today. The action's `params.at` is when it starts again. */
+  | "connect_service_limit"
+  /** Forwarding is switched off for everyone. */
+  | "connect_relay_off"
+  | "connect_too_many_machines"
+  | "sign_in_expired"
+  /** This device waits until someone allows it. The action's `params.code` is what both show. */
+  | "waiting_for_approval"
+  /** A machine shows another key than before, or a Connect key it didn't sign (`title` names it). */
+  | "machine_key_changed"
+  /** This machine was removed from its account. */
+  | "connect_removed";
 /** `id`: what the client does (`install_tool`, `sign_in`, `retry`, ...); `params`: what it needs, e.g. `{ tool: "gh" }`. */
 export interface ProblemAction {
   id: string;
@@ -3996,6 +4015,25 @@ export interface EventsSubscribeParams {
    * skip the replay and return `snapshot`, this `threads.get` page as of `head_seq`. Older daemons ignore it and replay.
    */
   gap_snapshot?: ThreadsGetParams;
+  /**
+   * Without `thread_id`: every event of these threads, and of all others only what a list shows. `events.follow`
+   * changes it. Only with `EVENTS_FOLLOW_FEATURE`; older daemons send everything.
+   */
+  follow?: ThreadId[];
+}
+
+/** `DaemonInfo.features`: `events.subscribe` with `follow`, and `events.follow`. */
+export const EVENTS_FOLLOW_FEATURE = "events.follow.v1";
+
+export interface EventsFollowParams {
+  subscription_id: SubscriptionId;
+  /** Replaces the threads sent in full. Nothing is replayed: read a new one with a `threads.get` sent after this. */
+  threads: ThreadId[];
+}
+
+export interface EventsFollowResult {
+  /** Every event of `threads` after this one follows. */
+  head_seq: EventSeq;
 }
 
 export interface EventsSubscribeResult {
@@ -4185,6 +4223,8 @@ export interface Settings {
   preview_allowed_folders?: string[];
   /** Joining and staying joined to the machine network. Absent from a daemon older than the network. */
   network?: NetworkSettings;
+  /** Kybern Connect. Absent from a daemon without `connect.v1`. */
+  connect?: ConnectSettings;
   /** When long threads are compacted. Absent from a daemon older than 0.24 (When you return, harness thresholds). */
   compaction?: CompactionSettings;
   /** "Move inactive threads to Older". Absent from a daemon older than 0.25 (no Older group). */
@@ -5561,6 +5601,8 @@ export interface TokenInfo {
   created_at: DateTime;
   last_used_at?: DateTime | null;
   revoked: boolean;
+  /** Whose it is, when it was given to a device or computer of the Kybern Connect account. Older daemons don't say. */
+  connect?: { kind: ConnectKind; id: string };
 }
 export interface ProjectsBrowseResult {
   path: string;
@@ -5618,6 +5660,107 @@ export const NETWORK_FEATURES = {
   /** Several accounts per MCP server: `mcp.accounts.*`, `mcp.signin` `add_account`, `McpSelection.account`. */
   mcpGatewayAccounts: "mcp.gateway.accounts.v1",
 } as const;
+
+// ---- Kybern Connect (`docs/design/connect.md`; mirrors crates/kybern-protocol/src/connect.rs) ----
+
+/** `DaemonInfo.features`: `connect.*`. */
+export const CONNECT_FEATURE = "connect.v1";
+/** Carries the whole `ConnectStatus`. Needs `network:read`. */
+export const CONNECT_CHANGED_NOTIFICATION = "connect.changed";
+/** `Problem.subject` of every problem with Kybern Connect. */
+export const CONNECT_SUBJECT = "connect";
+
+/** `off`: not allowed on this machine. `stopped`: `problem` says why, and it isn't dialed again by itself for now. */
+export type ConnectState = "off" | "signed_out" | "signing_in" | "connecting" | "online" | "stopped";
+export type ConnectKind = "machine" | "device";
+/** The GitHub user that signed in, by GitHub's numeric id. */
+export interface ConnectAccount {
+  id: string;
+  login: string;
+}
+/** A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`. */
+export interface ConnectSignIn {
+  url: string;
+  /** `XXXX-XXXX`; the page shows the same. */
+  code: string;
+  expires_at: DateTime;
+  /** The browser may be on any computer. Otherwise it has to be on this one. */
+  by_link?: boolean;
+  /** Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link. */
+  signed_in?: ConnectAccount;
+  /** After the yes: one of the computers on the account (`machines`, by name) has to allow this one. It shows the same `code`. */
+  allow?: { code: string; machines: string[] };
+}
+export interface ConnectMachine {
+  id: MachineId;
+  name: string;
+  os: string;
+  online: boolean;
+  last_active_at: DateTime;
+  this_machine: boolean;
+  /** It is a member of this machine's network too. */
+  member: boolean;
+  /** It came by link and no computer has allowed it yet: until one does, the others let it wait. */
+  unconfirmed?: boolean;
+}
+export interface ConnectDevice {
+  id: string;
+  name: string;
+  os: string;
+  last_active_at: DateTime;
+  added_at: DateTime;
+}
+/** A device or computer that waits for `connect.decide`. It shows the same four digits. */
+export interface ConnectWaiting {
+  /** `connect`: it is on the account and wants to use this computer. `join`: a computer that wants to be added to the account. */
+  kind: "connect" | "join";
+  device_id: string;
+  name: string;
+  os: string;
+  code: string;
+  asked_at: DateTime;
+}
+/** Something that signed in, until a client says it showed it (`connect.set` `seen`). */
+export interface ConnectJoined {
+  kind: ConnectKind;
+  id: string;
+  name: string;
+  at: DateTime;
+}
+export interface ConnectStatus {
+  state: ConnectState;
+  account?: ConnectAccount;
+  sign_in?: ConnectSignIn;
+  machines: ConnectMachine[];
+  devices: ConnectDevice[];
+  waiting: ConnectWaiting[];
+  joined?: ConnectJoined[];
+  /** New devices wait until someone allows them. One setting for every machine of the network. */
+  require_approval: boolean;
+  /** Connect may be used on this machine. */
+  allowed: boolean;
+  problem?: Problem;
+}
+/** A link for a QR code. It works once. */
+export interface ConnectInviteResult {
+  url: string;
+  expires_at: DateTime;
+}
+export interface ConnectSetParams {
+  /** For every machine of the network. */
+  require_approval?: boolean;
+  /** For this machine alone. */
+  allowed?: boolean;
+  /** Ids of `ConnectStatus.joined` that were shown: no client hears of them again. */
+  seen?: string[];
+  /** Connect to the service again now, also after it said to stop. What "Try again" of a `connect_*` problem does. */
+  try_again?: boolean;
+}
+/** `Settings.connect`. Read it there, change it with `connect.set`: a saved settings document leaves it as it is. */
+export interface ConnectSettings {
+  allowed: boolean;
+  require_approval: boolean;
+}
 
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */
 export type MachineScope =
@@ -5855,14 +5998,14 @@ export interface KeepReachableStatus {
   warnings?: string[];
 }
 
-export type RouteKind = "direct_tailnet" | "direct_advertised" | "ssh" | "relay";
+export type RouteKind = "direct_tailnet" | "direct_advertised" | "ssh" | "relay" | "connect";
 
 /** One way to reach a machine. Routes are tried in order. */
 export interface Route {
   kind: RouteKind;
   /** The base URL (`http`/`https`; the client derives `ws`/`wss`). */
   url: string;
-  /** The member a `relay` route goes through. */
+  /** The member a `relay` route goes through; on a desktop's `connect` route, the local machine. */
   via?: MachineId | null;
 }
 
@@ -6958,6 +7101,7 @@ export interface Methods {
   "requests.progress": [{ thread_id?: ThreadId | null }, { items: RequestProgress[] }];
   "requests.act": [{ approval_id: ApprovalId; action: string; value?: string | null }, Empty];
   "events.subscribe": [EventsSubscribeParams, EventsSubscribeResult];
+  "events.follow": [EventsFollowParams, EventsFollowResult];
   "events.unsubscribe": [EventsUnsubscribeParams, Empty];
   "events.range": [EventsRangeParams, EventsRangeResult];
   "settings.get": [Empty, Settings];
@@ -7025,6 +7169,20 @@ export interface Methods {
   "network.keep_reachable.set": [{ enabled: boolean }, NetworkStatus];
   "network.relay_page.open": [NetworkRelayPageOpenParams, NetworkRelayPageOpenResult];
   "network.relay_page.close": [{ ticket: string }, Empty];
+  "connect.status": [Empty, ConnectStatus];
+  /** Answers with what to show. The status changes when the browser is done. */
+  "connect.sign_in": [{ /** For a browser on another computer. */ by_link?: boolean }, ConnectSignIn];
+  /** "Is this you?" for the account in `ConnectSignIn.signed_in`. A no ends the sign-in and adds nothing. */
+  "connect.sign_in.answer": [{ account_id: string; yes: boolean }, Empty];
+  "connect.sign_in.cancel": [Empty, Empty];
+  /** This machine leaves the account. */
+  "connect.sign_out": [Empty, Empty];
+  "connect.invite": [Empty, ConnectInviteResult];
+  "connect.remove": [{ kind: ConnectKind; id: string }, Empty];
+  "connect.decide": [{ device_id: string; allow: boolean; /** The code the person compared. */ code?: string }, Empty];
+  "connect.set": [ConnectSetParams, Empty];
+  "connect.account.delete": [Empty, Empty];
+  "peer.connect.offer": [{ sealed: string }, { outcome: "joined" | "signed_in" | "left" | "not_allowed" | "failed" }];
   "peer.ops.sync": [PeerOpsSyncParams, PeerOpsSyncResult];
   "peer.ops.push": [{ ops: OpEnvelope[] }, { accepted: number; rejected: number }];
   "peer.presence": [PeerPresence, Empty];

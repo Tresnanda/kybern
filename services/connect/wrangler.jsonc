@@ -1,0 +1,40 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4.177.0/config-schema.json",
+  "name": "kybern-connect",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": false,
+  "routes": [{ "pattern": "connect.usekybern.dev", "custom_domain": true }],
+  "preview_urls": false,
+  // Nothing about requests is kept: no logs, no traces. README, "What is logged".
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "ACCOUNTS", "class_name": "Account" },
+      { "name": "LOGINS", "class_name": "Login" },
+      { "name": "METER", "class_name": "Meter" }
+    ]
+  },
+  // The free plan has SQLite objects only.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Account", "Login", "Meter"] }],
+  // Counted per Cloudflare location and minute. See README, "Abuse".
+  "ratelimits": [
+    { "name": "RATE_ADDRESS", "namespace_id": "5691", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RATE_SIGN_IN", "namespace_id": "5692", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RATE_CALLER", "namespace_id": "5693", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "vars": {
+    "RELAY": "on",
+    // "off" refuses new accounts; the ones that exist keep working.
+    "SIGN_UP": "on",
+    "MACHINES": "10",
+    "DEVICES": "32",
+    "PEERS": "16",
+    "MESSAGE_BYTES": "1048576",
+    "LEASE": "250",
+    "ACCOUNT_MESSAGES": "100000",
+    "ACCOUNT_CONNECTIONS": "2000",
+    "SERVICE_MESSAGES": "1500000"
+  }
+}

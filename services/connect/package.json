@@ -1,0 +1,21 @@
+{
+  "name": "@kybern/connect",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "node local/serve.mjs",
+    "typecheck": "tsc",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-timeout=60000 'test/*.test.mjs'",
+    "test:asleep": "KYBERN_TEST_ASLEEP=1 node --disable-warning=ExperimentalWarning --test --test-timeout=60000 test/{account,by-link,limits,relay,sign-in}.test.mjs",
+    "test:e2e": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-timeout=120000 'e2e/*.test.mjs'",
+    "deploy": "pnpm dlx wrangler@4.177.0 deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "typescript": "7.1.2",
+    "workerd": "1.20261217.1",
+    "ws": "8.23.4"
+  }
+}

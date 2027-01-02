@@ -3,7 +3,8 @@
 // a full-access token keeps those controls here.
 import { useEffect, useState } from "react";
 import type { TokenInfo } from "../../state/protocol";
-import { activeEnvironment, currentClient, errorText } from "../../state/runtime";
+import { isConnectUrl } from "../../../../../packages/kybern-client/src/connect/route";
+import { activeEnvironment, currentClient, errorText, machineHub } from "../../state/runtime";
 import { settingsClient, settingsRpc, useSettingsChoice } from "../../state/machineChoice";
 import { loadSettings, useSettings } from "../../state/settings";
 import { confirm } from "../../ui/Alert";
@@ -23,6 +24,8 @@ export function AccessSettings() {
 function AccessBody() {
   const environment = activeEnvironment();
   const info = currentClient()?.info;
+  // Where the connection goes now: a computer on the account changes between an address and Kybern Connect.
+  const address = (environment && machineHub().set.connection(environment.id)?.route?.url) ?? environment?.url ?? "";
   // Devices and Tailscale of the machine Settings shows (`machineChoice.ts`).
   const machine = useSettingsChoice()?.machineId;
   const manage = canManageAccess((settingsClient() ?? currentClient())?.info?.scopes);
@@ -34,8 +37,8 @@ function AccessBody() {
         footer={manage ? null : "Manage paired devices and Tailscale access on your computer."}
       >
         <ListRow title="Computer" value={environment?.name ?? info?.hostname ?? "Not connected"} />
-        {environment ? <ListRow title="Connected over" value={connectionRoute(environment.url)} /> : null}
-        {environment ? <ListRow title="Address" value={shortAddress(environment.url)} /> : null}
+        {environment ? <ListRow title="Connected over" value={isConnectUrl(address) ? "Kybern Connect" : connectionRoute(address)} /> : null}
+        {environment && !isConnectUrl(address) ? <ListRow title="Address" value={shortAddress(address)} /> : null}
         {info ? <ListRow title="Kybern" value={info.version} /> : null}
       </Section>
       {manage ? <ManageAccess key={machine ?? environment?.id} /> : null}

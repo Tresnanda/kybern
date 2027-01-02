@@ -157,6 +157,9 @@ pub mod features {
     /// Phones beside the chat: `phones.list` and the other `phones.*` methods, and `Settings.phones`. A daemon feature, not a
     /// network one, so it is not part of [`ALL`].
     pub const PHONES_V1: &str = "phones.v1";
+    /// `events.subscribe` with `follow`, and `events.follow`: a client hears the threads it shows in full, and of the others
+    /// what its lists show. A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const EVENTS_FOLLOW_V1: &str = "events.follow.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.
@@ -207,9 +210,11 @@ pub mod features {
     /// Several accounts per server (design `mcp-gateway` §10): `mcp.accounts.*`, `mcp.signin` `account` and
     /// `add_account`, and `McpSelection.account` honoured.
     pub const MCP_GATEWAY_ACCOUNTS_V1: &str = "mcp.gateway.accounts.v1";
+    /// Kybern Connect: `connect.*` and `peer.connect.offer`.
+    pub const CONNECT_V1: &str = "connect.v1";
 
     /// Every feature the network design names, in design order.
-    pub const ALL: [&str; 46] = [
+    pub const ALL: [&str; 47] = [
         NETWORK_V1,
         SPACES_SYNC_V1,
         RELAY_V1,
@@ -256,6 +261,7 @@ pub mod features {
         LOGIN_BROKER_CHOICE_V1,
         LOGIN_BROKER_PER_KIND_V1,
         SCHEDULES_FRESH_SESSION_V1,
+        CONNECT_V1,
     ];
 }
 
@@ -719,6 +725,8 @@ pub enum RouteKind {
     Ssh,
     /// `<member route>/relay/<machine_id>/ws`.
     Relay,
+    /// Kybern Connect: an encrypted channel through its service. On the desktop, the local daemon's relay address.
+    Connect,
 }
 
 /// One way to reach a machine. Routes are tried in order.

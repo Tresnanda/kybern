@@ -7,13 +7,15 @@ import { View } from "react-native";
 import { shortMachineName } from "../../../../packages/kybern-client/src/forkMachine";
 import { machineGlyph } from "../../../../packages/kybern-client/src/machineMerge";
 import { machineReachable } from "../../../../packages/kybern-client/src/machineTarget";
+import type { MachineId } from "../../../../packages/kybern-client/src/types";
 import type { MachineTarget } from "../state/machineTarget";
 import { pickMachine } from "../state/machineTarget";
+import { hasOwnAddress } from "../machines/records";
 import { MenuButton } from "../ui/ActionMenu";
 import { Icon, T } from "../ui/primitives";
 import { radius, space, useTheme } from "../ui/theme";
 import { machineParity } from "../state/machineActions";
-import { useMachineView } from "../state/runtime";
+import { machineHub, useMachineView } from "../state/runtime";
 import { machineMenuRows } from "../state/threadMachineModel";
 import { MachineGlyph } from "./MachineGlyph";
 import { CAPSULE_MAX, CAPSULE_SLOP, ContextCapsule } from "./ComposerContext";
@@ -36,8 +38,12 @@ export function MachineChip({
   if (!chosen || (!target.show && !always)) return null;
   // The machine that sends the project to one without it: an online one with a checkout.
   const sender = target.choices.find((c) => c.selectable && c.projectId && c.state === "online");
+  const paired = (id: MachineId) => {
+    const record = machineHub().set.connection(id)?.record;
+    return !record || hasOwnAddress(record);
+  };
   const rows = machineMenuRows({
-    choices: target.choices,
+    choices: target.choices.map((choice) => (choice.isLocal && !paired(choice.machineId) ? { ...choice, isLocal: false } : choice)),
     chosen: chosen.machineId,
     online: (id) => machineReachable(view.machines.find((m) => m.machineId === id)?.status ?? "offline"),
     canSetUp: (id) => !!sender?.projectId && machineParity(sender.machineId) && machineParity(id),

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Scope;
+use crate::connect::*;
 use crate::event::ThreadEvent;
 use crate::fork::*;
 use crate::forward::*;
@@ -3413,6 +3414,15 @@ pub struct TokenInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     pub revoked: bool,
+    /// Whose it is, when it was given to a device or computer that signed in to Kybern Connect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<TokenConnect>,
+}
+/// An entry of the Kybern Connect account, as `ConnectStatus` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TokenConnect {
+    pub kind: ConnectKind,
+    pub id: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TokensListResult {
@@ -4877,6 +4887,11 @@ pub struct EventsSubscribeParams {
     /// through `head_seq` (its `thread_id` and `through_seq` are replaced). Older daemons ignore it and replay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_snapshot: Option<ThreadsGetParams>,
+    /// Without `thread_id`: every event of these threads, and of all others only what a list shows (rows, turns that
+    /// start and end, requests for the user). `events.follow` changes it. Daemons listing
+    /// [`crate::network::features::EVENTS_FOLLOW_V1`] read it; older ones send everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Vec<ThreadId>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EventsSubscribeResult {
@@ -4892,6 +4907,20 @@ pub struct EventsSubscribeResult {
     pub snapshot: Option<Box<ThreadsGetResult>>,
 }
 method!(EventsSubscribe, "events.subscribe", Some(Scope::OrchestrationRead), EventsSubscribeParams, EventsSubscribeResult);
+
+/// Replaces the threads a subscription made with `follow` sends in full. Nothing is replayed: a thread that is new here
+/// was heard in part until now, so read it with a `threads.get` sent after this call. That reads at or after `head_seq`,
+/// and every event after `head_seq` follows.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EventsFollowParams {
+    pub subscription_id: SubscriptionId,
+    pub threads: Vec<ThreadId>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EventsFollowResult {
+    pub head_seq: EventSeq,
+}
+method!(EventsFollow, "events.follow", Some(Scope::OrchestrationRead), EventsFollowParams, EventsFollowResult);
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EventsUnsubscribeParams {
@@ -6446,12 +6475,25 @@ method!(MachinesInfo, "machines.info", Some(Scope::NetworkRead), Empty, MachineI
 method!(NetworkFollowUpdatesSet, "network.follow_updates.set", Some(Scope::NetworkAdmin), NetworkFollowUpdatesParams, NetworkStatus);
 method!(NetworkKeepReachableSet, "network.keep_reachable.set", Some(Scope::NetworkAdmin), NetworkKeepReachableParams, NetworkStatus);
 
+// Kybern Connect.
+method!(ConnectStatusMethod, "connect.status", Some(Scope::NetworkRead), Empty, ConnectStatus);
+method!(ConnectSignInStart, "connect.sign_in", Some(Scope::NetworkAdmin), ConnectSignInParams, ConnectSignIn);
+method!(ConnectSignInAnswer, "connect.sign_in.answer", Some(Scope::NetworkAdmin), ConnectSignInAnswerParams, Empty);
+method!(ConnectSignInCancel, "connect.sign_in.cancel", Some(Scope::NetworkAdmin), Empty, Empty);
+method!(ConnectSignOut, "connect.sign_out", Some(Scope::NetworkAdmin), Empty, Empty);
+method!(ConnectInvite, "connect.invite", Some(Scope::NetworkAdmin), Empty, ConnectInviteResult);
+method!(ConnectRemove, "connect.remove", Some(Scope::NetworkAdmin), ConnectRemoveParams, Empty);
+method!(ConnectDecide, "connect.decide", Some(Scope::NetworkAdmin), ConnectDecideParams, Empty);
+method!(ConnectSet, "connect.set", Some(Scope::NetworkAdmin), ConnectSetParams, Empty);
+method!(ConnectAccountDelete, "connect.account.delete", Some(Scope::NetworkAdmin), Empty, Empty);
+
 // Daemon-to-daemon. A device token never carries a machine scope, so these refuse clients.
 method!(PeerOpsSync, "peer.ops.sync", Some(Scope::MachinePeer), PeerOpsSyncParams, PeerOpsSyncResult);
 method!(PeerOpsPush, "peer.ops.push", Some(Scope::MachinePeer), PeerOpsPushParams, PeerOpsPushResult);
 method!(PeerPresenceMethod, "peer.presence", Some(Scope::MachinePeer), PeerPresence, Empty);
 method!(PeerClientTokenMint, "peer.client_token.mint", Some(Scope::MachinePeer), PeerClientTokenMintParams, PeerClientTokenMintResult);
 method!(PeerDeviceRevoke, "peer.device.revoke", Some(Scope::MachinePeer), PeerDeviceRevokeParams, Empty);
+method!(PeerConnectOffer, "peer.connect.offer", Some(Scope::MachinePeer), PeerConnectOfferParams, PeerConnectOfferResult);
 method!(PeerRelayOpen, "peer.relay.open", Some(Scope::MachineRelay), PeerRelayOpenParams, Empty);
 method!(PeerRelayData, "peer.relay.data", Some(Scope::MachineRelay), PeerRelayDataParams, Empty);
 method!(PeerRelayClose, "peer.relay.close", Some(Scope::MachineRelay), PeerRelayCloseParams, Empty);
@@ -7008,6 +7050,7 @@ registry!(
     ApprovalsRespond,
     ApprovalsList,
     EventsSubscribe,
+    EventsFollow,
     EventsUnsubscribe,
     EventsRange,
     NetworkCachedLists,
@@ -7042,6 +7085,17 @@ registry!(
     PeerPresenceMethod,
     PeerClientTokenMint,
     PeerDeviceRevoke,
+    ConnectStatusMethod,
+    ConnectSignInStart,
+    ConnectSignInAnswer,
+    ConnectSignInCancel,
+    ConnectSignOut,
+    ConnectInvite,
+    ConnectRemove,
+    ConnectDecide,
+    ConnectSet,
+    ConnectAccountDelete,
+    PeerConnectOffer,
     PeerRelayOpen,
     PeerRelayData,
     PeerRelayClose,

@@ -274,6 +274,8 @@ pub struct Network {
     pub limiter: well_known::RateLimiter,
     pub peers: peers::Peers,
     pub relays: relay::RelayHub,
+    /// Kybern Connect, once it runs: the way to a machine of the account without a session.
+    pub connect: crate::connect::Hook,
     /// Page tickets this machine minted for devices that open pages of other machines through it (ADE-99).
     pub pages: relay_pages::RelayPages,
     /// Sends this machine is receiving (M4, U1).
@@ -394,6 +396,7 @@ impl Network {
             limiter: Default::default(),
             peers: Default::default(),
             relays: Default::default(),
+            connect: Default::default(),
             pages: Default::default(),
             files: Default::default(),
             ports: ports::Forwards::new(data_dir),
@@ -499,6 +502,7 @@ impl Network {
             features::MCP_GATEWAY_V1.to_string(),
             features::MCP_GATEWAY_PEERS_V1.to_string(),
             features::MCP_GATEWAY_ACCOUNTS_V1.to_string(),
+            features::CONNECT_V1.to_string(),
         ];
         list.extend(self.lock(&self.dynamic_features).iter().map(|feature| feature.to_string()));
         #[cfg(test)]

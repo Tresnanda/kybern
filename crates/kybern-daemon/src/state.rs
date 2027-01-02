@@ -90,6 +90,8 @@ pub struct Inner {
     /// The machine network: this machine's identity and membership, and discovery and sessions with
     /// the other members (ADE-86).
     pub network: Arc<crate::network::Network>,
+    /// Kybern Connect: the account this machine is on and who gets in through it.
+    pub connect: crate::connect::account::Connect,
     pub advertised_urls: std::sync::RwLock<Vec<String>>,
     pub port: std::sync::atomic::AtomicU16,
     pub bootstrap_token: String,
@@ -243,7 +245,7 @@ impl AppState {
         let state = Self {
             inner: Arc::new(Inner {
                 paths: paths.clone(),
-                store,
+                store: store.clone(),
                 drivers,
                 events,
                 sandboxes,
@@ -283,6 +285,7 @@ impl AppState {
                 revoked_tokens,
                 listen_addr: std::sync::RwLock::new(None),
                 exposure: Default::default(),
+                connect: crate::connect::account::Connect::open(&paths.root, &store, &network),
                 network,
                 advertised_urls: std::sync::RwLock::new(vec![]),
                 port: std::sync::atomic::AtomicU16::new(0),

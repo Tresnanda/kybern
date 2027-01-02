@@ -49,6 +49,11 @@ expression: schema_for!(Route)
           "description": "`<member route>/relay/<machine_id>/ws`.",
           "type": "string",
           "const": "relay"
+        },
+        {
+          "description": "Kybern Connect: an encrypted channel through its service. On the desktop, the local daemon's relay address.",
+          "type": "string",
+          "const": "connect"
         }
       ]
     }

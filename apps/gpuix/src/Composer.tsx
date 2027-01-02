@@ -88,7 +88,7 @@ import { TOOLS } from './composer/tools.ts'
 import { MenuText, MenuTrail } from './kit/menuRow.tsx'
 import { muted, PickerItem, PickerMenu } from './composer/Menu.tsx'
 import { clipboardSources, sendTargets } from '../../../packages/kybern-client/src/machineUtilities.ts'
-import { glyphOfMachine, useMachines } from './machines/index.ts'
+import { glyphOfMachine, inNetwork, useMachines } from './machines/index.ts'
 import { readClipboardFrom, sendClipboardTo } from './machines/clipboard.ts'
 import { MachineBadge } from './sidebar/MachineBadge.tsx'
 import { PlaceLine } from './machines/ThreadMachine.tsx'
@@ -1420,16 +1420,16 @@ export function ComposerView(input: ComposerViewProps) {
                   <MenuItem key={tool.id} id={tool.id} testId={`add-tool-${tool.id}`} icon={tool.icon} label={tool.label} description={tool.does} onSelect={() => afterMenu(() => insertChip(toolMentionPart(tool.id, tool.label)))} />
                 ))}
               </MenuSub>
-              {clipboardSources(machines).length > 0 && (
+              {clipboardSources(inNetwork(machines)).length > 0 && (
                 <MenuSub id="paste-from" testId="add-paste-from" icon={G.clipboardPaste} label="Paste from" disabled={props.readOnly}>
-                  {clipboardSources(machines).map((source) => (
+                  {clipboardSources(inNetwork(machines)).map((source) => (
                     <MenuItem key={source.machineId} id={source.machineId} testId={`clipboard-paste-${source.machineId}`} iconNode={<MachineBadge glyph={glyphOfMachine(source.machineId)} size={16} />} label={source.name} onSelect={() => void readClipboardFrom(source).then((text) => { if (text !== null && edit(selection.start, selection.end, text)) setFeedback('Pasted text') })} />
                   ))}
                 </MenuSub>
               )}
-              {sendTargets(machines).length > 0 && (
+              {sendTargets(inNetwork(machines)).length > 0 && (
                 <MenuSub id="send-to" testId="add-send-to" icon={G.clipboardSend} label="Send clipboard to">
-                  {sendTargets(machines).map((target) => (
+                  {sendTargets(inNetwork(machines)).map((target) => (
                     <MenuItem key={target.machineId} id={target.machineId} testId={`clipboard-send-${target.machineId}`} iconNode={<MachineBadge glyph={glyphOfMachine(target.machineId)} size={16} />} label={target.name} onSelect={() => void sendClipboardTo(target)} />
                   ))}
                 </MenuSub>

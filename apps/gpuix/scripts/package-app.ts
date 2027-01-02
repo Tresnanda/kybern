@@ -67,6 +67,7 @@ cpSync(path.join(root, 'native/build/kybern-webview.dylib'), path.join(resources
 cpSync(path.join(root, 'node_modules/mermaid/dist/mermaid.min.js'), path.join(resources, 'mermaid.min.js'))
 cpSync(path.join(root, 'src/assets/fonts'), path.join(resources, 'src/assets/fonts'), {recursive:true})
 cpSync(path.join(root, 'src/assets/providers'), path.join(resources, 'src/assets/providers'), {recursive:true})
+cpSync(path.join(root, 'src/assets/connect'), path.join(resources, 'src/assets/connect'), {recursive:true})
 // The release announcement's artwork (`platform/UpdateSurface.tsx`).
 cpSync(path.join(root, '../../assets/release-background.png'), path.join(resources, 'release-background.png'))
 // The ported window-translucency code carries its MIT notice (`THIRD_PARTY_NOTICES.md`).

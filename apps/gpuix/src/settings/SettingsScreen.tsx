@@ -26,7 +26,7 @@ import { Appearance } from './Appearance.tsx'
 import { About } from './About.tsx'
 import { Storage } from './Storage.tsx'
 import { Projects, ProjectsHeaderAction } from './Projects.tsx'
-import { Machines, MachinesHeaderAction } from './Machines.tsx'
+import { Machines } from './Machines.tsx'
 import { SkillsAndPlugins, SkillsHeaderAction } from './SkillsAndPlugins.tsx'
 import { Sandboxes } from './Sandboxes.tsx'
 import { useSandboxesOn } from '../sandboxes/store.ts'
@@ -43,7 +43,7 @@ export const TABS = [
   ['projects', 'Projects', N.folder, 'project settle idle archive stop dev server port process worktree disk space build output clean target node_modules'],
   ['sandboxes', 'Sandboxes', N.sandboxes, 'cloud sandbox boat instabox service api key sign in github run threads remote'],
   ['computer', 'Computer use', S.cursor, 'cuadriver agent-desktop driver screen accessibility recording cursor apps'],
-  ['machines', 'Machines', N.laptop, 'network tailscale tailnet add code pair paired devices phone tablet qr ipad iphone android remote ssh status version update pause remove glyph clipboard'],
+  ['machines', 'Machines', N.laptop, 'computers devices network connect github account anywhere approval tailscale tailnet add code pair paired phone tablet qr ipad iphone android remote ssh status version update pause remove rename name clipboard'],
   ['storage', 'Memory and storage', S.storage, 'background activity memory idle agents warm shells terminals daemon battery power disk space database size vacuum compact images files reclaim'],
   ['about', 'About', N.info, 'version update track daemon protocol host data folder cli path terminal command'],
 ] as const
@@ -136,7 +136,7 @@ export function SettingsScreen() {
     <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
       {error && !saveError && <div style={{ padding: 16 }}><ProblemLine error={error.error} action={error.action} retry={() => void refreshSettings()} testId="settings-problem" /></div>}
       <SettingsLayer.Provider value={layer}><SettingsList.Provider value={listNode}><SectionEnter.Provider value={sectionEnter}><virtual-list key={`${tab}:${jump}`} ref={listNode} testId="settings-content" style={{ flexGrow: 1, minHeight: 0 }}>
-        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 24, paddingBottom: 26, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={22} lineHeight={28} weight={600} style={{ paddingLeft: 16 }}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}{tab === 'integrations' && <ToolsHeaderAction/>}{tab === 'skills' && <SkillsHeaderAction/>}{tab === 'projects' && <ProjectsHeaderAction/>}{tab === 'machines' && <MachinesHeaderAction/>}</div></div></div>
+        <div key="heading" paintTransform={pointerSwitch ? enterTransform('section') : undefined} style={{ display: 'flex', justifyContent: 'center', width: '100%', paddingTop: 24, paddingBottom: 26, paddingLeft: 40, paddingRight: 40 }}><div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 680, gap: 9, position: 'relative' }}><div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16}}><Label color={t.text} size={22} lineHeight={28} weight={600} style={{ paddingLeft: 16 }}>{current[1]}</Label>{tab === 'accounts' && <AccountsHeaderAction/>}{tab === 'integrations' && <ToolsHeaderAction/>}{tab === 'skills' && <SkillsHeaderAction/>}{tab === 'projects' && <ProjectsHeaderAction/>}</div></div></div>
         {!settings && <div key="loading" style={{ padding: 40 }}><Label color={t.textSecondary}>Reading settings…</Label></div>}
         {settings && content}
         <div key="bottom" style={{ height: 64 }} />

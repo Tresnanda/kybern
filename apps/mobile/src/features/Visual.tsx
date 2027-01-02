@@ -28,7 +28,8 @@ import {
   visualAnswerInput,
 } from "../../../../packages/kybern-client/src/visualAnswer";
 import type { ApprovalRequest, HtmlSnapshotResult, JsonValue } from "../state/protocol";
-import { errorText, rpc, useThreadValue } from "../state/runtime";
+import { useOverConnect } from "../state/connectBlock";
+import { errorText, rpc, useThreadConnection, useThreadValue } from "../state/runtime";
 import { machineSource, openMachinePage, ownerClient, type OwnedPage } from "../state/machineRequests";
 import type { Block, ThreadState } from "../state/transcript";
 import { haptics } from "../ui/haptics";
@@ -191,6 +192,10 @@ export const InlineVisual = memo(function InlineVisual({ block, threadId }: { bl
   const { colors, dark } = useTheme();
   // Everything about a visual is on the machine that owns its thread.
   const reachable = !!ownerClient({ threadId });
+  const machine = useThreadConnection(threadId);
+  // A web view can't load a page over Kybern Connect: its picture stands for it.
+  const overConnect = useOverConnect(machine.machineId);
+  const opens = reachable && !overConnect;
   const [width, setWidth] = useState(0);
   const [picture, setPicture] = useState<HtmlSnapshotResult | null>(null);
   const [pictureFailed, setPictureFailed] = useState(false);
@@ -215,21 +220,21 @@ export const InlineVisual = memo(function InlineVisual({ block, threadId }: { bl
     useCallback(
       (token) => {
         shown.current.size = token.isViewable ? token.sizeVisible : 0;
-        slot.update(shown.current.focused && reachable && !failed ? shown.current.size : 0);
+        slot.update(shown.current.focused && opens && !failed ? shown.current.size : 0);
       },
-      [slot, reachable, failed],
+      [slot, opens, failed],
     ),
   );
   useFocusEffect(
     useCallback(() => {
       shown.current.focused = true;
-      slot.update(reachable && !failed ? shown.current.size : 0);
+      slot.update(opens && !failed ? shown.current.size : 0);
       return () => {
         shown.current.focused = false;
         slot.update(0);
         slot.pin(false);
       };
-    }, [slot, reachable, failed]),
+    }, [slot, opens, failed]),
   );
 
   useEffect(() => {
@@ -377,11 +382,16 @@ export const InlineVisual = memo(function InlineVisual({ block, threadId }: { bl
           label={`Expand ${block.visual.title}`}
           size={16}
           color={colors.secondary}
-          disabled={!reachable}
+          disabled={!opens}
           onPress={() => router.push({ pathname: "/visual", params: { threadId, visualId: block.id } })}
         />
       </View>
       <ErrorBanner error={error} onRetry={failed && reachable ? retry : undefined} />
+      {overConnect && approval && (
+        <T variant="footnote" tone="secondary">
+          To answer here, join the same Wi-Fi as {machine.name}, or use Tailscale on both.
+        </T>
+      )}
       {approval && <AnswerBar approval={approval} draft={draft} live={!!page && loaded} onOpen={() => slot.pin(true)} />}
       {block.answer && <Receipt block={block} threadId={threadId} />}
     </View>

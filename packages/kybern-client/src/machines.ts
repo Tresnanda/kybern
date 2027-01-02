@@ -6,6 +6,8 @@
 // and Ed25519 are all injected, so GPUIX, React Native and the tests share it.
 import { httpBase, normalizeDaemonUrl } from "./address.ts";
 import { KybernClient, type ClientOptions } from "./client.ts";
+import type { ConnectErrorCode } from "./connect/errors.ts";
+import { connectUrl, isConnectUrl, parseConnectUrl, type ConnectChange, type ConnectRoutes } from "./connect/route.ts";
 import { ItemCache, isItemRead, isItemEdit, mergeOfflineItems } from "./itemCache.ts";
 import { MachineCache } from "./machineCache.ts";
 import { MachineClientProxy, OfflineError, type MachineClient } from "./machineClient.ts";
@@ -26,6 +28,7 @@ import {
   IDENTITY_MISMATCH_MESSAGE,
   MAX_ROUTES_PER_MACHINE,
   checkWellKnown,
+  isRelayed,
   orderRoutes,
   probeTimeoutMs,
   relayRoute,
@@ -36,7 +39,9 @@ import {
   type ProofInput,
   type WellKnownAnswer,
 } from "./machineRoutes.ts";
+import { problemOf } from "./problem.ts";
 import {
+  CONNECT_FEATURE,
   NETWORK_FEATURES,
   type DaemonInfo,
   type MachineCard,
@@ -75,6 +80,8 @@ export interface MachineRecord {
   glyph?: string;
   /** Tailscale's own name for the machine, as the network last reported it. */
   tsName?: string;
+  /** On this device's Kybern Connect account. Set and cleared from the account's directory. */
+  connect?: boolean;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -177,9 +184,10 @@ export function relayHeadersFor(relayToken: string | undefined): Record<string, 
  * the relay member under `/relay/<id>/http` with the member's own token beside the target's.
  */
 export function routeHttp(route: Route, relayToken?: string): { base: string; headers?: Record<string, string> } {
-  if (route.kind !== "relay") return { base: httpBase(route.url) };
+  const base = isConnectUrl(route.url) ? route.url : httpBase(route.url);
+  if (!isRelayed(route)) return { base };
   const headers = relayHeadersFor(relayToken);
-  return { base: `${httpBase(route.url)}/http`, ...(headers ? { headers } : {}) };
+  return { base: `${base}/http`, ...(headers ? { headers } : {}) };
 }
 
 /**
@@ -221,8 +229,8 @@ export function kybernClientFactory(createSocket?: SocketFactory, base: ClientOp
     // The relay member authenticates its caller from its own header; the target's token travels in
     // `Authorization` end to end. A browser cannot set either on an upgrade, so a relay route needs a
     // platform socket.
-    const relayHeaders = route.kind === "relay" ? relayHeadersFor(relayToken) : undefined;
-    if (route.kind === "relay" && (!relayHeaders || !createSocket)) throw new Error("A relay route needs the relay member's token and a native socket");
+    const relayHeaders = isRelayed(route) ? relayHeadersFor(relayToken) : undefined;
+    if (isRelayed(route) && (!relayHeaders || !createSocket)) throw new Error("A relay route needs the relay member's token and a native socket");
     const socket: SocketFactory | undefined =
       createSocket && relayHeaders ? (url, bearer) => createSocket(url, bearer, relayHeaders) : createSocket;
     const url = normalizeDaemonUrl(route.url);
@@ -232,10 +240,48 @@ export function kybernClientFactory(createSocket?: SocketFactory, base: ClientOp
         ...base,
         expectedEnvironmentId: record.machineId,
         http: routeHttp(route, relayToken),
-        ...(socket ? { createSocket: socket, probeAuth: () => probeAuth(url, token, relayHeaders, route.kind === "relay") } : {}),
+        ...(socket ? { createSocket: socket, probeAuth: () => probeAuth(url, token, relayHeaders, isRelayed(route)) } : {}),
       },
     );
   };
+}
+
+/**
+ * A client on a route this client opens the channel for: the machine's own, or a relay through a member reached that
+ * way. Every message counts against a daily allowance, so the heartbeat is slow; the room's own keep-alive notices a
+ * dead connection and costs nothing.
+ */
+const CONNECT_HEARTBEAT_MS = 5 * 60_000;
+export function connectClient(
+  connect: ConnectRoutes,
+  { record, route, token, relayToken }: Parameters<MachineTransport["createClient"]>[0],
+): KybernClient {
+  const relayed = isRelayed(route);
+  const http = routeHttp(route, relayToken);
+  const authorization = { Authorization: `Bearer ${token}` };
+  return new KybernClient(
+    { url: route.url, token, environmentId: record.machineId },
+    {
+      expectedEnvironmentId: record.machineId,
+      http,
+      opensEarly: true,
+      heartbeatMs: CONNECT_HEARTBEAT_MS,
+      onlyShown: true,
+      createSocket: () => connect.socket(`${route.url}/ws`, token, { ...http.headers, ...authorization }),
+      fetch: (url, init) => connect.fetch(url, init),
+      pageRelay: () => Promise.reject(new Error(`Previews of ${record.name} need a direct connection. Open this on the same network, or over Tailscale`)),
+      probeAuth: async () => {
+        try {
+          const response = await connect.fetch(`${route.url}/session`, { method: "POST", headers: { ...http.headers, ...authorization } });
+          if (response.ok) return "accepted";
+          if (response.status !== 401 && response.status !== 403) return "unknown";
+          return relayed && /relay/i.test(await response.text()) ? "unknown" : "rejected";
+        } catch {
+          return "unknown";
+        }
+      },
+    },
+  );
 }
 
 // ---- connection view ----
@@ -254,12 +300,28 @@ export type MachineErrorCode =
   | "no_route"
   /** No token for this machine and no member could mint one. */
   | "unpaired"
-  | "refresh_failed";
+  | "refresh_failed"
+  /** Over Kybern Connect: the machine's key is not the one this device knows. */
+  | "key_changed"
+  /** Over Kybern Connect: a person has to allow this device on the machine. `approvalCode` is on both screens. */
+  | "waiting_for_approval"
+  /** Someone on the machine said no. Asked again only when this person tries. */
+  | "approval_refused"
+  /** Kybern Connect's allowance for the day is used up (this account's, or everyone's), or it is switched off. */
+  | "connect_person_limit"
+  | "connect_service_limit"
+  | "connect_relay_off"
+  /** This device was removed from the Kybern Connect account. */
+  | "connect_removed";
 
 export interface MachineError {
   code: MachineErrorCode;
   message: string;
   route?: Route;
+  /** The code to compare while `waiting_for_approval`. */
+  approvalCode?: string;
+  /** When Kybern Connect starts again after a daily limit (ms). */
+  until?: number;
 }
 
 export interface MachineConnection {
@@ -333,6 +395,11 @@ export interface MachineSummary {
 export interface MachineSetOptions {
   store: MachineStore;
   credentials: CredentialStore;
+  /**
+   * Kybern Connect, where this client opens the encrypted channels itself (the phone). A desktop leaves it out: its
+   * daemon does, and lists the route like any other.
+   */
+  connect?: ConnectRoutes;
   /** This device's id, sent to `network.client_grant`. Stable across launches. */
   deviceId: string;
   /** Checks an Ed25519 signature. Required: the identity check is the whole point of the pinned key. */
@@ -382,6 +449,8 @@ const FAILURE_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000,
  * so an attempt this old is stuck, and waiting on it would keep the machine offline until the app restarts.
  */
 const ATTEMPT_STALE_MS = 120_000;
+/** A direct route gets this long before Kybern Connect is tried beside it. */
+export const DIRECT_HEAD_START_MS = 500;
 /** How often a sync may dial a member the daemon saw come back, out of its backoff. */
 const REDIAL_MS = 30_000;
 /**
@@ -389,6 +458,8 @@ const REDIAL_MS = 30_000;
  * device should keep trying, but not with a full route search every sync (a phone off the tailnet, ADE-121).
  */
 const ONLINE_RETRY_MAX_MS = 120_000;
+/** How often the desktop asks again while a machine on the Connect account waits for someone to allow this one. */
+const APPROVAL_RETRY_MS = 8_000;
 /** How long `reach` waits for a machine to connect before it gives up (default). */
 const REACH_TIMEOUT_MS = 20_000;
 const LIVE: ReadonlySet<MachineConnectionStatus> = new Set(["online", "relaying", "needs-update"]);
@@ -442,6 +513,8 @@ interface Slot {
   retryAt?: number;
   /** When the attempt in `attempt` started (clock ms). */
   attemptAt?: number;
+  /** Its Connect channel changed during the attempt: if that one fails, try once more at once. */
+  attemptAgain?: boolean;
   /** When a sync last dialed it because the daemon saw it come back (clock ms). */
   redialAt?: number;
   /** Its status in the last member list the daemon reported (`syncMembers`); `undefined` before the first. */
@@ -469,6 +542,14 @@ interface Slot {
  */
 export const MINT_MIN_INTERVAL_MS = 60_000;
 export const MINT_MAX_INTERVAL_MS = 15 * 60_000;
+/** What one attempt to find a route came to. */
+type Found = { kind: "open"; opened: Opened } | { kind: "unpaired" | "none"; error?: MachineError };
+/** The token of one attempt, shared by the routes tried side by side: a refused one is replaced once for all of them. */
+interface AttemptToken {
+  value: string;
+  replaced?: Promise<Found | undefined>;
+}
+
 /** `token` found no saved token but minted one for this machine too recently; the attempt is retried later. */
 const MINT_LATER = Symbol("mint later");
 
@@ -522,12 +603,68 @@ function errorMessage(code: MachineErrorCode, machine: string): string {
       return `Pair this device with ${machine}`;
     case "refresh_failed":
       return `Could not read ${machine}'s lists`;
+    case "key_changed":
+      return `${machine} answered with a different key. Remove it, then add it again from that machine`;
+    case "waiting_for_approval":
+      return `Allow this device on ${machine}`;
+    case "approval_refused":
+      return `${machine} did not allow this device. Try again and choose Allow there`;
+    case "connect_person_limit":
+      return "Kybern Connect reached today's limit. It starts again at 00:00 UTC";
+    case "connect_service_limit":
+      return "Kybern Connect is full for today. It starts again at 00:00 UTC";
+    case "connect_relay_off":
+      return "Kybern Connect is switched off at the moment. Try again later";
+    case "connect_removed":
+      return "This device was removed from Kybern Connect. Sign in again to use it";
     default:
       return `${machine} is not answering`;
   }
 }
 
+/** What a channel that did not open means for the machine. Anything else reads as offline. */
+const CONNECT_ERRORS: Partial<Record<ConnectErrorCode, MachineErrorCode>> = {
+  key_changed: "key_changed",
+  refused: "approval_refused",
+  person_limit: "connect_person_limit",
+  service_limit: "connect_service_limit",
+  relay_off: "connect_relay_off",
+  removed: "connect_removed",
+  unauthorized: "connect_removed",
+  // The service refused a signed call for its time.
+  expired: "clock",
+};
+
+/** Why the daemon this device is at got no token over Kybern Connect. Anything it has no kind for reads as offline. */
+function grantError(error: unknown, machine: string): MachineError {
+  const problem = problemOf(error);
+  const params = problem?.action?.params as { code?: unknown } | undefined;
+  const failed = (code: MachineErrorCode, more: Partial<MachineError> = {}): MachineError => ({ code, message: errorMessage(code, machine), ...more });
+  switch (problem?.kind) {
+    case "waiting_for_approval":
+      return failed("waiting_for_approval", typeof params?.code === "string" ? { approvalCode: params.code } : {});
+    case "machine_key_changed":
+      return failed("key_changed");
+    case "permission":
+      return failed("approval_refused");
+    case "connect_person_limit":
+    case "connect_service_limit":
+    case "connect_relay_off":
+    case "connect_removed":
+      return failed(problem.kind);
+    default:
+      return failed("unreachable");
+  }
+}
+
 const ERROR_RANK: Record<MachineErrorCode, number> = {
+  key_changed: 9,
+  waiting_for_approval: 8,
+  approval_refused: 8,
+  connect_removed: 3.5,
+  connect_person_limit: 3.5,
+  connect_service_limit: 3.5,
+  connect_relay_off: 3.5,
   identity_mismatch: 7,
   unpinned: 6,
   clock: 5,
@@ -564,6 +701,9 @@ export class MachineSet {
   private pushed: { slot: Slot; status: NetworkStatus } | undefined;
   private syncAgain = false;
   private disposed = false;
+  /** Gives up each attempt to open a route that is still going on. */
+  private readonly attempts = new Set<() => void>();
+  private readonly offConnect: (() => void) | undefined;
   private _version = 0;
   private mergedView: MergedView | undefined;
   private owners: { version: number; threads: Map<string, MachineId[]>; projects: Map<string, MachineId[]> } | undefined;
@@ -578,6 +718,7 @@ export class MachineSet {
       createClient: options.transport?.createClient ?? kybernClientFactory(options.socket),
       nonce: options.transport?.nonce ?? randomNonce,
     };
+    this.offConnect = options.connect?.onChange((change) => this.onConnectChange(change));
   }
 
   // ---- reading ----
@@ -658,6 +799,7 @@ export class MachineSet {
   async ensureAll(): Promise<void> {
     await this.load();
     if (this.disposed) return;
+    this.syncConnect();
     await this.connectAll();
     await this.syncMembers();
     // A machine that had no token may be mintable now that a member is up.
@@ -726,6 +868,35 @@ export class MachineSet {
     });
     if (options.lists) this.ingest(input.machineId, options.lists);
     return this.viewOf(slot);
+  }
+
+  /**
+   * Take a machine's connection back from the app (`adoptConnection`): from now on the set dials it, like every other.
+   * Needed once the way to it can change, as with Kybern Connect. The app's own client is let go, not closed.
+   */
+  async manage(machineId: MachineId, options: Pick<AdoptOptions, "autoRefresh"> = {}): Promise<void> {
+    await this.load();
+    const slot = this.slots.get(machineId);
+    if (!slot || this.disposed) return;
+    slot.autoRefresh = options.autoRefresh ?? true;
+    if (slot.external) {
+      slot.external = false;
+      slot.gen++;
+      slot.attempt = undefined;
+      slot.offInner?.();
+      slot.offInner = undefined;
+      slot.inner = undefined;
+      slot.owned = true;
+      slot.route = undefined;
+      slot.status = "offline";
+      slot.proxy.attach(undefined);
+    }
+    if (slot.record.paused) {
+      slot.record.paused = false;
+      this.persist();
+    }
+    this.touch(slot, "status");
+    if (!LIVE.has(slot.status)) await this.connectSlot(slot);
   }
 
   /**
@@ -935,6 +1106,8 @@ export class MachineSet {
   /** Close every connection and stop every timer. The set cannot be used afterwards. */
   dispose(): void {
     this.disposed = true;
+    for (const giveUp of [...this.attempts]) giveUp();
+    this.offConnect?.();
     this.clock.clearTimeout(this.probeTimer);
     this.clock.clearTimeout(this.syncTimer);
     for (const slot of this.slots.values()) this.dropSlot(slot);
@@ -1338,6 +1511,7 @@ export class MachineSet {
     slot.proxy.attach(undefined);
     if (slot.owned) slot.inner?.close("Machine removed");
     slot.inner = undefined;
+    this.options.connect?.release(slot.record.machineId);
   }
 
   private hasCache(slot: Slot): boolean {
@@ -1401,7 +1575,7 @@ export class MachineSet {
     if (info) view.info = info;
     if (slot.route && LIVE.has(slot.status)) {
       view.route = slot.route;
-      if (slot.route.kind === "relay" && slot.route.via) view.relayVia = slot.route.via;
+      if (isRelayed(slot.route) && slot.route.via) view.relayVia = slot.route.via;
     }
     if (slot.error) view.error = slot.error;
     if (slot.latencyMs !== undefined) view.latencyMs = slot.latencyMs;
@@ -1457,6 +1631,9 @@ export class MachineSet {
     })().finally(() => {
       if (slot.attempt === attempt) slot.attempt = undefined;
       if (gen === slot.gen) this.touch(slot, "status");
+      const again = slot.attemptAgain;
+      slot.attemptAgain = false;
+      if (again && gen === slot.gen && !this.disposed && !LIVE.has(slot.status)) void this.connectSlot(slot);
     });
     slot.attempt = attempt;
     this.touch(slot, "status");
@@ -1466,7 +1643,7 @@ export class MachineSet {
   /** Candidate routes in the order they are tried: tailnet, advertised, SSH, then relays through connected members. */
   private candidates(slot: Slot): Route[] {
     const { record } = slot;
-    const own = orderRoutes(record.routes, record.learned);
+    const own = orderRoutes(record.routes, record.learned, this.options.connect && record.connect ? [{ kind: "connect", url: connectUrl(record.machineId) }] : undefined);
     if (!record.member) return own;
     const relays: Route[] = [];
     const members = [...this.slots.values()]
@@ -1475,7 +1652,7 @@ export class MachineSet {
           other !== slot &&
           other.record.member &&
           other.route &&
-          other.route.kind !== "relay" &&
+          !isRelayed(other.route) &&
           (other.status === "online" || other.status === "needs-update") &&
           other.inner?.info?.features?.includes(NETWORK_FEATURES.relay) !== false,
       )
@@ -1484,32 +1661,74 @@ export class MachineSet {
     return orderRoutes(own, relays);
   }
 
-  private async findRoute(
-    slot: Slot,
-    gen: number,
-    scope: { before?: string },
-  ): Promise<{ kind: "open"; opened: Opened } | { kind: "unpaired" | "none"; error?: MachineError }> {
+  private async findRoute(slot: Slot, gen: number, scope: { before?: string }): Promise<Found> {
     const { record } = slot;
     const first = await this.token(slot);
     if (gen !== slot.gen) return { kind: "none" };
     if (first === MINT_LATER) return { kind: "none", error: mintLaterError(record.name) };
     if (!first)
       return { kind: "unpaired", error: { code: "unpaired", message: errorMessage("unpaired", record.name) } };
-    let token: string = first;
+    if (typeof first === "object") return { kind: "none", error: first };
+    const token: AttemptToken = { value: first };
     let routes = this.candidates(slot);
     if (scope.before === undefined) slot.tried = new Set(routes.map(routeId));
     if (scope.before !== undefined) {
       const at = routes.findIndex((route) => routeId(route) === scope.before);
       routes = at < 0 ? [] : routes.slice(0, at);
     }
+    const direct = routes.filter((route) => !isConnectUrl(route.url));
+    const connect = routes.filter((route) => isConnectUrl(route.url));
+    if (!direct.length || !connect.length) return this.tryRoutes(slot, gen, routes, token);
+
+    // A direct route gets a head start; then both are tried and the first to open wins. A direct route that opens after
+    // that still takes over, so a slow answer on the same network never leaves the machine on the longer way.
+    const race = { over: false };
+    const directly = this.tryRoutes(slot, gen, direct, token);
+    let timer: unknown;
+    const early = await Promise.race([directly, new Promise<undefined>((resolve) => (timer = this.clock.setTimeout(() => resolve(undefined), DIRECT_HEAD_START_MS)))]);
+    this.clock.clearTimeout(timer);
+    if (early?.kind === "open" || gen !== slot.gen) return early ?? { kind: "none" };
+    const connected = this.tryRoutes(slot, gen, connect, token, race);
+    if (early) return worse(early, await connected);
+    const winner = await new Promise<Found>((resolve) => {
+      let failed: Found | undefined;
+      const settle = (found: Found) => {
+        if (found.kind === "open") resolve(found);
+        else if (failed) resolve(worse(failed, found));
+        else failed = found;
+      };
+      directly.then(settle, () => settle({ kind: "none" }));
+      connected.then(settle, () => settle({ kind: "none" }));
+    });
+    if (winner.kind !== "open") return winner;
+    if (!isConnectUrl(winner.opened.route.url)) {
+      race.over = true;
+      void connected.then((late) => {
+        if (late.kind === "open") late.opened.inner.close("Superseded");
+        if (!slot.route || !isConnectUrl(slot.route.url)) this.options.connect?.release(slot.record.machineId);
+      }, () => {});
+    } else
+      void directly.then(async (late) => {
+        if (late.kind !== "open") return;
+        // The attempt that returned the other route adopts it first.
+        await slot.attempt;
+        if (gen === slot.gen && !this.disposed && slot.inner === winner.opened.inner) this.adopt(slot, late.opened);
+        else late.opened.inner.close("Superseded");
+      }, () => {});
+    return winner;
+  }
+
+  /** Try `routes` one after the other until one verifies and opens. */
+  private async tryRoutes(slot: Slot, gen: number, routes: readonly Route[], token: AttemptToken, race?: { over: boolean }): Promise<Found> {
+    const { record } = slot;
     let worst: MachineError | undefined;
-    const note = (code: MachineErrorCode, route?: Route) => {
+    const note = (code: MachineErrorCode, route?: Route, more: Partial<MachineError> = {}) => {
       if (!worst || ERROR_RANK[code] > ERROR_RANK[worst.code])
-        worst = { code, message: errorMessage(code, record.name), ...(route ? { route } : {}) };
+        worst = { code, message: errorMessage(code, record.name), ...(route ? { route } : {}), ...more };
     };
     if (!routes.length) note("no_route");
     for (const route of routes) {
-      if (gen !== slot.gen || this.disposed) return { kind: "none" };
+      if (gen !== slot.gen || this.disposed || race?.over) return { kind: "none" };
       if (record.blockedRoutes?.includes(routeId(route))) {
         note("identity_mismatch", route);
         continue;
@@ -1519,43 +1738,78 @@ export class MachineSet {
         continue;
       }
       const identity = await this.verifyRoute(slot, route);
-      if (gen !== slot.gen) return { kind: "none" };
+      if (gen !== slot.gen || race?.over) return { kind: "none" };
       if (!identity.ok) {
-        note(identity.code, route);
+        note(identity.code, route, identity.until !== undefined ? { until: identity.until } : {});
         continue;
+      }
+      if (route.kind === "connect" && isConnectUrl(route.url) && !record.signingKey) {
+        // Paired at its own address, so nothing here says which key is the machine's: whoever the account lists under its
+        // id could be anyone. The token from that pairing stays here; the machine at the other end gives one of its own.
+        const own = await this.connectToken(slot);
+        if (gen !== slot.gen || race?.over) return { kind: "none" };
+        if (typeof own !== "string") {
+          note(own?.code ?? "unreachable", route, own);
+          continue;
+        }
+        token = { value: own };
       }
       let retried = false;
       for (;;) {
-        const outcome = await this.open(slot, route, token, identity.latencyMs);
-        if (gen !== slot.gen) {
+        const tried = token.value;
+        const outcome = await this.open(slot, route, tried, identity.latencyMs);
+        if (gen !== slot.gen || race?.over) {
           if (outcome.kind === "open") outcome.opened.inner.close("Superseded");
           return { kind: "none" };
         }
         if (outcome.kind === "open") return outcome;
         if (outcome.kind === "revoked" && !retried) {
-          // The machine no longer accepts this device's token. Another window may already have saved a fresh one
-          // (minting revoked the token this one held): use that. Only the refused token is discarded, and then a
-          // fresh one is minted through a member, once.
           retried = true;
-          const { credentials } = this.options;
-          const stored = await credentials.get(record.machineId);
+          if (token.value === tried) token.replaced ??= this.replaceToken(slot, gen, token);
+          const failed = await token.replaced;
           if (gen !== slot.gen) return { kind: "none" };
-          if (stored && stored !== token) {
-            token = stored;
-            continue;
-          }
-          await (credentials.discard ? credentials.discard(record.machineId) : credentials.delete(record.machineId));
-          const fresh = await this.token(slot);
-          if (fresh === MINT_LATER) return { kind: "none", error: mintLaterError(record.name) };
-          if (!fresh) return { kind: "unpaired", error: { code: "unpaired", message: errorMessage("unpaired", record.name) } };
-          token = fresh;
-          continue;
+          if (failed) return failed;
+          if (token.value !== tried) continue;
         }
         note("unreachable", route);
         break;
       }
     }
     return { kind: "none", ...(worst ? { error: worst } : {}) };
+  }
+
+  /**
+   * The machine no longer accepts this device's token. Another window may already have saved a fresh one (minting
+   * revoked the token this one held): use that. Only the refused token is discarded, and then a fresh one is asked for,
+   * once per attempt. Answers why there is none.
+   */
+  private async replaceToken(slot: Slot, gen: number, token: AttemptToken): Promise<Found | undefined> {
+    const { record } = slot;
+    const { credentials } = this.options;
+    const stored = await credentials.get(record.machineId);
+    if (gen !== slot.gen) return { kind: "none" };
+    if (stored && stored !== token.value) {
+      token.value = stored;
+      return undefined;
+    }
+    await (credentials.discard ? credentials.discard(record.machineId) : credentials.delete(record.machineId));
+    const fresh = await this.token(slot);
+    if (fresh === MINT_LATER) return { kind: "none", error: mintLaterError(record.name) };
+    if (!fresh) return { kind: "unpaired", error: { code: "unpaired", message: errorMessage("unpaired", record.name) } };
+    if (typeof fresh === "object") return { kind: "none", error: fresh };
+    token.value = fresh;
+    return undefined;
+  }
+
+  /**
+   * This device's token for the machine a relayed route goes through. The daemon the app is at has none in the store: its
+   * token is the one of the app's own connection, and it goes to that connection's address only, whatever a route says.
+   */
+  private async relayToken(route: Route): Promise<string | undefined> {
+    if (!route.via) return undefined;
+    const via = this.slots.get(route.via);
+    if (via?.external && via.inner && new URL(httpUrlOf(via.inner.endpoint.url)).origin === new URL(route.url).origin) return via.inner.endpoint.token || undefined;
+    return (await this.options.credentials.get(route.via)) || undefined;
   }
 
   /**
@@ -1567,15 +1821,18 @@ export class MachineSet {
   private async verifyRoute(
     slot: Slot,
     route: Route,
-  ): Promise<{ ok: true; latencyMs?: number } | { ok: false; code: MachineErrorCode }> {
+  ): Promise<{ ok: true; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
     const { record } = slot;
+    // The handshake of a channel proves what the identity document would: the machine holds the Connect key that the
+    // pinned signing key signed.
+    if (route.kind === "connect" && isConnectUrl(route.url)) return this.openChannel(slot);
     if (!record.member) return { ok: true };
     if (this.options.pinPolicy === "require" && !record.signingKey) return { ok: false, code: "unpinned" };
     // A relay member refuses any caller without its own token, the identity check too. That member's route was
     // verified when it connected, so its token goes only to the machine it was minted by.
     let headers: Record<string, string> | undefined;
-    if (route.kind === "relay") {
-      const relayToken = route.via ? await this.options.credentials.get(route.via) : undefined;
+    if (isRelayed(route)) {
+      const relayToken = await this.relayToken(route);
       if (!relayToken) return { ok: false, code: "unreachable" };
       headers = relayHeadersFor(relayToken);
     }
@@ -1583,7 +1840,9 @@ export class MachineSet {
     const started = this.clock.now();
     let answer: unknown;
     try {
-      answer = await this.transport.probe(wellKnownUrl(route, nonce), { timeoutMs: probeTimeoutMs(route), ...(headers ? { headers } : {}) });
+      answer = isConnectUrl(route.url)
+        ? await this.connectProbe(wellKnownUrl(route, nonce), { host: routeHost(route), ...headers })
+        : await this.transport.probe(wellKnownUrl(route, nonce), { timeoutMs: probeTimeoutMs(route), ...(headers ? { headers } : {}) });
     } catch {
       return { ok: false, code: "unreachable" };
     }
@@ -1614,6 +1873,35 @@ export class MachineSet {
     return { ok: false, code: "clock" };
   }
 
+  /** The machine's own channel: open, and held by the key this device pinned (the first one it proves, when none was). */
+  private async openChannel(slot: Slot): Promise<{ ok: true; signingKey: string; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
+    const { record } = slot;
+    const { connect } = this.options;
+    if (!connect) return { ok: false, code: "unreachable" };
+    if (this.options.pinPolicy === "require" && !record.signingKey) return { ok: false, code: "unpinned" };
+    const opened = await connect.open(record.machineId, record.signingKey);
+    if (opened.kind === "closed") return { ok: false, code: CONNECT_ERRORS[opened.code] ?? "unreachable", ...(opened.until !== undefined ? { until: opened.until } : {}) };
+    if (record.signingKey && record.signingKey !== opened.signingKey) return { ok: false, code: "key_changed" };
+    // Not while there is a token from another way to it: that one was never given to the holder of this key.
+    if (!record.signingKey && !(await this.options.credentials.get(record.machineId))) {
+      record.signingKey = opened.signingKey;
+      this.persist();
+    }
+    return { ok: true, signingKey: opened.signingKey, ...(opened.latencyMs !== undefined ? { latencyMs: opened.latencyMs } : {}) };
+  }
+
+  private async connectProbe(url: string, headers: Record<string, string>): Promise<unknown> {
+    const controller = new AbortController();
+    const timer = this.clock.setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await this.options.connect!.fetch(url, { headers: { accept: "application/json", ...headers }, signal: controller.signal });
+      if (!response.ok) throw new Error(`The machine answered ${response.status}`);
+      return await response.json();
+    } finally {
+      this.clock.clearTimeout(timer);
+    }
+  }
+
   private async open(
     slot: Slot,
     route: Route,
@@ -1624,12 +1912,13 @@ export class MachineSet {
     // A relay route is authenticated twice: the target's token end to end, and the member's own
     // token for the relay itself (design §3.4).
     let relayToken: string | undefined;
-    if (route.kind === "relay") {
-      relayToken = (route.via ? await this.options.credentials.get(route.via) : undefined) || undefined;
+    if (isRelayed(route)) {
+      relayToken = await this.relayToken(route);
       if (!relayToken) return { kind: "failed" };
     }
     try {
-      inner = this.transport.createClient({ record: slot.record, route, token, ...(relayToken ? { relayToken } : {}) });
+      const args = { record: slot.record, route, token, ...(relayToken ? { relayToken } : {}) };
+      inner = isConnectUrl(route.url) && this.options.connect ? connectClient(this.options.connect, args) : this.transport.createClient(args);
     } catch {
       return { kind: "failed" };
     }
@@ -1640,14 +1929,17 @@ export class MachineSet {
         if (settled) return;
         settled = true;
         this.clock.clearTimeout(timer);
+        this.attempts.delete(giveUp);
         off();
         resolve(value);
       };
+      const giveUp = () => done("failed");
+      this.attempts.add(giveUp);
       const off = inner.onStatus((status) => {
         if (status === "open") done("open");
         else if (status === "failed" || status === "closed") done(inner.failure === "auth" ? "revoked" : "failed");
       });
-      timer = this.clock.setTimeout(() => done("failed"), this.options.connectTimeoutMs ?? 15_000);
+      timer = this.clock.setTimeout(giveUp, this.options.connectTimeoutMs ?? 15_000);
       inner.connect();
       if (inner.status === "open") done("open");
     });
@@ -1662,6 +1954,7 @@ export class MachineSet {
   private adopt(slot: Slot, opened: Opened) {
     const previous = slot.inner;
     const previousOwned = slot.owned;
+    const previousRoute = slot.route;
     const wasLive = LIVE.has(slot.status);
     // A connection the app owns may not be open yet: it is listed offline until it opens.
     const live = opened.owned !== false || opened.inner.status === "open";
@@ -1680,10 +1973,79 @@ export class MachineSet {
     slot.offInner = opened.inner.onStatus((status) => this.onInnerStatus(slot, opened.inner, status));
     slot.proxy.attach(opened.inner);
     if (previous && previous !== opened.inner && previousOwned) previous.close("Moved to another route");
+    if (previousRoute && isConnectUrl(previousRoute.url) && !isConnectUrl(opened.route.url)) this.leftConnect(slot);
     this.touch(slot, "status");
     // What the cache holds for this machine is replaced with a fresh read.
     if (!wasLive && live && slot.autoRefresh) this.refreshQuietly(slot.record.machineId);
     if (!wasLive && (slot.record.member || slot.inner.info?.features?.includes(NETWORK_FEATURES.network))) this.scheduleSync();
+  }
+
+  /** A machine moved from its channel to a better route: close the channel, and move the machines relayed through it too. */
+  private leftConnect(slot: Slot) {
+    const { connect } = this.options;
+    if (!connect) return;
+    connect.release(slot.record.machineId);
+    for (const other of this.slots.values())
+      if (other !== slot && other.route?.kind === "relay" && parseConnectUrl(other.route.url)?.machineId === slot.record.machineId) void this.probeBetter(other);
+  }
+
+  /** The machines on the account are machines here. They join and leave with the directory; membership is never touched. */
+  private syncConnect() {
+    const machines = this.options.connect?.machines();
+    if (!machines || this.disposed) return;
+    const listed = new Map(machines.map((machine) => [machine.id, machine]));
+    let changed = false;
+    for (const machine of machines) {
+      const slot = this.slots.get(machine.id);
+      if (!slot) {
+        if (this.slots.size >= (this.options.maxMachines ?? 32)) continue;
+        this.createSlot({ machineId: machine.id, name: machine.name, os: machine.os, routes: [], member: false, connect: true });
+        changed = true;
+      } else if (!slot.record.connect) {
+        slot.record.connect = true;
+        changed = true;
+      } else if (!slot.record.member && !slot.record.routes.length && slot.record.name !== machine.name) {
+        // Only the account names it; a saved or network name stays the one shown.
+        slot.record.name = machine.name;
+        changed = true;
+      }
+    }
+    for (const slot of [...this.slots.values()]) {
+      if (!slot.record.connect || listed.has(slot.record.machineId)) continue;
+      changed = true;
+      delete slot.record.connect;
+      // Nothing else leads to it: it goes, as a member that was removed does.
+      if (!slot.record.member && !slot.external && !slot.record.routes.length && !slot.record.learned?.length) this.removeMachine(slot.record.machineId).catch(() => {});
+    }
+    if (!changed) return;
+    this.persist();
+    this.touch(undefined, "records");
+  }
+
+  private onConnectChange({ machineId, kind }: ConnectChange) {
+    if (this.disposed) return;
+    void this.load().then(() => {
+      if (this.disposed) return;
+      if (kind === "account") this.syncConnect();
+      for (const slot of this.slots.values()) {
+        if (!slot.record.connect || (machineId !== undefined && slot.record.machineId !== machineId)) continue;
+        if (slot.external || slot.record.paused) continue;
+        const onConnect = !!slot.route && isConnectUrl(slot.route.url);
+        if (kind === "waiting") {
+          // The machine itself is gone, not only the socket: look for another way now, not after the grace period.
+          if (onConnect) void this.failover(slot);
+        } else if (slot.inner && onConnect) {
+          // Its client is already on the way back.
+          if (slot.inner.status === "open") continue;
+          // After a daily limit or a removal the channel stays shut: another way, or the reason, right away.
+          if (kind === "limit") void this.failover(slot);
+          else void slot.inner.checkConnection();
+        } else if (!LIVE.has(slot.status)) {
+          if (slot.attempt) slot.attemptAgain = true;
+          else void this.connectSlot(slot);
+        }
+      }
+    });
   }
 
   private liveStatus(slot: Slot): MachineConnectionStatus {
@@ -1763,6 +2125,8 @@ export class MachineSet {
     let delay = FAILURE_DELAYS_MS[Math.min(slot.failures++, FAILURE_DELAYS_MS.length - 1)]!;
     // The daemon the user is at reaches it: keep trying more often than for a machine nobody sees.
     if (slot.daemonSaw === "online") delay = Math.min(delay, ONLINE_RETRY_MAX_MS);
+    // Someone is about to press Allow there, and only asking again tells the daemon's client so.
+    if (error?.code === "waiting_for_approval" && !this.options.connect) delay = Math.min(delay, APPROVAL_RETRY_MS);
     this.retryIn(slot, delay);
   }
 
@@ -1804,7 +2168,10 @@ export class MachineSet {
     const gen = slot.gen;
     const current = slot.inner;
     try {
-      const result = await this.findRoute(slot, gen, { before: routeId(slot.route) });
+      // A relay through a member this client has left Connect for is no candidate any more: every other route is better.
+      const before = routeId(slot.route);
+      const gone = isConnectUrl(slot.route.url) && !this.candidates(slot).some((route) => routeId(route) === before);
+      const result = await this.findRoute(slot, gen, gone ? {} : { before });
       if (result.kind !== "open") return;
       if (gen !== slot.gen || slot.inner !== current) {
         result.opened.inner.close("Superseded");
@@ -1820,7 +2187,8 @@ export class MachineSet {
 
   private learn(slot: Slot, routes: readonly Route[] | undefined) {
     if (!routes) return;
-    const usable = routes.filter((route) => !!route && typeof route.url === "string" && (route.kind !== "relay" || !!route.via));
+    // A daemon's own Connect route is an address on its computer: no use to a client that opens channels itself.
+    const usable = routes.filter((route) => !!route && typeof route.url === "string" && (!isRelayed(route) || !!route.via) && (route.kind !== "connect" || !this.options.connect));
     const kept = orderRoutes(usable).slice(0, MAX_ROUTES_PER_MACHINE);
     const same = JSON.stringify(slot.record.learned ?? []) === JSON.stringify(kept);
     slot.record.learned = kept;
@@ -1864,10 +2232,45 @@ export class MachineSet {
    * This device's token for a machine: the saved one, else one minted through a member (§3.4), at most as often as
    * `MINT_MIN_INTERVAL_MS` and its backoff allow (`MINT_LATER` otherwise).
    */
-  private async token(slot: Slot): Promise<string | undefined | typeof MINT_LATER> {
+  private async token(slot: Slot): Promise<string | undefined | typeof MINT_LATER | MachineError> {
     const saved = await this.options.credentials.get(slot.record.machineId);
     if (saved) return saved;
+    const granted = await this.grantedToken(slot);
+    if (granted || !slot.record.connect || !this.options.connect) return granted;
+    return this.connectToken(slot);
+  }
+
+  /** A token from the machine itself over its channel, which the person there may have to allow first. */
+  private async connectToken(slot: Slot): Promise<string | undefined | MachineError> {
+    const { record } = slot;
+    const failed = (code: MachineErrorCode, more: Partial<MachineError> = {}): MachineError => ({ code, message: errorMessage(code, record.name), ...more });
+    const channel = await this.openChannel(slot);
+    if (!channel.ok) return failed(channel.code, channel.until !== undefined ? { until: channel.until } : {});
+    const session = await this.options.connect!.session(record.machineId);
+    if (session.kind === "waiting") return failed("waiting_for_approval", { approvalCode: session.code });
+    if (session.kind === "failed") return failed(CONNECT_ERRORS[session.code] ?? "unreachable");
+    await this.options.credentials.set(record.machineId, session.token);
+    if (!record.signingKey) {
+      record.signingKey = channel.signingKey;
+      this.persist();
+    }
+    slot.mintedAt = this.clock.now();
+    return session.token;
+  }
+
+  /**
+   * Who is asked for a token: a member, or, for a machine that only the Connect account knows, the daemon this device is
+   * at, which needs no network for it.
+   */
+  private granter(slot: Slot): Slot | undefined {
     const member = this.bestMember(slot);
+    if (member || !slot.record.connect || this.options.connect) return member;
+    const local = this.localId ? this.slots.get(this.localId) : undefined;
+    return local !== slot && local?.inner && LIVE.has(local.status) && local.inner.info?.features?.includes(CONNECT_FEATURE) ? local : undefined;
+  }
+
+  private async grantedToken(slot: Slot): Promise<string | undefined | typeof MINT_LATER | MachineError> {
+    const member = this.granter(slot);
     if (!member?.inner) return undefined;
     const now = this.clock.now();
     const wait = slot.mintWaitMs ?? MINT_MIN_INTERVAL_MS;
@@ -1887,8 +2290,11 @@ export class MachineSet {
       this.learn(slot, grant.routes);
       this.persist();
       return grant.token;
-    } catch {
-      return undefined;
+    } catch (error) {
+      if (!slot.record.connect || slot.record.member || this.options.connect) return undefined;
+      // Nothing was minted, so nothing was revoked: the next attempt may ask again.
+      slot.mintedAt = undefined;
+      return grantError(error, slot.record.name);
     }
   }
 
@@ -2007,16 +2413,12 @@ export class MachineSet {
         await this.removeMachine(slot.record.machineId);
         if (!current() || this.syncAgain) return;
       }
-    for (const slot of this.slots.values()) {
-      if (!slot.record.member || slot === source) continue;
-      try {
-        const result = await inner.call("network.routes", { machine_id: slot.record.machineId });
-        if (!current() || this.syncAgain) return;
-        this.learn(slot, result.routes);
-      } catch {
-        // Routes are refreshed on the next sync.
-      }
-    }
+    // The one that answers knows its own addresses too: how a machine first met over Connect gets its direct routes.
+    const asked = [...this.slots.values()].filter((slot) => slot.record.member && (slot !== source || (slot.route && isConnectUrl(slot.route.url))));
+    // All at once: over Connect they then share one message. A failed one is asked again at the next sync.
+    const routes = await Promise.all(asked.map((slot) => inner.call("network.routes", { machine_id: slot.record.machineId }).catch(() => undefined)));
+    if (!current() || this.syncAgain) return;
+    asked.forEach((slot, index) => this.learn(slot, routes[index]?.routes));
     // The machine the user is at saw these members come back (offline at the last sync, online now): one that is
     // offline here (waiting out its backoff, or with routes learned while it was away) is dialed now, so it comes back
     // without an app restart. A member the daemon has reported online all along and this device cannot reach (a phone
@@ -2049,6 +2451,14 @@ export class MachineSet {
     for (const slot of redial) void this.connectSlot(slot);
     await mapLimit(fresh, 4, (slot) => this.connectSlot(slot));
   }
+}
+
+/** Of two ways that did not open, the one whose reason a person can do most about. */
+function worse(a: Found, b: Found): Found {
+  if (b.kind === "open") return b;
+  if (a.kind === "open") return a;
+  if (!a.error || !b.error) return a.error ? a : b;
+  return ERROR_RANK[b.error.code] > ERROR_RANK[a.error.code] ? b : a;
 }
 
 /** A machine the set dials itself that is not connected. One with an attempt under way joins it (`connectSlot`). */

@@ -28,6 +28,10 @@
       },
       "autoIncrement": true
     },
+    "dev": {
+      "extends": "preview",
+      "channel": "dev"
+    },
     "production": {
       "extends": "base",
       "channel": "production",

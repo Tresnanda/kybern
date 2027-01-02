@@ -3,7 +3,7 @@
     "name": "Kybern",
     "slug": "kybern-mobile",
     "platforms": ["ios", "android"],
-    "version": "0.3.0",
+    "version": "0.4.0",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
@@ -30,6 +30,17 @@
     "android": {
       "package": "dev.kybern.mobile",
       "permissions": ["android.permission.CAMERA"],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c" },
+            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c/back" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon/icon-foreground.png",
         "monochromeImage": "./assets/android-icon/icon-monochrome.png",
@@ -41,6 +52,7 @@
       "expo-secure-store",
       "./plugins/withAndroidLocalNetworking",
       "./plugins/withAndroidNightIcon",
+      "./plugins/withAndroidLateLink",
       [
         "expo-camera",
         {

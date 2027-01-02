@@ -135,6 +135,12 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   );
 }
 export const useTheme = () => useContext(ThemeContext);
+/** The kit in its dark colours whatever the appearance: for controls that stand on a dark picture. */
+export function NightTheme({ children }: PropsWithChildren) {
+  const theme = useTheme();
+  const value = useMemo(() => ({ ...theme, colors: dark, dark: true }), [theme]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
 
 // The reader's text size, on this device only (never synced to a computer).
 // Its own context, so changing it re-renders text and not every colour reader.

@@ -12,6 +12,7 @@ import {
   type EventHandler,
   type PageOptions,
   type ReplayState,
+  type SnapshotHandler,
   type Subscription,
 } from "./client.ts";
 import type { EventsSubscribeParams, MethodName, ParamsOf, ResultOf } from "./types.ts";
@@ -20,7 +21,7 @@ import type { EventsSubscribeParams, MethodName, ParamsOf, ResultOf } from "./ty
 export type MachineClient = Pick<
   KybernClient,
   "connect" | "close" | "status" | "failure" | "info" | "endpoint" | "onStatus" | "onNotification" | "call" | "callRaw" | "fetch" | "request" | "openPage" | "subscribeEvents" | "checkConnection"
->;
+> & Partial<Pick<KybernClient, "showThreads" | "follows">>;
 
 /** The machine cannot be reached now. `cached` says whether its last lists are still available. */
 export class OfflineError extends ConnectionClosedError {
@@ -39,6 +40,7 @@ interface RoutedSubscription {
   handler: EventHandler;
   onSubscribed?: (headSeq: number, replay: ReplayState) => void;
   onReady?: (headSeq: number, resumed: boolean) => void;
+  onSnapshot?: SnapshotHandler;
   inner: Subscription | undefined;
   /** The cursor handed on when the connection changes. */
   lastSeq: number | undefined;
@@ -66,6 +68,8 @@ export class MachineClientProxy extends KybernClient {
   private readonly hooked = new Set<string>();
   private readonly routedIsCached: () => boolean;
   private readonly routedName: () => string;
+  /** The threads on screen, told to every connection that is attached (`showThreads`). */
+  private routedShown: readonly string[] | undefined;
   /** HTTP requests in flight on the attached connection; a route change aborts them. */
   private readonly requests = new Set<AbortController>();
   private id: string;
@@ -187,8 +191,9 @@ export class MachineClientProxy extends KybernClient {
     handler: EventHandler,
     onSubscribed?: (headSeq: number, replay: ReplayState) => void,
     onReady?: (headSeq: number, resumed: boolean) => void,
+    onSnapshot?: SnapshotHandler,
   ): Subscription {
-    const sub: RoutedSubscription = { params, handler, onSubscribed, onReady, inner: undefined, lastSeq: params.after_seq };
+    const sub: RoutedSubscription = { params, handler, onSubscribed, onReady, onSnapshot, inner: undefined, lastSeq: params.after_seq };
     this.routedSubs.add(sub);
     if (this.inner) this.subscribeOn(this.inner, sub);
     return {
@@ -201,6 +206,15 @@ export class MachineClientProxy extends KybernClient {
         return sub.inner?.lastSeq ?? sub.lastSeq;
       },
     };
+  }
+
+  override showThreads(ids: readonly string[]): void {
+    this.routedShown = [...ids];
+    this.inner?.showThreads?.(ids);
+  }
+  /** Changes with the route: over Kybern Connect only the threads on screen arrive in full. */
+  override follows(threadId: string): boolean {
+    return this.inner?.follows?.(threadId) ?? true;
   }
 
   /** Whether a connection is attached. */
@@ -232,6 +246,7 @@ export class MachineClientProxy extends KybernClient {
     }
     this.detachInner.push(next.onStatus((status, detail) => this.emitStatus(status, detail)));
     for (const method of this.routedHandlers.keys()) this.hook(next, method);
+    if (this.routedShown) next.showThreads?.(this.routedShown);
     for (const sub of this.routedSubs) this.subscribeOn(next, sub);
     this.emitStatus(next.status);
   }
@@ -255,6 +270,7 @@ export class MachineClientProxy extends KybernClient {
       },
       sub.onSubscribed,
       sub.onReady,
+      sub.onSnapshot,
     );
   }
 
