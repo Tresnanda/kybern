@@ -5676,11 +5676,18 @@ export interface ConnectAccount {
   id: string;
   login: string;
 }
-/** A sign-in that waits for a browser on any computer. The page shows the same `code` (`XXXX-XXXX`). */
+/** A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`. */
 export interface ConnectSignIn {
   url: string;
+  /** `XXXX-XXXX`; the page shows the same. */
   code: string;
   expires_at: DateTime;
+  /** The browser may be on any computer. Otherwise it has to be on this one. */
+  by_link?: boolean;
+  /** Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link. */
+  signed_in?: ConnectAccount;
+  /** After the yes: one of the computers on the account (`machines`, by name) has to allow this one. It shows the same `code`. */
+  allow?: { code: string; machines: string[] };
 }
 export interface ConnectMachine {
   id: MachineId;
@@ -5691,6 +5698,8 @@ export interface ConnectMachine {
   this_machine: boolean;
   /** It is a member of this machine's network too. */
   member: boolean;
+  /** It came by link and no computer has allowed it yet: until one does, the others let it wait. */
+  unconfirmed?: boolean;
 }
 export interface ConnectDevice {
   id: string;
@@ -5699,8 +5708,10 @@ export interface ConnectDevice {
   last_active_at: DateTime;
   added_at: DateTime;
 }
-/** A device that waits for `connect.decide`. It shows the same four digits. */
+/** A device or computer that waits for `connect.decide`. It shows the same four digits. */
 export interface ConnectWaiting {
+  /** `connect`: it is on the account and wants to use this computer. `join`: a computer that wants to be added to the account. */
+  kind: "connect" | "join";
   device_id: string;
   name: string;
   os: string;
@@ -7158,7 +7169,9 @@ export interface Methods {
   "network.relay_page.close": [{ ticket: string }, Empty];
   "connect.status": [Empty, ConnectStatus];
   /** Answers with what to show. The status changes when the browser is done. */
-  "connect.sign_in": [Empty, ConnectSignIn];
+  "connect.sign_in": [{ /** For a browser on another computer. */ by_link?: boolean }, ConnectSignIn];
+  /** "Is this you?" for the account in `ConnectSignIn.signed_in`. A no ends the sign-in and adds nothing. */
+  "connect.sign_in.answer": [{ account_id: string; yes: boolean }, Empty];
   "connect.sign_in.cancel": [Empty, Empty];
   /** This machine leaves the account. */
   "connect.sign_out": [Empty, Empty];

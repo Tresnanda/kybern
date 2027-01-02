@@ -21,8 +21,8 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use kybern_protocol::methods::{
-    ConnectAccountDelete, ConnectDecide, ConnectInvite, ConnectRemove, ConnectSet, ConnectSignInCancel, ConnectSignInStart, ConnectSignOut,
-    ConnectStatusMethod, Empty, Method as _, PeerConnectOffer,
+    ConnectAccountDelete, ConnectDecide, ConnectInvite, ConnectRemove, ConnectSet, ConnectSignInAnswer, ConnectSignInCancel,
+    ConnectSignInStart, ConnectSignOut, ConnectStatusMethod, Empty, Method as _, PeerConnectOffer,
 };
 use kybern_protocol::*;
 use kybern_store::Store;
@@ -33,9 +33,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
 
-use super::api::{Api, Caller, Join, Joined, Login, LoginEnd};
-use super::directory::{self, Directory, Entry};
+use super::api::{Api, Caller, Join, Joined};
+use super::directory::{self, Asking, Directory, Entry};
 use super::noise::public_key;
+use super::sign_in::{self, SignIn};
 use super::{Accounts, Admission, ConnectError, HostKey, Link, LinkState, PeerId, PeerKind, SessionToken, TARGET, Ticket};
 use crate::network::peers::PeerLink;
 use crate::network::{MachineKeys, Membership, Network, client_grant, keys};
@@ -54,9 +55,6 @@ const KEEP: &str = "connect.keep.v1";
 /// How long a code for approval stays the same, and how long a "no" counts.
 const WAITING_FOR: Duration = Duration::from_secs(10 * 60);
 const INVITE_FOR: Duration = Duration::from_secs(5 * 60);
-/// How long a canceled sign-in waits for the service's last word.
-const LAST_WORD: Duration = Duration::from_secs(5);
-const LONGEST_SIGN_IN: Duration = Duration::from_secs(15 * 60);
 /// How old the list may be when somebody looks at it. Without the link nobody tells this machine what changed.
 const LIST_FRESH: Duration = Duration::from_secs(60);
 const LIST_FRESH_UNLINKED: Duration = Duration::from_secs(3);
@@ -169,15 +167,6 @@ struct Keep {
     approval_seen: Option<String>,
 }
 
-struct SignIn {
-    login: Login,
-    service: String,
-    key: [u8; 32],
-    task: Option<tokio::task::AbortHandle>,
-    /// Given up here. What the service says last still counts: the browser may have been faster.
-    canceled: bool,
-}
-
 struct Waiting {
     pass: String,
     name: String,
@@ -194,13 +183,22 @@ struct InviteSecret {
     expires_at: DateTime<Utc>,
 }
 
-struct Inner {
+/// A computer that somebody here allowed to be added. It is let in here as well once it is on the account.
+struct Allowed {
+    asking: Asking,
+    until: DateTime<Utc>,
+}
+
+pub(super) struct Inner {
     saved: Option<Saved>,
     keep: Keep,
     key: Option<[u8; 32]>,
     link: LinkState,
-    sign_in: Option<SignIn>,
+    pub(super) sign_in: Option<SignIn>,
     waiting: BTreeMap<PeerId, Waiting>,
+    /// Computers that wait to be added to the account, as the service says.
+    joining: Vec<Asking>,
+    allowed: Vec<Allowed>,
     /// When the last codes were made.
     codes: VecDeque<DateTime<Utc>>,
     denied: HashMap<String, DateTime<Utc>>,
@@ -211,7 +209,7 @@ struct Inner {
     offered: HashMap<String, DateTime<Utc>>,
     /// Peers that are listed and may not connect; their channels were ended.
     barred: BTreeSet<PeerId>,
-    problem: Option<Problem>,
+    pub(super) problem: Option<Problem>,
     told: Option<ConnectStatus>,
     leave_again: Option<DateTime<Utc>>,
     /// When the list was last asked for.
@@ -220,7 +218,7 @@ struct Inner {
 
 pub struct Connect {
     inner: Mutex<Inner>,
-    api: Api,
+    pub(super) api: Api,
     store: Store,
     network_dir: PathBuf,
     /// `KYBERN_CONNECT_URL`, or a test's own service.
@@ -231,7 +229,7 @@ pub struct Connect {
     decided: watch::Sender<u64>,
     wake: Notify,
     /// Signing in and out, one at a time.
-    one: tokio::sync::Mutex<()>,
+    pub(super) one: tokio::sync::Mutex<()>,
     applying: tokio::sync::Mutex<()>,
     offering: tokio::sync::Mutex<()>,
     #[cfg(test)]
@@ -274,7 +272,7 @@ fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
     a.iter().zip(b).fold(0u8, |all, (a, b)| all | (a ^ b)) == 0
 }
 
-fn after(now: DateTime<Utc>, by: Duration) -> DateTime<Utc> {
+pub(super) fn after(now: DateTime<Utc>, by: Duration) -> DateTime<Utc> {
     now + chrono::Duration::from_std(by).unwrap_or_default()
 }
 
@@ -338,6 +336,21 @@ pub fn problem_for(code: &str, now: DateTime<Utc>) -> Problem {
         }
         "rate_limited" => (Kind::Conflict, "Too many tries in a short time", "Wait a minute, then try again.".into()),
         "used" => (Kind::Conflict, "This link was used already", "Make a new one and try again.".into()),
+        "refused" => (
+            Kind::Permission,
+            "This computer wasn't allowed",
+            "Nothing was added. If that was a mistake, sign in again and allow it on a computer that is on your account.".into(),
+        ),
+        "nobody_allowed" => (
+            Kind::Permission,
+            "Nobody allowed this computer in time",
+            "Nothing was added. Sign in again, then allow it within ten minutes on a computer that is on your account.".into(),
+        ),
+        "too_many_waiting" => (
+            Kind::Conflict,
+            "Too many computers wait to be added to your account",
+            "Allow or refuse them in Kybern on a computer that is on your account, or wait ten minutes. Then sign in again.".into(),
+        ),
         _ => (
             Kind::Internal,
             "Kybern Connect gave an answer Kybern didn't expect",
@@ -347,6 +360,9 @@ pub fn problem_for(code: &str, now: DateTime<Utc>) -> Problem {
     let problem = Problem::new(kind, format!("connect: {code}")).with_subject(CONNECT_SUBJECT).with_copy(title, hint);
     match kind {
         Kind::ConnectPersonLimit | Kind::ConnectServiceLimit => problem.with_action(limit()),
+        _ if matches!(code, "refused" | "nobody_allowed" | "too_many_waiting") => {
+            problem.with_action(ProblemAction::new("connect_sign_in", "Sign in again"))
+        }
         _ => problem,
     }
 }
@@ -404,11 +420,11 @@ pub fn no_grant(state: &AppState, machine_id: &str, error: &ConnectError, code: 
     }
 }
 
-fn simple(kind: ProblemKind, title: &str, hint: &str) -> Problem {
+pub(super) fn simple(kind: ProblemKind, title: &str, hint: &str) -> Problem {
     Problem::new(kind, format!("connect: {title}")).with_subject(CONNECT_SUBJECT).with_copy(title, hint)
 }
 
-fn refusal(problem: Problem) -> RpcError {
+pub(super) fn refusal(problem: Problem) -> RpcError {
     let code = match problem.kind {
         ProblemKind::ConnectOffline => codes::NOT_AVAILABLE,
         ProblemKind::NotFound => codes::NOT_FOUND,
@@ -482,6 +498,8 @@ impl Connect {
                 link: LinkState::Off,
                 sign_in: None,
                 waiting: Default::default(),
+                joining: Vec::new(),
+                allowed: Vec::new(),
                 codes: Default::default(),
                 denied: Default::default(),
                 invites: Vec::new(),
@@ -509,11 +527,11 @@ impl Connect {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    pub(super) fn now(&self) -> DateTime<Utc> {
         #[cfg(test)]
         return Utc::now() + chrono::Duration::seconds(self.ahead.load(std::sync::atomic::Ordering::SeqCst));
         #[cfg(not(test))]
@@ -551,6 +569,10 @@ impl Connect {
         write_meta(&self.store, KEEP, &inner.keep);
     }
 
+    pub(super) fn signed_in_as(&self) -> Option<String> {
+        self.lock().saved.as_ref().map(|saved| saved.account.login.clone())
+    }
+
     fn signed_in(&self, state: &AppState) -> Option<SignedIn> {
         let keys = state.network.membership()?.keys();
         let inner = self.lock();
@@ -558,12 +580,12 @@ impl Connect {
         Some(SignedIn { service: saved.service.clone(), account: saved.account.id.clone(), machine_id: saved.machine_id.clone(), keys })
     }
 
-    fn bump(&self) {
+    pub(super) fn bump(&self) {
         self.decided.send_modify(|count| *count = count.wrapping_add(1));
     }
 
     /// Tell the clients, when anything they see is different.
-    fn announce(&self, state: &AppState) {
+    pub(super) fn announce(&self, state: &AppState) {
         let status = status(state);
         {
             let mut inner = self.lock();
@@ -669,7 +691,7 @@ impl Connect {
         }
         // `standing` compared its key with the network's.
         let member = entry.kind == PeerKind::Machine && active(&state.network).is_some_and(|membership| membership.is_member(&entry.id));
-        if member || !self.require_approval(state) || self.is_approved(state, &pass) {
+        if member || (!self.require_approval(state) && !entry.unconfirmed) || self.is_approved(state, &pass) {
             return Verdict::Allow(entry);
         }
         if self.lock().denied.get(&pass).is_some_and(|until| *until > self.now()) {
@@ -815,7 +837,7 @@ pub fn is_pass(device_id: &str) -> bool {
 }
 
 /// Connect may be used here: allowed, and not in a sandbox, whose home machine has the account.
-fn usable(state: &AppState) -> bool {
+pub(super) fn usable(state: &AppState) -> bool {
     state.box_home.is_none() && state.settings.get().connect.allowed
 }
 
@@ -841,11 +863,7 @@ pub fn status(state: &AppState) -> ConnectStatus {
     let now = connect.now();
     let inner = connect.lock();
     let mut status = ConnectStatus { require_approval, allowed, ..Default::default() };
-    status.sign_in = inner.sign_in.as_ref().filter(|pending| !pending.canceled).map(|pending| ConnectSignIn {
-        url: pending.login.url.clone(),
-        code: pending.login.code.clone(),
-        expires_at: pending.login.expires_at,
-    });
+    status.sign_in = inner.sign_in.as_ref().map(SignIn::shown);
     status.state = match (&inner.saved, inner.link) {
         _ if !allowed => ConnectState::Off,
         (None, _) if status.sign_in.is_some() => ConnectState::SigningIn,
@@ -867,7 +885,8 @@ pub fn status(state: &AppState) -> ConnectStatus {
                 let online = if this_machine { inner.link == LinkState::Online } else { entry.online };
                 // A member is called what it is called everywhere else.
                 let name = known.filter(|_| member).map(|known| known.descriptor.name.clone()).unwrap_or(name);
-                status.machines.push(ConnectMachine { id, name, os, online, last_active_at: entry.last_active_at, this_machine, member });
+                let (last_active_at, unconfirmed) = (entry.last_active_at, entry.unconfirmed);
+                status.machines.push(ConnectMachine { id, name, os, online, last_active_at, this_machine, member, unconfirmed });
             }
             PeerKind::Device => {
                 let (last_active_at, added_at) = (entry.last_active_at, entry.added_at);
@@ -880,12 +899,21 @@ pub fn status(state: &AppState) -> ConnectStatus {
         .iter()
         .filter(|(_, waiting)| waiting.open > 0 || after(waiting.asked_at, WAITING_FOR) > now)
         .map(|(peer, waiting)| ConnectWaiting {
+            kind: ConnectWaitingKind::Connect,
             device_id: peer.id.clone(),
             name: waiting.name.clone(),
             os: waiting.os.clone(),
             code: waiting.code.clone(),
             asked_at: waiting.asked_at,
         })
+        .chain(inner.joining.iter().filter(|asking| asking.expires_at > now).map(|asking| ConnectWaiting {
+            kind: ConnectWaitingKind::Join,
+            device_id: asking.id.clone(),
+            name: asking.name.clone(),
+            os: asking.os.clone(),
+            code: asking.code.clone(),
+            asked_at: asking.asked_at,
+        }))
         .collect();
     status.joined =
         saved.joined.iter().filter(|new| new.held_until.is_none_or(|until| until <= now)).map(|new| new.joined.clone()).collect();
@@ -908,11 +936,14 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             return false;
         }
     };
-    let gone: Vec<Entry> = {
+    let (gone, welcome): (Vec<Entry>, Vec<String>) = {
         let mut inner = connect.lock();
         let own_key = inner.key.as_ref().map(|key| B64.encode(public_key(key)));
         let live_invites = inner.invites.iter().map(|invite| invite.expires_at).filter(|at| *at > connect.now()).max();
         let (expected, revoked) = (inner.expected.clone(), inner.keep.revoked.clone());
+        inner.allowed.retain(|allowed| allowed.until > connect.now());
+        let welcome: Vec<String> =
+            new.entries.iter().filter(|entry| inner.allowed.iter().any(|allowed| allowed.asking.is(entry))).map(Entry::pass).collect();
         let let_in: BTreeSet<String> = inner.keep.tokens.keys().cloned().collect();
         let Some(saved) = inner.saved.as_mut() else { return false };
         let own = new.machine(&saved.machine_id);
@@ -932,7 +963,8 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
                 pins.push((entry.id.clone(), Pin { signing_key: entry.signing_key.clone(), pass: pass.clone() }));
             }
             let offered = entry.kind == PeerKind::Machine && expected.contains(&entry.id);
-            let news = !before.contains(&pass) && entry.id != saved.machine_id && !offered && !revoked.contains(&pass);
+            let news =
+                !before.contains(&pass) && entry.id != saved.machine_id && !offered && !revoked.contains(&pass) && !welcome.contains(&pass);
             if news && !saved.joined.iter().any(|new| new.pass == pass) {
                 let kind = match entry.kind {
                     PeerKind::Machine => ConnectKind::Machine,
@@ -957,10 +989,22 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
         }
         // A device that changed its key while it waited asks again.
         inner.waiting.retain(|_, waiting| listed.contains(&waiting.pass));
+        inner.allowed.retain(|allowed| !new.entries.iter().any(|entry| allowed.asking.is(entry)));
+        let mut joining = directory::waiting(raw, connect.now());
+        for asking in &mut joining {
+            // The same question again runs out when it would have.
+            if let Some(known) = inner.joining.iter().find(|known| known.id == asking.id && known.code == asking.code) {
+                asking.expires_at = known.expires_at;
+            }
+        }
+        inner.joining = joining;
         connect.save(&inner);
         connect.save_keep(&inner);
-        gone
+        (gone, welcome)
     };
+    for pass in welcome {
+        connect.approve(state, &pass);
+    }
     for entry in gone {
         tracing::info!(target: TARGET, kind = ?entry.kind, id = %entry.id, "no longer on the account");
         // Whoever took it off the account, and from where, meant it.
@@ -1009,7 +1053,7 @@ fn look_again(state: &AppState) {
 
 // ---- signing in ----
 
-async fn own_name(state: &AppState) -> String {
+pub(super) async fn own_name(state: &AppState) -> String {
     static HOSTNAME: OnceLock<String> = OnceLock::new();
     let named = active(&state.network).and_then(|membership| {
         let projection = membership.projection();
@@ -1020,12 +1064,12 @@ async fn own_name(state: &AppState) -> String {
 }
 
 /// The service's address for a new sign-in. A machine that signed in keeps the one it signed in at.
-fn service(connect: &Connect) -> String {
+pub(super) fn service(connect: &Connect) -> String {
     let fixed = connect.fixed_service.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     fixed.unwrap_or_else(|| SERVICE.to_string())
 }
 
-fn identity(state: &AppState) -> Result<(String, Arc<MachineKeys>), RpcError> {
+pub(super) fn identity(state: &AppState) -> Result<(String, Arc<MachineKeys>), RpcError> {
     let membership = state.network.membership().filter(|membership| !membership.key_mismatch()).ok_or_else(|| {
         let hint = "Restart Kybern. If that doesn't help, open Settings, then Machines, and run the check there.";
         refusal(simple(ProblemKind::Internal, "Kybern couldn't open this computer's key", hint))
@@ -1033,99 +1077,8 @@ fn identity(state: &AppState) -> Result<(String, Arc<MachineKeys>), RpcError> {
     Ok((membership.machine_id(), membership.keys()))
 }
 
-/// `connect.sign_in`: a page and a code for a browser on any computer.
-pub async fn sign_in(state: &AppState) -> Result<ConnectSignIn, RpcError> {
-    let connect = &state.connect;
-    if !usable(state) {
-        let hint = "Turn it on in Settings, then sign in.";
-        return Err(refusal(simple(ProblemKind::Permission, "Kybern Connect is turned off on this computer", hint)));
-    }
-    let _one = connect.one.lock().await;
-    {
-        let inner = connect.lock();
-        if let Some(saved) = &inner.saved {
-            let title = format!("This computer is signed in as {} already", saved.account.login);
-            return Err(refusal(simple(ProblemKind::Conflict, &title, "Sign out first to use another account.")));
-        }
-        if let Some(pending) = inner.sign_in.as_ref().filter(|pending| !pending.canceled && pending.login.expires_at > connect.now()) {
-            let login = &pending.login;
-            return Ok(ConnectSignIn { url: login.url.clone(), code: login.code.clone(), expires_at: login.expires_at });
-        }
-    }
-    let (machine_id, keys) = identity(state)?;
-    let mut key = [0u8; 32];
-    rand::rng().fill(&mut key);
-    let service = service(connect);
-    let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public_key(&key));
-    let mut login = connect.api.login(&service, &join).await.map_err(|error| refusal(problem_for(&error.code, connect.now())))?;
-    login.expires_at = login.expires_at.min(after(connect.now(), LONGEST_SIGN_IN));
-    let answer = ConnectSignIn { url: login.url.clone(), code: login.code.clone(), expires_at: login.expires_at };
-    // One that ran out.
-    drop_sign_in(connect);
-    {
-        let mut inner = connect.lock();
-        inner.problem = None;
-        inner.sign_in = Some(SignIn { login: login.clone(), service: service.clone(), key, task: None, canceled: false });
-    }
-    let waiting = state.clone();
-    let task = tokio::spawn(async move { wait_for_browser(&waiting, &service, &login).await });
-    if let Some(pending) = connect.lock().sign_in.as_mut() {
-        pending.task = Some(task.abort_handle());
-    }
-    connect.announce(state);
-    Ok(answer)
-}
-
-async fn wait_for_browser(state: &AppState, service: &str, login: &Login) {
-    let connect = &state.connect;
-    let mut pause = Duration::from_secs(1);
-    let end = loop {
-        let left = (login.expires_at - connect.now()).to_std().unwrap_or_default();
-        if left.is_zero() {
-            break Err(ConnectError::new("expired"));
-        }
-        match tokio::time::timeout(left, connect.api.wait(service, login)).await {
-            Ok(Ok(LoginEnd::Done(joined))) => break Ok(joined),
-            Ok(Ok(LoginEnd::Failed(error))) => break Err(error),
-            // The socket ended; the sign-in goes on without it.
-            Ok(Err(error)) if matches!(error.code.as_str(), "offline" | "unavailable" | "rate_limited") => {
-                tokio::select! {
-                    _ = state.shutdown.cancelled() => return,
-                    _ = tokio::time::sleep(pause.min(left)) => pause = (pause * 2).min(Duration::from_secs(15)),
-                }
-            }
-            Ok(Err(error)) => break Err(error),
-            Err(_) => {}
-        }
-    };
-    let _one = connect.one.lock().await;
-    let pending = {
-        let mut inner = connect.lock();
-        // Canceled, or another sign-in by now.
-        if inner.sign_in.as_ref().is_none_or(|pending| pending.login.id != login.id) {
-            return;
-        }
-        inner.sign_in.take()
-    };
-    let Some(pending) = pending else { return };
-    let end = match end {
-        Ok(joined) => complete(state, &pending.service, pending.key, joined, true).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = end
-        && !pending.canceled
-    {
-        tracing::info!(target: TARGET, code = %error.code, "the sign-in ended without an account");
-        // The login itself is gone when the service doesn't know it any more.
-        let code = if error.code == "not_found" { "expired" } else { &error.code };
-        connect.lock().problem = Some(problem_for(code, connect.now()));
-    }
-    connect.bump();
-    connect.announce(state);
-}
-
 /// This machine is on an account now. `by_hand` when somebody signed in on it.
-async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined, by_hand: bool) -> Result<(), ConnectError> {
+pub(super) async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined, by_hand: bool) -> Result<(), ConnectError> {
     let connect = &state.connect;
     let unexpected = || ConnectError::new("unexpected_answer");
     let membership = state.network.membership().ok_or_else(unexpected)?;
@@ -1185,39 +1138,6 @@ async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined
     Ok(())
 }
 
-/// `connect.sign_in.cancel`.
-pub async fn cancel_sign_in(state: &AppState) {
-    let connect = &state.connect;
-    let mut ends = connect.decided.subscribe();
-    let (login, told) = {
-        let _one = connect.one.lock().await;
-        let pending = connect.lock().sign_in.as_mut().map(|pending| {
-            pending.canceled = true;
-            (pending.login.clone(), pending.service.clone())
-        });
-        let Some((login, service)) = pending else { return };
-        let told = connect.api.cancel_login(&service, &login).await.is_ok();
-        (login, told)
-    };
-    connect.announce(state);
-    // The service ends the wait, either with this or, when the browser was faster, with the account.
-    let open = || connect.lock().sign_in.as_ref().is_some_and(|pending| pending.login.id == login.id);
-    if told {
-        let ended = async { while open() && ends.changed().await.is_ok() {} };
-        let _ = tokio::time::timeout(LAST_WORD, ended).await;
-    }
-    if open() {
-        drop_sign_in(connect);
-    }
-    connect.announce(state);
-}
-
-fn drop_sign_in(connect: &Connect) {
-    if let Some(task) = connect.lock().sign_in.take().and_then(|pending| pending.task) {
-        task.abort();
-    }
-}
-
 // ---- leaving ----
 
 /// Forget the account on this machine: nobody gets in through it, and the tokens it gave are over.
@@ -1229,6 +1149,8 @@ fn forget(state: &AppState, problem: Option<Problem>) {
         inner.key = None;
         inner.link = LinkState::Off;
         inner.waiting.clear();
+        inner.joining.clear();
+        inner.allowed.clear();
         inner.invites.clear();
         inner.offered.clear();
         inner.barred.clear();
@@ -1261,7 +1183,7 @@ fn lost(state: &AppState) {
 /// `connect.sign_out`. It always works here; the service hears of it as soon as it can be reached.
 pub async fn sign_out(state: &AppState) {
     let connect = &state.connect;
-    cancel_sign_in(state).await;
+    sign_in::cancel(state).await;
     let _one = connect.one.lock().await;
     let Some(signed_in) = connect.signed_in(state) else {
         connect.lock().problem = None;
@@ -1387,31 +1309,86 @@ async fn remove(state: &AppState, params: ConnectRemoveParams) -> Result<(), Rpc
 }
 
 /// `connect.decide`.
-fn decide(state: &AppState, params: ConnectDecideParams) -> Result<(), RpcError> {
+async fn decide(state: &AppState, params: ConnectDecideParams) -> Result<(), RpcError> {
     let connect = &state.connect;
     let gone = || {
-        let hint = "Open Kybern on the device to ask again.";
-        refusal(simple(ProblemKind::NotFound, "That device isn't waiting any more", hint))
+        let hint = "Open Kybern on it to ask again.";
+        refusal(simple(ProblemKind::NotFound, "Nobody waits with this code any more", hint))
     };
-    let pass = {
+    let meant = |id: &str, code: &str| id == params.device_id && params.code.as_ref().is_none_or(|compared| compared == code);
+    let joining = connect.lock().joining.iter().find(|asking| meant(&asking.id, &asking.code)).cloned();
+    if let Some(asking) = joining {
+        return decide_joining(state, asking, params.allow).await.map_err(|error| match error.code.as_str() {
+            "not_found" => gone(),
+            code => refusal(problem_for(code, connect.now())),
+        });
+    }
+    let (peer, pass) = {
         let mut inner = connect.lock();
         // Everything on an account has an id of its own.
         // With the code the person compared: the service can put another device in its place at that very moment.
-        let asked =
-            |peer: &PeerId, waiting: &Waiting| peer.id == params.device_id && params.code.as_ref().is_none_or(|code| *code == waiting.code);
-        let peer = inner.waiting.iter().find(|(peer, waiting)| asked(peer, waiting)).map(|(peer, _)| peer.clone()).ok_or_else(gone)?;
+        let asked = inner.waiting.iter().find(|(peer, waiting)| meant(&peer.id, &waiting.code));
+        let peer = asked.map(|(peer, _)| peer.clone()).ok_or_else(gone)?;
         let pass = inner.waiting.remove(&peer).ok_or_else(gone)?.pass;
         if !params.allow {
             inner.denied.insert(pass.clone(), after(connect.now(), WAITING_FOR));
         }
-        pass
+        (peer, pass)
     };
     if params.allow {
         connect.approve(state, &pass);
+        vouch(state, peer, pass);
     }
     connect.bump();
     connect.announce(state);
     Ok(())
+}
+
+/// A computer waits to be added to the account. The service does it; this one only remembers whom it said yes to.
+async fn decide_joining(state: &AppState, asking: Asking, allow: bool) -> Result<(), ConnectError> {
+    let connect = &state.connect;
+    let signed_in = connect.signed_in(state).ok_or_else(|| ConnectError::new("not_found"))?;
+    let (id, code) = (asking.id.clone(), asking.code.clone());
+    let same = |other: &Asking| other.id == id && other.code == code;
+    if allow {
+        // Before the call: the computer may be on the account before the call is answered.
+        let until = after(connect.now(), WAITING_FOR);
+        connect.lock().allowed.push(Allowed { asking, until });
+    }
+    let decided = connect.api.decide(&signed_in.caller(), &id, &code, allow).await;
+    {
+        let mut inner = connect.lock();
+        let gone = decided.as_ref().is_err_and(|error| error.code == "not_found");
+        if decided.is_ok() || gone {
+            inner.joining.retain(|other| !same(other));
+        }
+        if decided.is_err() {
+            inner.allowed.retain(|allowed| !same(&allowed.asking));
+        }
+    }
+    connect.announce(state);
+    decided
+}
+
+/// Somebody here allowed an entry that came by link with nobody to allow it. Told once, the others needn't ask again. If that
+/// fails they do.
+fn vouch(state: &AppState, peer: PeerId, pass: String) {
+    let connect = &state.connect;
+    let Some(signed_in) = connect.signed_in(state) else { return };
+    let worth = connect.lock().saved.as_ref().is_some_and(|saved| {
+        let mine = saved.directory.machine(&saved.machine_id).is_some_and(|own| !own.unconfirmed);
+        mine && saved.directory.entry(peer.kind, &peer.id).is_some_and(|entry| entry.unconfirmed && entry.pass() == pass)
+    });
+    if !worth {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let list = if peer.kind == PeerKind::Machine { "machines" } else { "devices" };
+        if let Err(error) = state.connect.api.confirm(&signed_in.caller(), list, &peer.id).await {
+            tracing::info!(target: TARGET, code = %error.code, "could not tell the service who was allowed here");
+        }
+    });
 }
 
 /// `connect.set`.
@@ -1646,8 +1623,9 @@ pub async fn tick(state: &AppState) -> Duration {
         inner.waiting.retain(|_, waiting| waiting.open > 0 || after(waiting.asked_at, WAITING_FOR) > now);
         inner.denied.retain(|_, until| *until > now);
         inner.invites.retain(|invite| invite.expires_at > now);
-        if let Some(pending) = inner.sign_in.as_ref().filter(|pending| pending.login.expires_at > now) {
-            next = next.min(pending.login.expires_at);
+        inner.joining.retain(|asking| asking.expires_at > now);
+        for asking in &inner.joining {
+            next = next.min(asking.expires_at);
         }
         let mut released = false;
         for new in inner.saved.iter_mut().flat_map(|saved| &mut saved.joined) {
@@ -1933,9 +1911,13 @@ pub async fn answer(state: &AppState, method: &str, params: Value) -> Result<Val
             look_again(state);
             ok(status(state))
         }
-        ConnectSignInStart::NAME => ok(sign_in(state).await?),
+        ConnectSignInStart::NAME => ok(sign_in::start(state, parse(params)?).await?),
+        ConnectSignInAnswer::NAME => {
+            sign_in::answer(state, parse(params)?).await?;
+            ok(Empty {})
+        }
         ConnectSignInCancel::NAME => {
-            cancel_sign_in(state).await;
+            sign_in::cancel(state).await;
             ok(Empty {})
         }
         ConnectSignOut::NAME => {
@@ -1948,13 +1930,13 @@ pub async fn answer(state: &AppState, method: &str, params: Value) -> Result<Val
             ok(Empty {})
         }
         ConnectDecide::NAME => {
-            decide(state, parse(params)?)?;
+            decide(state, parse(params)?).await?;
             ok(Empty {})
         }
         ConnectSet::NAME => {
             let params: ConnectSetParams = parse(params)?;
             if params.allowed == Some(false) {
-                cancel_sign_in(state).await;
+                sign_in::cancel(state).await;
             }
             set(state, params)?;
             ok(Empty {})

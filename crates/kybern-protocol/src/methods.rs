@@ -6468,7 +6468,8 @@ method!(NetworkKeepReachableSet, "network.keep_reachable.set", Some(Scope::Netwo
 
 // Kybern Connect.
 method!(ConnectStatusMethod, "connect.status", Some(Scope::NetworkRead), Empty, ConnectStatus);
-method!(ConnectSignInStart, "connect.sign_in", Some(Scope::NetworkAdmin), Empty, ConnectSignIn);
+method!(ConnectSignInStart, "connect.sign_in", Some(Scope::NetworkAdmin), ConnectSignInParams, ConnectSignIn);
+method!(ConnectSignInAnswer, "connect.sign_in.answer", Some(Scope::NetworkAdmin), ConnectSignInAnswerParams, Empty);
 method!(ConnectSignInCancel, "connect.sign_in.cancel", Some(Scope::NetworkAdmin), Empty, Empty);
 method!(ConnectSignOut, "connect.sign_out", Some(Scope::NetworkAdmin), Empty, Empty);
 method!(ConnectInvite, "connect.invite", Some(Scope::NetworkAdmin), Empty, ConnectInviteResult);
@@ -7077,6 +7078,7 @@ registry!(
     PeerDeviceRevoke,
     ConnectStatusMethod,
     ConnectSignInStart,
+    ConnectSignInAnswer,
     ConnectSignInCancel,
     ConnectSignOut,
     ConnectInvite,

@@ -184,9 +184,11 @@ const SLOW: &[&str] = &[
     "network.merge",
     // Ask the service of Kybern Connect.
     "connect.sign_in",
+    "connect.sign_in.answer",
     "connect.sign_out",
     "connect.invite",
     "connect.remove",
+    "connect.decide",
     "connect.account.delete",
     "skills.list",
     "projects.members.status",

@@ -41,7 +41,7 @@ impl Member {
         let text = body.map(|body| body.to_string()).unwrap_or_default();
         let seconds = chrono::Utc::now().timestamp();
         let hash = hex(&Sha256::digest(&text));
-        let signed = self.signing.sign(format!("kybern-connect-api-v1\0{method}\n{path}\n{seconds}\n{hash}").as_bytes());
+        let signed = self.signing.sign(format!("kybern-connect-api-v1\0{}\n{method}\n{path}\n{seconds}\n{hash}", self.service).as_bytes());
         let credential = format!("Kybern1 {}.{}.{seconds}.{}", self.account, self.id, B64URL.encode(signed.to_bytes()));
         let request = http().request(method, format!("{}{path}", self.service)).header(header::AUTHORIZATION, credential).body(text);
         let answer = soon("the service", request.send()).await.unwrap();
@@ -73,7 +73,8 @@ fn join(peer: &PeerId, signing: &SigningKey, connect_key: [u8; 32]) -> Value {
     join
 }
 
-/// As much of a browser as the sign-in needs: cookies, redirects, and one button.
+/// As much of a browser as the sign-in needs: cookies, redirects, and one button. It ends with a page, or with the code it
+/// would take to the computer's own app.
 #[derive(Default)]
 struct Browser(BTreeMap<String, String>);
 
@@ -92,6 +93,9 @@ impl Browser {
             }
             let Some(to) = answer.headers().get(header::LOCATION) else { return answer.text().await.unwrap() };
             url = url.join(to.to_str().unwrap()).unwrap();
+            if url.path() == "/connect/back" {
+                return url.query_pairs().find(|(name, _)| name == "code").unwrap().1.into_owned();
+            }
             method = Method::GET;
         }
     }
@@ -99,18 +103,15 @@ impl Browser {
 
 /// Sign the first machine in, the way a person does it. Answers with the account's id.
 async fn sign_in(service: &str, join: Value) -> String {
-    let login: Value = http().post(format!("{service}/v1/logins")).body(join.to_string()).send().await.unwrap().json().await.unwrap();
+    let start = json!({ "name": join["name"], "way": "desktop", "port": 49152 });
+    let login: Value = http().post(format!("{service}/v1/logins")).body(start.to_string()).send().await.unwrap().json().await.unwrap();
     let mut browser = Browser::default();
     let page = browser.go(Method::GET, login["url"].as_str().unwrap().parse().unwrap(), service).await;
     let action = page.split_once("action=\"").unwrap().1.split_once('"').unwrap().0;
-    browser.go(Method::POST, format!("{service}{action}").parse().unwrap(), service).await;
+    let code = browser.go(Method::POST, format!("{service}{action}").parse().unwrap(), service).await;
     let (id, secret) = (login["login_id"].as_str().unwrap(), login["secret"].as_str().unwrap());
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut wait = format!("{}/v1/logins/{id}/wait", service.replace("http", "ws")).into_client_request().unwrap();
-    wait.headers_mut().insert("authorization", format!("Bearer {secret}").parse().unwrap());
-    let (mut socket, _) = tokio_tungstenite::connect_async(wait).await.unwrap();
-    let done = next(&mut socket).await.unwrap();
-    assert_eq!(done["t"], "done", "{done}");
+    let finish = http().post(format!("{service}/v1/logins/{id}/finish")).bearer_auth(secret);
+    let done: Value = finish.body(json!({ "code": code, "join": join }).to_string()).send().await.unwrap().json().await.unwrap();
     done["account"]["id"].as_str().unwrap().into()
 }
 

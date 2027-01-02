@@ -12,8 +12,9 @@
 //! * [`link`] is the host's one socket to the service, [`host`] what it does with a peer's streams, [`dial`] this daemon
 //!   as a peer.
 //! * Who may come in is not decided by the channel but by [`Accounts`], which is the account side: [`account`] is who is
-//!   signed in, who gets in, removal, offers to network members and the `connect.*` methods, [`api`] the signed calls to
-//!   the service, and [`directory`] what the service says is on the account and what of it this machine believes.
+//!   signed in, who gets in, removal, offers to network members and the `connect.*` methods, [`sign_in`] the way from a
+//!   browser to an account, [`api`] the signed calls to the service, and [`directory`] what the service says is on the
+//!   account and what of it this machine believes.
 
 pub mod account;
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub mod link;
 pub mod noise;
 #[cfg(test)]
 mod service_tests;
+pub mod sign_in;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]

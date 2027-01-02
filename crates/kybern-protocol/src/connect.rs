@@ -41,13 +41,48 @@ pub struct ConnectAccount {
     pub login: String,
 }
 
-/// A sign-in that waits for the browser, on this computer or any other.
+/// A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConnectSignIn {
     pub url: String,
     /// `XXXX-XXXX`; the page shows the same.
     pub code: String,
     pub expires_at: DateTime<Utc>,
+    /// The browser may be on any computer. Otherwise it has to be on this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+    /// Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<ConnectAccount>,
+    /// After the yes: a computer that is on the account already has to allow this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<ConnectAllow>,
+}
+
+/// What it takes for this computer to be added to an account that has one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConnectAllow {
+    /// Four digits; the computer that can allow it shows the same.
+    pub code: String,
+    /// What the computers are called that can.
+    pub machines: Vec<String>,
+}
+
+/// `connect.sign_in`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConnectSignInParams {
+    /// For a browser on another computer. Who signed in there has to be confirmed here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+}
+
+/// `connect.sign_in.answer`: is the account in `ConnectSignIn::signed_in` the one of whoever sits here?
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConnectSignInAnswerParams {
+    /// The account the person was shown. Nothing happens when it is another one by now.
+    pub account_id: String,
+    /// A no ends the sign-in and adds nothing.
+    pub yes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -60,6 +95,9 @@ pub struct ConnectMachine {
     pub this_machine: bool,
     /// It is a member of this machine's network too.
     pub member: bool,
+    /// It came by link and no computer has allowed it yet: until one does, the others let it wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -71,13 +109,24 @@ pub struct ConnectDevice {
     pub added_at: DateTime<Utc>,
 }
 
-/// A device that waits until someone allows it (`connect.decide`).
+/// What somebody waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectWaitingKind {
+    /// A device or computer of the account that wants to use this computer.
+    Connect,
+    /// A computer that wants to be added to the account.
+    Join,
+}
+
+/// A device or computer that waits until someone allows it (`connect.decide`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConnectWaiting {
+    pub kind: ConnectWaitingKind,
     pub device_id: String,
     pub name: String,
     pub os: String,
-    /// Four digits; the device shows the same.
+    /// Four digits; it shows the same.
     pub code: String,
     pub asked_at: DateTime<Utc>,
 }
