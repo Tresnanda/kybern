@@ -7,6 +7,7 @@ import { Image, ScrollView, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ProblemModel } from "../../state/problems";
+import { Busy } from "../../ui/Busy";
 import { Details } from "../../ui/Problem";
 import { Icon, T, type IconName } from "../../ui/primitives";
 import { NightTheme, radius, space, useTheme } from "../../ui/theme";
@@ -106,6 +107,9 @@ export function IconWindow({ icon }: { icon: IconName }) {
   );
 }
 export const BusyWindow = ({ children, label }: { children: ReactNode; label: string }) => <Window label={label}>{children}</Window>;
+
+/** The browser came back, and the sign-in is being finished. */
+export const ReturnStage = ({ title }: { title?: string }) => <Stage title={title} window={<BusyWindow label="Signing in"><Busy /></BusyWindow>} />;
 
 /** A problem that keeps the phone from getting anywhere, in the page's own places. */
 export const ProblemStage = ({ problem, children }: { problem: ProblemModel; children?: ReactNode }) => (

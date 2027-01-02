@@ -35,7 +35,8 @@
           "action": "VIEW",
           "autoVerify": true,
           "data": [
-            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c" }
+            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c" },
+            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c/back" }
           ],
           "category": ["BROWSABLE", "DEFAULT"]
         }
@@ -51,6 +52,7 @@
       "expo-secure-store",
       "./plugins/withAndroidLocalNetworking",
       "./plugins/withAndroidNightIcon",
+      "./plugins/withAndroidLateLink",
       [
         "expo-camera",
         {

@@ -1,4 +1,5 @@
-// What an account's other devices need from this phone: one that waits to be let in, and one that just signed in.
+// What an account's other devices need from this phone: one that waits to be let in, a computer that waits to be added,
+// and one that just signed in.
 import { usePathname, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
@@ -47,9 +48,13 @@ function useWork() {
 function WaitingCard({ device }: { device: WaitingDevice }) {
   const { colors } = useTheme();
   const { busy, run, error } = useWork();
+  const [title, meta, no, yes] =
+    device.kind === "join"
+      ? [`Add ${device.name}?`, "Add it only if it shows this code.", "Don’t add", "Add computer"]
+      : [`Allow ${device.name}?`, "Allow it only if it shows this code.", "Don’t allow", "Allow"];
   return (
     <RequestCardShell>
-      <RequestHeader title={`Allow ${device.name}?`} meta="Allow it only if it shows this code." />
+      <RequestHeader title={title} meta={meta} />
       <View accessible accessibilityLabel={`Code ${[...device.code].join(" ")}`} style={{ alignItems: "center", paddingVertical: space.lg, borderRadius: radius.md, backgroundColor: colors.raised }}>
         <T variant="title" style={{ letterSpacing: 4, fontVariant: ["tabular-nums"] }}>
           {device.code}
@@ -57,8 +62,8 @@ function WaitingCard({ device }: { device: WaitingDevice }) {
       </View>
       {error}
       <Choice
-        quiet={{ title: "Don’t allow", label: `Don’t allow ${device.name}`, busy: busy === "no", onPress: () => run("no", () => decideDevice(device, false)) }}
-        main={{ title: "Allow", label: `Allow ${device.name}`, busy: busy === "yes", onPress: () => run("yes", () => decideDevice(device, true)) }}
+        quiet={{ title: no, label: `${no} ${device.name}`, busy: busy === "no", onPress: () => run("no", () => decideDevice(device, false)) }}
+        main={{ title: yes, label: `${yes} ${device.name}`, busy: busy === "yes", onPress: () => run("yes", () => decideDevice(device, true)) }}
         disabled={!!busy}
       />
     </RequestCardShell>
@@ -125,8 +130,9 @@ export function ConnectRequests() {
       const key = `${device.device_id} ${device.code}`;
       if (told.current.has(key)) continue;
       told.current.add(key);
-      if (pathname === "/" || pathname === "/settings-detail") continue;
-      showToast(`${device.name} wants to connect`, { title: "Show", label: "Show the request", onPress: () => router.dismissTo("/") }, 8000);
+      // The card stands there itself, or where the page leads that finishes this phone's sign-in.
+      if (["/", "/back", "/settings-detail"].includes(pathname)) continue;
+      showToast(device.kind === "join" ? `Computer ${device.name} wants to be added` : `${device.name} wants to connect`, { title: "Show", label: "Show the request", onPress: () => router.dismissTo("/") }, 8000);
     }
   }, [waiting]);
   return null;
