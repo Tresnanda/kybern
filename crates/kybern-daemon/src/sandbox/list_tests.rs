@@ -43,16 +43,22 @@ async fn a_sandbox_is_listed_once_with_everyone_who_uses_it() {
     assert_eq!((one.box_id, one.name.as_deref(), one.service.as_str()), (box_id, Some("app-1"), fake::ID));
     assert_eq!((one.project_id, one.project_name.as_deref(), one.prepared), (world.project.id, Some("app"), false));
     assert_eq!((one.cpus, one.memory_mb, one.price_micros_per_hour), (Some(2), Some(4096), Some(50_000)));
-    assert_eq!((one.state, one.screen), (SandboxListState::Working, None));
+    assert_eq!(one.state, SandboxListState::Working);
     let used: Vec<_> = one.used_by.iter().map(|one| (one.thread_id, one.inside, one.agents.len())).collect();
     assert_eq!(used, [(first, true, 0), (second, true, 0)]);
 
-    // One of its threads knows of its screen, which is everybody's.
-    let shows = |thread: &mut Thread| {
-        thread.sandbox.as_mut().unwrap().screen = Some(SandboxScreen::Shared);
-        true
+    // What one of its threads knows of its screen is true for everybody. The machine of this test may have a screen itself.
+    let tells = |id, screen| {
+        let change = |thread: &mut Thread| {
+            thread.sandbox.as_mut().unwrap().screen = screen;
+            true
+        };
+        world.home.state.orchestrator.update_sandbox(id, change).unwrap();
     };
-    world.home.state.orchestrator.update_sandbox(second, shows).unwrap();
+    tells(first, None);
+    tells(second, None);
+    assert_eq!(world.only().await.screen, None);
+    tells(second, Some(SandboxScreen::Shared));
     assert_eq!(world.only().await.screen, Some(SandboxScreen::Shared));
 
     world.service.script.open("here");
