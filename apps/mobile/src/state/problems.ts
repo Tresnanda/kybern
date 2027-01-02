@@ -3,18 +3,20 @@
 // signs in or updates anything on a computer, so a fix that needs the computer says so and names it ("Install it on SatyaMas,
 // then check again"), and the button is the check. Pure: `ui/Problem.tsx` draws the model, `runtime.errorText` flattens it to a
 // sentence for the places that still hold a string.
-import { describeProblem, plainSentence, SANDBOX_SIGN_IN_ACTION, toolLabel, type ProblemView } from "../../../../packages/kybern-client/src/problems.ts";
+import { CONNECT_SETTINGS_ACTION, CONNECT_SIGN_IN_ACTION, describeProblem, plainSentence, SANDBOX_SIGN_IN_ACTION, toolLabel, type ProblemView } from "../../../../packages/kybern-client/src/problems.ts";
 import { ghProblem } from "../../../../packages/kybern-client/src/prReview.ts";
 import { errorMessage, problemOf } from "../../../../packages/kybern-client/src/problem.ts";
 import { onSandboxComputer, sandboxFixPlace } from "../../../../packages/kybern-client/src/sandboxRecovery.ts";
 import { shortMachineName } from "../../../../packages/kybern-client/src/forkMachine.ts";
-import { SANDBOX_SUBJECTS, type Problem, type ProblemKind, type ProviderKind } from "../../../../packages/kybern-client/src/types.ts";
+import { connectCode, ConnectError, type ConnectErrorCode } from "../../../../packages/kybern-client/src/connect/errors.ts";
+import type { MachineError } from "../../../../packages/kybern-client/src/machines.ts";
+import { CONNECT_SUBJECT, SANDBOX_SUBJECTS, type Problem, type ProblemKind, type ProviderKind } from "../../../../packages/kybern-client/src/types.ts";
 import type { IconName } from "../ui/icons.ts";
 
 export type ProblemTone = "info" | "warning" | "danger" | "neutral";
 
 /** What the phone itself can do about a problem. A fix that runs on the computer is words, not a button. */
-export type ProblemActionId = "retry" | "open_machines";
+export type ProblemActionId = "retry" | "open_machines" | typeof CONNECT_SIGN_IN_ACTION | typeof CONNECT_SETTINGS_ACTION;
 
 export interface ProblemButton {
   id: ProblemActionId;
@@ -65,7 +67,16 @@ export function problemLook(kind: ProblemKind): { tone: ProblemTone; icon: IconN
     case "mcp_sign_in_required": return { tone: "warning", icon: "key" };
     case "mcp_missing_variable":
     case "mcp_upstream_redirect": return { tone: "warning", icon: "exclamationmark.triangle" };
-    case "machine_offline": return { tone: "neutral", icon: "wifi.slash" };
+    case "machine_offline":
+    case "connect_offline": return { tone: "neutral", icon: "wifi.slash" };
+    case "connect_person_limit":
+    case "connect_service_limit":
+    case "connect_relay_off":
+    case "sign_in_expired": return { tone: "warning", icon: "clock" };
+    case "file_too_big":
+    case "connect_too_many_machines": return { tone: "warning", icon: "exclamationmark.triangle" };
+    case "waiting_for_approval":
+    case "connect_removed": return { tone: "warning", icon: "lock" };
     default: return { tone: "danger", icon: "exclamationmark.triangle" };
   }
 }
@@ -85,6 +96,8 @@ export function sandboxLook(subject: string, kind: ProblemKind): { tone: Problem
 }
 
 const MACHINES: ProblemButton = { id: "open_machines", label: "Open machines" };
+const GITHUB: ProblemButton = { id: CONNECT_SIGN_IN_ACTION, label: "Continue with GitHub" };
+const ACCOUNT: ProblemButton = { id: CONNECT_SETTINGS_ACTION, label: "Open Settings" };
 
 /** Appends `note` (the person's work is safe) to a sentence that already ends with a period. */
 const withNote = (body: string, note?: string) => (note ? `${body} ${note}` : body);
@@ -94,9 +107,78 @@ const TRANSPORT = /network request failed|fetch failed|app transport security|a
 
 function sortedTransport(error: unknown): unknown {
   if (problemOf(error)) return error;
+  if (error instanceof ConnectError) return withProblem(error, connectProblem(error));
   const message = errorMessage(error);
   if (!TRANSPORT.test(message)) return error;
   return Object.assign(new Error(message), { data: { problem: { kind: "offline", detail: message, retryable: true } } });
+}
+
+// ---- Kybern Connect ----
+
+const withProblem = (error: unknown, problem: Problem) => Object.assign(new Error(errorMessage(error)), { data: { problem } });
+const about = (kind: ProblemKind, error: ConnectError, params?: Record<string, string>): Problem =>
+  ({ kind, subject: CONNECT_SUBJECT, detail: `connect: ${error.message}`, ...(params ? { action: { id: "retry", label: "Try again", params } } : {}) }) as Problem;
+
+/** A failure of the channel or the service as the problem a daemon would send, for a request to a machine. */
+function connectProblem(error: ConnectError): Problem {
+  const at: Record<string, string> = error.until === undefined ? {} : { at: new Date(error.until).toISOString() };
+  switch (error.code) {
+    case "file_too_big": return about("file_too_big", error);
+    case "person_limit": return about("connect_person_limit", error, at);
+    case "service_limit": return about("connect_service_limit", error, at);
+    case "relay_off": return about("connect_relay_off", error);
+    case "removed":
+    case "unauthorized": return about("connect_removed", error);
+    case "key_changed": return about("machine_key_changed", error);
+    // A signed call is refused as expired when this phone's clock is wrong.
+    case "expired": return { kind: "internal", subject: "clock", detail: `connect: ${error.message}` } as Problem;
+    default: return { kind: "offline", detail: `connect: ${error.message}`, retryable: true } as Problem;
+  }
+}
+
+/** What the person was doing at the service, where the same code needs other words. */
+export type ConnectStep = "sign_in" | "link" | "account";
+
+const STEP_WORDS: Partial<Record<ConnectErrorCode, [title: string, body: string]>> = {
+  too_many_devices: ["Your account has no room for another device", "Remove one you no longer use in Kybern on your computer, then try again."],
+  sign_up_off: ["New accounts are paused", "Try again later. A pairing code still works."],
+  rate_limited: ["Too many tries in a short time", "Wait a minute, then try again."],
+  id_taken: ["This phone is already on that account", "Remove it in Kybern on your computer, then try again."],
+};
+const NEW_CODE = "Your computer shows a new one. Scan that.";
+
+/** A failed sign-in, scanned link or change to the account. */
+export function connectStepProblem(error: unknown, step: ConnectStep, context: PhoneContext): ProblemModel {
+  const code = connectCode(error);
+  const retry: ProblemButton[] = [{ id: "retry", label: "Try again" }];
+  // Words that say all there is to know have nothing to add behind Show details.
+  const say = (kind: ProblemKind, title: string, body: string, detail = ""): ProblemModel => ({ kind, subject: CONNECT_SUBJECT, ...problemLook(kind), title, body, actions: retry, detail });
+  if (step === "link" && (code === "expired" || code === "not_found")) return say("sign_in_expired", "This code has expired", NEW_CODE);
+  if (step === "link" && code === "used") return say("sign_in_expired", "This code was already used", NEW_CODE);
+  if (step === "sign_in" && (code === "expired" || code === "used" || code === "not_found")) return say("sign_in_expired", "The sign-in took too long", "Nothing changed. Try again to get a new code.");
+  const words = STEP_WORDS[code];
+  if (words) return say("conflict", ...words);
+  if (code === "offline" || code === "unavailable" || code === "bad_request")
+    return say("connect_offline", step === "account" ? "Couldn't change your account" : "Can't sign in right now", "Check your connection, then try again.", `connect: ${errorMessage(error)}`);
+  return problemModel(error, context);
+}
+
+/** Why a machine that is reached over Kybern Connect isn't answering, when it is more than being away. */
+export function machineConnectProblem(error: MachineError | undefined, machine: string): ProblemModel | undefined {
+  if (!error) return undefined;
+  const as = (code: ConnectErrorCode) => problemModel(new ConnectError(code, error.message, error.until), { action: `reach ${machine}`, machine });
+  switch (error.code) {
+    case "key_changed": return as("key_changed");
+    case "connect_person_limit": return as("person_limit");
+    case "connect_service_limit": return as("service_limit");
+    case "connect_relay_off": return as("relay_off");
+    case "connect_removed": return as("removed");
+    case "waiting_for_approval":
+      return { kind: "waiting_for_approval", subject: CONNECT_SUBJECT, ...problemLook("waiting_for_approval"), title: `Allow this phone on ${machine}`, body: error.approvalCode ? `Open Kybern there and check that it shows ${error.approvalCode}.` : "Open Kybern there and check that it shows the same code.", actions: [], detail: "" };
+    case "approval_refused":
+      return { kind: "permission", subject: CONNECT_SUBJECT, ...problemLook("permission"), title: `${machine} didn't allow this phone`, body: "Ask again, then choose Allow there.", actions: [{ id: "retry", label: "Ask again" }], detail: "" };
+    default: return undefined;
+  }
 }
 
 /** The words, look and phone buttons for `error`, whatever it is. */
@@ -129,6 +211,15 @@ export function problemModel(rawError: unknown, context: PhoneContext): ProblemM
   }
 
   switch (view.kind) {
+    // The phone's own account, where the shared words are about the computer that says them.
+    case "connect_removed":
+      return make("This phone was removed from your account", "Your threads are still on your computers. Sign in again to reach them.", [GITHUB]);
+    case "file_too_big":
+      return make(view.title, "It carries files up to 25 MB. Use the same Wi-Fi as your computer, or Tailscale, for this one.", []);
+    case "machine_key_changed":
+      return make(view.title, view.body, [ACCOUNT]);
+    case "connect_too_many_machines":
+      return make(view.title, view.body, [ACCOUNT]);
     case "tool_missing":
       // Mobile never installs remotely: the fix is on the computer, and the button checks again.
       if (view.subject) return make(view.title, `Install it on ${where}, then check again.`, retryButton);

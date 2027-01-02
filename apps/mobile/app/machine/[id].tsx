@@ -7,8 +7,10 @@ import type { MachineInfo } from "../../../../packages/kybern-client/src/types";
 import { machineActionRows } from "../../src/features/settings/machineActions";
 import { Section } from "../../src/features/settings/common";
 import { MachineGlyph, StatusDot } from "../../src/features/MachineGlyph";
-import { machineStatusLine } from "../../src/machines/labels";
+import { connectStatusWord, machineStatusLine } from "../../src/machines/labels";
 import { specRows } from "../../src/machines/settingsModel";
+import { tryAgain } from "../../src/features/connect/FirstScreen";
+import { machineConnectProblem } from "../../src/state/problems";
 import { canManageNetwork, networkStatus, readMachineInfo } from "../../src/state/machineActions";
 import { errorText, machineHub, useApp, useMachineView } from "../../src/state/runtime";
 import { ListRow, SectionFooter } from "../../src/ui/List";
@@ -64,7 +66,7 @@ export default function MachineDetail() {
   const relayName = connection.relayVia ? machineHub().connections().find((c) => c.record.machineId === connection.relayVia)?.record.name : undefined;
   const status = machineStatusLine({
     status: connection.status,
-    ...(connection.error ? { error: connection.error.message } : {}),
+    ...(connection.error ? { error: connection.error.message, word: connectStatusWord(connection.error) } : {}),
     ...(connection.lastSeenAt !== undefined ? { lastSeenAt: connection.lastSeenAt } : {}),
     ...(relayName ? { relayVia: relayName } : {}),
     ...(connection.info?.version ? { version: connection.info.version } : {}),
@@ -75,7 +77,7 @@ export default function MachineDetail() {
   return (
     <PageChrome title={connection.record.name}>
       <ChromePage>
-        <ErrorBanner error={error} />
+        <ErrorBanner error={error || machineConnectProblem(connection.error, connection.record.name)} onRetry={error ? undefined : tryAgain} />
         <Section first>
           <ListRow
             title={connection.record.name}

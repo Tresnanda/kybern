@@ -1,26 +1,188 @@
-// Kybern Connect for the screens: who is signed in, and the steps to get there. The account and its channels are
-// `phoneConnect()`; this adds the scanned link.
+// Kybern Connect for the screens: who is signed in, and the two ways to get there, GitHub in the browser and a
+// computer's code. The account and its channels are `phoneConnect()`; what the computers say is `connectStatus.ts`.
 import { useSyncExternalStore } from "react";
+import { AppState, Linking } from "react-native";
 import { CONNECT_SERVICE } from "../../../../packages/kybern-client/src/connect/address";
 import type { SignIn } from "../../../../packages/kybern-client/src/connect/connect";
-import { parseConnectLink } from "../../../../packages/kybern-client/src/connect/link";
-import type { ConnectAccount } from "../../../../packages/kybern-client/src/connect/service";
-import { phoneConnect } from "./runtime";
+import { parseConnectLink, type ConnectLink } from "../../../../packages/kybern-client/src/connect/link";
+import type { Directory } from "../../../../packages/kybern-client/src/connect/service";
+import { connectStepProblem, type ConnectStep, type ProblemModel } from "./problems";
+import { getState, machineHub, phoneConnect, subscribeApp } from "./runtime";
 
-/** Sign in with GitHub: open `url` in the browser, show `code`, and wait for `done`. */
-export async function signInToConnect(): Promise<SignIn> {
-  return phoneConnect().signIn(CONNECT_SERVICE);
+/** Another service for a build of one's own, as `KYBERN_CONNECT_URL` is for the daemon. */
+const SERVICE = process.env.EXPO_PUBLIC_KYBERN_CONNECT_URL || CONNECT_SERVICE;
+/** The code is on screen for a moment before the browser covers it: the page asks whether the phone shows the same. */
+const READ_CODE_MS = 1_200;
+
+const store = <V>(initial: V) => {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: V) {
+      value = next;
+      listeners.forEach((fn) => fn());
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+  };
+};
+
+/** The saved machines and this phone's id are read: before that it would sign in under an id that isn't its own. */
+function ready(): Promise<void> {
+  if (getState().ready) return phoneConnect().load();
+  return new Promise<void>((resolve) => {
+    const off = subscribeApp(() => {
+      if (!getState().ready) return;
+      off();
+      resolve();
+    });
+  }).then(() => phoneConnect().load());
 }
 
-/** What the camera read or the system opened. False when it is no Connect link; rejects when it can't be used. */
-export async function openConnectLink(text: string): Promise<boolean> {
+export const connectProblemFor = (error: unknown, step: ConnectStep, machine?: string): ProblemModel =>
+  connectStepProblem(error, step, { action: step === "account" ? "change your account" : "sign in", ...(machine ? { machine } : {}) });
+
+// ---- GitHub, in the browser ----
+
+export type SignInState =
+  | { step: "idle" }
+  | { step: "starting" }
+  | { step: "browser"; code: string; url: string }
+  | { step: "failed"; problem: ProblemModel };
+
+const signIn = store<SignInState>({ step: "idle" });
+let current: SignIn | undefined;
+let run = 0;
+export const useSignIn = () => useSyncExternalStore(signIn.subscribe, signIn.get);
+
+export function openSignInPage() {
+  const state = signIn.get();
+  if (state.step === "browser") void Linking.openURL(state.url).catch(() => {});
+}
+
+/** Get a code, show it, open the page, and wait until the person is done there. */
+export async function startSignIn(): Promise<void> {
+  const step = signIn.get().step;
+  if (step === "starting" || step === "browser") return;
+  const mine = ++run;
+  const over = () => mine !== run;
+  signIn.set({ step: "starting" });
+  let opens: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await ready();
+    const started = await phoneConnect().signIn(SERVICE);
+    if (over()) return started.cancel();
+    current = started;
+    signIn.set({ step: "browser", code: started.code, url: started.url });
+    opens = setTimeout(openSignInPage, READ_CODE_MS);
+    await started.done;
+    if (!over()) signIn.set({ step: "idle" });
+  } catch (error) {
+    if (!over()) signIn.set({ step: "failed", problem: connectProblemFor(error, "sign_in") });
+  } finally {
+    clearTimeout(opens);
+    if (!over()) current = undefined;
+  }
+}
+
+/** Back to where the person was. Nothing changed. */
+export function cancelSignIn() {
+  run++;
+  current?.cancel();
+  current = undefined;
+  signIn.set({ step: "idle" });
+}
+
+// ---- the link in a computer's code ----
+
+/** What the camera read or the system opened, until the page that uses it (`app/c.tsx`) takes it. Never a route's param: it holds secrets. */
+const handed = store<{ link: ConnectLink | null } | null>(null);
+/** Keep a Connect link for `/c`. False when `text` is none. */
+export function handConnectLink(text: string): boolean {
   const link = parseConnectLink(text);
-  if (!link) return false;
-  await phoneConnect().redeem(link);
-  return true;
+  if (link) handed.set({ link });
+  return !!link;
+}
+/** The system opened an address of ours that can't be read: the page says so. */
+export const handBrokenLink = () => handed.set({ link: null });
+export const useHandedLink = () => useSyncExternalStore(handed.subscribe, handed.get);
+
+/**
+ * What a link means for this phone: it joins the account, the computer is there already, or the computer is on another
+ * account than the one this phone is on.
+ */
+export async function linkMeaning(link: ConnectLink): Promise<"join" | "here" | "other_account"> {
+  await ready();
+  const connect = phoneConnect();
+  if (!connect.account) return "join";
+  const listed = () => connect.serviceAddress === link.service && !!connect.directory?.machines.some((machine) => machine.id === link.machineId);
+  // Removed from the account, this phone asks again like a new one.
+  if (connect.problem?.code === "removed") return "join";
+  if (!listed()) await connect.refresh().catch(() => {});
+  if (!listed()) return "other_account";
+  // Its secret lets in a phone that waits for someone to allow it.
+  const waits = machineHub().set.connection(link.machineId)?.error?.code;
+  return waits === "waiting_for_approval" || waits === "approval_refused" ? "join" : "here";
 }
 
-const subscribe = (listener: () => void) => phoneConnect().onChange(listener);
-export function useConnectAccount(): ConnectAccount | undefined {
-  return useSyncExternalStore(subscribe, () => phoneConnect().account);
+/** Join through the link. `leave`: sign out of the account this phone is on first. */
+export async function joinByLink(link: ConnectLink, leave = false): Promise<void> {
+  await ready();
+  const connect = phoneConnect();
+  if (connect.account && (leave || connect.serviceAddress !== link.service)) await connect.signOut();
+  await connect.redeem(link);
+  connect.retry();
+}
+
+// ---- the account ----
+
+const onConnect = (listener: () => void) => phoneConnect().onChange(listener);
+/** The account with its computers and devices, as last read. */
+export function useConnectDirectory(): Directory | undefined {
+  return useSyncExternalStore(onConnect, () => phoneConnect().directory);
+}
+/** Undefined until what was saved is read. */
+export function useConnectKnown(): boolean {
+  return useSyncExternalStore(onConnect, () => phoneConnect().machines() !== undefined);
+}
+/** This phone was taken off the account. */
+export function useConnectRemoved(): boolean {
+  return useSyncExternalStore(onConnect, () => phoneConnect().problem?.code === "removed");
+}
+
+/** While someone turns Kybern on at their computer: soon at first, then rarer, and not for ever. */
+const LOOK_AGAIN_MS = [3_000, 3_000, 4_000, 5_000, 5_000, 8_000, 8_000, 12_000, 12_000, ...Array<number>(18).fill(30_000)];
+/**
+ * Read the account again until it has a computer. Nothing tells a phone without a computer that one appeared, so it asks,
+ * only while the page that waits is on screen and the app in front.
+ */
+export function watchForComputer(): () => void {
+  let round = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    round++;
+    clearTimeout(timer);
+  };
+  const look = (tries: number) => {
+    const mine = round;
+    const wait = LOOK_AGAIN_MS[tries];
+    if (wait === undefined) return;
+    timer = setTimeout(() => {
+      void phoneConnect().refresh().catch(() => {}).then(() => mine === round && look(tries + 1));
+    }, wait);
+  };
+  const app = AppState.addEventListener("change", (state) => {
+    stop();
+    if (state !== "active") return;
+    void phoneConnect().refresh().catch(() => {});
+    look(0);
+  });
+  look(0);
+  return () => {
+    app.remove();
+    stop();
+  };
 }

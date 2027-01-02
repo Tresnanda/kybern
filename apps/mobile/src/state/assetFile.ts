@@ -2,7 +2,8 @@
 // works on every route: over an address the system downloads it, over Kybern Connect it comes through the channel piece
 // by piece and is written as it arrives.
 import { Directory, File, FileMode, Paths } from "expo-file-system";
-import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
+import { connectCode } from "../../../../packages/kybern-client/src/connect/errors";
+import { isConnectUrl, parseConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
 import type { ConnectResponse } from "../../../../packages/kybern-client/src/connect/http";
 import { phoneConnect } from "./runtime";
 
@@ -41,8 +42,32 @@ export function loadToFile(source: FileSource): Promise<string> {
   return pending;
 }
 
+/** How long a picture waits for its machine's channel: a return to the app dials it again. */
+const CHANNEL_WAIT_MS = 15_000;
+/** The request, made again once the channel is back when there was none just now. */
+async function fetchFromMachine(source: FileSource): Promise<Response> {
+  const connect = phoneConnect();
+  try {
+    return await connect.fetch(source.uri, { headers: source.headers });
+  } catch (error) {
+    const code = connectCode(error);
+    if (code !== "offline" && code !== "channel_closed") throw error;
+    const machineId = parseConnectUrl(source.uri)?.machineId;
+    await new Promise<void>((resolve, reject) => {
+      const off = connect.onChange((change) => change.kind === "open" && change.machineId === machineId && done(resolve));
+      const timer = setTimeout(() => done(() => reject(error)), CHANNEL_WAIT_MS);
+      const done = (settle: () => void) => {
+        off();
+        clearTimeout(timer);
+        settle();
+      };
+    });
+    return connect.fetch(source.uri, { headers: source.headers });
+  }
+}
+
 async function writeFromChannel(source: FileSource, dir: Directory, target: File): Promise<string> {
-  const response = (await phoneConnect().fetch(source.uri, { headers: source.headers })) as unknown as ConnectResponse;
+  const response = (await fetchFromMachine(source)) as unknown as ConnectResponse;
   if (!response.ok) {
     for await (const _ of response.chunks()) break;
     throw new Error(`The machine answered ${response.status}`);

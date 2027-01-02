@@ -5,6 +5,8 @@ import type { MachineId } from "../../../../../packages/kybern-client/src/types"
 import { MACHINES_COPY } from "../../machines/settingsModel";
 import { canManageNetwork, memberParity, pauseOnNetwork, removeFromNetwork } from "../../state/machineActions";
 import { connect, errorText, machineHub, removeMachine } from "../../state/runtime";
+import { removeFromAccount } from "../../state/connectStatus";
+import { confirmRemoval } from "../connect/ConnectCards";
 import { Alert, confirm } from "../../ui/Alert";
 import { ListRow } from "../../ui/List";
 import type { MenuItem } from "../../ui/menuModel";
@@ -29,6 +31,8 @@ export interface MachineRowState {
   switchable?: boolean;
 }
 
+const onAccount = (id: MachineId) => !!machineHub().set.connection(id)?.record.connect;
+
 /** Runs `work`, reporting a failure through `onError`. */
 export function useRunner(onError: (message: string) => void) {
   return (work: () => Promise<unknown>) => {
@@ -39,6 +43,9 @@ export function useRunner(onError: (message: string) => void) {
 
 /** Forget or remove a machine: the sentences and options of the existing Machines screen. */
 export function removeMachineFlow(state: Pick<MachineRowState, "id" | "name" | "member">, run: (work: () => Promise<unknown>) => void, done?: () => void) {
+  // On this phone's account it would come back by itself: it leaves the account, for every device.
+  if (onAccount(state.id))
+    return confirmRemoval("machine", state.name, () => run(async () => { await removeFromAccount("machine", state.id); done?.(); }));
   const forget = () => run(async () => { await removeMachine(state.id); done?.(); });
   if (!state.member || !canManageNetwork())
     return confirm({
@@ -92,7 +99,7 @@ export function machineMenu(state: MachineRowState, run: (work: () => Promise<un
         ]
       : []),
     {
-      title: state.member && canManageNetwork() ? "Remove…" : "Forget machine",
+      title: onAccount(state.id) ? "Remove from Kybern Connect" : state.member && canManageNetwork() ? "Remove…" : "Forget machine",
       icon: "trash" as const,
       destructive: true,
       onPress: () => removeMachineFlow(state, run, options.onDeleted),

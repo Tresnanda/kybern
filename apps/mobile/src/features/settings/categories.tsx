@@ -6,6 +6,7 @@ import { useSettingsChoice, useSettingsLive } from "../../state/machineChoice";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
 import { useAccounts } from "../../state/accounts";
+import { useConnectDirectory } from "../../state/connectAccount";
 import { count } from "../../state/format";
 import { machinesSummary } from "../../machines/labels";
 import { activeEnvironment, useApp, useMachineView, usePrimaryPhase } from "../../state/runtime";
@@ -19,6 +20,7 @@ import { AgentsSettings } from "./Agents";
 import { APPEARANCE_LABELS, AppearanceSettings } from "./Appearance";
 import { AppUpdatesSettings, appVersion } from "./AppUpdates";
 import { MachinesSettings } from "./Machines";
+import { ConnectSettings } from "./Connect";
 import { ComputerUseSettingsPage } from "./ComputerUse";
 import { DelegationSettings } from "./Delegation";
 import { GeneralSettings } from "./General";
@@ -29,6 +31,7 @@ import { UsageSettings } from "./Usage";
 export type CategoryId =
   | "appearance"
   | "computers"
+  | "connect"
   | "updates"
   | "general"
   | "agents"
@@ -46,6 +49,7 @@ export type Category = { id: CategoryId; title: string; icon: IconName; subtitle
 export const TITLES: Record<CategoryId, string> = {
   appearance: "Appearance",
   computers: "Machines",
+  connect: "Kybern Connect",
   updates: "App updates",
   general: "Thread defaults",
   agents: "Agents",
@@ -70,6 +74,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
   const { textScale } = useTextScale();
   const { settings } = useSettings();
   const { accounts, loaded } = useAccounts();
+  const login = useConnectDirectory()?.account.login;
   const environment = activeEnvironment();
   const machines = useMachineView().machines;
   // The machine Settings shows: the computer the phone is at, or another live one while it is away (#245).
@@ -86,6 +91,7 @@ export function useCategories(): { phone: Category[]; computer: Category[]; comp
       icon: "laptopcomputer",
       subtitle: machines.length > 1 ? machinesSummary(machines.map((m) => m.status)) : environment ? `${environment.name} · ${connection}` : "Not connected",
     },
+    { id: "connect", title: TITLES.connect, icon: "point.topleft.down.to.point.bottomright.curvepath", subtitle: login ?? "Not signed in" },
     { id: "updates", title: TITLES.updates, icon: "arrow.down.circle", subtitle: "Check for updates to Kybern on this phone" },
   ];
   const computerUse = live && settings ? (settings.computer_use.enabled ? "On" : "Off") : null;
@@ -121,6 +127,8 @@ export function SettingsBody({ category }: { category: CategoryId }): ReactNode 
       return <AppearanceSettings />;
     case "computers":
       return <MachinesSettings />;
+    case "connect":
+      return <ConnectSettings />;
     case "updates":
       return <AppUpdatesSettings />;
     case "general":

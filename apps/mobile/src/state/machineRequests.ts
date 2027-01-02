@@ -5,6 +5,7 @@
 import { assetPath } from "../../../../packages/kybern-client/src/responseImages";
 import { fetch as expoFetch } from "expo/fetch";
 import { File } from "expo-file-system";
+import { ConnectError } from "../../../../packages/kybern-client/src/connect/errors";
 import { MAX_BODY } from "../../../../packages/kybern-client/src/connect/http";
 import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
 import type { KybernClient } from "../../../../packages/kybern-client/src/client";
@@ -123,7 +124,7 @@ export async function uploadAsset(
 async function fileBytes(body: Blob | { uri: string }): Promise<Uint8Array<ArrayBuffer>> {
   const file = "arrayBuffer" in body ? body : new File(body.uri);
   // Known up front: nothing is read into memory, or sent, for a file that is refused anyway.
-  if (file.size > MAX_BODY) throw new Error("This file is over 25 MB, too large for Kybern Connect. Attach it on the same network as the computer, or over Tailscale.");
+  if (file.size > MAX_BODY) throw new ConnectError("file_too_big");
   return new Uint8Array(await file.arrayBuffer());
 }
 

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import type { FoundMachine, MachineId, NetworkStatus } from "../../../../../packages/kybern-client/src/types";
 import { parityFooter } from "../../machines/gate";
-import { machineStatusLine, sameNameAddresses } from "../../machines/labels";
+import { connectStatusWord, machineStatusLine, sameNameAddresses } from "../../machines/labels";
 import { cancelOutboxText, deviceSubtitle, groupDevices, MACHINES_COPY, outboxEntries, type DeviceGroup, type OutboxEntry } from "../../machines/settingsModel";
 import {
   addFoundMachine,
@@ -163,7 +163,7 @@ export function MachinesSettings() {
           const relayName = connection.relayVia ? connections.find((c) => c.record.machineId === connection.relayVia)?.record.name : undefined;
           const subtitle = machineStatusLine({
             status: connection.status,
-            ...(connection.error ? { error: connection.error.message } : {}),
+            ...(connection.error ? { error: connection.error.message, word: connectStatusWord(connection.error) } : {}),
             ...(connection.lastSeenAt !== undefined ? { lastSeenAt: connection.lastSeenAt } : {}),
             ...(relayName ? { relayVia: relayName } : {}),
             ...(connection.info?.version ? { version: connection.info.version } : {}),

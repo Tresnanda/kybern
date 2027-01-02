@@ -11,7 +11,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
-import { problemText, visibleActions, type ProblemModel, type ProblemTone } from "../state/problems";
+import { problemText, visibleActions, type ProblemActionId, type ProblemModel, type ProblemTone } from "../state/problems";
 import { Busy } from "./Busy";
 import { haptics } from "./haptics";
 import { Button, Icon, IconButton, T, Tap } from "./primitives";
@@ -39,12 +39,20 @@ export interface Fix {
   disabled?: boolean;
 }
 
-/** The buttons the model names that this screen can run: retry needs an `onRetry`, Machines is always there. */
+const FIX_PAGE = {
+  open_machines: "/machines",
+  connect_sign_in: "/sign-in",
+  connect_settings: { pathname: "/settings-detail", params: { category: "connect" } },
+} as const;
+
+const fixPress = (id: ProblemActionId, onRetry: (() => void) | undefined, router: ReturnType<typeof useRouter>) => (id === "retry" ? onRetry! : () => router.push(FIX_PAGE[id]));
+
+/** The buttons the model names that this screen can run: retry needs an `onRetry`, the pages are always there. */
 function useFixes(problem: ProblemModel, onRetry?: () => void): Fix[] {
   const router = useRouter();
   return visibleActions(problem, !!onRetry).map((action) => ({
     label: action.label,
-    onPress: action.id === "retry" ? onRetry! : () => router.push("/machines"),
+    onPress: fixPress(action.id, onRetry, router),
   }));
 }
 

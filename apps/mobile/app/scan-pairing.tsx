@@ -1,14 +1,20 @@
+// One camera for both codes a computer shows: a Kybern Connect link, and a pairing invitation.
 import { Camera, CameraView, useCameraPermissions } from "expo-camera";
 import * as DocumentPicker from "expo-document-picker";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Linking, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { handConnectLink } from "../src/state/connectAccount";
 import { parsePairingInvitation } from "../src/state/protocol";
 import { errorText } from "../src/state/runtime";
 import { haptics } from "../src/ui/haptics";
-import { Button, ErrorBanner, Page, T } from "../src/ui/primitives";
+import { Button, ErrorBanner, T } from "../src/ui/primitives";
+import { radius, space, useTheme } from "../src/ui/theme";
 
 export default function ScanPairing() {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [focused, setFocused] = useState(false);
   const [error, setError] = useState("");
@@ -21,90 +27,66 @@ export default function ScanPairing() {
       return () => setFocused(false);
     }, []),
   );
-  function accept(value: string) {
+  function accept(values: string[]) {
     if (handled.current) return;
-    if (!parsePairingInvitation(value)) {
-      setError(
-        "This is not a Kybern invitation. Create a new QR code on your computer.",
-      );
+    const connect = values.some(handConnectLink);
+    const invitation = connect ? undefined : values.find((value) => parsePairingInvitation(value));
+    if (!connect && !invitation) {
+      setError("This isn’t a Kybern code. Scan the one on your computer.");
       return;
     }
     handled.current = true;
     haptics.success();
-    router.replace({ pathname: "/connect", params: { invitation: value } });
+    if (connect) router.replace("/c");
+    else router.replace({ pathname: "/connect", params: { invitation } });
   }
   async function scanImage() {
     setError("");
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: "image/*",
-        copyToCacheDirectory: true,
-      });
+      const result = await DocumentPicker.getDocumentAsync({ type: "image/*", copyToCacheDirectory: true });
       if (result.canceled) return;
       setBusy(true);
       const codes = await Camera.scanFromURLAsync(result.assets[0].uri, ["qr"]);
-      const match = codes.find((code) => parsePairingInvitation(code.data));
-      if (match) accept(match.data);
-      else
-        setError(
-          "No Kybern invitation found. Choose an image containing the full pairing QR code.",
-        );
+      if (codes.length) accept(codes.map((code) => code.data));
+      else setError("No code found. Choose an image that shows the whole code.");
     } catch (e) {
       setError(errorText(e, "read that image"));
     } finally {
       setBusy(false);
     }
   }
+  const blocked = permission?.canAskAgain === false;
   return (
-    <Page>
-      <T variant="title">Scan to connect</T>
-      <T tone="secondary" style={{ marginTop: 12, marginBottom: 24 }}>
-        Open the pairing invitation in Kybern on your computer, then point your
-        camera at its QR code.
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      style={{ flex: 1, backgroundColor: colors.background }}
+      contentContainerStyle={{ flexGrow: 1, padding: space.xl, paddingTop: 0, paddingBottom: insets.bottom + space.lg, width: "100%", maxWidth: 440, alignSelf: "center" }}
+    >
+      <T variant="title" accessibilityRole="header">
+        Scan the code on your computer
       </T>
-      {permission?.granted && focused ? (
-        <View
-          style={{
-            aspectRatio: 1,
-            borderRadius: 24,
-            overflow: "hidden",
-            backgroundColor: "#181818",
-          }}
-        >
+      <T tone="secondary" style={{ marginTop: space.sm }}>
+        It’s in Kybern’s Settings, under Machines.
+      </T>
+      <ErrorBanner error={error} />
+      {/* The finder takes the room that is left, so the page needs no scrolling on a small phone. */}
+      <View style={{ flexGrow: 1, minHeight: 240, marginVertical: space.lg, borderRadius: radius.xl, overflow: "hidden", backgroundColor: colors.raised, alignItems: "center", justifyContent: "center" }}>
+        {permission?.granted && focused ? (
           <CameraView
-            style={{ flex: 1 }}
+            style={StyleSheet.absoluteFill}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-            onBarcodeScanned={(result) => accept(result.data)}
+            onBarcodeScanned={(result) => accept([result.data])}
           />
-        </View>
-      ) : (
-        <Button
-          role="prominent"
-          icon="camera"
-          onPress={() => {
-            if (permission?.canAskAgain === false) void Linking.openSettings();
-            else void requestPermission();
-          }}
-        >
-          {permission?.canAskAgain === false
-            ? "Open camera settings"
-            : "Allow camera"}
-        </Button>
-      )}
-      <ErrorBanner error={error} />
-      <View style={{ gap: 12, marginTop: 24 }}>
-        <Button
-          icon="photo"
-          busy={busy}
-          onPress={() => void scanImage()}
-        >
-          Choose QR image
-        </Button>
-        <Button onPress={() => router.back()}>
-          Enter code manually
-        </Button>
+        ) : permission && !permission.granted ? (
+          <Button role="prominent" icon="camera" onPress={() => void (blocked ? Linking.openSettings() : requestPermission())}>
+            {blocked ? "Open camera settings" : "Allow camera"}
+          </Button>
+        ) : null}
       </View>
-    </Page>
+      <Button icon="photo" busy={busy} onPress={() => void scanImage()}>
+        Choose image
+      </Button>
+    </ScrollView>
   );
 }
