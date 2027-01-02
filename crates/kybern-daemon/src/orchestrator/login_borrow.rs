@@ -8,10 +8,15 @@
 //! * [`Orchestrator::login_rotated`]: the broker pushed a new token, so a Claude process that is idle ends
 //!   (stdin closed, never killed) and the next message resumes it with the new token.
 //! * [`Orchestrator::plan_login_recovery`]: a turn failed because the lent token no longer works. End the
-//!   process the same way, borrow again, resume, and send the message once more: one resume per rotation.
+//!   process the same way, borrow again, resume, and send the message once more, or only ask the agent to carry on
+//!   when it had already begun: one resume per rotation.
 
 use super::*;
 use kybern_drivers::login_lend::{self, BORROW_ENV};
+
+/// What an agent reads when its login was renewed in the middle of its work.
+const CONTINUE_AFTER_RENEWAL: &str =
+    "Kybern renewed your sign-in, which ended in the middle of this turn. Carry on from where you stopped.";
 
 impl Orchestrator {
     pub fn with_login_broker(mut self, broker: Arc<crate::network::broker::LoginBroker>) -> Self {
@@ -163,8 +168,13 @@ impl Orchestrator {
             return None;
         }
         let (message_id, mut message) = self.inner.store.turn_started_message(thread_id, turn_id).ok().flatten()?;
-        // The stored prompt holds large images as references (#298); the agent gets them inline again.
-        self.resolve_attachments(&mut message);
+        if self.inner.store.turn_made_progress(thread_id, turn_id).unwrap_or(false) {
+            // The conversation holds the message and the work since. Sent again, it would have the agent start over.
+            message = UserMessage::text(CONTINUE_AFTER_RENEWAL);
+        } else {
+            // The stored prompt holds large images as references (#298); the agent gets them inline again.
+            self.resolve_attachments(&mut message);
+        }
         tracing::info!(%thread_id, provider = kind.as_str(), "the lent login was rejected; borrowing again and resuming");
         let guard = self.begin_resend(thread_id, turn_id, resend::ResendReason::RejectedLogin);
         let renew: resend::LoginRenewal = Box::pin(async move { broker.renew(kind, &instance, &account).await });

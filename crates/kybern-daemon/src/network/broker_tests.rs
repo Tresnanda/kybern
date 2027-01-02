@@ -98,7 +98,11 @@ struct Spawned {
 #[derive(Clone, Default)]
 struct Hold(Arc<tokio::sync::Mutex<Option<Arc<tokio::sync::Notify>>>>);
 
+/// The message ids the one conversation holds: like Claude Code, a resumed process skips a message it has seen, silently.
+type Seen = Arc<Mutex<std::collections::HashSet<String>>>;
+
 struct LentDriver {
+    seen: Seen,
     /// Each broker's file of the one token that works; a token is valid when any of them holds it.
     valid_files: Vec<PathBuf>,
     spawned: Arc<Mutex<Vec<Spawned>>>,
@@ -107,6 +111,7 @@ struct LentDriver {
 }
 
 struct LentSession {
+    seen: Seen,
     tx: tokio::sync::mpsc::Sender<DriverEvent>,
     token: String,
     valid_files: Vec<PathBuf>,
@@ -117,11 +122,19 @@ struct LentSession {
 
 #[async_trait::async_trait]
 impl AgentSession for LentSession {
-    async fn send_message(&self, _message_id: &str, message: &UserMessage) -> kybern_drivers::Result<()> {
+    async fn send_message(&self, message_id: &str, message: &UserMessage) -> kybern_drivers::Result<()> {
+        if !self.seen.lock().unwrap().insert(message_id.to_string()) {
+            return Ok(());
+        }
         let text = serde_json::to_string(message).unwrap();
+        let begins = text.contains("begin at once");
         self.sent.lock().unwrap().push(text);
         let (tx, token, valid_files, hold) = (self.tx.clone(), self.token.clone(), self.valid_files.clone(), self.hold.clone());
         tokio::spawn(async move {
+            if begins {
+                let (message_id, text) = (uuid::Uuid::now_v7().to_string(), "On it".to_string());
+                let _ = tx.send(DriverEvent::MessageCompleted { message_id, origin: EventOrigin::Root, text, thinking: None }).await;
+            }
             let gate = hold.0.lock().await.clone();
             if let Some(gate) = gate {
                 gate.notified().await;
@@ -218,6 +231,7 @@ impl AgentDriver for LentDriver {
         };
         self.spawned.lock().unwrap().push(spawned.clone());
         let session = LentSession {
+            seen: self.seen.clone(),
             tx,
             token,
             valid_files: self.valid_files.clone(),
@@ -307,7 +321,7 @@ async fn lending() -> Option<Lending> {
     let spawned = Arc::new(Mutex::new(Vec::new()));
     let hold = Hold::default();
     let mut drivers = kybern_drivers::registry::DriverRegistry::default();
-    drivers.register(Arc::new(LentDriver { valid_files, spawned: spawned.clone(), hold: hold.clone() }));
+    drivers.register(Arc::new(LentDriver { seen: Seen::default(), valid_files, spawned: spawned.clone(), hold: hold.clone() }));
     let a = cluster.start("a", true).await;
     let b = cluster.start_with("b", true, drivers).await;
     let c = cluster.start("c", true).await;
@@ -528,6 +542,27 @@ async fn a_turn_rejected_mid_flight_borrows_again_resumes_and_sends_the_message_
     assert_eq!(spawns[1].sent.lock().unwrap().len(), 1, "the failed message was sent again");
     assert_eq!(spawns[0].sent.lock().unwrap()[0], spawns[1].sent.lock().unwrap()[0], "the same message");
     assert_eq!(l.turns(thread, "turn_failed"), 0, "the user never saw the failure");
+    assert_eq!(l.turns(thread, "turn_started"), 1, "one turn, not two");
+}
+
+/// Sent its message again, an agent that had already begun would start over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_rejected_in_the_middle_of_its_work_is_asked_to_carry_on() {
+    let Some(l) = lending().await else { return };
+    let (thread, _) = l.thread().await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *l.hold.0.lock().await = Some(gate.clone());
+    l.send(thread, "begin at once").await;
+    eventually("the agent began", WAIT, || l.turns(thread, "assistant_message_completed") == 1).await;
+    l.rotate_on_vps("tok-1");
+    *l.hold.0.lock().await = None;
+    gate.notify_one();
+
+    eventually("the turn completes after one recovery", WAIT, || l.turns(thread, "turn_completed") == 1).await;
+    let spawns = l.spawns();
+    assert_eq!(spawns.len(), 2, "one resume");
+    let sent = spawns[1].sent.lock().unwrap().clone();
+    assert!(sent.len() == 1 && sent[0].contains("Carry on from where you stopped") && !sent[0].contains("begin at once"), "{sent:?}");
     assert_eq!(l.turns(thread, "turn_started"), 1, "one turn, not two");
 }
 

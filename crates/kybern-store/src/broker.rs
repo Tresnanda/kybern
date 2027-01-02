@@ -175,6 +175,19 @@ impl Store {
             })
         })
     }
+
+    /// Whether the agent wrote anything or used a tool in `turn_id`.
+    pub fn turn_made_progress(&self, thread_id: ThreadId, turn_id: TurnId) -> Result<bool> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE thread_id = ?1 AND turn_id = ?2
+                 AND seq > (SELECT seq FROM events WHERE thread_id = ?1 AND turn_id = ?2 AND kind = 'turn_started' ORDER BY seq LIMIT 1)
+                 AND kind IN ('assistant_message_completed', 'assistant_text_delta', 'tool_call_started'))",
+                params![thread_id.to_string(), turn_id.to_string()],
+                |r| r.get(0),
+            )?)
+        })
+    }
 }
 
 #[cfg(test)]

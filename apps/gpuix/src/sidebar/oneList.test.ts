@@ -54,6 +54,7 @@ describe('threads in one list', () => {
     const rows = build([thread('x', 20), thread('busy', 19, { status: 'running' })], {}, { children })
     expect(read(rows)).toEqual(['busy', 'e', 'x', 'c'])
     expect(rows[2]).toMatchObject({ kind: 'child', depth: 1, last: true })
+    expect(rowHeight(rows[2]!)).toBe(rowHeight(rows[1]!))
   })
 
   test('a filter lists every match together, by project too', () => {

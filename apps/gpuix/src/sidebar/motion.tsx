@@ -24,9 +24,8 @@ const tween = (duration: number, ease: readonly [number, number, number, number]
 export function rowHeight(row: Row): number | null {
   switch (row.kind) {
     case 'thread':
-      return row.placed || row.project !== undefined ? PLACED_ROW + PLACED_GAP : ROW.height
     case 'child':
-      return row.placed ? PLACED_ROW + PLACED_GAP : ROW.height
+      return row.placed || row.project !== undefined ? PLACED_ROW + PLACED_GAP : ROW.height
     case 'create-coordinator':
     case 'more':
     case 'no-threads':
