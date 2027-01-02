@@ -474,7 +474,7 @@ pub enum SandboxScreen {
 }
 
 /// A kind of screen that a newer daemon names reads as none.
-fn known_screen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxScreen>, D::Error> {
+pub(crate) fn known_screen<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SandboxScreen>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }

@@ -1,20 +1,22 @@
 // The desktops of sandboxes: which one a thread sees, its stream from the daemon, and how long that stays open. A desktop is asked
-// for by a thread, over the machine that keeps it, so a client never learns the box's address. Looking at a sleeping box never wakes
+// for by a thread in its sandbox, over the machine that keeps it, so a client never learns the box's address. Looking at a sleeping box never wakes
 // it: the stream begins once it is awake.
 import { useEffect } from 'react'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import { sandboxPrice } from '../../../../packages/kybern-client/src/sandboxes.ts'
-import type { SandboxListItem, Thread } from '../../../../packages/kybern-client/src/types.ts'
+import type { SandboxListItem } from '../../../../packages/kybern-client/src/types.ts'
+import { machineHub } from '../machines/index.ts'
 import { toastProblem } from '../problems/toast.ts'
 import { readSandboxes } from '../sandboxes/list.ts'
 import { toast } from '../shell/toasts.tsx'
 import { subscribeTabs, threadHasTab } from '../split/store.ts'
-import { callThread, requireThreadClient, threadClient } from '../state.ts'
+import { callThread, machineOfThreadId, requireThreadClient, threadClient } from '../state.ts'
 import { useTheme } from '../ui.tsx'
 import { toggleControl } from './ControlPill.tsx'
 import { REMOTE_SCREENS } from './flag.ts'
 import type { RemoteScreen } from './model.ts'
-import { desktopId, getRemote, setDesktops, setRemote, type Picture } from './store.ts'
+import type { DesktopTarget } from './projectDesktops.ts'
+import { getRemote, setDesktops, setRemote, type Picture } from './store.ts'
 import { dresser } from './stream/mark.ts'
 import { openStream, type DroppedFile, type Stream } from './stream/stream.ts'
 import { StreamSurface } from './stream/Surface.tsx'
@@ -22,7 +24,7 @@ import { StreamSurface } from './stream/Surface.tsx'
 /** Nobody has looked at it for this long. A person's control ends by itself after as long, so nothing is taken from them. */
 const LEFT_MS = 60_000
 
-interface Desktop { id: string; threadId: string; stream: Stream | null; /** Stops listening for its machine's connection. */ unwatch?: () => void; views: number; left?: ReturnType<typeof setTimeout>; price?: string }
+interface Desktop { id: string; /** How it is asked for. */ target: DesktopTarget; /** The threads that show it, and the tab of each. */ shownBy: Map<string, string>; stream: Stream | null; /** Stops listening for its machine's connection. */ unwatch?: () => void; views: number; left?: ReturnType<typeof setTimeout>; price?: string }
 const open = new Map<string, Desktop>()
 const { dress, forget: undress, theme } = dresser((id) => open.get(id)?.stream)
 const FRESH: RemoteScreen = { phase: 'connecting', size: { width: 1280, height: 800 }, mine: false }
@@ -32,15 +34,19 @@ function show(id: string, patch: Partial<RemoteScreen>) {
   setRemote({ desktops: { ...desktops, [id]: { ...(desktops[id] ?? FRESH), ...patch } } })
 }
 
-/** `sandbox`: what it is called. */
-function begin(desktop: Desktop, sandbox: string) {
-  const { id, threadId } = desktop
+/** The machine to ask. A thread that isn't listed here, such as an agent's, doesn't say which one has it. */
+const machineOf = ({ home, threadId }: DesktopTarget) => home ?? machineOfThreadId(threadId) ?? machineHub().localMachineId
+
+function begin(desktop: Desktop) {
+  const { id, target: { name: sandbox } } = desktop
   const source = {
     async open() {
-      const client = requireThreadClient(threadId)
-      const { ticket, path } = await client.call('sandbox.screen.open', { thread_id: threadId })
+      // The one it was asked for by before may be gone.
+      const { target } = desktop, thread_id = target.threadId
+      const client = requireThreadClient(thread_id, machineOf(target))
+      const { ticket, path } = await client.call('sandbox.screen.open', { thread_id })
       // Without the right to use it, it is there to look at.
-      await client.call('sandbox.screen.control', { thread_id: threadId, ticket }).catch(() => {})
+      await client.call('sandbox.screen.control', { thread_id, ticket }).catch(() => {})
       const page = await client.openPage(path)
       return { url: page.url, close() { page.close(); void client.call('previews.close', { ticket }).catch(() => {}) } }
     },
@@ -57,7 +63,7 @@ function begin(desktop: Desktop, sandbox: string) {
     dropped: (file) => tellDropped(file, sandbox),
     control: () => void toggleControl(id),
   }, { name: `Desktop of ${sandbox}` })
-  desktop.unwatch = threadClient(threadId)?.onStatus((status) => { if (status === 'open') stream.hurry() })
+  desktop.unwatch = threadClient(desktop.target.threadId, machineOf(desktop.target))?.onStatus((status) => { if (status === 'open') stream.hurry() })
   const Shown: Picture = Object.assign(({ width, height }: { width: number; height: number }) => {
     const screen = getRemote().desktops[id]
     return StreamSurface({ id: stream.id, width, height, ...(screen?.phase === 'live' ? {} : { still: screen?.still ?? true }) })
@@ -80,16 +86,17 @@ function forget(desktop: Desktop) {
   setRemote({ desktops, pictures })
 }
 // Closing the tab gives the screen back at once.
-subscribeTabs(() => { for (const desktop of open.values()) if (!desktop.views && !threadHasTab(desktop.threadId, 'desktop')) forget(desktop) })
+const hasTab = (desktop: Desktop) => [...desktop.shownBy].some(([threadId, tab]) => threadHasTab(threadId, tab))
+subscribeTabs(() => { for (const desktop of open.values()) if (!desktop.views && !hasTab(desktop)) forget(desktop) })
 
-/** Keeps the thread's desktop connected while a tab shows it, and for a while after. */
-export function useDesktop(thread: Thread): string | null {
-  const id = desktopId(thread), t = useTheme()
-  const { stage } = thread.sandbox ?? {}, name = thread.sandbox?.name || 'the sandbox'
+/** Keeps a desktop connected while the tab `tab` of the thread `viewer` shows it, and for a while after. */
+export function useDesktop(target: DesktopTarget | null, viewer: string, tab: string): string | null {
+  const id = target?.id ?? null, stage = target?.stage, t = useTheme()
   useEffect(() => {
     if (REMOTE_SCREENS || !id) return
-    const desktop = open.get(id) ?? { id, threadId: thread.id, stream: null, views: 0 }
+    const desktop: Desktop = open.get(id) ?? { id, target: target!, shownBy: new Map(), stream: null, views: 0 }
     open.set(id, desktop)
+    desktop.shownBy.set(viewer, tab)
     desktop.views++
     clearTimeout(desktop.left)
     desktop.stream?.show(true)
@@ -97,27 +104,28 @@ export function useDesktop(thread: Thread): string | null {
       if (--desktop.views) return
       desktop.stream?.show(false)
       desktop.left = setTimeout(() => forget(desktop), LEFT_MS)
-      if (!threadHasTab(thread.id, 'desktop')) forget(desktop)
+      if (!hasTab(desktop)) forget(desktop)
     }
-  }, [id, thread.id])
+  }, [id, viewer, tab])
   const awake = stage === 'working' || stage === 'idle'
   useEffect(() => {
     const desktop = id && !REMOTE_SCREENS ? open.get(id) : undefined
     if (!desktop) return
-    if (awake) { if (!desktop.stream) begin(desktop, name) }
+    desktop.target = target!
+    if (awake) { if (!desktop.stream) begin(desktop) }
     else {
       end(desktop)
       show(desktop.id, { ...FRESH, phase: stage === 'asleep' ? 'off' : 'starting' })
-      if (stage === 'asleep') void priceOf(desktop, thread)
+      if (stage === 'asleep') void priceOf(desktop, target!)
     }
-  }, [id, awake, stage])
+  }, [id, awake, stage, target?.threadId])
   useEffect(() => { if (id && !REMOTE_SCREENS) theme(id, t) }, [id, t])
   return id
 }
 
-async function priceOf(desktop: Desktop, thread: Thread) {
-  const mine = (await readSandboxes().catch((): SandboxListItem[] => [])).find((one) => one.box_id === thread.sandbox?.box_id)
-  const price = mine && sandboxPrice(mine)
+async function priceOf(desktop: Desktop, { price: known, box }: DesktopTarget) {
+  const mine = known ? undefined : (await readSandboxes().catch((): SandboxListItem[] => [])).find((one) => one.box_id === box)
+  const price = known ?? (mine && sandboxPrice(mine))
   if (price && getRemote().desktops[desktop.id]) show(desktop.id, { price })
 }
 
@@ -135,7 +143,8 @@ setDesktops({
     const desktop = open.get(id)
     if (!desktop) return
     show(id, { phase: 'starting' })
-    callThread(desktop.threadId, 'sandbox.wake', { thread_id: desktop.threadId }).catch((error) => {
+    const { target } = desktop
+    callThread(target.threadId, 'sandbox.wake', { thread_id: target.threadId }, machineOf(target)).catch((error) => {
       if (getRemote().desktops[id]?.phase === 'starting') show(id, { phase: 'off' })
       toastProblem(error, { action: 'wake the sandbox' })
     })

@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test'
-import {githubRepo,githubPull,githubIssue,githubActions,resolveActions,resolveIssue,resolvePull,matchingPulls} from './tabTargets.ts'
+import {githubRepo,githubPull,githubIssue,githubActions,resolveActions,resolveIssue,resolvePull,matchingPulls,branchFirst} from './tabTargets.ts'
 import type {Project,PullRequest} from '../../../../packages/kybern-client/src/types.ts'
 test('GitHub URLs resolve only registered repository targets, including grouped and remote-only projects',()=>{
  const known=[{projectId:'group',repo:'api',remote:'acme/api'},{projectId:'group',repo:'docs',remote:'acme/docs'},{projectId:'remote-only',remote:'acme/other'}]
@@ -66,4 +66,11 @@ test('issue links open only for registered repositories, in their group member',
  expect(resolveIssue('https://github.com/acme/SOLO/issues/6',known)).toEqual({projectId:'solo',number:6})
  expect(resolveIssue('https://github.com/stranger/repo/issues/6',known)).toBeNull()
  expect(resolveIssue('https://github.com/acme/solo/pull/6',known)).toBeNull()
+})
+test('the pull request of the branch comes first, once, and when the list is too short to have it',()=>{
+ const project={id:'web',name:'web'} as Project,pr=(number:number,repo?:string)=>({project,pr:{number,repo,title:`#${number}`} as PullRequest})
+ const rows=[pr(9),pr(8),pr(7),pr(7,'api')]
+ expect(branchFirst(rows,pr(7)).map(row=>[row.pr.number,row.pr.repo])).toEqual([[7,undefined],[9,undefined],[8,undefined],[7,'api']])
+ expect(branchFirst(rows,pr(1)).map(row=>row.pr.number)).toEqual([1,9,8,7,7])
+ expect(branchFirst(rows,null)).toBe(rows)
 })

@@ -24,8 +24,8 @@ export type Tab =
   | { kind: 'artifact'; path: string; title?: string; url?: string }
   | { kind: 'mermaid'; code: string; title?: string }
   | { kind: 'image'; source: string; label?: string }
-  /** The screen of the thread's sandbox (`remote/`). */
-  | { kind: 'desktop' }
+  /** The screen of a sandbox (`remote/`): the thread's own, or the one with the id `box`. */
+  | { kind: 'desktop'; box?: string }
   /** One tab for each phone. Without an `id` there is none yet, and the tab says what to do. */
   | { kind: 'phone'; id?: string }
   /** A pinned child thread (native subagent, delegated agent or helper). */
@@ -75,7 +75,8 @@ export function normalizeTab(tab: Tab, cwd?: string | null): Tab {
 /** One string per openable thing: reopening it focuses the existing tab. */
 export function tabKey(tab: Tab): string {
   switch (tab.kind) {
-    case 'chat': case 'preview': case 'review': case 'desktop': return tab.kind
+    case 'chat': case 'preview': case 'review': return tab.kind
+    case 'desktop': return tab.box ? `desktop:${tab.box}` : 'desktop'
     case 'phone': return tab.id ? `phone:${tab.id}` : 'phone'
     case 'file': return `file:${tab.root}:${tab.path}`
     case 'diff': return `diff:${tab.range ? `${tab.range.base ?? ''}..${tab.range.head}:` : ''}${tab.path ?? '*'}`
@@ -279,7 +280,7 @@ const KINDS: Record<TabKind, (t: Record<string, unknown>) => boolean> = {
   chat: () => true,
   preview: () => true,
   review: () => true,
-  desktop: () => true,
+  desktop: (t) => (t.box === undefined || typeof t.box === 'string'),
   phone: (t) => (t.id === undefined || typeof t.id === 'string'),
   file: (t) => typeof t.path === 'string' && (t.root === 'project' || t.root === 'thread') && (t.line === undefined || Number.isInteger(t.line)),
   diff: (t) => (t.path === undefined || typeof t.path === 'string') && (t.range === undefined || validRange(t.range)),

@@ -9,13 +9,13 @@ import { toastProblem } from '../problems/toast.ts'
 import { popAnimation } from '../kit/Pop.tsx'
 import { motion, useGpuix, type PublicInstance } from '@gpuix/react'
 import { useSidebarWidth, useWindowWidth } from '../shell/layout.ts'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { DOCK_ICONS } from './icons.ts'
 import { Icon } from '../icons.tsx'
 import { ISLAND } from '../MatrixLoader.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
 import { Tabs, type TabsItem } from '../kit/Tabs.tsx'
 import { openTab } from '../tabs/open.ts'
 import { useNav } from '../nav/store.ts'
@@ -36,7 +36,8 @@ import { NotesPane } from './Notes.tsx'
 import { TasksPane } from './Tasks.tsx'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { PhonePane } from '../remote/Phone.tsx'
-import { hasDesktop } from '../remote/store.ts'
+import { DesktopMenu } from '../remote/DesktopMenu.tsx'
+import { OpenPullRequest } from '../pulls/OpenPullRequest.tsx'
 import { DockEmpty } from './parts.tsx'
 import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '../kit/Empty.tsx'
@@ -44,7 +45,6 @@ import { pressTransform } from '../motion/press.ts'
 import { DURATION, EASE, enterTransform } from '../motion/kit.tsx'
 import { nextPresenceGeneration, presenceTransform } from '../motion/Presence.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
-import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
 import { leftSource } from '../drag/leave.ts'
 import { beginTabDrag, isDraggingTab, consumeTabDrag, endTabPending, setTabContext, TabSlot, trackTabDrag } from './reorder.tsx'
 import { chooseTab, closeTab, dockGeometry, finishDockDrag, moveDockDrag, setDock, startDockDrag, useDock, useDockDrag, type DockTab } from './store.ts'
@@ -62,12 +62,7 @@ const DOCK_EXIT_GUARD_MS = 420
  * The dock keeps navigational lists (ADE-54): what they list opens as a tab beside the chat. The viewers that used to be
  * panels here (terminal, browser, review) are reached from its + menu and the strip's own + menu.
  */
-const VIEWERS: { id: string; label: string; icon: string; shown?: (thread: Thread | null) => boolean; open: (threadId: string) => unknown }[] = [
-  { id: 'terminal', label: 'New terminal', icon: DOCK_ICONS.terminal, open: async (threadId) => { const info = await requireThreadClient(threadId).call('terminals.create', { thread_id: threadId, cols: 100, rows: 24 }); openTab(threadId, { kind: 'terminal', id: info.id }) } },
-  { id: 'preview', label: 'Browser', icon: DOCK_ICONS.preview, open: (threadId) => openTab(threadId, { kind: 'preview' }) },
-  { id: 'desktop', label: 'Desktop', icon: REMOTE_ICONS.desktop, shown: hasDesktop, open: (threadId) => openTab(threadId, { kind: 'desktop' }) },
-  { id: 'review', label: 'Review', icon: N.pullRequest, open: (threadId) => openTab(threadId, { kind: 'review' }) },
-]
+const openTerminal = async (threadId: string) => { const info = await requireThreadClient(threadId).call('terminals.create', { thread_id: threadId, cols: 100, rows: 24 }); openTab(threadId, { kind: 'terminal', id: info.id }) }
 const PANELS: { id: DockTab; label: string; icon: string; width: number }[] = [
   { id: 'agents', label: 'Agents', icon: N.users, width: 100 },
   { id: 'project', label: 'Project', icon: N.note, width: 104 },
@@ -230,6 +225,7 @@ function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: 
   const thread = useApp((s) => s.threads.find((one) => one.id === threadId) ?? null)
   const keyboard = useNav((s) => s.keyboardNav)
   const { renderer } = useGpuix()
+  const [pullPicker, setPullPicker] = useState(false)
   const nodes = useRef(new Map<string, PublicInstance>())
   const strip = useRef<PublicInstance | null>(null)
   const panels = PANELS.filter((panel) => !COORDINATOR_ONLY.has(panel.id) || coordinator)
@@ -269,10 +265,13 @@ function TabStrip({ threadId, width: _width, coordinator, activeTasks, stats }: 
       {panels.map((panel) => <MenuItem key={panel.id} id={panel.id} icon={panel.icon} label={panel.label} checked={tab === panel.id} testId={`dock-add-${panel.id}`} onSelect={() => select(panel.id, keyboard)} />)}
       {threadId && <>
         <MenuSeparator />
-        <MenuLabel>Open beside the chat</MenuLabel>
-        {VIEWERS.filter((viewer) => viewer.shown?.(thread) ?? true).map((viewer) => <Fragment key={viewer.id}><MenuItem id={`tab-${viewer.id}`} icon={viewer.icon} label={viewer.label} testId={`dock-open-${viewer.id}`} onSelect={() => void Promise.resolve().then(() => viewer.open(threadId)).catch((error) => toastProblem(error, { action: viewer.id === 'terminal' ? 'open a terminal' : `open ${viewer.label}` }))} />{viewer.id === 'terminal' && <TerminalOnMenu threadId={threadId} />}</Fragment>)}
+        <MenuItem id="tab-terminal" testId="dock-open-terminal" icon={DOCK_ICONS.terminal} label="New terminal" onSelect={() => void openTerminal(threadId).catch((error) => toastProblem(error, { action: 'open a terminal' }))} />
+        <MenuItem id="tab-preview" testId="dock-open-preview" icon={DOCK_ICONS.preview} label="Browser" onSelect={() => openTab(threadId, { kind: 'preview' })} />
+        {thread && <DesktopMenu thread={thread} testId="dock-open-desktop" onOpen={(tab) => openTab(threadId, tab)} />}
+        <MenuItem id="tab-pr" testId="dock-open-pr" icon={N.pullRequest} label="Pull request…" onSelect={() => setPullPicker(true)} />
       </>}
     </Menu>
+    {pullPicker && threadId && <OpenPullRequest threadId={threadId} onClose={() => setPullPicker(false)} onOpen={(target) => openTab(threadId, { kind: 'pr', ...target })} />}
   </div>
 }
 

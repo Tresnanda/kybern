@@ -57,6 +57,12 @@ export function resolvePull(value: string, repos: readonly KnownRepo[]): PrTarge
   return known && pull ? { projectId: known.projectId, number: pull.number, ...(known.repo ? { repo: known.repo } : {}) } : null
 }
 export const targetOf = (project: Project, pr: PullRequest): PrTarget => ({ projectId: project.id, number: pr.number, title: pr.title, ...(pr.repo ? { repo: pr.repo } : {}) })
+/** The list with the branch's own pull request first, which the list may not have: it goes back only so far. */
+export function branchFirst<T extends {project: Project; pr: PullRequest}>(rows: readonly T[], own: {project: Project; pr: PullRequest} | null): readonly {project: Project; pr: PullRequest}[] {
+  if (!own) return rows
+  const same = (row: T) => row.project.id === own.project.id && row.pr.number === own.pr.number && (row.pr.repo ?? '') === (own.pr.repo ?? '')
+  return [own, ...rows.filter(row => !same(row))]
+}
 export function matchingPulls(rows: readonly {project: Project; pr: PullRequest}[], query: string) {
   const q = query.trim().toLowerCase().replace(/^#/, '')
   return rows.filter(({project,pr}) => !q || `${project.name} ${pr.repo ?? ''} ${pr.number} ${pr.title} ${pr.head}`.toLowerCase().includes(q))

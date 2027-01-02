@@ -1,6 +1,6 @@
 // One group's tab strip: the chat (provider mark + thread title, pinned first) and the documents opened beside it. In the
 // thread header (46 px, `md`) or, for the lower groups of a split, a 32 px row (`sm`). The + menu opens what has no list of its
-// own in the dock: a terminal (or an agent CLI), the browser preview, Review, and all changes.
+// own in the dock. It is short enough to show whole: the agents are a submenu, and so are the desktops when there are several.
 import { terminalAgentClis } from '../../../../packages/kybern-client/src/sandboxAgentChoice.ts'
 import { OpenPullRequest } from '../pulls/OpenPullRequest.tsx'
 import { terminalTabLabel } from '../terminal/title.ts'
@@ -15,7 +15,7 @@ import { glyph, Icon } from '../icons.tsx'
 import { DOCK_ICONS } from '../dock/icons.ts'
 import { N } from '../nav/glyphs.ts'
 import { T } from '../transcript/glyphs.ts'
-import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../nav/overlay.tsx'
+import { Menu, MenuItem, MenuSeparator, MenuSub } from '../nav/overlay.tsx'
 import { useNav } from '../nav/store.ts'
 import { useApp, getThreadOpen, requireThreadClient } from '../state.ts'
 import { useNotes } from '../notes/store.ts'
@@ -28,7 +28,9 @@ import { closeTabAction, fileTabBuffer, keepTab, openTab, selectTab } from './op
 import { useDirtyKeys } from '../dock/fileBuffers.ts'
 import { REMOTE_ICONS } from '../remote/icons.ts'
 import { SoundButton } from '../remote/Screen.tsx'
-import { desktopId, hasDesktop, useRemote } from '../remote/store.ts'
+import { DesktopMenu } from '../remote/DesktopMenu.tsx'
+import { ownDesktop, useDesktops } from '../remote/projectDesktops.ts'
+import { hasDesktop, useRemote } from '../remote/store.ts'
 import { pickedPhone } from '../remote/model.ts'
 import { nextPhoneTab } from '../remote/open.ts'
 import { TerminalOnMenu } from '../machines/TerminalOnMenu.tsx'
@@ -59,6 +61,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
   const threads = useApp((s) => s.threads)
   const notes = useNotes((s) => s.notes)
   const phones = useRemote().phones
+  const { desktops } = useDesktops(thread)
   const tasks = useTasks((s) => s.tasks)
   const previewState = usePreview(threadId ?? '')
   const page = previewState.pageTitle || previewState.entries[previewState.index]?.title
@@ -78,7 +81,8 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
         return tab.cli ? { ...common, label: tab.title || 'Terminal', mark: tab.cli } : { ...common, label: terminalTabLabel(tab.title), icon: DOCK_ICONS.terminal }
       case 'preview': return { ...common, label: page || 'Browser', icon: ICONS.browser, tooltip: page ? `Browser · ${page}` : 'Browser' }
       case 'review': return { ...common, label: 'Review', icon: N.pullRequest }
-      case 'desktop': return { ...common, label: 'Desktop', icon: REMOTE_ICONS.desktop, action: <SoundButton id={desktopId(thread) ?? ''} /> }
+      // Another sandbox's has that one's name.
+      case 'desktop': { const shown = tab.box ? desktops.find((one) => one.box === tab.box) : thread && ownDesktop(thread); return { ...common, label: tab.box && shown ? shown.name : 'Desktop', icon: REMOTE_ICONS.desktop, action: <SoundButton id={shown?.id ?? ''} /> } }
       case 'phone': return { ...common, label: pickedPhone(phones, tab.id)?.name ?? 'Phone', icon: REMOTE_ICONS.phone }
       case 'pr': return { ...common, label: `#${tab.number}${tab.title ? ` ${tab.title}` : ''}`, icon: N.pullRequest, tooltip: `${tab.repo ? `${tab.repo} · ` : ''}#${tab.number}${tab.title ? ` ${tab.title}` : ''}` }
       case 'note': return { ...common, label: notes.find((n) => n.id === tab.id)?.title || tab.title || 'Note', icon: N.note }
@@ -93,7 +97,7 @@ export function useTabItems(threadId: string | null, tabs: Tab[], preview: strin
         return { ...common, label: child?.title || tab.title || 'Agent', mark: child?.provider.kind, ...(phase === 'working' ? { dirty: true } : phase === 'done' ? { detail: 'Done' } : phase === 'failed' ? { detail: 'Failed' } : {}) }
       }
     }
-  }), [tabs, preview, thread?.title, thread?.provider.kind, thread?.sandbox, (thread as { machineId?: string } | null)?.machineId, children, threads, notes, tasks, page, dirty, threadId])
+  }), [tabs, preview, thread?.title, thread?.provider.kind, thread?.sandbox, (thread as { machineId?: string } | null)?.machineId, children, threads, notes, tasks, page, dirty, threadId, desktops, phones])
 }
 
 /**
@@ -162,20 +166,16 @@ function AddMenu({ leafId, threadId, size }: { leafId: string; threadId: string;
     )}>
       <MenuItem id="terminal" testId="tabs-add-terminal" icon={DOCK_ICONS.terminal} label="New terminal" onSelect={() => void terminal()} />
       <TerminalOnMenu threadId={threadId} leaf={leafId} />
-      {clis.length > 0 && <MenuSubList>{clis.map((p) => <MenuItem key={p.kind} id={`cli-${p.kind}`} iconNode={<ProviderMark kind={p.kind} size={14} />} label={p.display_name} onSelect={() => void terminal([p.binary_path!], p.kind)} />)}</MenuSubList>}
+      {clis.length > 0 && <MenuSub id="agent-cli" testId="tabs-add-cli" icon={N.robot} label="Agent CLI">{clis.map((p) => <MenuItem key={p.kind} id={`cli-${p.kind}`} iconNode={<ProviderMark kind={p.kind} size={14} />} label={p.display_name} onSelect={() => void terminal([p.binary_path!], p.kind)} />)}</MenuSub>}
       <MenuSeparator />
       <MenuItem id="preview" testId="tabs-add-preview" icon={ICONS.browser} label="Browser" shortcut="⌘L" onSelect={() => openTab(threadId, { kind: 'preview' }, { leaf: leafId })} />
-      {hasDesktop(thread) && <MenuItem id="desktop" testId="tabs-add-desktop" icon={REMOTE_ICONS.desktop} label="Desktop" onSelect={() => openTab(threadId, { kind: 'desktop' }, { leaf: leafId })} />}
+      {thread && <DesktopMenu thread={thread} testId="tabs-add-desktop" onOpen={(tab) => openTab(threadId, tab, { leaf: leafId })} />}
       <MenuItem id="phone" testId="tabs-add-phone" icon={REMOTE_ICONS.phone} label="Phone" onSelect={() => openTab(threadId, nextPhoneTab(threadId), { leaf: leafId })} />
+      <MenuSeparator />
       <MenuItem id="changes" testId="tabs-add-changes" icon={DOCK_ICONS.changes} label="All changes" onSelect={() => openTab(threadId, { kind: 'diff' }, { leaf: leafId })} />
-      <MenuItem id="pull-request" testId="tabs-add-pr" icon={N.pullRequest} label="Open pull request…" onSelect={() => setPullPicker(true)} />
-      <MenuItem id="review" testId="tabs-add-review" icon={N.pullRequest} label="Review" onSelect={() => openTab(threadId, { kind: 'review' }, { leaf: leafId })} />
+      <MenuItem id="pull-request" testId="tabs-add-pr" icon={N.pullRequest} label="Pull request…" onSelect={() => setPullPicker(true)} />
     </Menu>
-    {pullPicker && <OpenPullRequest onClose={() => setPullPicker(false)} onOpen={target => openTab(threadId, { kind: 'pr', ...target }, { leaf: leafId })} />}
+    {pullPicker && <OpenPullRequest threadId={threadId} onClose={() => setPullPicker(false)} onOpen={target => openTab(threadId, { kind: 'pr', ...target }, { leaf: leafId })} />}
     </>
   )
-}
-
-function MenuSubList({ children }: { children: ReactNode }) {
-  return <><MenuSeparator /><MenuLabel>Agent CLIs</MenuLabel>{children}</>
 }

@@ -57,6 +57,7 @@ import {
   StopIcon,
   Sun03Icon,
   Tick02Icon,
+  RoboticIcon,
   UserGroupIcon,
   SearchAddIcon,
   SearchMinusIcon,
@@ -120,6 +121,7 @@ export const N = {
   branch: glyph(GitBranchIcon),
   /** `UsersIcon` = UserGroup (Create coordinator). */
   users: glyph(UserGroupIcon),
+  robot: glyph(RoboticIcon),
   filter: glyph(FilterIcon),
   plus: glyph(PlusSignIcon),
   /** `HandoffIcon`. */

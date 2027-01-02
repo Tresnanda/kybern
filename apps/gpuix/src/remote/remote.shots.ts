@@ -264,6 +264,58 @@ const SCENES: Record<string, Scene> = {
     await tools.click('sandbox-new-service-instabox'); await away(tools.a)
     await tools.shot('new-sandbox-standard')
   }],
+  // A thread on the computer itself, in a project with two sandboxes that have a desktop.
+  'anywhere': [{ SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'local', REMOTE_DESKTOP: 'other', REMOTE_MORE: '1', SANDBOX_MACHINES: 'studio' }, async (tools) => {
+    const { a, click, shot, wait } = tools
+    const menu = async () => { await a.getByTestId('tab-chat').hover(); await click('tabs-add-main'); await wait('tabs-add-desktop') }
+    await wait('tab-chat')
+    await menu()
+    await away(a)
+    await shot('anywhere-menu')
+    await click('tabs-add-desktop')
+    await wait('tabs-add-desktop-i2')
+    await Bun.sleep(300)
+    await shot('anywhere-desktops')
+    await a.getByTestId('tabs-add-cli').hover()
+    await wait('tabs-add-cli-menu')
+    await Bun.sleep(300)
+    await shot('anywhere-agents')
+    await click('tabs-add-pr')
+    await wait('pr-picker-results')
+    await away(a)
+    await Bun.sleep(300)
+    await shot('anywhere-pulls')
+    await click('pr-picker-cancel')
+    await menu()
+    await click('tabs-add-desktop')
+    await click('tabs-add-desktop-i2')
+    await wait('desktop-pane')
+    await wait('tab-desktop:i2')
+    await away(a)
+    await shot('anywhere-desktop')
+    await menu()
+    await click('tabs-add-desktop')
+    await click('tabs-add-desktop-i3')
+    await wait('desktop-asleep')
+    await away(a)
+    await shot('anywhere-asleep')
+    await click('dock-toggle')
+    await Bun.sleep(500)
+    await click('dock-add')
+    await wait('dock-open-pr')
+    await away(a)
+    await shot('anywhere-dock-menu')
+  }],
+  // With one there is nothing to choose.
+  'anywhere-one': [{ SANDBOX_DEMO: 'used', SANDBOX_THREAD: 'local', REMOTE_DESKTOP: 'free' }, async ({ a, click, wait }) => {
+    await wait('tab-chat')
+    await a.getByTestId('tab-chat').hover()
+    await click('tabs-add-main')
+    await wait('tabs-add-desktop')
+    await click('tabs-add-desktop')
+    await wait('desktop-pane')
+    assert.equal(await a.getByTestId('tab-desktop:i2').count(), 1)
+  }],
   'ways-in': [{ ...THREAD, REMOTE_DESKTOP: 'free' }, async (tools) => {
     const { a, click, shot, wait } = tools
     await wait('header-sandbox')
@@ -275,6 +327,7 @@ const SCENES: Record<string, Scene> = {
     await wait('tabs-add-desktop')
     await away(a)
     await shot('ways-tab-menu')
+    assert.equal(await a.getByTestId('tabs-add-pr').count(), 1)
     await a.call('keystrokes', { keys: 'escape' })
     await click('dock-toggle')
     await Bun.sleep(500)

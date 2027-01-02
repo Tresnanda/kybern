@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Problem, ProjectId, ProviderKind, SandboxSpend, SandboxSystem, ThreadId};
+use crate::{Problem, ProjectId, ProviderKind, SandboxScreen, SandboxSpend, SandboxSystem, ThreadId};
 
 /// Notification without content: `sandboxes.list` answers something else now.
 pub const SANDBOXES_CHANGED_NOTIFICATION: &str = "sandboxes.changed";
@@ -68,6 +68,9 @@ pub struct SandboxListItem {
     /// What it runs, when that isn't the standard system.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox_systems::known_system")]
     pub system: Option<SandboxSystem>,
+    /// It has a screen that `sandbox.screen.open` shows, for any thread in it. Absent: it has none, or nothing ran there yet.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sandbox::known_screen")]
+    pub screen: Option<SandboxScreen>,
     /// Absent while the service hasn't said what its sizes have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpus: Option<u32>,

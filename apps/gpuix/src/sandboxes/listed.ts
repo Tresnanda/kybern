@@ -1,5 +1,5 @@
-// The sandboxes themselves, for the Run on picker: read from each machine that has the project while a composer shows it, and read
-// again when the machine says that they changed. The app's own threads don't show one where only agents work.
+// The sandboxes themselves, for the Run on picker and the desktops a thread can show: read from each machine that has the project
+// while something shows them, and read again when the machine says that they changed. The app's own threads don't show one where only agents work.
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { SANDBOXES_CHANGED_NOTIFICATION } from '../../../../packages/kybern-client/src/types.ts'
 import { useLiveMachines } from '../machines/away.ts'
@@ -15,7 +15,7 @@ const HERE = ''
 let state: Readonly<Record<string, readonly ListedSandbox[]>> = {}
 const listeners = new Set<() => void>()
 const put = (key: string, boxes: readonly ListedSandbox[]) => {
-  if (JSON.stringify(state[key] ?? []) === JSON.stringify(boxes)) return
+  if (state[key] && JSON.stringify(state[key]) === JSON.stringify(boxes)) return
   state = { ...state, [key]: boxes }
   for (const listener of listeners) listener()
 }
@@ -34,17 +34,31 @@ function follow(home: SandboxHome): () => void {
   return () => { stopped = true; off() }
 }
 
-/** The project's own at `places`. */
-export function useListed(places: readonly AheadPlace[]): readonly ListedSandbox[] {
-  const homes = places.map((place) => place.home ?? HERE).join(' ')
+/** Each machine is followed once, however many menus and tabs show its sandboxes. */
+const following = new Map<string, { count: number; stop: () => void }>()
+function share(key: string): () => void {
+  const one = following.get(key) ?? { count: 0, stop: follow(key || undefined) }
+  following.set(key, one)
+  one.count++
+  return () => { if (--one.count) return; one.stop(); following.delete(key) }
+}
+
+/** The sandboxes of these machines, by machine ('' is this computer). One that hasn't answered yet is absent. */
+export function useSandboxesAt(machines: readonly SandboxHome[]): Readonly<Record<string, readonly ListedSandbox[]>> {
+  const homes = [...new Set(machines.map((home) => home ?? HERE))].join(' ')
   const live = useLiveMachines()
   const open = useApp((s) => s.status === 'open')
   useEffect(() => {
-    if (!open || !places.length) return
-    const stops = homes.split(' ').map((home) => follow(home || undefined))
+    if (!open || !machines.length) return
+    const stops = homes.split(' ').map(share)
     return () => { for (const stop of stops) stop() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [homes, places.length, live, open])
-  const all = useSyncExternalStore(subscribe, () => state)
+  }, [homes, machines.length, live, open])
+  return useSyncExternalStore(subscribe, () => state)
+}
+
+/** The project's own at `places`. */
+export function useListed(places: readonly AheadPlace[]): readonly ListedSandbox[] {
+  const all = useSandboxesAt(places.map((place) => place.home))
   return useMemo(() => places.flatMap(({ home, projectId }) => (all[home ?? HERE] ?? []).filter((box) => box.project_id === projectId)), [places, all])
 }

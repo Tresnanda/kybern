@@ -1,9 +1,10 @@
-// A sandbox's desktop as a tab of its thread. The picture has the whole tab, and what an agent does on it floats at the bottom
+// A sandbox's desktop as a tab of a thread: the thread's own sandbox, or another of its project. The picture has the whole tab, and what an agent does on it floats at the bottom
 // (`ControlPill.tsx`).
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'
 import { useEffect } from 'react'
+import { tabKey } from '../tabs/model.ts'
 import { ProblemState } from '../kit/Problem.tsx'
 import { N } from '../nav/glyphs.ts'
 import { webHost } from '../native/webview.ts'
@@ -15,20 +16,24 @@ import { useDesktop } from './desktops.ts'
 import { REMOTE_SCREENS } from './flag.ts'
 import { REMOTE_ICONS } from './icons.ts'
 import { pictureRect, wantedSize } from './model.ts'
+import { ownDesktop, useDesktops } from './projectDesktops.ts'
 import { RemotePicture, ScreenState, useRoom } from './Screen.tsx'
 import { reconnect, resizeScreen, useScreen, wake } from './store.ts'
 
 /** A tab that is dragged wider asks for one new resolution, once it holds still. */
 const RESIZE_MS = 250
-/** The sandbox can't have a desktop now, and what helps is in the thread. */
+/** The sandbox can't have a desktop now, and what helps is in its thread. */
 const CLOSED = new Set(['saving', 'deleted', 'failed'])
 
-export function DesktopPane({ thread }: { thread: Thread }) {
+/** `box`: the sandbox, unless it is the thread's own. */
+export function DesktopPane({ thread, box }: { thread: Thread; box?: string }) {
   const t = useTheme()
-  const id = useDesktop(thread)
+  const { desktops, ready } = useDesktops(box ? thread : null)
+  const target = box ? desktops.find((one) => one.box === box) ?? null : ownDesktop(thread)
+  const id = useDesktop(target, thread.id, tabKey({ kind: 'desktop', box }))
   const screen = useScreen(id)
   const [ref, room] = useRoom()
-  const name = thread.sandbox?.name || 'the sandbox'
+  const name = target?.name ?? 'the sandbox'
   const wanted = room && screen?.phase === 'live' ? wantedSize(room, screen) : null
   const width = wanted?.width, height = wanted?.height, fits = wanted?.width === screen?.size.width && wanted?.height === screen?.size.height
   useEffect(() => {
@@ -36,11 +41,14 @@ export function DesktopPane({ thread }: { thread: Thread }) {
     const timer = setTimeout(() => resizeScreen(id, { width, height }), RESIZE_MS)
     return () => clearTimeout(timer)
   }, [id, width, height, fits])
-  const closed = thread.sandbox && CLOSED.has(thread.sandbox.stage) ? sandboxClosed(thread.sandbox) : null
+  // One that isn't listed any more is gone.
+  const stage = target?.stage ?? (box && ready ? 'deleted' : undefined)
+  const closed = stage && CLOSED.has(stage) ? sandboxClosed({ stage }) : null
   const phase = closed ? null : screen?.phase
   const shown = phase === 'live' || phase === 'reconnecting' || phase === 'lost'
   return <div ref={ref} testId="desktop-pane" style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0, position: 'relative', overflow: 'hidden', borderBottomRightRadius: 12, backgroundColor: t.content }}>
-    {closed && <ScreenState testId="desktop-closed" icon={N.moon} title={closed.title} body={closed.detail} />}
+    {closed && <ScreenState testId="desktop-closed" icon={N.moon} title={closed.title} body={box ? undefined : closed.detail} />}
+    {box && !target && !ready && <ScreenState testId="desktop-finding" icon={REMOTE_ICONS.desktop} title="Connecting" busy />}
     {phase === 'off' && <ScreenState testId="desktop-asleep" icon={N.moon} title={sandboxClosed({ stage: 'asleep' })!.title} body={screen?.price ? `It costs ${screen.price} while it’s awake.` : undefined} action={{ label: 'Wake', onClick: () => wake(id!) }} />}
     {phase === 'starting' && <ScreenState testId="desktop-waking" icon={N.moon} title="Waking the sandbox" busy />}
     {phase === 'connecting' && (webHost.available || REMOTE_SCREENS
