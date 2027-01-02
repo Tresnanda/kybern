@@ -43,7 +43,7 @@ export const TABS = [
   ['projects', 'Projects', N.folder, 'project settle idle archive stop dev server port process worktree disk space build output clean target node_modules'],
   ['sandboxes', 'Sandboxes', N.sandboxes, 'cloud sandbox boat instabox service api key sign in github run threads remote'],
   ['computer', 'Computer use', S.cursor, 'cuadriver agent-desktop driver screen accessibility recording cursor apps'],
-  ['machines', 'Machines', N.laptop, 'network tailscale tailnet add code pair paired devices phone tablet qr ipad iphone android remote ssh status version update pause remove glyph clipboard'],
+  ['machines', 'Machines', N.laptop, 'network connect github account anywhere approval tailscale tailnet add code pair paired devices phone tablet qr ipad iphone android remote ssh status version update pause remove glyph clipboard'],
   ['storage', 'Memory and storage', S.storage, 'background activity memory idle agents warm shells terminals daemon battery power disk space database size vacuum compact images files reclaim'],
   ['about', 'About', N.info, 'version update track daemon protocol host data folder cli path terminal command'],
 ] as const

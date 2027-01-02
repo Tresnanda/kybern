@@ -34,8 +34,9 @@ import {
   type MergedView,
   type SocketFactory,
 } from '../../../../packages/kybern-client/src/machines.ts'
+import { isRelayed } from '../../../../packages/kybern-client/src/machineRoutes.ts'
 import { MachineClientProxy } from '../../../../packages/kybern-client/src/machineClient.ts'
-import { NETWORK_FEATURES, type MachineId, type NetworkStatus, type Project, type Thread, type ThreadActivitySummary, type ThreadEvent } from '../../../../packages/kybern-client/src/types.ts'
+import { NETWORK_FEATURES, type ConnectMachine, type MachineId, type NetworkStatus, type Project, type Route, type Thread, type ThreadActivitySummary, type ThreadEvent } from '../../../../packages/kybern-client/src/types.ts'
 import { verifyMachineProof } from './proof.ts'
 import { createGpuixSocket } from './socket.ts'
 import { openRelay } from '../preview/relay.ts'
@@ -59,7 +60,7 @@ export function machineClientOptions(args: Parameters<MachineTransport['createCl
     url,
     options: {
       createSocket: socket,
-      probeAuth: () => probeAuth(url, token, http.headers, route.kind === 'relay'),
+      probeAuth: () => probeAuth(url, token, http.headers, isRelayed(route)),
       http,
       // Its pages (artifact previews, visual frames, Preview) load from a loopback relay that adds the member's token itself.
       pageRelay: (upstream, options) => openRelay(upstream, httpBase(route.url), { ...options, relayAuth: relayToken }),
@@ -233,6 +234,58 @@ export class MachineHub {
     } catch {
       return false
     }
+  }
+
+  /** The machines that only the Connect account knows, one change after the other. */
+  private following = Promise.resolve()
+  private accountOnline = new Map<MachineId, boolean>()
+
+  /**
+   * The Connect account of the daemon the app is at: its machines that are no members of the network are machines here,
+   * reached through that daemon (`docs/design/connect.md`, Routes). They come and go with the account; a saved machine on it
+   * only gains a way. Members need nothing: the daemon lists the way with their others. `null`: there is no account.
+   */
+  followAccount(machines: readonly ConnectMachine[] | null): Promise<void> {
+    const run = this.following.then(() => this.syncAccount(machines)).catch(() => {})
+    this.following = run
+    return run
+  }
+
+  private async syncAccount(machines: readonly ConnectMachine[] | null): Promise<void> {
+    const primary = this.primary
+    const via = primary?.machineId
+    // Connect's ways through a daemon are for the app on its own machine (`network.client_grant` refuses others).
+    if (!primary?.adopted || !via || primary.profile.id !== 'local' || this.disposed) return
+    await this.set.load()
+    const base = httpBase(primary.client.endpoint.url)
+    const known = new Set((machines ?? []).map((machine) => machine.id))
+    const listed = new Map((machines ?? []).filter((machine) => !machine.this_machine && !machine.member).map((machine) => [machine.id, machine]))
+    const others = (routes: readonly Route[]) => routes.filter((route) => route.kind !== 'connect')
+    for (const { record } of [...this.set.connections()]) {
+      if (!record.connect || listed.has(record.machineId)) continue
+      const routes = others(record.routes)
+      // It joined the network: the member list that says so is on its way, and brings its routes.
+      if (known.has(record.machineId) && !record.member) continue
+      if (!record.member && !routes.length && !record.legacyProfileId) await this.set.removeMachine(record.machineId)
+      else if (routes.length !== record.routes.length) await this.set.addMachine({ machineId: record.machineId, name: record.name, routes, connect: false })
+    }
+    for (const machine of listed.values()) {
+      const route: Route = { kind: 'connect', url: `${base}/relay/${encodeURIComponent(machine.id)}`, via }
+      const record = this.set.connection(machine.id)?.record
+      const had = record?.routes.find((item) => item.kind === 'connect')
+      const named = !record || (record.connect && !others(record.routes).length && !record.legacyProfileId)
+      const came = machine.online && this.accountOnline.get(machine.id) === false
+      this.accountOnline.set(machine.id, machine.online)
+      if (!record || !record.connect || had?.url !== route.url || had.via !== via || (named && record.name !== machine.name)) {
+        // Not awaited: a machine that is asleep must not hold up the ones after it.
+        void this.set.addMachine({
+          machineId: machine.id, name: named ? machine.name : record!.name, connect: true, routes: [...others(record?.routes ?? []), route],
+          ...(record ? {} : { os: machine.os, member: false }),
+        }).catch(() => {})
+      } else if (came) void this.set.reach(machine.id).catch(() => {})
+    }
+    for (const id of this.accountOnline.keys()) if (!listed.has(id)) this.accountOnline.delete(id)
+    this.watchOthers()
   }
 
   private async forgetProfile(profileId: string | undefined) {

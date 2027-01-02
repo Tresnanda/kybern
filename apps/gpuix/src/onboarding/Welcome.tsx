@@ -10,10 +10,15 @@ import { FILL_ISLAND, ISLAND } from '../MatrixLoader.tsx'
 import { TITLEBAR } from '../nav/TitleBar.tsx'
 import { useWindowControlsLayout, WindowControls } from '../nav/WindowControls.tsx'
 import { PATCHED_NATIVE } from '../native/local-build.ts'
+import { offerChoice } from '../connect/choice.ts'
+import { offerConnect } from '../connect/model.ts'
+import { connectStore } from '../connect/store.ts'
+import { configDir } from '../environments/registry.ts'
 import { useApp } from '../state.ts'
 import { Label, REDUCED_MOTION, useTheme } from '../ui.tsx'
 import { AgentsScene } from './AgentsScene.tsx'
 import { Grid, canvasColor, litPointer } from './Grid.tsx'
+import { ConnectScene } from './ConnectScene.tsx'
 import { Hero } from './Hero.tsx'
 import { PreferencesScene } from './PreferencesScene.tsx'
 import { ProjectsScene } from './ProjectsScene.tsx'
@@ -73,7 +78,7 @@ function IslandPresence({ show, enter, exit, retainAtRest = false, children }: {
   )
 }
 
-const SCENES: Record<SceneId, () => React.JSX.Element> = { hero: Hero, agents: AgentsScene, projects: ProjectsScene, prefs: PreferencesScene }
+const SCENES: Record<SceneId, () => React.JSX.Element | null> = { hero: Hero, agents: AgentsScene, projects: ProjectsScene, prefs: PreferencesScene, connect: ConnectScene }
 
 function sceneEnter(dir: 1 | -1, first: boolean): PaintTransformProps | undefined {
   if (!PATCHED_NATIVE || first) return undefined
@@ -103,6 +108,11 @@ function SceneLayer({ id }: { id: SceneId }) {
 function Welcome() {
   const t = useTheme()
   const { trailing } = useWindowControlsLayout()
+  const status = connectStore.use((s) => s.status)
+  const offered = offerConnect({ choice: offerChoice(configDir()), status }) === 'offer'
+  // `openFlow` starts the run over, so an answer that was here before counts again once it is open.
+  const open = useFlow((s) => s.open)
+  useEffect(() => { if (offered && open) flow.set({ connect: true }) }, [offered, open])
   return (
     <div testId="onboarding" onMouseMove={(e) => { litPointer(e.x ?? null, e.y ?? null); magnetPointer(e.x ?? null, e.y ?? null) }} onMouseLeave={() => { litPointer(null, null); magnetPointer(null, null) }} style={{ position: 'relative', flexGrow: 1, minHeight: 0, backgroundColor: canvasColor(t), overflow: 'hidden' }}>
       <Grid />
@@ -119,12 +129,13 @@ function Welcome() {
   )
 }
 
-/** "Agents · 1 of 3" and three 28×4 segments that fill in as the steps pass (SPEC §0). Hidden on the hero and in the app. */
+/** "Agents · 1 of 4" and a 28×4 segment for each step that fill in as the steps pass (SPEC §0). Hidden on the hero and in the app. */
 function Progress() {
   const t = useTheme()
   const scene = useFlow((s) => s.scene)
+  const steps = useFlow((s) => s.connect) ? 4 : 3
   const step = scene === 'hero' ? 0 : SCENE_ORDER.indexOf(scene)
-  const label = scene === 'hero' ? '' : `${SCENE_TITLE[scene]} · ${step} of 3`
+  const label = scene === 'hero' ? '' : `${SCENE_TITLE[scene]} · ${step} of ${steps}`
   return (
     <div
       paintTransform={PATCHED_NATIVE ? { initial: false, animate: { opacity: scene === 'hero' ? 0 : 1 }, transition: { duration: 0.4, ease: bez(EASE.out) }, retain: true } : undefined}
@@ -134,7 +145,7 @@ function Progress() {
         <Label color={t.textSecondary} size={12.5} lineHeight={16} weight={500} style={{ whiteSpace: 'nowrap' }}>{label || ' '}</Label>
       </Swap>
       <div style={{ display: 'flex', flexDirection: 'row', gap: 4 }}>
-        {[1, 2, 3].map((n) => (
+        {Array.from({ length: steps }, (_, i) => i + 1).map((n) => (
           <div key={n} style={{ position: 'relative', width: 28, height: 4, borderRadius: 2, backgroundColor: t.variant === 'dark' ? 'rgba(255, 255, 255, 0.14)' : 'rgba(13, 13, 13, 0.1)', overflow: 'hidden' }}>
             <div
               paintTransform={PATCHED_NATIVE ? { initial: false, animate: { scaleX: step >= n ? 1 : 0.001, opacity: step >= n ? 1 : 0 }, transition: { duration: 0.5, ease: bez(EASE.out) }, origin: [0, 0.5], retain: true } : undefined}

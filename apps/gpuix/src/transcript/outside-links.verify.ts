@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { launch, type App } from '@gpuix/react/automation'
-import { INTRO_FILE } from '../machines/intro.ts'
+import { CHOICE_FILE } from '../connect/choice.ts'
 
 const data = process.env.KYBERN_DATA_DIR ?? ''
 if (!data.includes('gpuix-scratch')) throw Error('Scratch daemon required')
@@ -14,9 +14,9 @@ const out = process.env.KYBERN_VERIFY_OUTPUT ?? '.'
 const scratch = path.dirname(data)
 
 async function start(): Promise<App> {
-  // The machine network's one-time intro would cover the window: answer it "Not now".
+  // The one offer of Kybern Connect would cover the window: answer it "Not now".
   mkdirSync(path.join(scratch, 'client'), { recursive: true })
-  writeFileSync(path.join(scratch, 'client', INTRO_FILE), JSON.stringify({ choice: 'later' }))
+  writeFileSync(path.join(scratch, 'client', CHOICE_FILE), JSON.stringify({ choice: 'later' }))
   rmSync(path.join(data, 'gpuix-ui.json'), { force: true })
   const app = await launch({ command: 'bun', args: [path.resolve('src/main.tsx')], env: { GPUIX_BACKGROUND: '1', KYBERN_OPAQUE: '1', KYBERN_REDUCED_MOTION: '1', KYBERN_DATA_DIR: data, KYBERN_GPUIX_THREAD: 'Outside links', KYBERN_CLIENT_CONFIG_DIR: path.join(scratch, 'client'), KYBERN_GPUIX_CREDENTIALS_DIR: path.join(scratch, 'creds') } })
   await app.getByTestId('app-ready').waitFor({ timeoutMs: 30000 })

@@ -7,6 +7,8 @@ export interface StatusInput {
   /** Name of the member a relaying machine goes through. */
   via?: string
   error?: string
+  /** Reached through Kybern Connect. */
+  connect?: boolean
 }
 
 /** "Offline · last seen 2h ago" reads better than a bare "2h": the relative phrase for a last-seen time. */
@@ -37,7 +39,7 @@ export function daemonLinkDown(connection: StatusInput['status'], daemon?: strin
 
 export function statusText(machine: StatusInput, now = Date.now()): string {
   switch (machine.status) {
-    case 'online': return 'Online'
+    case 'online': return machine.connect ? 'Online over Kybern Connect' : 'Online'
     case 'needs-update': return 'Online · needs an update'
     case 'relaying': return machine.via ? `Relaying via ${machine.via}` : 'Relaying'
     case 'paused': return 'Paused'

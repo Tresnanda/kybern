@@ -13,7 +13,7 @@ import { useFlow, type SceneId } from './flow.ts'
 
 export const GRID = 24
 /** The camera's pan per scene (SPEC §1). */
-const PAN: Record<SceneId, [number, number]> = { hero: [0, 0], agents: [-12, -8], projects: [-24, 10], prefs: [-6, 18] }
+const PAN: Record<SceneId, [number, number]> = { hero: [0, 0], agents: [-12, -8], projects: [-24, 10], prefs: [-6, 18], connect: [8, 6] }
 const OVERSCAN = 72
 
 export const canvasColor = (t: Theme) => (t.variant === 'dark' ? '#0b0b0c' : '#f3f3f4')

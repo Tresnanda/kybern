@@ -1,6 +1,6 @@
 // "Forward a port from…": pick a machine and the port of a server there; it opens in the Browser through a forward to this machine.
 import { useState } from 'react'
-import { useMachines } from '../machines/index.ts'
+import { inNetwork, useMachines } from '../machines/index.ts'
 import { Button } from '../kit/Button.tsx'
 import { IconButton } from '../kit/IconButton.tsx'
 import { TextField } from '../kit/Field.tsx'
@@ -14,7 +14,7 @@ import { openRemoteServer, previewState, setPreview, usePreview } from './store.
 
 /** The machines a server can be forwarded from: every other machine that is reachable now. */
 export function useForwardSources() {
-  return useMachines().filter((machine) => !machine.isLocal && !machine.offline)
+  return inNetwork(useMachines()).filter((machine) => !machine.isLocal && !machine.offline)
 }
 
 export function PortForwardBar({ threadId }: { threadId: string }) {
