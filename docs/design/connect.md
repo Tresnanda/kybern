@@ -149,7 +149,7 @@ handshake message is one relay message.
 
 After that a relay message is one or more **records**: `length (u16 BE) ‖ ciphertext`, each at most 65,535 bytes of
 ciphertext, in order, in one relay message of at most 1 MiB. Any failure to decrypt ends the channel. A record's plaintext
-is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) ‖ body`; a frame may span records.
+is at most 16 KiB from a host, because a phone can't pause inside a record. It is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) ‖ body`; a frame may span records.
 
 | Type | Body |
 | --- | --- |
@@ -158,11 +158,11 @@ is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) �
 | 3 binary | Bytes of a body, or one whole WebSocket message |
 | 4 text | One whole WebSocket text message |
 | 5 end | Empty: no more from this side |
-| 6 reset | JSON `{"code"}`: both directions are over |
+| 6 reset | JSON `{"code","status"?}`: both directions are over. `status` is the HTTP status when a WebSocket was refused |
 | 7 credit | u32 BE bytes the sender may send more |
 
 - The peer opens streams with odd ids, rising. The host opens none.
-- Window: 4 MiB per stream and direction; credit is returned when half of it was consumed, so acknowledgements stay rare.
+- Window: 4 MiB per stream and direction, counting the bodies of types 3 and 4; a frame may go while any credit is left; credit is returned when half of it was consumed, so acknowledgements stay rare.
 - At most 32 streams per channel. Body pieces are up to 256 KiB. A body over 25 MiB ends with reset `too_big`, checked on
   both sides; the length is refused up front when it is known. Files only: a WebSocket stream has no total limit.
 - **Sending**: collect frames and send one relay message when 250 ms passed since the last one. For one second after the
@@ -170,8 +170,10 @@ is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) �
   handshake. Both directions follow this.
 
 The host serves a stream by opening a local connection to its own listener, as `network/relay.rs` does, with the peer's own
-`Authorization`. Two exceptions: the path `/connect/session` is answered by the channel itself, and the paths a remote
-client must not reach through a relay today are refused here too.
+`Authorization`. Two exceptions. The path `/connect/session` is answered by the channel itself. Paths a remote client must
+not reach through a relay today are refused here too, except one hop of the relay itself: `/relay/<member>/…` works when the
+host has an open network session with that member, so one machine on Connect reaches the members that aren't. It never
+starts a Connect channel of its own, and a second hop is refused. The relay checks its caller's token as always.
 
 `POST /connect/session` `{"device_id","label"}` → `200 {"token","scopes","machine_id"}`. The token is an ordinary device
 token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
