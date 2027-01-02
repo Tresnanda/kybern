@@ -3,37 +3,95 @@ import type { Code, Kind } from './wire.ts'
 
 const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
 
+// System type, one button, and a picture that does the explaining: the computer being added, with the code on its screen.
+// Everything is drawn in CSS and inline SVG, because the page may load nothing. No `style` attributes: the CSP refuses them.
 const style = `
-:root{color-scheme:light dark;--ink:#111;--paper:#fff;--soft:#5c5c5c;--fill:#f3f3f3}
-@media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--paper:#111;--soft:#a6a6a6;--fill:#1f1f1f}}
+:root{color-scheme:light dark;--paper:#fff;--ink:#1d1d1f;--soft:#6e6e73;--window:#fff;--window-ink:#1d1d1f;--line:rgb(0 0 0/.1);
+--metal:linear-gradient(#e9e9ec,#c9c9ce 60%,#a9a9b0);--notch:#b4b4ba;--ground:rgb(0 0 0/.16);--good:#248a3d;--wall:radial-gradient(120% 130% at 50% -10%,#eaf1fb,#bcd0ec 58%,#8fadd8)}
+@media (prefers-color-scheme:dark){:root{--paper:#101011;--ink:#f5f5f7;--soft:#a1a1a6;--window:#1c1c1e;--window-ink:#f5f5f7;--line:rgb(255 255 255/.14);
+--metal:linear-gradient(#77777c,#4c4c51 60%,#333337);--notch:#2c2c2f;--ground:rgb(0 0 0/.6);--good:#30d158;--wall:radial-gradient(120% 130% at 50% -10%,#3a5b8c,#1d3050 52%,#0e1726)}}
+@media (prefers-contrast:more){:root{--soft:var(--ink);--line:var(--ink)}}
 *{box-sizing:border-box;margin:0}
-body{min-height:100svh;display:grid;place-items:center;padding:24px;background:var(--paper);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
-main{width:100%;max-width:360px;text-align:center}
-h1{font-size:24px;line-height:1.25;font-weight:600;text-wrap:balance;overflow-wrap:anywhere}
-p{margin-top:8px;color:var(--soft);text-wrap:pretty}
-dl{margin:24px 0 16px;padding:20px 16px;border-radius:16px;background:var(--fill)}
-dt{overflow-wrap:anywhere}
-dd{margin-top:4px;font:600 28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em}
-.go{display:block;width:100%;min-height:48px;margin-top:24px;padding:12px 16px;border:0;border-radius:12px;background:var(--ink);color:var(--paper);font:600 17px/24px system-ui,sans-serif;text-decoration:none;cursor:pointer}
-.go:active{opacity:.8}
-.go:focus-visible{outline:3px solid #3b82f6;outline-offset:3px}
+html{-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+body{min-height:100svh;display:flex;flex-direction:column;align-items:center;background:var(--paper);color:var(--ink);font:1.0625rem/1.47 system-ui,sans-serif;text-align:center;
+padding:max(28px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
+.mark{flex:none;width:36px;height:auto;fill:currentColor}
+main{flex:1;width:100%;max-width:400px;display:flex;flex-direction:column}
+.say{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-block:32px}
+h1{max-width:100%;font-size:1.75rem;line-height:1.18;letter-spacing:-.018em;font-weight:600;text-wrap:balance;overflow-wrap:anywhere}
+p{margin-top:10px;color:var(--soft);text-wrap:pretty}
+.go{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;padding:12px 24px 12px 22px;border:1px solid transparent;border-radius:26px;background:var(--ink);color:var(--paper);
+font:600 1.0625rem/1.3 system-ui,sans-serif;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:scale 150ms ease-out,opacity 150ms ease-out}
+.go svg{flex:none;width:20px;height:20px;fill:currentColor}
+.go:active{scale:.96}
+.go:focus-visible{outline:3px solid #0071e3;outline-offset:3px}
+@media (hover:hover){.go:hover{opacity:.88}}
+
+.thing{position:relative;flex:none;margin-bottom:44px}
+.thing::after{content:"";position:absolute;z-index:-1;inset:auto 4% -14px;height:22px;border-radius:50%;background:var(--ground);filter:blur(14px)}
+.screen{display:grid;place-items:center;background:#0b0b0c;box-shadow:inset 0 0 0 1px rgb(255 255 255/.16)}
+.wall{display:grid;place-items:center;width:100%;height:100%;
+background:var(--wall)}
+.off{--wall:#d6d6db}
+@media (prefers-color-scheme:dark){.off{--wall:#232326}}
+.computer{width:min(320px,calc(100vw - 88px))}
+.computer .screen{aspect-ratio:16/10.2;padding:8px;border-radius:16px 16px 3px 3px}
+.computer .wall{border-radius:8px 8px 2px 2px}
+.base{position:relative;height:11px;margin-inline:-20px;border-radius:2px 2px 11px 11px;background:var(--metal)}
+.base::before{content:"";position:absolute;inset:0 auto auto 50%;translate:-50%;width:56px;height:5px;border-radius:0 0 5px 5px;background:var(--notch)}
+.device .screen{width:166px;height:296px;padding:6px;border-radius:34px}
+.device .wall{border-radius:28px}
+.window{display:grid;place-items:center;min-width:64px;min-height:64px;padding:16px 20px;border-radius:16px;background:var(--window);color:var(--window-ink);box-shadow:0 0 0 1px var(--line),0 12px 32px -8px rgb(0 0 0/.35)}
+.code{font-size:clamp(1.0625rem,6.6vw,1.625rem);line-height:1.1;font-weight:600;letter-spacing:.035em;white-space:nowrap}
+.device .code{font-size:1rem;letter-spacing:.01em}
+.device .window{padding:14px 13px}
+.window svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.window .good{color:var(--good)}
+
+@media (min-width:600px) and (min-height:620px){main{justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:auto;min-width:280px;margin-inline:auto}}
+@media (max-height:560px){.thing{margin-bottom:32px}.computer{width:220px}.computer .code{font-size:1.25rem}}
+@media (prefers-reduced-motion:no-preference){
+.thing,.words,.act{animation:rise 300ms ease-out both}.words{animation-delay:100ms}.act{animation-delay:200ms}
+.good path{stroke-dasharray:24;animation:draw 350ms 350ms ease-out both}
+}
+@media (prefers-reduced-motion:reduce){.go{transition:opacity 150ms ease-out}.go:active{scale:none;opacity:.8}}
+@keyframes rise{from{opacity:0;translate:0 12px;filter:blur(4px)}}
+@keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 `
+
+const MARK = '<svg class="mark" viewBox="0 0 504 315" role="img" aria-label="Kybern"><path transform="scale(.99942 1.11595)" d="M423.92.59c105.84 15.68 112.56 281.68-12.32 281.68-62.72 0-101.92-73.36-136.64-92.4-10.08-5.04-21.28-7.28-33.04-4.48-34.16 7.84-63.28 67.76-118.16 90.16-8.96 3.36-20.16 6.72-33.04 6.16C35.84 282.83 0 215.63 0 140.59 0 65.55 36.4-1.65 90.72.03c60.48.56 91.84 53.76 127.12 81.76 13.44 10.64 23.52 15.68 37.52 15.12 40.88-1.68 62.16-52.08 112.56-82.88 13.44-7.84 33.04-15.12 56-13.44z"/></svg>'
+const GITHUB = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>'
+const CHECK = '<svg class="good" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.7 4.7L19 7.5"/></svg>'
+const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>'
+const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7v10M15 7v10"/></svg>'
+const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>'
+const ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v7M12 17.5v.01"/></svg>'
+
+/** The computer or phone this is about, with `inside` in a window on its screen. Grey when nothing will come of it. */
+const drawn = (kind: Kind | undefined, inside: string, off = false) => {
+  const what = kind === 'device' ? 'device' : 'computer'
+  return `<div class="thing ${what}${off ? ' off' : ''}"><div class="screen"><div class="wall"><div class="window">${inside}</div></div></div>${what === 'computer' ? '<div class="base"></div>' : ''}</div>`
+}
 
 let styleHash: Promise<string> | undefined
 const hashed = () => styleHash ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(style))
   .then(digest => btoa(String.fromCharCode(...new Uint8Array(digest))))
 
-/** `github` is where the button's form may lead. */
-async function page(title: string, body: string, status = 200, github?: string): Promise<Response> {
+type Page = { /** `%` stands for `name`. */ title: string; name?: string; picture: string; next?: string; action?: string; status?: number; /** Where the button's form may lead. */ github?: string }
+
+async function page({ title, name = '', picture, next, action, status = 200, github }: Page): Promise<Response> {
   const html = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escape(title)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#101011" media="(prefers-color-scheme:dark)">
+<title>${escape(title.replace('%', () => name))}</title>
 <style>${style}</style>
+${MARK}
 <main>
-<h1>${escape(title)}</h1>
-${body}
+<div class="say">${picture}<div class="words"><h1>${escape(title).replace('%', () => `<bdi>${escape(name)}</bdi>`)}</h1>${next ? `<p>${escape(next)}</p>` : ''}</div></div>
+${action ? `<div class="act">${action}</div>` : ''}
 </main>
 </html>
 `
@@ -53,32 +111,33 @@ ${body}
   })
 }
 
-const thing = (kind: Kind | undefined) => kind === 'device' ? 'device' : 'computer'
+const thing = (kind: Kind | undefined) => kind === 'device' ? 'phone' : 'computer'
 
-export const confirmPage = (id: string, { kind, name, code }: { kind: Kind; name: string; code: string }, github: string) =>
-  page(`Add this ${thing(kind)}?`, `<dl><dt><bdi>${escape(name)}</bdi></dt><dd>${escape(code)}</dd></dl>
-<p>Continue only if it shows the same code.</p>
-<form method="post" action="/login/${escape(id)}"><button class="go">Continue with GitHub</button></form>`, 200, github)
+export const confirmPage = (id: string, { kind, name, code }: { kind: Kind; name: string; code: string }, github: string) => page({
+  title: 'Add %?', name, picture: drawn(kind, `<span class="code">${escape(code)}</span>`),
+  next: `Continue only if your ${thing(kind)} shows this code.`,
+  action: `<form method="post" action="/login/${escape(id)}"><button class="go">${GITHUB}Continue with GitHub</button></form>`, github,
+})
 
-const CLOSE = '<p>You can close this page.</p>'
-export const addedPage = (name: string) => page(`${name} was added`, CLOSE)
-export const finishedPage = () => page('This sign-in is finished', CLOSE, 409)
+const CLOSE = 'You can close this page.'
+export const addedPage = (name: string, kind?: Kind) => page({ title: '% is connected', name, picture: drawn(kind, CHECK), next: CLOSE })
+export const finishedPage = (kind?: Kind) => page({ title: 'This sign-in is finished', picture: drawn(kind, CHECK), next: CLOSE, status: 409 })
 
-const again = (id: string | undefined) => id ? `<a class="go" href="/login/${escape(id)}">Try again</a>` : ''
-export const cancelledPage = (id: string) => page('Sign-in was cancelled', again(id))
-export const githubPage = (id: string) => page('GitHub didn’t answer', again(id), 502)
+const again = (id: string) => `<a class="go" href="/login/${escape(id)}">Try again</a>`
+export const cancelledPage = (id: string) => page({ title: 'Sign-in was cancelled', picture: drawn(undefined, CROSS, true), action: again(id) })
+export const githubPage = (id: string) => page({ title: 'GitHub didn’t answer', picture: drawn(undefined, ALERT, true), action: again(id), status: 502 })
 
 export function problemPage(code: Code, env: Env, kind?: Kind): Promise<Response> {
   const { machines, devices } = limits(env)
-  const say = (title: string, next: string, status: number) => page(title, `<p>${next}</p>`, status)
+  const say = (title: string, next: string, status: number, sign = ALERT) => page({ title, picture: drawn(kind, sign, true), next, status })
   switch (code) {
-    case 'expired': return say('This sign-in has expired', 'Start again in Kybern.', 410)
-    case 'used': return finishedPage()
+    case 'expired': return say('This sign-in has expired', 'Start again in Kybern.', 410, CLOCK)
+    case 'used': return finishedPage(kind)
     case 'too_many_machines': return say(`You already have ${machines} computers`, 'Remove one in Kybern, then sign in again.', 409)
     case 'too_many_devices': return say(`You already have ${devices} devices`, 'Remove one in Kybern, then sign in again.', 409)
     case 'id_taken': return say(`This ${thing(kind)} was added before with another key`, 'Remove it in Kybern, then sign in again.', 409)
-    case 'sign_up_off': return say('New accounts are paused', 'Try again later.', 403)
-    case 'rate_limited': return say('Too many tries', 'Wait a minute, then try again.', 429)
+    case 'sign_up_off': return say('New accounts are paused', 'Try again later.', 403, PAUSE)
+    case 'rate_limited': return say('Too many tries', 'Wait a minute, then try again.', 429, CLOCK)
     case 'not_found': return say('This page doesn’t exist', 'Start again in Kybern.', 404)
     case 'bad_request': return say('This sign-in didn’t start here', 'Open the link from Kybern again.', 400)
     default: return say('Sign-in isn’t available', 'Try again later.', 503)

@@ -241,7 +241,7 @@ export class Browser {
     return this.go('POST', this.service.url + action, headers)
   }
 }
-export const heading = page => page.html.match(/<h1>(.*?)<\/h1>/s)[1].replaceAll('&#39;', "'")
+export const heading = page => page.html.match(/<h1>(.*?)<\/h1>/s)[1].replace(/<\/?bdi>/g, '').replaceAll('&#39;', "'")
 
 /** The host's side of a relay message. */
 export const framed = (ch, text) => {

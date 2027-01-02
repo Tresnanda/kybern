@@ -238,7 +238,7 @@ async function returned(url: URL, request: Request, env: Env): Promise<Response>
   const person = code && await whoIs(env, `${url.origin}/login/callback`, code, verifier)
   if (!person) return githubPage(state.l)
   const finished = await loginOf(env, state.l).finish(person)
-  return 'error' in finished ? problemPage(finished.error, env, finished.kind) : addedPage(finished.name)
+  return 'error' in finished ? problemPage(finished.error, env, finished.kind) : addedPage(finished.name, finished.kind)
 }
 
 // --- Small things
