@@ -63,6 +63,8 @@ flate2 = "=1.1.10"
 indexmap = "=2.14.1"
 # Buffers for permessage-deflate on the client socket (`ws_deflate.rs`); already in the tree through tokio and hyper.
 bytes = "=1.12.1"
+# Keepalive on accepted connections (`open_files.rs`); already in the tree through tokio.
+socket2 = { version = "=0.6.5", features = ["all"] }
 # Schedules (#297): IANA time zones and DST-aware wall-clock math, reading the system tz database (bundled on
 # Windows). Already in the lock through serde_with; the 5-field cron parser on top of it is in `schedules/cron.rs`.
 jiff = "=0.2.35"
