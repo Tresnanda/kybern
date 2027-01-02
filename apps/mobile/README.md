@@ -121,10 +121,10 @@ channel, the service's calls and the route are in `packages/kybern-client/src/co
   (`src/machines/setPrimary.ts`), so it moves between its address and Connect by itself.
 - Requests over Connect have a `connect://<machine>/…` address. Only `client.fetch` and `loadToFile`
   (`state/assetFile.ts`) know it: show a machine's picture with `AuthedImage`, never with a plain `Image`.
-- Every message counts against a daily allowance. Don't poll, and subscribe only to what is on screen.
+- Every message counts against a daily allowance. Don't poll, and tell the machine what is on screen (`followShown` in
+  `state/runtime.ts`): it sends those threads in full and of the others what lists show.
 
-`node --experimental-strip-types packages/kybern-client/tests/connect-live.mjs` runs the machine set against the real
-service on this computer.
+`pnpm test:e2e` in `services/connect` runs the machine set and this app's runtime against real daemons and the real service.
 
 ## Workflows
 

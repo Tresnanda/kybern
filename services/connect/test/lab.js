@@ -106,6 +106,12 @@ export class Account extends watched(RealAccount, 'account', ['call', 'join', 'r
     if (lab.lost) throw new Error('lab: lost')
     return super.left(report)
   }
+  /** A service gone bad: it says that an entry has other keys, and tells everyone. */
+  forge(id, keys) {
+    const book = this.ctx.storage.kv.get('book')
+    Object.assign(book.machines[id] ?? book.devices[id], keys)
+    return this.changed(book)
+  }
 }
 export class Login extends watched(RealLogin, 'login', ['start', 'page', 'finish', 'fetch', 'cancel', 'alarm', 'webSocketClose']) {}
 export class Meter extends watched(RealMeter, 'meter', ['take', 'give']) {
@@ -133,6 +139,7 @@ export default {
         await unsafe.evictAllDurableObjects({ webSockets: 'hibernate' })
         return Response.json({})
       case '/lab/who': return Response.json(await object().whoAmI())
+      case '/lab/forge': return Response.json(await object().forge(body.id, body.keys) ?? null)
       case '/lab/ring': return Response.json(await object().ring() ?? null)
       case '/lab/counts': {
         const counts = lab.counts
