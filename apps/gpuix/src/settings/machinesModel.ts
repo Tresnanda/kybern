@@ -85,7 +85,7 @@ export function buildCards(input: {
       linkDown,
       version: version || null,
       os: osKind(card?.os ?? row.os),
-      osLabel: osName(card?.os ?? row.os),
+      osLabel: osName(card?.os ?? row.os ?? account.get(row.machineId)?.os),
       tsName: card?.ts_name || null,
       specs: machineSpecs(info),
       harnesses: harnessChips(info && info.harnesses?.length ? info.harnesses : harnesses),

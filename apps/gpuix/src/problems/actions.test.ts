@@ -1,5 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test'
+import type { ProblemView } from '../../../../packages/kybern-client/src/problems.ts'
 import { resolveAction } from './actions.ts'
+import { problemProps } from './props.ts'
 
 const action = (id: string, params?: Record<string, string>) => ({ id, label: `Label for ${id}`, ...(params ? { params } : {}) })
 
@@ -60,4 +62,11 @@ describe('problem actions', () => {
       expect(resolveAction(action(id), {})).toBeNull()
     }
   })
+})
+
+test('"Try again" of a Kybern Connect problem is always there: the service is asked again, whatever the surface does then', () => {
+  const offline = { kind: 'connect_offline' as const, title: 'x', body: 'y', retryable: true, action: action('retry') } as ProblemView
+  expect(problemProps(offline).primary?.label).toBe('Label for retry')
+  expect(problemProps({ ...offline, kind: 'offline' }).primary).toBeUndefined()
+  for (const id of ['connect_sign_in', 'connect_settings']) expect(resolveAction(action(id), {})).not.toBeNull()
 })

@@ -54,6 +54,7 @@ the alternative is `secondary danger` on the leading edge, Cancel + primary trai
 | `Segmented` | `size` sm/md, options with `icon` (label shown as a tooltip) and `count`, `fill`, `tone` accent/neutral | `settings/controls` Segmented, `usage/controls` Segments (non-tab uses), the Tasks view toggle |
 | `TextField`, `SearchField`, `NumberField`, `TextArea`, `FieldShell` | `size` sm (24, toolbars)/md/lg, `invalid`, `disabled`, `bare`, `leading`, `trailing`, `width` | `settings/controls` TextField/NumberField, the palette, settings, PR list and Notes searches, `AnswerField`, the PR review and environment textareas, `EnvInput` |
 | `SelectTrigger` | the display name as children, `mark` or `icon`, `size`, `open`, `placeholder` | the `settings/controls` Select trigger, `kit/Select`'s trigger, the usage period button |
+| `CornerLayer`, `CornerCard` | `title`, `body`, children for what it asks; one at a time at the top right | an offer about accounts, a device that waits for approval |
 | `Kbd` | `keys` | `nav/overlay` Kbd (18 high, one chip per key, a 1 px ink edge) |
 
 `Slider` (Settings only; the model-picker effort slider is unchanged) draws the 4 px track, the ink fill and the 16 px thumb (`width` gives a `fill` track its length before it is measured, `bare` leaves out the value beside it); `Switch`
@@ -226,7 +227,8 @@ the button or `null`. An id that isn't in the table, or that cannot run with the
 | `install_tool` (`params.tool`) | types the installer into a terminal sheet on the project's machine (`problems/install.ts`: winget on Windows, Homebrew on a Mac that has it, `npm install -g` for the agents, xAI's installer for Grok Build); opens the download page only when there is no installer |
 | `sign_in` (`params.provider`) | `gh auth login` in the terminal sheet for `gh`; the Add account sheet (`useAccountLogin`) for an agent; Settings › Accounts otherwise |
 | `open_settings` (`params.section`), `open_machines` | `openSettingsTab` |
-| `retry` | the surface's own `context.retry` |
+| `retry` | the surface's own `context.retry`; for a `connect_*` kind Kybern Connect is asked again first, and the button is there without a `retry` too |
+| `connect_sign_in`, `connect_settings` | the sign-in sheet (`connect/store.ts`); Settings → Machines at Kybern Connect |
 | `copy_details`, `copy_detail` | `writeClipboardText(context.detail)` |
 | `update` | checks for an app update and opens its details (`platform/update.ts`) |
 

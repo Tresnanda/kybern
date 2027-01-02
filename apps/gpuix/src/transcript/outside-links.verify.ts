@@ -14,7 +14,7 @@ const out = process.env.KYBERN_VERIFY_OUTPUT ?? '.'
 const scratch = path.dirname(data)
 
 async function start(): Promise<App> {
-  // The machine network's one-time intro would cover the window: answer it "Not now".
+  // The one offer of Kybern Connect would cover the window: answer it "Not now".
   mkdirSync(path.join(scratch, 'client'), { recursive: true })
   writeFileSync(path.join(scratch, 'client', CHOICE_FILE), JSON.stringify({ choice: 'later' }))
   rmSync(path.join(data, 'gpuix-ui.json'), { force: true })

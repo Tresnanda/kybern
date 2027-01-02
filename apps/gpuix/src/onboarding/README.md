@@ -1,6 +1,7 @@
 # First-run onboarding
 
-A brand-new install opens a full-window flow instead of the empty Draft: hero → agents → projects → preferences → the real app.
+A brand-new install opens a full-window flow instead of the empty Draft: hero → agents → projects → preferences → Kybern Connect → the real app.
+The Connect step is there only where it can be offered (`connect/model.ts` `offerConnect`); otherwise preferences is the last one.
 Contract and look: `.kybern-artifacts/onboarding-cinematic/SPEC.md` (outside the repo). Flat canvas with a dot grid; no gradient,
 no glass card.
 
@@ -8,7 +9,7 @@ no glass card.
 
 ```sh
 KYBERN_ONBOARDING=1 pnpm dev                       # open it on an existing data directory (once per run)
-KYBERN_ONBOARDING_SCENE=agents|projects|prefs ...  # start on a later scene (development, screenshots)
+KYBERN_ONBOARDING_SCENE=agents|projects|prefs|connect ...  # start on a later scene (development, screenshots)
 ```
 
 The flow opens when the lists have loaded and there is no project, no thread and no `kybern.onboarding.completed` mark (stored per
@@ -30,6 +31,7 @@ later does not bring the flow back. Finishing or "Set up later" writes the mark.
 | `AgentsScene.tsx`, `Constellation.tsx`, `AgentPopover.tsx`, `TerminalSheet.tsx`, `agentsStore.ts` | Agent detection (`providers.list`, accounts), the seven tiles, the popover, the typed-not-run terminal sheet, browser sign-in through `dialogs/Account.tsx`. |
 | `ProjectsScene.tsx`, `projectsStore.ts`, `projects.ts` | `sessions.scan_projects` / `sessions.import_all`, import modes, rows. |
 | `PreferencesScene.tsx`, `AppearancePicker.tsx`, `WindowMaterialPicker.tsx`, `PermissionList.tsx` | Theme, window material (writes through `settings/appearance.ts`), default permission mode. |
+| `ConnectScene.tsx` | Sign in with GitHub, then the code for the phone: one scene that changes its picture and words, both from `connect/`, where the notice and Settings use them too. |
 | `Handoff.tsx` | The way out: `useShellReady` (the welcome fades only once the app under it has settled), the import toast (follows the job until its summary), the announcer. No entrance of its own: the app is simply there. |
 | `SkippedDialog.tsx`, `skipped.ts` | "N chats were skipped" (View skipped): from the import toast and the Projects scene; the pure title and grouping in `skipped.ts` (`skipped.test.ts`). |
 | `sceneKit.tsx`, `magnet.ts` | The scene heading that takes focus on arrival, ⌘↵ / Ctrl+Enter for the scene's primary, `Later` (mounts a subtree a few frames after the scene), and the magnetic primary (a spring loop writing `setSubtreeTranslation`, no React commit per pointer move). |

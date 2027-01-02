@@ -1,6 +1,7 @@
-// The scene before the last, or the last where Kybern Connect can't be offered (SPEC §5): "Make it yours." Appearance and window material on the left, the default permission mode on the right,
-// Back and the way on under them. Every control writes live (theme, window material, permission mode), so the button only
-// moves on or ends the flow. Two columns from 880 px of window width, one under it, and then the scene scrolls when the window is short.
+// The scene before the last, or the last where Kybern Connect can't be offered (SPEC §5): "Make it yours." Appearance and window
+// material on the left, the default permission mode on the right, Back and the way on under them. Every control writes live (theme,
+// window material, permission mode), so the button only moves on or ends the flow. Two columns from 880 px of window width, one
+// under it, and then the scene scrolls when the window is short.
 import { useWindowSize } from '@gpuix/react'
 import { Button } from '../kit/Button.tsx'
 import { TITLEBAR } from '../nav/TitleBar.tsx'
