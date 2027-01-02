@@ -477,6 +477,7 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
         <SheetRemovalGuard prevent={!allowRemove} onPrevented={removalPrevented} />
       </PreventRemovalProvider>
       <View
+        collapsable={false} // see `AndroidScene`
         importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
         style={{
           flex: 1,
@@ -555,7 +556,12 @@ export function AndroidSheet({ children, ...props }: ScreenLayoutProps) {
 function AndroidScene({ children, ...props }: ScreenLayoutProps) {
   const focused = useRouteFocused(props);
   return (
+    // Always a native view. Without `collapsable` Android folds it away while the page has focus and unfolds it when another
+    // page covers it. A page that mounts and takes focus at once is folded while React Native still makes its views ahead of
+    // time on another thread: it then believes this one exists, never makes it again, and the app dies on the way back
+    // ("Unable to find parentView for tag", React Native 0.88.1).
     <View
+      collapsable={false}
       style={{ flex: 1 }}
       importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
     >
