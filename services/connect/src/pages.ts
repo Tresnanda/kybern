@@ -167,7 +167,8 @@ export const backPage = (address: string, android: boolean) => android
   : page({ title: 'Finish on your phone', picture: drawn('device', ALERT, true), next: 'Open the link on the phone that started this. Nothing was added.' })
 export const finishedPage = (kind?: Kind) => page({ title: 'This sign-in is finished', picture: drawn(kind, CHECK), next: CLOSE, status: 409 })
 
-const APP = 'https://github.com/Tresnanda/kybern/releases/download/mobile-android/kybern.apk'
+// The Dev app, until the Stable one has Connect (0.4.0). RELEASING.md, "The phone app".
+const APP = 'https://github.com/Tresnanda/kybern/releases/download/mobile-android-dev/kybern.apk'
 /** Where the code in a machine's QR leads without the app. What is behind `#` in the address stays in the browser, unread. */
 export const appPage = (apple: boolean) => apple
   ? page({ title: 'Kybern isn’t on iPhone yet', picture: drawn('device', PAUSE, true), next: 'Use Kybern on an Android phone or another computer.' })

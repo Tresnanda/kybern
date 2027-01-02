@@ -96,6 +96,10 @@ with `--profile preview`, run the script with `stable` and upload
 `dist/mobile-android/*` to `mobile-android`. The channel is part of the APK, so the
 Dev file can't be reused; the runtime is the same, so updates fit both.
 
+The page behind a computer's QR code (`APP` in `services/connect/src/pages.ts`) offers
+the Dev file, because Stable's 0.3.0 can't use Connect. When Stable gets 0.4.0, point it
+to `mobile-android` and deploy the service.
+
 Android never installs a lower version code over a higher one. A phone that leaves
 Dev keeps its APK until Stable's is newer.
 

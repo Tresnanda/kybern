@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.37.0-dev.4
+
+<!-- kybern-release-title: Reach your computers from anywhere -->
+<!-- kybern-release-summary: Sign in with GitHub once, scan a code with your phone, and keep working from anywhere. -->
+
+- **Your computers from anywhere.** Continue with GitHub in Settings → Machines, then scan the code with your phone. You don't need the same Wi-Fi or Tailscale. It is free, for up to 10 computers.
+- **Only your devices can read it.** What you send is encrypted between your phone and your computers. The service only passes it on, and doesn't keep your projects or threads.
+- **Servers too.** Run `kybern connect` on a computer without a screen and open the link it shows on any other device.
+- **You decide who gets in.** Every new phone is shown with a **Remove** button, and **Require approval** makes each one wait until you allow it.
+- **It stays optional.** Wi-Fi, Tailscale and pairing codes work as before.
+- **Calmer Machines settings.** Each computer has one row, and its details are one click away.
+- **Fixed:** Codex can use apps on Windows again.
+
+The phone app needs version 0.4.0, which the code offers to download on Android. There is no iPhone app yet.
+
 ## 0.37.0-dev.3
 
 <!-- kybern-release-title: See a sandbox's desktop from any thread -->
@@ -33,6 +48,13 @@
 - **Fixed:** the disk of an instabox sandbox grows when it fills up.
 
 To use iPhones in sandboxes, connect instabox again in Settings → Sandboxes and save an instabox Mac with Xcode in your account.
+
+## 0.36.2
+
+<!-- kybern-release-title: Codex uses apps on Windows again -->
+<!-- kybern-release-summary: Codex on Windows gets Kybern's computer use, because OpenAI's own only works in browsers there now. -->
+
+- **Codex can use apps on Windows again.** OpenAI replaced its computer use on Windows with one that only works in browsers, so Codex had none. It now gets Kybern's, like every other agent. Turn it on in Settings → Computer use, then start a new thread.
 
 ## 0.36.1
 

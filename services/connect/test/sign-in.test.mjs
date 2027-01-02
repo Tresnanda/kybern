@@ -267,7 +267,7 @@ test('the code in a QR leads to the app, and Android may open it there at once',
   const browser = new Browser(service)
   const android = await browser.open(`${service.url}/c`)
   assert.equal(heading(android), 'Get Kybern for Android')
-  assert.match(android.html, /href="https:\/\/github\.com\/Tresnanda\/kybern\/releases\/download\/mobile-android\/kybern\.apk"/)
+  assert.match(android.html, /href="https:\/\/github\.com\/Tresnanda\/kybern\/releases\/download\/mobile-android-dev\/kybern\.apk"/)
   assert.doesNotMatch(android.html, /<script/, 'the page cannot read what is behind #')
   const iphone = await browser.go('GET', `${service.url}/c`, { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)' })
   assert.equal(heading(iphone), 'Kybern isn’t on iPhone yet')
