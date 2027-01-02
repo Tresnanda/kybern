@@ -178,6 +178,23 @@ not reach through a relay today are refused here too, except one hop of the rela
 host has an open network session with that member, so one machine on Connect reaches the members that aren't. It never
 starts a Connect channel of its own, and a second hop is refused. The relay checks its caller's token as always.
 
+### What a client follows
+
+One person's messages are scarce, and an agent at work writes several a second. On this route a client says which threads it
+shows, and hears those in full and of all others what its lists show: rows, turns that start and end, requests for the user.
+
+- `events.subscribe` takes `follow: ThreadId[]`, and `events.follow {subscription_id, threads}` → `{head_seq}` replaces it
+  (feature `events.follow.v1`). A `threads.get` sent after it joins up with the events of a thread that is new in it. What
+  lists show is decided in `ws_follow.rs`; a change nobody waits for is held for up to 2 s, or until something else goes.
+- In the shared client the app calls `showThreads(ids)` on a machine, and `follows(id)` says whether a thread's events all
+  arrive. A copy of a thread that isn't followed is behind, and is caught up from its cursor when it is opened.
+- Direct routes, older daemons and apps that never call it hear everything, as before.
+- A phone in the background closes its sockets.
+
+Budgets, held by `services/connect/e2e/messages.test.mjs`: a turn out of sight costs at most 12 messages however long it
+is, one on the screen one every 250 ms. After a message from the client the host is quick for a second (**Sending**), so each
+tap during a reply costs about 30 more.
+
 The listener sees such a request come from this machine, so what it gives only to local callers stays shut: the agents'
 endpoints (`/native-tools`, `/mcp`), this machine's own app token and another machine's session grant. Until a peer was let
 in, by `/connect/session` or with a device token that is valid, it reaches only `/connect/session…` and the identity check
@@ -280,8 +297,8 @@ signed in at.
 
 ## Tests
 
-- **Main seam:** the shared client's machine set, against real `kybernd` processes and the real service on `workerd`, with
-  a pretend GitHub (`GITHUB_BASE_URL`).
+- **Main seam** (`services/connect/e2e`): the shared client's machine set, and the phone app's runtime, against real
+  `kybernd` processes and the real service on `workerd`, with a pretend GitHub (`GITHUB_BASE_URL`).
 - The service alone on `workerd`, with a clock the test sets. It includes the cost checks: an idle room leaves memory while
   its sockets are pinged, forwarding touches no storage, and the recorded stream stays within its messages.
 - `fixtures/connect/`: handshakes and frames both languages must produce and read, beside the published Noise vectors.

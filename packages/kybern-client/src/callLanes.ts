@@ -13,6 +13,7 @@ export const CONTROL_METHODS: readonly string[] = [
   "daemon.info",
   "daemon.activity",
   "events.subscribe",
+  "events.follow",
   "events.unsubscribe",
   "threads.send",
   "threads.steer",

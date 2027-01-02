@@ -155,6 +155,7 @@ const HOME: &[&str] = &[
     "threads.visuals.snapshot",
     "subagents.messages",
     "events.subscribe",
+    "events.follow",
     "events.unsubscribe",
     "events.range",
     "approvals.list",

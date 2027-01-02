@@ -2518,7 +2518,7 @@ pub async fn run() -> Result<()> {
                             thread_id: None,
                             after_seq: None,
                             include_tool_output: None,
-                            gap_snapshot: None,
+                            ..Default::default()
                         })
                         .await?,
                 )
@@ -2563,7 +2563,7 @@ pub async fn run() -> Result<()> {
                             thread_id: Some(thread_id),
                             after_seq: None,
                             include_tool_output: None,
-                            gap_snapshot: None,
+                            ..Default::default()
                         })
                         .await?,
                 )
@@ -2791,7 +2791,7 @@ pub async fn run() -> Result<()> {
                     thread_id,
                     after_seq: after,
                     include_tool_output: None,
-                    gap_snapshot: None,
+                    ..Default::default()
                 })
                 .await?;
             render::watch(&client, sub.subscription_id, json).await?;
