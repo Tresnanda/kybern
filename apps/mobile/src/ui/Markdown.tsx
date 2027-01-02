@@ -1,3 +1,4 @@
+import { fileTooBig } from "../../../../packages/kybern-client/src/connect/errors";
 import { ReplyLinkIcon } from "./ReplyLinkIcon";
 import * as Clipboard from "expo-clipboard";
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -335,6 +336,9 @@ const TALLEST_ASPECT = 0.6;
 /** Seconds since a picture started loading; shown once it has taken this long, so a slow link is told apart from a stuck one. */
 const SLOW_LOAD_SECONDS = 3;
 
+/** The image loader keeps an error's words and loses its code. */
+const TOO_BIG = fileTooBig().message;
+
 /** The column's width for wide images; a tall one is as tall as a 0.6 image would be and keeps its own shape. */
 function pictureSize(aspect: number, column: number) {
   const height = Math.min(column / aspect, column / TALLEST_ASPECT);
@@ -368,35 +372,46 @@ function MarkdownPicture({ image }: { image: MarkdownImage }) {
     setStartedAt(Date.now());
     setAttempt((n) => n + 1);
   };
-  if (!source || failure)
-    return (
-      <Tap label={`${label}. Image unavailable${failure ? ". Tap to try again" : ""}`} onPress={failure ? retry : undefined} disabled={!failure} feedback="none">
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            padding: 12,
-            borderRadius: radius.md,
-            borderCurve: "continuous",
-            backgroundColor: colors.card,
-          }}
-        >
-          <Icon name="photo" size={20} color={colors.secondary} />
-          <View style={{ flex: 1 }}>
-            <T variant="footnote">{label}</T>
-            <T variant="footnote" tone="secondary">
-              Image unavailable
+  // Another try can't get it through: only another way to the computer does.
+  const tooBig = failure?.reason.includes(TOO_BIG);
+  const again = !!failure && !tooBig;
+  const unavailable = tooBig ? "Over 25 MB, too big for Kybern Connect. Open it on the same network as the computer." : "Image unavailable";
+  if (!source || failure) {
+    const card = (
+      <View
+        accessible={!again}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          padding: 12,
+          borderRadius: radius.md,
+          borderCurve: "continuous",
+          backgroundColor: colors.card,
+        }}
+      >
+        <Icon name="photo" size={20} color={colors.secondary} />
+        <View style={{ flex: 1 }}>
+          <T variant="footnote">{label}</T>
+          <T variant="footnote" tone="secondary">
+            {unavailable}
+          </T>
+          {again && (
+            <T variant="footnote" tone="secondary" selectable>
+              {`${failure.reason} (after ${failure.seconds}s). Tap to try again.`}
             </T>
-            {failure && (
-              <T variant="footnote" tone="secondary" selectable>
-                {`${failure.reason} (after ${failure.seconds}s). Tap to try again.`}
-              </T>
-            )}
-          </View>
+          )}
         </View>
-      </Tap>
+      </View>
     );
+    return again ? (
+      <Tap label={`${label}. ${unavailable}. Tap to try again`} onPress={retry} feedback="none">
+        {card}
+      </Tap>
+    ) : (
+      card
+    );
+  }
   return (
     <View style={{ gap: 6 }} onLayout={(e) => setColumn(e.nativeEvent.layout.width)}>
       <Tap
