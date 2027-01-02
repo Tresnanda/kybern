@@ -482,6 +482,32 @@ async fn a_machine_with_another_key_is_refused_out_loud() {
     assert_eq!(state.host_key("studio").ok().unwrap().connect_key, [7; 32]);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whoever_got_in_is_told_about_also_when_it_left_again() {
+    let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    let names = || account::status(state).joined.into_iter().map(|new| new.id).collect::<Vec<_>>();
+    let (thief, other, mine) = (Phone::new("thief"), Phone::new("other"), Phone::new("mine"));
+    for phone in [&thief, &other, &mine] {
+        service.add_phone(phone);
+    }
+    hear(&service, state).await;
+    let held = token(state.admit(&device(&thief), "Pixel", None).await);
+    token(state.admit(&device(&mine), "Pixel", None).await);
+    // It takes itself off the account. One that never got in leaves nothing to tell.
+    service.drop_entry("thief");
+    service.drop_entry("other");
+    hear(&service, state).await;
+    assert!(!works(state, &held));
+    assert_eq!(names(), ["mine", "thief"]);
+    // What the person removes is no news to them.
+    call::<ConnectRemove>(state, ConnectRemoveParams { kind: ConnectKind::Device, id: "mine".into() }).await.unwrap();
+    hear(&service, state).await;
+    assert_eq!(names(), ["thief"]);
+    call::<ConnectSet>(state, ConnectSetParams { seen: vec!["thief".into()], ..Default::default() }).await.unwrap();
+    assert!(names().is_empty());
+}
+
 // ---- removal ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

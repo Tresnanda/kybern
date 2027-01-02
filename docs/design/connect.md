@@ -256,7 +256,7 @@ type ConnectStatus = {
   machines: { id, name, os, online, last_active_at, this_machine: boolean, member: boolean }[];
   devices: { id, name, os, last_active_at, added_at }[];
   waiting: { device_id, name, os, code, asked_at }[];
-  joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"
+  joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"; also one that got in and left
   require_approval: boolean; allowed: boolean;
   problem?: Problem;                      // the daemon's usual shape
 }

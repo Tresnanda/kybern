@@ -765,6 +765,14 @@ impl Connect {
         Admission::Waiting { code }
     }
 
+    /// A person removed or revoked an entry, so it is no news any more that it signed in.
+    pub fn seen(&self, pass: &str) {
+        let mut inner = self.lock();
+        let Some(saved) = inner.saved.as_mut().filter(|saved| saved.joined.iter().any(|new| new.pass == pass)) else { return };
+        saved.joined.retain(|new| new.pass != pass);
+        self.save(&inner);
+    }
+
     /// Record that an entry may not come in any more, before its tokens are revoked. Also called when its token is revoked
     /// under Settings → Devices.
     pub fn bar(&self, state: &AppState, pass: &str) {
@@ -774,9 +782,6 @@ impl Connect {
                 self.save_keep(&inner);
             }
             inner.waiting.retain(|_, waiting| waiting.pass != pass);
-            if let Some(saved) = inner.saved.as_mut() {
-                saved.joined.retain(|new| new.pass != pass);
-            }
             let listed = inner.saved.iter().flat_map(|saved| &saved.directory.entries);
             listed.filter(|entry| entry.pass() == pass).map(Entry::peer).collect()
         };
@@ -900,6 +905,7 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
         let own_key = inner.key.as_ref().map(|key| B64.encode(public_key(key)));
         let live_invites = inner.invites.iter().map(|invite| invite.expires_at).filter(|at| *at > connect.now()).max();
         let (expected, revoked) = (inner.expected.clone(), inner.keep.revoked.clone());
+        let let_in: BTreeSet<String> = inner.keep.tokens.keys().cloned().collect();
         let Some(saved) = inner.saved.as_mut() else { return false };
         let own = new.machine(&saved.machine_id);
         if new.account.id != saved.account.id
@@ -917,7 +923,8 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             if entry.kind == PeerKind::Machine {
                 pins.push((entry.id.clone(), Pin { signing_key: entry.signing_key.clone(), pass: pass.clone() }));
             }
-            let news = !before.contains(&pass) && entry.id != saved.machine_id && !expected.contains(&entry.id) && !revoked.contains(&pass);
+            let offered = entry.kind == PeerKind::Machine && expected.contains(&entry.id);
+            let news = !before.contains(&pass) && entry.id != saved.machine_id && !offered && !revoked.contains(&pass);
             if news && !saved.joined.iter().any(|new| new.pass == pass) {
                 let kind = match entry.kind {
                     PeerKind::Machine => ConnectKind::Machine,
@@ -929,7 +936,8 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             }
         }
         let listed: BTreeSet<String> = new.entries.iter().map(Entry::pass).collect();
-        saved.joined.retain(|new| listed.contains(&new.pass));
+        // Whoever got in here is told about also when it is gone again: it may have left so that nobody would see.
+        saved.joined.retain(|new| listed.contains(&new.pass) || let_in.contains(&new.pass));
         let extra = saved.joined.len().saturating_sub(MAX_JOINED);
         saved.joined.drain(..extra);
         saved.account = new.account.clone();
@@ -1345,6 +1353,7 @@ async fn remove(state: &AppState, params: ConnectRemoveParams) -> Result<(), Rpc
         inner.keep.pins.remove(&entry.id);
         connect.save_keep(&inner);
     }
+    connect.seen(&pass);
     write_register(state, &removed_register(&pass), true);
     if kind == PeerKind::Machine && active(&state.network).is_some_and(|membership| membership.is_member(&entry.id)) {
         write_register(state, &closed_register(&entry.id), true);
@@ -1660,6 +1669,11 @@ pub async fn tick(state: &AppState) -> Duration {
         if removed.contains(&pass) {
             write_register(state, &removed_register(&pass), true);
         }
+    }
+    // What a person removed on another member is no news here either.
+    let told: Vec<String> = connect.lock().saved.iter().flat_map(|saved| saved.joined.iter().map(|new| new.pass.clone())).collect();
+    for pass in told.iter().filter(|pass| connect.register_is_true(state, &removed_register(pass))) {
+        connect.seen(pass);
     }
     // Whoever another member removed, and a machine that left the network in between, loses its channel now.
     let me = connect.lock().saved.as_ref().map(|saved| saved.machine_id.clone());
