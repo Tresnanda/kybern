@@ -527,8 +527,7 @@ header is then Close · Agents · Stop all.
 
 The one page with a picture: the waves over the whole screen, a `largeTitle` in the sky, what it is about in a small
 opaque window (`CodeWindow`, `IconWindow`) in the middle, and the buttons on the dark ground in the kit's dark colours
-(`NightTheme`). The page in the browser draws a phone with the same window on the same waves, so the code is compared at
-a glance. It is for the time before a computer lets this phone in, and nothing else: no header, no composer, one
+(`NightTheme`). The page in the browser draws a phone with a window like it on the same waves. It is for the time before a computer lets this phone in, and nothing else: no header, no composer, one
 sentence under the headline at most. The picture is as tall as the content, so large text stays on the sky.
 
 ### Composer panel (`GrowingSurface.tsx`, `src/features/SandboxPanel.tsx`)
