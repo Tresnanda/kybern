@@ -536,6 +536,17 @@ const nameOf = (id: string) => getState().projects.find((p) => p.id === id)?.nam
 
 // ---- thread rows ----
 
+/** The one list's second line: the folder stands under the harness, the name under the title. A chat without a project has no folder. */
+function ProjectText({ thread, name }: { thread: Thread; name: string }) {
+  const t = useTheme()
+  return (
+    <>
+      <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <ProjectIcon projectId={thread.project_id} group={!!thread.members?.length} size={12} color={t.iconTertiary} />}</div>
+      <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{name}</Label>
+    </>
+  )
+}
+
 export const ThreadRow = memo(function ThreadRow({
   thread,
   depth,
@@ -643,9 +654,7 @@ export const ThreadRow = memo(function ThreadRow({
         >
           <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} place={tall && (
             <>
-              {/* The folder stands under the harness, the name under the title. A chat without a project has no folder. */}
-              {project !== undefined && <div style={{ display: 'flex', width: 16, justifyContent: 'center', flexShrink: 0, marginRight: 2 }}>{thread.project_id !== FREE_CHAT_PROJECT_ID && <ProjectIcon projectId={thread.project_id} group={!!thread.members?.length} size={12} color={t.iconTertiary} />}</div>}
-              {project !== undefined && <Label color={t.textTertiary} size={12} lineHeight={16} truncate style={{ flexShrink: 1, minWidth: 0 }}>{project}</Label>}
+              {project !== undefined && <ProjectText thread={thread} name={project} />}
               {/* The project keeps its room: a long line cuts the place first, down to its icon. */}
               <div style={{ display: 'flex', flexGrow: 1, flexShrink: project === undefined ? 1 : 1000, minWidth: placed ? 12 : 0, overflow: 'hidden', paddingLeft: project === undefined ? 0 : 2 }}>
                 {placed && <PlaceText lead={project === undefined} bare={project !== undefined} thread={remote} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}
@@ -812,14 +821,15 @@ export const ChildRow = memo(function ChildRow({
   childCount,
   childrenOpen,
   placed = false,
-  bare = false,
+  project,
   last = false,
   rails = 0,
   selected,
   onToggleChildren,
 }: {
   thread: Thread
-  bare?: boolean
+  /** In the one list. Its parent's line names the project already, so the agent's says where it runs when there is that to say. */
+  project?: string
   depth: number
   childCount: number
   childrenOpen: boolean
@@ -835,6 +845,7 @@ export const ChildRow = memo(function ChildRow({
   const { renderer } = useGpuix()
   const rowRef = useRef<PublicInstance | null>(null)
   const info = (thread.subagent ?? thread.delegation)!
+  const tall = placed || project !== undefined
   const machineId = (thread as StateThread).machineId
   const delegated = !thread.subagent
   const phase = rowPhase(thread)
@@ -861,9 +872,9 @@ export const ChildRow = memo(function ChildRow({
   const badge = pendingBadge(thread.status, useNav((s) => s.pending[thread.id]))
   const pendingPop = usePopOnChange(!!badge)
   const wasRevealed = useWasRevealed(reveal)
-  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15, flat: bare })
+  const tree = useRowTree({ depth: level, last, rails, open: childrenOpen && childCount > 0, toggle: childCount > 0, anchor: 15, flat: project !== undefined })
   const body = (
-    <div style={{ position: 'relative', ...INSET, ...(placed ? { paddingBottom: PLACED_GAP } : {}) }}>
+    <div style={{ position: 'relative', ...INSET, ...(tall ? { paddingBottom: PLACED_GAP } : {}) }}>
       <div {...bind} style={{ position: 'relative' }}>
         <div
           testId={`child-${thread.id}`}
@@ -875,15 +886,15 @@ export const ChildRow = memo(function ChildRow({
           onClick={() => { if (!consumeThreadDrag(thread.id)) openThread(thread.id, machineId) }}
           style={{
             ...ROW,
-            ...(placed ? PLACED : {}),
-            paddingLeft: markX(level, bare, childCount > 0),
+            ...(tall ? PLACED : {}),
+            paddingLeft: markX(level, project !== undefined, childCount > 0),
             paddingRight: GLYPH_PAD,
             overflow: 'hidden',
             ...(selected ? { backgroundColor: accentActive(t) } : hover ? { backgroundColor: accent(t) } : {}),
             ...pressRow(t, selected ? accentActive(t) : accent(t)),
           }}
         >
-          <Lines mark={<Mark kind={thread.provider.kind} tall={placed} />} place={placed && <PlaceText lead bare={bare} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} />}>
+          <Lines mark={<Mark kind={thread.provider.kind} tall={tall} />} place={placed ? <PlaceText lead bare={project !== undefined} thread={thread as StateThread} testId={thread.sandbox ? `sandbox-${thread.id}` : `machine-${thread.id}`} /> : project !== undefined && <ProjectText thread={thread} name={project} />}>
             {/* As strong as any thread: the indent says whose it is, and a dimmed row reads as one whose machine is offline. */}
             <MarqueeLabel hover={hover} text={thread.title || (delegated ? 'Agent' : 'Subagent')} color={selected || working || badge ? t.text : resting(t)} />
             {/* The title keeps its room: with the pin and archive buttons showing, the badge is what gets cut (ellipsis). */}
@@ -946,7 +957,7 @@ export const ChildRow = memo(function ChildRow({
   )
   return leaving ? (
     <div testId={`leaving-${thread.id}`}>
-      <Leave height={placed ? PLACED_ROW + PLACED_GAP : ROW.height} onDone={() => dismissChild(thread.id)}>
+      <Leave height={tall ? PLACED_ROW + PLACED_GAP : ROW.height} onDone={() => dismissChild(thread.id)}>
         {body}
       </Leave>
     </div>

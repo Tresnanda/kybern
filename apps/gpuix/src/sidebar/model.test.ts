@@ -36,8 +36,9 @@ describe('where a thread runs, under its title', () => {
     expect(placed(false, [thread('a', 'here'), thread('b', 'sandbox:instabox')])).toEqual({ a: 30, b: 52 })
   })
 
-  test('an agent says it only where it left its parent’s machine', () => {
-    expect(placed(true, [thread('parent', 'fedora')], [child('same', 'fedora'), child('away', 'here')])).toEqual({ parent: 52, same: 30, away: 52 })
+  test('an agent says it as any thread does', () => {
+    expect(placed(true, [thread('parent', 'fedora')], [child('same', 'fedora'), child('away', 'here')])).toEqual({ parent: 52, same: 52, away: 52 })
+    expect(placed(false, [thread('parent', 'here')], [child('same', 'here'), child('away', 'sandbox:instabox')])).toEqual({ parent: 30, same: 30, away: 52 })
   })
 })
 

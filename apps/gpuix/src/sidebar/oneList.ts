@@ -59,12 +59,13 @@ export function buildListRows(input: SidebarInput): Row[] {
 
   const agents = visibleSubagentThreads(Object.values(nav.children), { selectedId: input.selectedId, dismissed: dismissedChildren(nav, input.selectedId), now: input.now })
   const parents = new Set(agents.map((agent) => agent.parent_thread_id))
+  const nameOf = (thread: Thread) => names.get(thread.project_id) ?? 'No project'
   const add = (list: readonly Thread[]) => {
     const ids = new Set(list.map((thread) => thread.id))
     for (const { thread, depth, childCount, open } of nestedThreadRows([...list, ...agents.filter((agent) => ids.has(rootOf(agent.id, nav.children)!))], input.expanded, input.selectedId ?? undefined, (thread) => parents.has(thread.id)))
       rows.push(isChildThread(thread)
-        ? { kind: 'child', bare: true, key: thread.id, thread, depth, childCount, childrenOpen: open }
-        : { kind: 'thread', key: thread.id, thread, depth, childCount, childrenOpen: open, nested: true, project: names.get(thread.project_id) ?? 'No project', ...(inOlder(thread, nav) ? { done: true } : {}) })
+        ? { kind: 'child', project: nameOf(thread), key: thread.id, thread, depth, childCount, childrenOpen: open }
+        : { kind: 'thread', key: thread.id, thread, depth, childCount, childrenOpen: open, nested: true, project: nameOf(thread), ...(inOlder(thread, nav) ? { done: true } : {}) })
   }
 
   if (projects.length === 0 && (input.space?.id ?? null) !== null) rows.push({ kind: 'empty-space', key: '__empty-space', onlySpace: (input.space?.count ?? 0) < 2 })

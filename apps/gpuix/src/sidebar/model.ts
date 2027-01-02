@@ -66,8 +66,8 @@ export type Row =
       last?: boolean
       rails?: number
     }
-  /** `bare`: in the one list, where places leave out their "on". */
-  | { kind: 'child'; bare?: boolean; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
+  /** `project`: in the one list, where every row has a second line. */
+  | { kind: 'child'; project?: string; key: string; thread: Thread; depth: number; childCount: number; childrenOpen: boolean; placed?: boolean; last?: boolean; rails?: number }
   | { kind: 'more'; key: string; projectId: string; count: number; showAll: boolean; older?: boolean }
   /** The Done group's disclosure (`splitOlder`); its threads follow while it is open. */
   | { kind: 'older'; key: string; projectId: string; open: boolean }
@@ -352,13 +352,10 @@ export function buildRows(input: SidebarInput): Row[] {
 }
 
 /** In a list that mixes machines every thread says where it runs, so its rows keep one height; otherwise only one that runs
- *  elsewhere does. An agent says it only where it left its parent's machine. */
+ *  elsewhere does. Agents follow the same rule. */
 export function placeRows(rows: Row[], places: NonNullable<SidebarInput['places']>) {
-  const at = new Map<string, string>()
-  for (const row of rows) if (row.kind === 'thread' || row.kind === 'child') at.set(row.thread.id, places.of(row.thread))
   for (const row of rows) {
-    if (row.kind === 'thread') row.placed = places.several || at.get(row.thread.id) !== 'here'
-    else if (row.kind === 'child') row.placed = at.get(row.thread.id) !== (at.get(row.thread.parent_thread_id ?? '') ?? 'here')
+    if (row.kind === 'thread' || row.kind === 'child') row.placed = places.several || places.of(row.thread) !== 'here'
   }
 }
 

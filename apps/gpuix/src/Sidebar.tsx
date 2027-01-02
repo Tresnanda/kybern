@@ -287,7 +287,7 @@ function renderRow(
       return (
         <ChildRow
           key={row.key}
-          bare={row.bare}
+          project={row.project}
           thread={row.thread}
           depth={row.depth}
           childCount={row.childCount}
