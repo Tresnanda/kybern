@@ -109,6 +109,7 @@ const CONTROL: &[&str] = &[
     "daemon.info",
     "daemon.activity",
     "events.subscribe",
+    "events.follow",
     "events.unsubscribe",
     "threads.send",
     "threads.steer",

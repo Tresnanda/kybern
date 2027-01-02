@@ -4015,6 +4015,25 @@ export interface EventsSubscribeParams {
    * skip the replay and return `snapshot`, this `threads.get` page as of `head_seq`. Older daemons ignore it and replay.
    */
   gap_snapshot?: ThreadsGetParams;
+  /**
+   * Without `thread_id`: every event of these threads, and of all others only what a list shows. `events.follow`
+   * changes it. Only with `EVENTS_FOLLOW_FEATURE`; older daemons send everything.
+   */
+  follow?: ThreadId[];
+}
+
+/** `DaemonInfo.features`: `events.subscribe` with `follow`, and `events.follow`. */
+export const EVENTS_FOLLOW_FEATURE = "events.follow.v1";
+
+export interface EventsFollowParams {
+  subscription_id: SubscriptionId;
+  /** Replaces the threads sent in full. Nothing is replayed: read a new one with a `threads.get` sent after this. */
+  threads: ThreadId[];
+}
+
+export interface EventsFollowResult {
+  /** Every event of `threads` after this one follows. */
+  head_seq: EventSeq;
 }
 
 export interface EventsSubscribeResult {
@@ -7069,6 +7088,7 @@ export interface Methods {
   "requests.progress": [{ thread_id?: ThreadId | null }, { items: RequestProgress[] }];
   "requests.act": [{ approval_id: ApprovalId; action: string; value?: string | null }, Empty];
   "events.subscribe": [EventsSubscribeParams, EventsSubscribeResult];
+  "events.follow": [EventsFollowParams, EventsFollowResult];
   "events.unsubscribe": [EventsUnsubscribeParams, Empty];
   "events.range": [EventsRangeParams, EventsRangeResult];
   "settings.get": [Empty, Settings];

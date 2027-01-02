@@ -157,6 +157,9 @@ pub mod features {
     /// Phones beside the chat: `phones.list` and the other `phones.*` methods, and `Settings.phones`. A daemon feature, not a
     /// network one, so it is not part of [`ALL`].
     pub const PHONES_V1: &str = "phones.v1";
+    /// `events.subscribe` with `follow`, and `events.follow`: a client hears the threads it shows in full, and of the others
+    /// what its lists show. A daemon feature, not a network one, so it is not part of [`ALL`].
+    pub const EVENTS_FOLLOW_V1: &str = "events.follow.v1";
     /// The peer side of accounts across machines: `peer.accounts.sync`.
     pub const ACCOUNTS_SYNC_V1: &str = "accounts.sync.v1";
     /// Understands the `accounts:write` scope: a device token minted for this machine may carry it.

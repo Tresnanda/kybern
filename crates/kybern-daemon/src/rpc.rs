@@ -106,6 +106,7 @@ async fn dispatch_part_1(state: &AppState, ctx: &ConnectionCtx, method: &str, sl
                     }
                     features.push(kybern_protocol::features::SANDBOX_SCREEN_V1.to_string());
                     features.push(kybern_protocol::features::PHONES_V1.to_string());
+                    features.push(kybern_protocol::features::EVENTS_FOLLOW_V1.to_string());
                     features
                 },
             };
@@ -1547,7 +1548,7 @@ async fn dispatch_part_15(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let p: ApprovalsListParams = parse_or_default(params)?;
             ok(ApprovalsListResult { approvals: state.store.approvals_pending(p.thread_id).map_err(internal)? })
         }
-        // events.subscribe is handled by ws.rs, which acknowledges the
+        // events.subscribe and events.follow are handled by ws.rs, which acknowledges the
         // subscription before replay and serializes replay with live delivery.
         EventsUnsubscribe::NAME => {
             let p: EventsUnsubscribeParams = parse(params)?;

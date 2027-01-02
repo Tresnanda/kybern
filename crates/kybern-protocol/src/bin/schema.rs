@@ -391,6 +391,7 @@ fn main() {
     method::<ApprovalsRespond>(&mut methods);
     method::<ApprovalsList>(&mut methods);
     method::<EventsSubscribe>(&mut methods);
+    method::<EventsFollow>(&mut methods);
     method::<EventsUnsubscribe>(&mut methods);
     method::<EventsRange>(&mut methods);
     method::<NetworkCachedLists>(&mut methods);
