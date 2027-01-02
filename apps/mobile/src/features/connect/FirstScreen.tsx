@@ -2,7 +2,7 @@
 import { router, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { connectProblemFor, useConnectDirectory, watchForComputer } from "../../state/connectAccount";
+import { connectProblemFor, useConnectDirectory, useReturn, watchForComputer } from "../../state/connectAccount";
 import type { ProblemModel } from "../../state/problems";
 import { connect, getState, machineHub, phoneConnect } from "../../state/runtime";
 import { Button, T } from "../../ui/primitives";
@@ -10,15 +10,17 @@ import { fixPress, showProblemToast } from "../../ui/Problem";
 import { useTheme } from "../../ui/theme";
 import type { FirstScreen } from "./firstScreenModel";
 import { GitHubButton, SignInSteps } from "./SignIn";
-import { CodeWindow, IconWindow, ProblemStage, Stage } from "./Stage";
+import { CodeWindow, IconWindow, ProblemStage, ReturnStage, Stage } from "./Stage";
 
 export function FirstScreenView({ screen, problem, machine, code }: { screen: Exclude<FirstScreen, "home">; problem?: ProblemModel; machine?: string; code?: string }) {
   const { colors } = useTheme();
+  const back = useReturn();
   switch (screen) {
     case "blank":
       return <View style={{ flex: 1, backgroundColor: colors.background }} />;
     case "welcome":
-      return <SignInSteps start={(busy) => <Welcome busy={busy} />} />;
+      // Under the page that finishes the sign-in, and seen before it when the link started the app.
+      return back?.at === "looking" ? <ReturnStage /> : <SignInSteps start={(busy) => <Welcome busy={busy} />} />;
     case "no_computer":
       return <NoComputer />;
     case "waiting":
