@@ -1,3 +1,5 @@
+import { tryAgain } from "../../src/features/connect/FirstScreen";
+import { useConnectBlock } from "../../src/state/connectBlock";
 import { createHistoryPagingGate, HISTORY_PREFETCH_SCREENS } from "../../../../packages/kybern-client/src/historyPaging";
 import { isCoordinatorThread } from "../../../../packages/kybern-client/src/coordinator";
 import { canSteer } from "../../../../packages/kybern-client/src/steering";
@@ -396,6 +398,7 @@ export default function ThreadScreen() {
   const { regular: layoutRegular } = useLayout();
   // The thread's own machine: its connection drives loading, paging, the banner and the composer (#245).
   const connection = useThreadConnection(id);
+  const blocked = useConnectBlock(connection.machineId)?.problem;
   // Only a thread with no copy on the phone waits on screen, and only a load slower than 400 ms shows it (#248).
   const syncing = useSyncIndicator(!snapshot.loaded && connection.open);
   // Development builds time a tap on a thread row to the first transcript content (`state/devTiming.ts`).
@@ -907,9 +910,10 @@ export default function ThreadScreen() {
                 <ReconnectingLine name={connection.name} />
               ) : (
                 <ErrorBanner
-                  error={connection.remote ? `${connection.name} is offline. This conversation is read-only until it is back.` : disconnected}
+                  error={blocked ?? (connection.remote ? `${connection.name} is offline. This conversation is read-only until it is back.` : disconnected)}
                   onRetry={() => {
-                    if (connection.remote && connection.machineId) void machineHub().retry(connection.machineId).catch(() => {});
+                    if (blocked) tryAgain();
+                    else if (connection.remote && connection.machineId) void machineHub().retry(connection.machineId).catch(() => {});
                     else connect(app.activeId);
                   }}
                 />

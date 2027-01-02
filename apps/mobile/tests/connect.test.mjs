@@ -86,7 +86,7 @@ test("a phone that only scanned a link works through the machine, sends it a fil
   assert.equal(source.uri, "connect://studio/assets/uploaded");
   const picture = await runtime.phoneConnect().fetch(source.uri, { headers: source.headers });
   assert.equal((await picture.bytes()).length, 300_000);
-  await assert.rejects(uploadAsset({ size: 30 * 1024 * 1024, arrayBuffer: () => assert.fail("read") }, { name: "big.mov" }, { machineId: "studio" }), /over 25 MB/);
+  await assert.rejects(uploadAsset({ size: 30 * 1024 * 1024, arrayBuffer: () => assert.fail("read") }, { name: "big.mov" }, { machineId: "studio" }), { code: "file_too_big" });
 
   runtime.phoneConnect().suspend();
   await world.until(() => world.rooms.get("studio").peers.size === 0);

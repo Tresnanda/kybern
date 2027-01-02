@@ -12,7 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import type { FoundMachine, MachineId, NetworkStatus } from "../../../../../packages/kybern-client/src/types";
 import { parityFooter } from "../../machines/gate";
-import { machineStatusLine, sameNameAddresses } from "../../machines/labels";
+import { hasOwnAddress } from "../../machines/records";
+import { connectStatusWord, machineStatusLine, sameNameAddresses } from "../../machines/labels";
 import { cancelOutboxText, deviceSubtitle, groupDevices, MACHINES_COPY, outboxEntries, type DeviceGroup, type OutboxEntry } from "../../machines/settingsModel";
 import {
   addFoundMachine,
@@ -163,7 +164,7 @@ export function MachinesSettings() {
           const relayName = connection.relayVia ? connections.find((c) => c.record.machineId === connection.relayVia)?.record.name : undefined;
           const subtitle = machineStatusLine({
             status: connection.status,
-            ...(connection.error ? { error: connection.error.message } : {}),
+            ...(connection.error ? { error: connection.error.message, word: connectStatusWord(connection.error) } : {}),
             ...(connection.lastSeenAt !== undefined ? { lastSeenAt: connection.lastSeenAt } : {}),
             ...(relayName ? { relayVia: relayName } : {}),
             ...(connection.info?.version ? { version: connection.info.version } : {}),
@@ -186,7 +187,7 @@ export function MachinesSettings() {
             <ListRow
               key={id}
               title={connection.record.name}
-              subtitle={updates[id]?.phase === "restarting" ? "Restarting…" : here ? `${line} · Paired with this phone` : line}
+              subtitle={updates[id]?.phase === "restarting" ? "Restarting…" : here && hasOwnAddress(connection.record) ? `${line} · Paired with this phone` : line}
               subtitleLines={2}
               leading={summary ? <MachineGlyph glyph={summary.glyph} size={24} /> : "laptopcomputer"}
               trailing={<StatusDot status={connection.status} connecting={connection.connecting} />}

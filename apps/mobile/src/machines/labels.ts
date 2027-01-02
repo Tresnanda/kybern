@@ -1,6 +1,6 @@
 // Words for a machine's state (design §5.2 "status", §5.3). Pure, so the Machines
 // screen, the filter menu and the tests share one set of sentences.
-import type { MachineConnectionStatus } from "../../../../packages/kybern-client/src/machines";
+import type { MachineConnectionStatus, MachineError } from "../../../../packages/kybern-client/src/machines";
 
 /** "just now", "5 min ago", "2 h ago", "3 d ago". */
 export function lastSeenText(at: number | undefined, now = Date.now()): string {
@@ -16,11 +16,27 @@ export interface MachineLine {
   status: MachineConnectionStatus;
   /** The connection's own explanation (identity mismatch, unpaired…). */
   error?: string;
+  /** What the phone can say about it in a word or two (`connectStatusWord`), in place of Offline. */
+  word?: string;
   lastSeenAt?: number;
   /** The member a relaying machine goes through, by name. */
   relayVia?: string;
   version?: string;
   connecting?: boolean;
+}
+
+/** Why Kybern Connect doesn't reach a machine, short enough for its row. Its page has the whole problem. */
+export function connectStatusWord(error: MachineError | undefined): string | undefined {
+  switch (error?.code) {
+    case "waiting_for_approval": return error.approvalCode ? `Waiting for approval · ${error.approvalCode}` : "Waiting for approval";
+    case "approval_refused": return "Didn’t allow this phone";
+    case "key_changed": return "Its key changed";
+    case "connect_person_limit":
+    case "connect_service_limit": return "Offline · daily limit reached";
+    case "connect_relay_off": return "Offline · Kybern Connect is paused";
+    case "connect_removed": return "Signed out of Kybern Connect";
+    default: return undefined;
+  }
 }
 
 /** One line under a machine's name. */
@@ -38,11 +54,13 @@ export function machineStatusLine(machine: MachineLine, now = Date.now()): strin
     case "unpaired":
       return machine.error ?? "Not paired with this phone";
     default: {
+      if (machine.word) return machine.word;
       if (machine.connecting) return "Connecting…";
       const seen = lastSeenText(machine.lastSeenAt, now);
       const base = seen ? `Offline · last seen ${seen}` : "Offline";
-      // "Unable to connect to X: Network request failed" is the transport talking; Offline already says it.
-      return machine.error && !/^Unable to connect to /i.test(machine.error) ? `${base} · ${machine.error}` : base;
+      // "Unable to connect to X: Network request failed" is the transport talking; Offline already says it, and that it
+      // is not answering.
+      return machine.error && !/^Unable to connect to | is not answering$/i.test(machine.error) ? `${base} · ${machine.error}` : base;
     }
   }
 }

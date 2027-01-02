@@ -292,5 +292,6 @@ test("saved computers that share a name are told apart by their address; others 
 test("an offline machine never shows the transport's own words", async () => {
   const { machineStatusLine } = await import("../src/machines/labels.ts");
   assert.equal(machineStatusLine({ status: "offline", error: "Unable to connect to SatyaMas: Network request failed" }), "Offline");
-  assert.equal(machineStatusLine({ status: "offline", error: "SatyaMas is not answering" }), "Offline · SatyaMas is not answering");
+  assert.equal(machineStatusLine({ status: "offline", error: "Studio is not answering" }), "Offline", "its name is above, and Offline says the rest");
+  assert.equal(machineStatusLine({ status: "offline", error: "Studio answered with a different key" }), "Offline · Studio answered with a different key");
 });

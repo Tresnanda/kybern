@@ -151,6 +151,28 @@ test("ends a channel to a computer that holds another one", async (t) => {
   assert.equal(host.hello.invite, "secret-12345", "the new secret stays here");
 });
 
+test("gets in a phone that the computer turned away", async (t) => {
+  const w = await world(t);
+  const { host } = w.machine("studio");
+  host.approval = {};
+  const { connect } = await w.phone();
+  const answer = async () => {
+    await connect.open("studio");
+    let session;
+    void connect.session("studio").then((said) => (session = said));
+    await w.until(() => session, "the computer's answer");
+    return session.kind;
+  };
+  assert.equal(await answer(), "waiting");
+  await w.until(() => host.approval.decide, "the question");
+  host.approval.decide(false);
+  await w.until(async () => (await answer()) === "failed", "the no");
+  host.secret = "secret-23456";
+  w.invites.set("invite-23456", true);
+  await connect.redeem({ ...LINK, service: w.base, invite: "invite-23456", secret: "secret-23456", signingKey: host.daemon.signingKey });
+  assert.equal(await answer(), "token");
+});
+
 test("or the first one a computer proved stays while the service leaves it out, until a person removes it", async (t) => {
   const w = await world(t);
   const { host } = w.machine("studio");

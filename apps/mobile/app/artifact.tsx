@@ -8,7 +8,9 @@ import {
   knownThread,
   rpc,
   useApp,
+  useThreadConnection,
 } from "../src/state/runtime";
+import { useOverConnect } from "../src/state/connectBlock";
 import { problemOf } from "../../../packages/kybern-client/src/problem";
 import { SANDBOX_SUBJECTS } from "../../../packages/kybern-client/src/types";
 import { InSandbox } from "../src/features/Sandbox";
@@ -31,6 +33,7 @@ export default function ArtifactPreview() {
   // An older computer doesn't show a sandbox's page: its source is shown.
   const [sourceOnly, setSourceOnly] = useState(false);
   const sandbox = !!knownThread(threadId)?.sandbox;
+  const overConnect = useOverConnect(useThreadConnection(threadId).machineId);
   const markdown = /\.(md|markdown)$/i.test(path ?? "");
   useEffect(() => {
     let alive = true;
@@ -46,7 +49,9 @@ export default function ArtifactPreview() {
             "This file is binary or larger than 1 MB. Open the hosted artifact instead.",
           );
         if (alive) setSource(result.content);
-        if (!markdown) {
+        if (!markdown && overConnect) {
+          if (alive) setSourceOnly(true);
+        } else if (!markdown) {
           const result = await rpc("threads.artifacts.preview", {
             thread_id: threadId,
             path,
@@ -71,7 +76,7 @@ export default function ArtifactPreview() {
       alive = false;
       page?.close();
     };
-  }, [threadId, path, markdown, app.activeId]);
+  }, [threadId, path, markdown, app.activeId, overConnect]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: title ?? "Artifact" }} />
@@ -82,7 +87,7 @@ export default function ArtifactPreview() {
               {path?.split("/").pop()}
             </T>
             <T variant="caption" tone="muted">
-              {sandbox ? "From the sandbox" : "Local preview"}
+              {overConnect && !markdown ? "The page needs the same Wi-Fi as your computer, or Tailscale. This is its source." : sandbox ? "From the sandbox" : "Local preview"}
             </T>
           </View>
           {!sourceOnly && <Tap

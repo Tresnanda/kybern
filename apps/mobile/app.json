@@ -30,6 +30,16 @@
     "android": {
       "package": "dev.kybern.mobile",
       "permissions": ["android.permission.CAMERA"],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            { "scheme": "https", "host": "connect.usekybern.dev", "path": "/c" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon/icon-foreground.png",
         "monochromeImage": "./assets/android-icon/icon-monochrome.png",

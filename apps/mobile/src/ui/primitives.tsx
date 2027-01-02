@@ -309,6 +309,7 @@ export function Button({
   size = "large",
   capsule = false,
   icon,
+  mark,
   label,
 }: PropsWithChildren<{
   onPress: () => void;
@@ -319,6 +320,8 @@ export function Button({
   /** Fully round, semibold, its quiet fill made for a floating surface: the answers on a panel and what a card asks for. */
   capsule?: boolean;
   icon?: IconName;
+  /** A brand's mark in the icon's place, drawn in the button's ink. */
+  mark?: (color: string) => ReactNode;
   /** Accessible name when the visible text alone says too little. */
   label?: string;
 }>) {
@@ -358,7 +361,7 @@ export function Button({
       {busy ? (
         <Busy color={ink} />
       ) : (
-        icon && <Icon name={icon} color={ink} size={large ? 18 : 16} />
+        mark?.(ink) ?? (icon && <Icon name={icon} color={ink} size={large ? 18 : 16} />)
       )}
       <T variant="label" tone={inverse ? "inverse" : "ink"} numberOfLines={1} style={capsule ? { fontWeight: "600" } : undefined}>
         {children}
