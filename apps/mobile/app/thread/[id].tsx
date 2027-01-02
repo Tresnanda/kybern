@@ -440,13 +440,18 @@ export default function ThreadScreen() {
   }, [id]);
   const renderItem = useCallback(
     ({ item }: { item: ThreadRow }) => (
-      <TranscriptRow
-        row={item}
-        threadId={id}
-        focused={focused}
-        expansions={expansions}
-        onToggleWork={toggleWork}
-      />
+      // A view of its own carries the row's place. Android folds plain views into their child, and when that child fades in
+      // (a card), Reanimated 4.7.1 drops a move that comes before its first frame: the card stayed where the list had first
+      // guessed it (software-mansion/react-native-reanimated#10806, fixed natively in 4.7.2).
+      <View collapsable={false}>
+        <TranscriptRow
+          row={item}
+          threadId={id}
+          focused={focused}
+          expansions={expansions}
+          onToggleWork={toggleWork}
+        />
+      </View>
     ),
     [id, focused, expansions, toggleWork],
   );
@@ -829,7 +834,8 @@ export default function ThreadScreen() {
                 />
               }
               ListFooterComponent={
-                <View style={{ gap: 16 }}>
+                // Moves as the rows get their sizes, and holds cards that fade in: see `renderItem`.
+                <View collapsable={false} style={{ gap: 16 }}>
                   {subagent && thread && <SubagentEndRow thread={thread} />}
                   {chat?.state === "failed" && (
                     <NewChatFailed chat={chat} onEdit={() => { setEditPrompt(messageText(chat.message)); setEditAttachments(messageAttachments(chat.message)); }} />
