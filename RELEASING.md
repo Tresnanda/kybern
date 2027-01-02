@@ -73,6 +73,11 @@ version change, run `gh workflow run ci.yml --ref main` while `main` points at
 that candidate and wait for it to pass before tagging. A manual run
 qualifies only for its exact commit on `main`; a later commit's checks never
 qualify an older tag.
+When `main` has moved on to the next version, a stable patch (`vX.Y.Z` with Z above 0) may
+come from its own line instead: branch `release/X.Y` from the last stable tag,
+bump, push, run `gh workflow run ci.yml --ref release/X.Y`, and push the tag
+once that full run passed. It has no prebuild, so the release compiles its
+archives. Bring every fix to `main` too.
 The gate waits for an in-progress run and blocks
 publication on failures, skipped jobs, missing results, or timeout. A test that
 failed once and passed on nextest's retry is quarantined (AGENTS.md, "Tests and

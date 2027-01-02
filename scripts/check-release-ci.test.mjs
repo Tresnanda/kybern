@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assessCI, isDevTag, qualifies, requiredJobs, verifyJobs } from './check-release-ci.mjs'
+import { assessCI, branchesFor, isDevTag, qualifies, requiredJobs, verifyJobs } from './check-release-ci.mjs'
 import { normalizeLock, normalizeManifest, rejectReason, targetJobDone, trustedRuns } from './dist-prebuilt.mjs'
 const sha = 'a'.repeat(40)
 const run = { id: 1, head_sha: sha, head_branch: 'main', event: 'push', run_number: 1, run_attempt: 1, status: 'completed', conclusion: 'success' }
@@ -8,6 +8,11 @@ test('only an exact main push or manual run qualifies', () => {
   for (const change of [{ head_sha: 'b'.repeat(40) }, { event: 'pull_request' }, { head_branch: 'feature' }, { event: 'workflow_dispatch', head_branch: 'feature' }]) assert.equal(assessCI([{ ...run, ...change }], sha).state, 'waiting')
   assert.equal(assessCI([run], sha).state, 'success')
   assert.equal(assessCI([{ ...run, event: 'workflow_dispatch' }], sha).state, 'success')
+})
+test('a stable patch may come from its own line, and nothing else may', () => {
+  const patch = { ...run, event: 'workflow_dispatch', head_branch: 'release/0.36' }
+  assert.equal(assessCI([patch], sha, branchesFor('v0.36.2')).state, 'success')
+  for (const tag of ['v0.36.0', 'v0.37.1', 'v0.36.2-dev.1', undefined]) assert.equal(assessCI([patch], sha, branchesFor(tag)).state, 'waiting', tag)
 })
 test('pending or unsuccessful CI cannot publish', () => {
   assert.equal(assessCI([{ ...run, status: 'in_progress' }], sha).state, 'waiting')
