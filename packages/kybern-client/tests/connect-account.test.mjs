@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { ConnectClient } from "../src/connect/connect.ts";
 import { TestWorld } from "./connect-world.mjs";
 import { nodeCrypto } from "./connect-crypto.mjs";
+import { toBase64 } from "../src/connect/bytes.ts";
 
 const world = async (t) => {
   const made = await new TestWorld().start();
@@ -92,5 +93,79 @@ test("a directory from someone else's account is not taken", async (t) => {
   w.directory = () => ({ ...honest(), account: { id: "666", login: "eve" }, machines: [] });
   await assert.rejects(connect.refresh(), { code: "offline" });
   assert.equal(connect.machines().length, 1);
+});
+});
+
+test("a link of another account changes nothing on a phone that is signed in", async (t) => {
+  const w = await world(t);
+  w.machine("studio");
+  const { connect, files } = await w.phone();
+  const [before, mine] = [files.account, w.account];
+  w.account = { account: { id: "666", login: "eve" }, machines: [], devices: [] };
+  w.machine("eves");
+  w.invites.set("invite-eve-1", true);
+  const link = { service: w.base, invite: "invite-eve-1", secret: "secret-12345", machineId: "eves", name: "eves", signingKey: w.account.machines[0].signing_key };
+  await assert.rejects(connect.redeem(link), /Sign out before/);
+  assert.equal(files.account, before);
+  assert.equal(connect.account.login, "ada");
+  assert.deepEqual(w.account.devices, [], "and it is off the other account again");
+  w.account = mine;
+  await connect.refresh();
+});
+
+describe("the key in a scanned link", { concurrency: 8 }, () => {
+const LINK = { invite: "invite-12345", secret: "secret-12345", machineId: "studio", name: "studio" };
+const key = (byte) => toBase64(new Uint8Array(32).fill(byte));
+
+test("is the only one the link's secret goes to, whatever the service lists later", async (t) => {
+  const w = await world(t);
+  // A computer of the service's own making, under the name of the one whose code was scanned.
+  const { host } = w.machine("studio");
+  const forged = w.account.machines;
+  w.account.machines = [];
+  w.invites.set("invite-12345", true);
+  const { connect, files } = await w.phone({ joined: false });
+  await connect.redeem({ ...LINK, service: w.base, signingKey: key(7) });
+  w.account.machines = forged;
+  await connect.refresh();
+  assert.deepEqual(await connect.open("studio"), { kind: "closed", code: "key_changed" });
+  assert.equal(host.hello, undefined, "it was told nothing");
+
+  // The next launch knows the key too.
+  const again = new ConnectClient({ storage: { readKeys: async () => files.keys, readAccount: async () => files.account, writeAccount: async () => {} }, crypto: nodeCrypto, clock: w.clock, device: { id: () => "phone-1", name: "Pixel", os: "android" }, socket: () => assert.fail("nothing is dialed") });
+  await again.load();
+  assert.deepEqual(await again.open("studio"), { kind: "closed", code: "key_changed" });
+  again.dispose();
+});
+
+test("ends a channel to a computer that holds another one", async (t) => {
+  const w = await world(t);
+  const { host } = w.machine("studio");
+  const { connect } = await w.phone();
+  assert.equal((await connect.open("studio")).kind, "open");
+  const honest = w.directory.bind(w);
+  w.directory = () => ({ ...honest(), machines: [] });
+  w.invites.set("invite-23456", true);
+  await connect.redeem({ ...LINK, service: w.base, invite: "invite-23456", secret: "secret-23456", signingKey: key(7) });
+  await w.until(() => host.channels.size === 0, "the channel to end");
+  assert.equal(host.hello.invite, "secret-12345", "the new secret stays here");
+});
+
+test("or the first one a computer proved stays while the service leaves it out, until a person removes it", async (t) => {
+  const w = await world(t);
+  const { host } = w.machine("studio");
+  const { connect } = await w.phone();
+  assert.equal((await connect.open("studio")).kind, "open");
+  w.account.machines = [];
+  await connect.refresh();
+  const { signing, signingKey } = w.daemon("other").daemon;
+  Object.assign(host.daemon, { signing, signingKey });
+  w.account.machines = [host.entry()];
+  await connect.refresh();
+  assert.deepEqual(await connect.open("studio"), { kind: "closed", code: "key_changed" });
+  await connect.remove("machine", "studio");
+  w.account.machines = [host.entry()];
+  await connect.refresh();
+  assert.equal((await connect.open("studio")).kind, "open");
 });
 });

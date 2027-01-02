@@ -24,8 +24,12 @@ export interface RoomContext {
   /** The machine in the last directory. */
   machine(id: string): DirectoryMachine | undefined;
   openSocket(id: string): Promise<WebSocket>;
-  /** The secret of the link this device scanned on the machine, for message 1. */
-  invite(id: string): string | undefined;
+  /** The secret of the link this device scanned on the machine that holds `signingKey`, for message 1. */
+  invite(id: string, signingKey: string): string | undefined;
+  /** The signing key the machine is known by on this device. Another one is refused. */
+  known(id: string): string | undefined;
+  /** The machine holds this key: what it is known by from now on. */
+  proved(id: string, signingKey: string): void;
   /** Nothing may be dialed now, and why. */
   refusal(): ConnectError | undefined;
   /** A limit or a switch of the whole service, or this device's removal. */
@@ -124,7 +128,8 @@ export class Room {
       this.rest(new ConnectError("not_found"));
       return;
     }
-    if ((this.pinned && machine.signing_key !== this.pinned) || !certificateHolds(this.context.crypto, machine)) {
+    const known = this.context.known(this.id);
+    if ((this.pinned && machine.signing_key !== this.pinned) || (known && machine.signing_key !== known) || !certificateHolds(this.context.crypto, machine)) {
       this.rest(new ConnectError("key_changed"));
       return;
     }
@@ -200,7 +205,7 @@ export class Room {
     const handshake = new PeerHandshake({ crypto, prologue: connectPrologue(machine.id, me.id), static: me.connect, remoteStatic: host, ...(this.context.pause ? { pause: this.context.pause } : {}) });
     const answer = new Promise<Uint8Array>((resolve) => (this.handshake = { read: resolve }));
     try {
-      const invite = this.context.invite(machine.id);
+      const invite = this.context.invite(machine.id, machine.signing_key);
       const first = await handshake.write(utf8(JSON.stringify({ v: 1, ...(invite ? { invite } : {}) })));
       if (epoch !== this.epoch) return;
       socket.send(first as Uint8Array<ArrayBuffer>);
@@ -229,6 +234,7 @@ export class Room {
       this.handshake = undefined;
       this.channel = channel;
       this.signingKey = machine.signing_key;
+      this.context.proved(machine.id, machine.signing_key);
       this.latencyMs = clock.now() - since;
       this.openedAt = clock.now();
       this.error = undefined;
