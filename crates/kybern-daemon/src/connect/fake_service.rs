@@ -49,6 +49,8 @@ struct Books {
     broken: Option<(StatusCode, String)>,
     /// Seconds the service's clock is ahead.
     ahead: i64,
+    /// Say `expired` without saying what time it is.
+    no_date: bool,
     most_machines: usize,
     calls: Vec<String>,
 }
@@ -105,12 +107,13 @@ impl Books {
             None if machine && list.len() >= most => return Err("too_many_machines"),
             _ => {}
         }
+        let added = list.get(&id).map_or(json!(added), |held| held["added_at"].clone());
         let mut entry = join.clone();
         let fields = entry.as_object_mut().unwrap();
         fields.remove("proof");
         fields.remove("kind");
-        fields.insert("added_at".into(), json!(added));
-        fields.insert("last_active_at".into(), json!(added));
+        fields.insert("added_at".into(), added.clone());
+        fields.insert("last_active_at".into(), added);
         fields.insert("online".into(), json!(false));
         list.insert(id, entry);
         books.revision += 1;
@@ -123,9 +126,6 @@ impl Books {
         let (rest, signature) = value.rsplit_once('.')?;
         let (rest, seconds) = rest.rsplit_once('.')?;
         let (account, id) = rest.split_once('.')?;
-        if (Utc::now().timestamp() + self.ahead - seconds.parse::<i64>().ok()?).abs() > 60 {
-            return None;
-        }
         let books = self.accounts.get(account)?;
         let caller = books.machines.get(id).or_else(|| books.devices.get(id))?;
         let hash: String = Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect();
@@ -163,7 +163,11 @@ async fn wait_login(State(service): State<Service>, Path(id): Path<String>, head
         return refuse(StatusCode::NOT_FOUND, "not_found");
     };
     socket.on_upgrade(move |mut socket| async move {
-        let end = end.wait_for(Option::is_some).await.ok().and_then(|end| end.clone());
+        let end = end
+            .wait_for(Option::is_some)
+            .await
+            .map(|end| end.clone())
+            .unwrap_or_else(|_| Some(json!({ "t": "failed", "code": "expired" })));
         if let Some(end) = end {
             let _ = socket.send(Message::Text(end.to_string().into())).await;
         }
@@ -172,12 +176,12 @@ async fn wait_login(State(service): State<Service>, Path(id): Path<String>, head
 
 async fn cancel_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     let mut books = service.books.lock().unwrap();
-    let Some(end) = login_of(&books, &id, &headers) else { return refuse(StatusCode::NOT_FOUND, "not_found") };
-    if end.borrow().is_some() {
-        return refuse(StatusCode::CONFLICT, "used");
+    if login_of(&books, &id, &headers).is_none() {
+        return refuse(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    // Whoever waits hears that it ended, unless they heard an account before.
     books.logins.remove(&id);
-    StatusCode::NO_CONTENT.into_response()
+    axum::Json(json!({})).into_response()
 }
 
 async fn redeem(State(service): State<Service>, body: Bytes) -> Response {
@@ -200,9 +204,14 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
     if let Some((status, code)) = &books.broken {
         return refuse(*status, code);
     }
+    let now = Utc::now() + chrono::Duration::seconds(books.ahead);
+    let seconds = headers.get("authorization").and_then(|value| value.to_str().ok()?.rsplit('.').nth(1)?.parse::<i64>().ok());
+    if seconds.is_some_and(|seconds| (now.timestamp() - seconds).abs() > 60) {
+        let date = if books.no_date { String::new() } else { now.to_rfc2822() };
+        return ([("date", date)], refuse(StatusCode::UNAUTHORIZED, "expired")).into_response();
+    }
     let Some((account, caller)) = books.signed(&method, &uri, &headers, &body) else {
-        let date = (Utc::now() + chrono::Duration::seconds(books.ahead)).to_rfc2822();
-        return ([("date", date)], refuse(StatusCode::UNAUTHORIZED, "unauthorized")).into_response();
+        return refuse(StatusCode::UNAUTHORIZED, "unauthorized");
     };
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
     let path: Vec<&str> = uri.path().trim_start_matches("/v1/").split('/').collect();
@@ -213,6 +222,7 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
             books.invites.insert(invite.clone(), (account, text(&body, "for").to_string()));
             axum::Json(json!({ "invite": invite, "expires_at": Utc::now() + chrono::Duration::minutes(5) })).into_response()
         }
+        ("GET", ["directory"]) => axum::Json(books.directory(&account)).into_response(),
         ("POST", ["tickets"]) => {
             let mut answer = json!({ "url": format!("{}/v1/relay", service.url.replacen("http", "ws", 1)), "ticket": "payload.mac" });
             if body["link"] == json!(true) {
@@ -312,6 +322,12 @@ impl Service {
         self.books.lock().unwrap().join(ACCOUNT, &phone.join()).unwrap();
     }
 
+    /// Another computer signs in by itself.
+    pub fn add_machine(&self, id: &str, keys: &MachineKeys, connect_key: &[u8; 32]) {
+        let join = serde_json::to_value(super::api::Join::machine(keys, id, id, connect_key)).unwrap();
+        self.books.lock().unwrap().join(ACCOUNT, &join).unwrap();
+    }
+
     /// A phone uses the service's half of a link.
     pub fn redeem_phone(&self, invite: &str, phone: &Phone) -> Result<(), &'static str> {
         let mut books = self.books.lock().unwrap();
@@ -345,8 +361,15 @@ impl Service {
         self.books.lock().unwrap().broken = answer.map(|(status, code)| (status, code.to_string()));
     }
 
-    pub fn set_ahead(&self, seconds: i64) {
-        self.books.lock().unwrap().ahead = seconds;
+    /// The service's clock is this far ahead, and says so unless `silent`.
+    pub fn set_ahead(&self, seconds: i64, silent: bool) {
+        let mut books = self.books.lock().unwrap();
+        (books.ahead, books.no_date) = (seconds, silent);
+    }
+
+    /// A machine has its link now. Nobody is told.
+    pub fn set_online(&self, id: &str) {
+        self.books.lock().unwrap().accounts.get_mut(ACCOUNT).unwrap().machines.get_mut(id).unwrap()["online"] = json!(true);
     }
 
     pub fn allow_machines(&self, most: usize) {

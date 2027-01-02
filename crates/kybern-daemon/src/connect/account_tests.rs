@@ -132,8 +132,9 @@ fn kind_of(error: &RpcError) -> ProblemKind {
 async fn scan(state: &AppState) -> Value {
     let link = call::<ConnectInvite>(state, Empty {}).await.unwrap().url;
     let (page, secret) = link.split_once('#').unwrap();
-    assert_eq!(page, "https://kybern.treshnanda.tech/connect");
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(secret).unwrap()).unwrap()
+    let held: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(secret).unwrap()).unwrap();
+    assert_eq!(page, format!("{}/c", held["s"].as_str().unwrap()), "the page is the service's own");
+    held
 }
 
 // ---- signing in ----
@@ -237,10 +238,17 @@ async fn a_sign_in_that_ended_says_why_and_can_be_repeated() {
 async fn a_wrong_clock_is_no_removal_and_a_removal_is_noticed() {
     let (_cluster, node, service, link) = one().await;
     let state = &node.state;
-    service.set_ahead(3600);
+    service.set_ahead(3600, false);
     assert!(state.link_ticket().await.is_ok(), "signed again with the service's time");
-    service.set_ahead(0);
+    service.set_ahead(0, false);
     assert!(state.link_ticket().await.is_ok());
+    // Where the right time can't be learned, a person has to set the clock.
+    service.set_ahead(3600, true);
+    assert_eq!(state.link_ticket().await.err().unwrap().code, "clock");
+    let status = account::status(state);
+    assert!(status.account.is_some() && status.problem.unwrap().title.unwrap().contains("clock"));
+    service.set_ahead(0, false);
+    state.link_state(LinkState::Online);
 
     let phone = Phone::new("p1");
     service.add_phone(&phone);
@@ -582,6 +590,31 @@ async fn the_link_says_how_things_are_and_off_means_off() {
 
     state.link_state(LinkState::Stopped { code: 4003 });
     assert_eq!(account::status(state).problem.unwrap().kind, ProblemKind::ConnectRemoved);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_at_an_old_list_asks_for_a_new_one() {
+    let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    let (studio, connect_key) = (MachineKeys::generate(), [5u8; 32]);
+    service.add_machine("studio", &studio, &connect_key);
+    hear(&service, state).await;
+    state.link_state(LinkState::Online);
+    let look = || call::<ConnectStatusMethod>(state, Empty {});
+    look().await.unwrap();
+    eventually("asked once", WAIT, || service.calls("GET /v1/directory") == 1).await;
+    service.set_online("studio");
+    look().await.unwrap();
+    assert!(!look().await.unwrap().machines.iter().any(|machine| machine.online), "it was fresh");
+    state.connect.advance(Duration::from_secs(61));
+    look().await.unwrap();
+    until(state, "studio came online", |status| status.machines.iter().any(|machine| machine.online)).await;
+    assert_eq!(service.calls("GET /v1/directory"), 2);
+    // Without the link nobody says what changed, so a look a few seconds later asks again.
+    state.link_state(LinkState::Connecting);
+    state.connect.advance(Duration::from_secs(4));
+    look().await.unwrap();
+    eventually("asked sooner", WAIT, || service.calls("GET /v1/directory") == 3).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

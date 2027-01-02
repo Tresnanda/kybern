@@ -22,8 +22,6 @@ use crate::network::MachineKeys;
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ANSWER: usize = 1024 * 1024;
 const MAX_SECRET: usize = 4096;
-/// The service accepts a signature for a minute either way; a clock further off than this is corrected by its `Date`.
-const CLOCK_DRIFT_SECS: i64 = 30;
 const SIGNATURE_DOMAIN: &[u8] = b"kybern-connect-api-v1\0";
 const JOIN_DOMAIN: &[u8] = b"kybern-connect-join-v1\0";
 
@@ -163,7 +161,7 @@ impl Default for Api {
 
 impl Api {
     /// One request: the answer's JSON, or the error the service names.
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<(Value, Option<i64>)> {
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
         let response = request.send().await.map_err(|error| {
             tracing::debug!(target: super::account::TARGET, error = %error.without_url(), "the service can't be reached");
             ConnectError::offline()
@@ -182,14 +180,15 @@ impl Api {
         }
         let body = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
         if status.is_success() {
-            return Ok((body, date));
+            return Ok(body);
         }
         match error_code(&body) {
-            Some(code) if code == "unauthorized" => {
+            // The signature is from another time than the service's.
+            Some(code) if code == "expired" && status == StatusCode::UNAUTHORIZED => {
                 if let Some(date) = date {
                     self.drift.store(date - Utc::now().timestamp(), Ordering::Relaxed);
                 }
-                Err(ConnectError::new(code))
+                Err(ConnectError::new("clock"))
             }
             Some(code) => Err(ConnectError::new(code)),
             // A proxy's or a broken service's own page.
@@ -198,15 +197,15 @@ impl Api {
         }
     }
 
-    /// A signed call. A refused signature is tried once more with the service's clock, when this computer's is off.
+    /// A signed call. One that is refused for its time is signed once more with the service's.
     async fn signed(&self, caller: &Caller<'_>, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         let url = Url::parse(&format!("{}{path}", caller.base)).map_err(|_| unexpected("an address that isn't one"))?;
         let body = body.map(|body| body.to_string()).unwrap_or_default();
         let before = self.drift.load(Ordering::Relaxed);
         match self.signed_once(caller, &method, &url, &body, before).await {
-            Err(error) if error.code == "unauthorized" => {
+            Err(error) if error.code == "clock" => {
                 let now = self.drift.load(Ordering::Relaxed);
-                if (now - before).abs() <= CLOCK_DRIFT_SECS {
+                if now == before {
                     return Err(error);
                 }
                 tracing::warn!(target: super::account::TARGET, seconds = now, "this computer's clock is off; signing with the service's");
@@ -232,7 +231,7 @@ impl Api {
         if !body.is_empty() {
             request = request.header("content-type", "application/json").body(body.to_string());
         }
-        self.send(request).await.map(|(body, _)| body)
+        self.send(request).await
     }
 
     // ---- signing in ----
@@ -246,7 +245,7 @@ impl Api {
             code: String,
             expires_at: DateTime<Utc>,
         }
-        let answer: Answer = read(self.send(self.http.post(format!("{base}/v1/logins")).json(join)).await?.0)?;
+        let answer: Answer = read(self.send(self.http.post(format!("{base}/v1/logins")).json(join)).await?)?;
         let wrong = || unexpected("a sign-in");
         Ok(Login {
             id: directory::valid_id(&answer.login_id).then_some(answer.login_id).ok_or_else(wrong)?,
@@ -296,10 +295,14 @@ impl Api {
 
     pub async fn redeem(&self, base: &str, invite: &str, join: &Join) -> Result<Joined> {
         let body = json!({ "invite": invite, "join": join });
-        read(self.send(self.http.post(format!("{base}/v1/invites/redeem")).json(&body)).await?.0)
+        read(self.send(self.http.post(format!("{base}/v1/invites/redeem")).json(&body)).await?)
     }
 
     // ---- signed in ----
+
+    pub async fn directory(&self, caller: &Caller<'_>) -> Result<Value> {
+        self.signed(caller, Method::GET, "/v1/directory", None).await
+    }
 
     pub async fn invite(&self, caller: &Caller<'_>, kind: &str) -> Result<Invite> {
         #[derive(Deserialize)]
@@ -344,12 +347,6 @@ impl Api {
 
     pub async fn delete_account(&self, caller: &Caller<'_>) -> Result<()> {
         self.signed(caller, Method::DELETE, "/v1/account", None).await.map(|_| ())
-    }
-
-    /// What `connect.json` says the service's address is.
-    pub async fn published(&self, from: &str) -> Result<String> {
-        let (body, _) = self.send(self.http.get(from)).await?;
-        body.get("service").and_then(Value::as_str).and_then(|text| base(text, false)).ok_or_else(|| unexpected("the service's address"))
     }
 }
 

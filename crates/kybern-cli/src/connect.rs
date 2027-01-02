@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use clap::Subcommand;
+use futures::StreamExt;
 use kybern_client::Client;
 use kybern_protocol::methods::*;
 use kybern_protocol::*;
 
 /// How often the daemon is asked while the person signs in.
 const EVERY: Duration = Duration::from_secs(1);
+/// How long a command waits for news of the account.
+const LOOK_FOR: Duration = Duration::from_millis(1500);
 
 #[derive(Subcommand)]
 pub enum ConnectCmd {
@@ -47,6 +50,25 @@ async fn status(client: &Client) -> Result<ConnectStatus> {
     client.call::<ConnectStatusMethod>(Empty {}).await
 }
 
+/// The status after the daemon looked again. It answers at once with what it knows, and what is different follows as
+/// `connect.changed`.
+async fn fresh(client: &Client) -> Result<ConnectStatus> {
+    let known = status(client).await?;
+    if known.account.is_none() {
+        return Ok(known);
+    }
+    let changed = async {
+        let mut heard = client.notifications.lock().await;
+        while let Some(notification) = heard.next().await {
+            if notification.method == CONNECT_CHANGED_NOTIFICATION {
+                return serde_json::from_value(notification.params).ok();
+            }
+        }
+        None
+    };
+    Ok(tokio::time::timeout(LOOK_FOR, changed).await.ok().flatten().unwrap_or(known))
+}
+
 async fn act(client: &Client, cmd: Option<ConnectCmd>, json: bool) -> Result<()> {
     let Some(cmd) = cmd else {
         let status = sign_in(client).await?;
@@ -59,7 +81,7 @@ async fn act(client: &Client, cmd: Option<ConnectCmd>, json: bool) -> Result<()>
     };
     let done = match cmd {
         ConnectCmd::Status => {
-            let status = status(client).await?;
+            let status = fresh(client).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&status)?)
             } else {
@@ -68,7 +90,7 @@ async fn act(client: &Client, cmd: Option<ConnectCmd>, json: bool) -> Result<()>
             return Ok(());
         }
         ConnectCmd::Devices => {
-            let status = status(client).await?;
+            let status = fresh(client).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "devices": status.devices, "waiting": status.waiting }))?);
             } else {
@@ -77,13 +99,13 @@ async fn act(client: &Client, cmd: Option<ConnectCmd>, json: bool) -> Result<()>
             return Ok(());
         }
         ConnectCmd::Allow { code } => {
-            let status = status(client).await?;
+            let status = fresh(client).await?;
             let waiting = by_code(&status.waiting, &code)?;
             client.call::<ConnectDecide>(ConnectDecideParams { device_id: waiting.device_id.clone(), allow: true }).await?;
             format!("{} can connect to your computers now.", waiting.name)
         }
         ConnectCmd::Remove { name } => {
-            let status = status(client).await?;
+            let status = fresh(client).await?;
             let (kind, id, name) = resolve(&status, &name)?;
             client.call::<ConnectRemove>(ConnectRemoveParams { kind, id }).await?;
             format!("Removed {name}. It can't connect to your computers any more.")
@@ -168,6 +190,9 @@ fn resolve(status: &ConnectStatus, key: &str) -> Result<(ConnectKind, String, St
     ] {
         match matches.as_slice() {
             [] => {}
+            [(ConnectKind::Machine, id, _)] if status.machines.iter().any(|machine| machine.this_machine && machine.id == **id) => {
+                bail!("{key} is this computer. Run kybern connect sign-out to take it off the account.")
+            }
             [(kind, id, name)] => return Ok((*kind, id.to_string(), name.to_string())),
             _ => bail!("More than one is named \"{key}\". Use its id from kybern connect status --json."),
         }
@@ -250,7 +275,9 @@ mod tests {
     #[test]
     fn a_name_that_two_have_is_never_guessed() {
         let status = account();
-        assert_eq!(resolve(&status, "studio").unwrap(), (ConnectKind::Machine, "m1".into(), "Studio".into()));
+        assert!(resolve(&status, "studio").unwrap_err().to_string().contains("sign-out"), "this computer isn't removed by its name");
+        assert!(resolve(&status, "m1").unwrap_err().to_string().contains("sign-out"));
+        assert_eq!(resolve(&status, "m2").unwrap(), (ConnectKind::Machine, "m2".into(), "Pixel".into()));
         assert!(resolve(&status, "pixel").unwrap_err().to_string().starts_with("More than one"));
         assert_eq!(resolve(&status, "d1").unwrap(), (ConnectKind::Device, "d1".into(), "Pixel".into()));
         assert!(resolve(&status, "tablet").is_err());

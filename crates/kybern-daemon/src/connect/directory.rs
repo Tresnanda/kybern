@@ -127,7 +127,11 @@ impl Directory {
 
 pub fn account(raw: &Value) -> Result<ConnectAccount, &'static str> {
     let account: ConnectAccount = serde_json::from_value(raw.clone()).map_err(|_| "no account")?;
-    if account.id.is_empty() || account.id.len() > 20 || !account.id.bytes().all(|byte| byte.is_ascii_digit()) {
+    if account.id.len() > 16
+        || account.id.starts_with('0')
+        || account.id.is_empty()
+        || !account.id.bytes().all(|byte| byte.is_ascii_digit())
+    {
         return Err("an account id that isn't a number");
     }
     Ok(ConnectAccount { id: account.id, login: clean_name(&account.login, "GitHub") })
@@ -168,7 +172,8 @@ pub fn read(raw: &Value, known_key: impl Fn(&str) -> Option<String>) -> Result<D
                 unreadable.push(id.to_string());
                 continue;
             };
-            if entries.iter().any(|other| other.kind == kind && other.id == entry.id) {
+            // Machines and devices share one set of ids.
+            if entries.iter().any(|other| other.id == entry.id) {
                 return Err("an id that is listed twice");
             }
             entries.push(entry);
@@ -286,6 +291,7 @@ mod tests {
     fn nonsense_is_refused_whole() {
         assert!(read(&json!(null), nobody).is_err());
         assert!(read(&listing(vec![], vec![device("d1", 1), device("d1", 2)]), nobody).is_err());
+        assert!(read(&listing(vec![machine(&MachineKeys::generate(), "d1", [7; 32])], vec![device("d1", 1)]), nobody).is_err());
         assert!(read(&listing(vec![], (0..300).map(|n| device(&format!("d{n}"), 1)).collect()), nobody).is_err());
         let mut odd = listing(vec![], vec![]);
         odd["account"]["id"] = json!("42.evil");

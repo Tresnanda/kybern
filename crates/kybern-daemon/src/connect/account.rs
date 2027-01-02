@@ -44,22 +44,24 @@ use crate::state::AppState;
 pub(super) const TARGET: &str = "kybern::connect";
 
 /// Where the service is when nothing says otherwise.
-const SERVICE: &str = "https://connect.kybern.treshnanda.tech";
-/// Names another address when the service moves. Asked once a day at most, and only by a machine that uses Connect.
-const SERVICE_FILE: &str = "https://kybern.treshnanda.tech/connect.json";
+const SERVICE: &str = "https://connect.usekybern.dev";
 const SERVICE_ENV: &str = "KYBERN_CONNECT_URL";
-/// The page a QR code opens. Everything after `#` stays in the browser.
-const INVITE_PAGE: &str = "https://kybern.treshnanda.tech/connect";
+/// The service's page a QR code opens. Everything after `#` stays in the browser.
+const INVITE_PAGE: &str = "/c";
 
 const KEY_FILE: &str = "connect.key";
 const SAVED: &str = "connect.account.v1";
 const KEEP: &str = "connect.keep.v1";
-const SERVICE_KNOWN: &str = "connect.service.v1";
 
 /// How long a code for approval stays the same, and how long a "no" counts.
 const WAITING_FOR: Duration = Duration::from_secs(10 * 60);
 const INVITE_FOR: Duration = Duration::from_secs(5 * 60);
+/// How long a canceled sign-in waits for the service's last word.
+const LAST_WORD: Duration = Duration::from_secs(5);
 const LONGEST_SIGN_IN: Duration = Duration::from_secs(15 * 60);
+/// How old the list may be when somebody looks at it. Without the link nobody tells this machine what changed.
+const LIST_FRESH: Duration = Duration::from_secs(60);
+const LIST_FRESH_UNLINKED: Duration = Duration::from_secs(3);
 const MAX_WAITING: usize = 64;
 const MAX_INVITES: usize = 8;
 const MAX_JOINED: usize = 20;
@@ -156,17 +158,13 @@ struct Keep {
     approval_seen: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct ServiceKnown {
-    service: Option<String>,
-    asked_at: Option<DateTime<Utc>>,
-}
-
 struct SignIn {
     login: Login,
     service: String,
     key: [u8; 32],
     task: Option<tokio::task::AbortHandle>,
+    /// Given up here. What the service says last still counts: the browser may have been faster.
+    canceled: bool,
 }
 
 struct Waiting {
@@ -203,6 +201,8 @@ struct Inner {
     problem: Option<Problem>,
     told: Option<ConnectStatus>,
     leave_again: Option<DateTime<Utc>>,
+    /// When the list was last asked for.
+    looked_at: Option<DateTime<Utc>>,
 }
 
 pub struct Connect {
@@ -285,7 +285,7 @@ pub fn problem_for(code: &str, now: DateTime<Utc>) -> Problem {
     let limit = || ProblemAction::retry("Try again").with_params(json!({ "at": starts }));
     let keeps = "Your threads keep running, and your devices still connect on the same network.";
     let (kind, title, hint) = match code {
-        "offline" => (
+        "offline" | "unavailable" => (
             Kind::ConnectOffline,
             "Kybern Connect can't be reached",
             "Check your connection. Kybern keeps trying, and your threads keep running.".into(),
@@ -319,6 +319,14 @@ pub fn problem_for(code: &str, now: DateTime<Utc>) -> Problem {
             "Your account already lists this computer with another key",
             "Remove it from Kybern Connect on another device, then sign in again.".into(),
         ),
+        "clock" => (
+            Kind::Internal,
+            "This computer's clock is wrong",
+            "Turn on automatic date and time in its settings, then try again. Your threads are safe.".into(),
+        ),
+        "key_not_saved" => {
+            (Kind::Internal, "Kybern couldn't save its key on this computer", "Check that the disk isn't full, then sign in again.".into())
+        }
         "rate_limited" => (Kind::Conflict, "Too many tries in a short time", "Wait a minute, then try again.".into()),
         "used" => (Kind::Conflict, "This link was used already", "Make a new one and try again.".into()),
         _ => (
@@ -430,6 +438,7 @@ impl Connect {
                 problem: None,
                 told: None,
                 leave_again: None,
+                looked_at: None,
             }),
             api: Api::default(),
             store: store.clone(),
@@ -771,14 +780,14 @@ pub fn status(state: &AppState) -> ConnectStatus {
     let now = connect.now();
     let inner = connect.lock();
     let mut status = ConnectStatus { require_approval, allowed, ..Default::default() };
-    status.sign_in = inner.sign_in.as_ref().map(|pending| ConnectSignIn {
+    status.sign_in = inner.sign_in.as_ref().filter(|pending| !pending.canceled).map(|pending| ConnectSignIn {
         url: pending.login.url.clone(),
         code: pending.login.code.clone(),
         expires_at: pending.login.expires_at,
     });
     status.state = match (&inner.saved, inner.link) {
         _ if !allowed => ConnectState::Off,
-        (None, _) if inner.sign_in.is_some() => ConnectState::SigningIn,
+        (None, _) if status.sign_in.is_some() => ConnectState::SigningIn,
         (None, _) => ConnectState::SignedOut,
         (Some(_), LinkState::Online) => ConnectState::Online,
         (Some(_), LinkState::Stopped { .. }) => ConnectState::Stopped,
@@ -904,6 +913,36 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
     true
 }
 
+/// Somebody looks at the list. The service sends it when somebody joins or leaves, and not when one comes online, so an old
+/// one is asked for again; what is different arrives as `connect.changed`.
+fn look_again(state: &AppState) {
+    let connect = &state.connect;
+    if !usable(state) {
+        return;
+    }
+    let Some(signed_in) = connect.signed_in(state) else { return };
+    {
+        let mut inner = connect.lock();
+        let now = connect.now();
+        let fresh = if inner.link == LinkState::Online { LIST_FRESH } else { LIST_FRESH_UNLINKED };
+        if inner.looked_at.is_some_and(|at| after(at, fresh) > now && at <= now) {
+            return;
+        }
+        inner.looked_at = Some(now);
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        match state.connect.api.directory(&signed_in.caller()).await {
+            Ok(directory) => {
+                apply(&state, &directory).await;
+            }
+            Err(error) => {
+                state.ticket_failed(error);
+            }
+        }
+    });
+}
+
 // ---- signing in ----
 
 async fn own_name(state: &AppState) -> String {
@@ -916,26 +955,10 @@ async fn own_name(state: &AppState) -> String {
     directory::clean_name(&name, "Computer")
 }
 
-/// The service's address for a new sign-in.
-async fn service(connect: &Connect) -> String {
-    if let Some(fixed) = connect.fixed_service.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() {
-        return fixed;
-    }
-    ask_for_service(connect).await.unwrap_or_else(|| SERVICE.to_string())
-}
-
-/// The address `connect.json` names, asked at most once a day. `None` when it never named one.
-async fn ask_for_service(connect: &Connect) -> Option<String> {
-    let mut known: ServiceKnown = read_meta(&connect.store, SERVICE_KNOWN).unwrap_or_default();
-    let now = connect.now();
-    if known.asked_at.is_none_or(|at| after(at, DAY) <= now || at > now) {
-        known.asked_at = Some(now);
-        if let Ok(service) = connect.api.published(SERVICE_FILE).await {
-            known.service = Some(service);
-        }
-        write_meta(&connect.store, SERVICE_KNOWN, &known);
-    }
-    known.service.and_then(|address| super::api::base(&address, false))
+/// The service's address for a new sign-in. A machine that signed in keeps the one it signed in at.
+fn service(connect: &Connect) -> String {
+    let fixed = connect.fixed_service.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    fixed.unwrap_or_else(|| SERVICE.to_string())
 }
 
 fn identity(state: &AppState) -> Result<(String, Arc<MachineKeys>), RpcError> {
@@ -960,7 +983,7 @@ pub async fn sign_in(state: &AppState) -> Result<ConnectSignIn, RpcError> {
             let title = format!("This computer is signed in as {} already", saved.account.login);
             return Err(refusal(simple(ProblemKind::Conflict, &title, "Sign out first to use another account.")));
         }
-        if let Some(pending) = inner.sign_in.as_ref().filter(|pending| pending.login.expires_at > connect.now()) {
+        if let Some(pending) = inner.sign_in.as_ref().filter(|pending| !pending.canceled && pending.login.expires_at > connect.now()) {
             let login = &pending.login;
             return Ok(ConnectSignIn { url: login.url.clone(), code: login.code.clone(), expires_at: login.expires_at });
         }
@@ -968,7 +991,7 @@ pub async fn sign_in(state: &AppState) -> Result<ConnectSignIn, RpcError> {
     let (machine_id, keys) = identity(state)?;
     let mut key = [0u8; 32];
     rand::rng().fill(&mut key);
-    let service = service(connect).await;
+    let service = service(connect);
     let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public(&key));
     let mut login = connect.api.login(&service, &join).await.map_err(|error| refusal(problem_for(&error.code, connect.now())))?;
     login.expires_at = login.expires_at.min(after(connect.now(), LONGEST_SIGN_IN));
@@ -978,7 +1001,7 @@ pub async fn sign_in(state: &AppState) -> Result<ConnectSignIn, RpcError> {
     {
         let mut inner = connect.lock();
         inner.problem = None;
-        inner.sign_in = Some(SignIn { login: login.clone(), service: service.clone(), key, task: None });
+        inner.sign_in = Some(SignIn { login: login.clone(), service: service.clone(), key, task: None, canceled: false });
     }
     let waiting = state.clone();
     let task = tokio::spawn(async move { wait_for_browser(&waiting, &service, &login).await });
@@ -1001,7 +1024,7 @@ async fn wait_for_browser(state: &AppState, service: &str, login: &Login) {
             Ok(Ok(LoginEnd::Done(joined))) => break Ok(joined),
             Ok(Ok(LoginEnd::Failed(error))) => break Err(error),
             // The socket ended; the sign-in goes on without it.
-            Ok(Err(error)) if error.code == "offline" => {
+            Ok(Err(error)) if matches!(error.code.as_str(), "offline" | "unavailable" | "rate_limited") => {
                 tokio::select! {
                     _ = state.shutdown.cancelled() => return,
                     _ = tokio::time::sleep(pause.min(left)) => pause = (pause * 2).min(Duration::from_secs(15)),
@@ -1025,12 +1048,15 @@ async fn wait_for_browser(state: &AppState, service: &str, login: &Login) {
         Ok(joined) => complete(state, &pending.service, pending.key, joined, true).await,
         Err(error) => Err(error),
     };
-    if let Err(error) = end {
+    if let Err(error) = end
+        && !pending.canceled
+    {
         tracing::info!(target: TARGET, code = %error.code, "the sign-in ended without an account");
         // The login itself is gone when the service doesn't know it any more.
         let code = if error.code == "not_found" { "expired" } else { &error.code };
         connect.lock().problem = Some(problem_for(code, connect.now()));
     }
+    connect.bump();
     connect.announce(state);
 }
 
@@ -1053,6 +1079,10 @@ async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined
         keys::platform_protector().protect(&key).and_then(|stored| keys::write_private_file(&connect.network_dir, KEY_FILE, &stored));
     if let Err(error) = stored {
         tracing::error!(target: TARGET, %error, "could not save the Connect key");
+        // The account lists a machine that can't use it: take it off again.
+        let mut inner = connect.lock();
+        inner.keep.leaving.push(Leaving { service: service.to_string(), account: account.id.clone(), machine_id: machine_id.clone() });
+        connect.save_keep(&inner);
         return Err(ConnectError::new("key_not_saved"));
     }
     {
@@ -1094,15 +1124,27 @@ async fn complete(state: &AppState, service: &str, key: [u8; 32], joined: Joined
 /// `connect.sign_in.cancel`.
 pub async fn cancel_sign_in(state: &AppState) {
     let connect = &state.connect;
-    let _one = connect.one.lock().await;
-    let Some((login, service)) = connect.lock().sign_in.as_ref().map(|pending| (pending.login.clone(), pending.service.clone())) else {
-        return;
+    let mut ends = connect.decided.subscribe();
+    let (login, told) = {
+        let _one = connect.one.lock().await;
+        let pending = connect.lock().sign_in.as_mut().map(|pending| {
+            pending.canceled = true;
+            (pending.login.clone(), pending.service.clone())
+        });
+        let Some((login, service)) = pending else { return };
+        let told = connect.api.cancel_login(&service, &login).await.is_ok();
+        (login, told)
     };
-    // The browser was faster: the sign-in counts, and its end is on the way.
-    if connect.api.cancel_login(&service, &login).await.is_err_and(|error| error.code == "used") {
-        return;
+    connect.announce(state);
+    // The service ends the wait, either with this or, when the browser was faster, with the account.
+    let open = || connect.lock().sign_in.as_ref().is_some_and(|pending| pending.login.id == login.id);
+    if told {
+        let ended = async { while open() && ends.changed().await.is_ok() {} };
+        let _ = tokio::time::timeout(LAST_WORD, ended).await;
     }
-    drop_sign_in(connect);
+    if open() {
+        drop_sign_in(connect);
+    }
     connect.announce(state);
 }
 
@@ -1155,8 +1197,8 @@ fn lost(state: &AppState) {
 /// `connect.sign_out`. It always works here; the service hears of it as soon as it can be reached.
 pub async fn sign_out(state: &AppState) {
     let connect = &state.connect;
+    cancel_sign_in(state).await;
     let _one = connect.one.lock().await;
-    drop_sign_in(connect);
     let Some(signed_in) = connect.signed_in(state) else {
         connect.lock().problem = None;
         connect.announce(state);
@@ -1216,7 +1258,7 @@ async fn invite(state: &AppState) -> Result<ConnectInviteResult, RpcError> {
         }
         inner.invites.push(InviteSecret { hash: Sha256::digest(secret.as_bytes()).into(), expires_at });
     }
-    Ok(ConnectInviteResult { url: format!("{INVITE_PAGE}#{}", URL_SAFE_NO_PAD.encode(link.to_string())), expires_at })
+    Ok(ConnectInviteResult { url: format!("{}{INVITE_PAGE}#{}", signed_in.service, URL_SAFE_NO_PAD.encode(link.to_string())), expires_at })
 }
 
 /// `connect.remove`. It can't get in any more from this moment, on any machine, also when the service can't be told.
@@ -1274,10 +1316,9 @@ fn decide(state: &AppState, params: ConnectDecideParams) -> Result<(), RpcError>
     };
     let pass = {
         let mut inner = connect.lock();
-        let asking: Vec<PeerId> = inner.waiting.keys().filter(|peer| peer.id == params.device_id).cloned().collect();
-        // A machine and a device with the same id: what the person saw isn't clear, so neither gets in.
-        let [peer] = asking.as_slice() else { return Err(gone()) };
-        let pass = inner.waiting.remove(peer).ok_or_else(gone)?.pass;
+        // Everything on an account has an id of its own.
+        let peer = inner.waiting.keys().find(|peer| peer.id == params.device_id).cloned().ok_or_else(gone)?;
+        let pass = inner.waiting.remove(&peer).ok_or_else(gone)?.pass;
         if !params.allow {
             inner.denied.insert(pass.clone(), after(connect.now(), WAITING_FOR));
         }
@@ -1304,9 +1345,6 @@ fn set(state: &AppState, params: ConnectSetParams) -> Result<(), RpcError> {
         follow_register(state);
     }
     if next.allowed != before.allowed {
-        if !next.allowed {
-            drop_sign_in(connect);
-        }
         connect.with_link(|link| link.refresh());
     }
     if !params.seen.is_empty() {
@@ -1468,7 +1506,7 @@ pub async fn take_offer(state: &AppState, from: &str, params: PeerConnectOfferPa
     let plain = crate::secret_store::open(&keys, &offer_context(from, &machine_id), &sealed).map_err(|_| bad())?;
     let offer: Offer = serde_json::from_slice(&plain).map_err(|_| bad())?;
     let local = connect.fixed_service.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some();
-    let service = super::api::base(&offer.service, local).filter(|_| offer.invite.len() <= 512).ok_or_else(bad)?;
+    let service = super::api::base(&offer.service, local).filter(|_| offer.invite.len() <= 2048).ok_or_else(bad)?;
     let mut key = [0u8; 32];
     rand::rng().fill(&mut key);
     let join = Join::machine(&keys, &machine_id, &own_name(state).await, &public(&key));
@@ -1577,7 +1615,6 @@ pub async fn tick(state: &AppState) -> Duration {
             next = next.min(again);
         }
         keep_name(state).await;
-        keep_service(state).await;
         if let Some(again) = connect.lock().offered.values().filter(|again| **again > now).min() {
             next = next.min(*again);
         }
@@ -1641,28 +1678,6 @@ async fn keep_name(state: &AppState) {
     connect.save(&inner);
 }
 
-/// Follow the service to another address, when `connect.json` names one.
-async fn keep_service(state: &AppState) {
-    let connect = &state.connect;
-    let fixed = connect.fixed_service.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some();
-    if fixed || connect.lock().saved.is_none() {
-        return;
-    }
-    let Some(service) = ask_for_service(connect).await else { return };
-    let moved = {
-        let mut inner = connect.lock();
-        let moved = inner.saved.as_mut().filter(|saved| saved.service != service).map(|saved| saved.service = service).is_some();
-        if moved {
-            connect.save(&inner);
-        }
-        moved
-    };
-    if moved {
-        tracing::info!(target: TARGET, "the service has another address now");
-        connect.with_link(|link| link.refresh());
-    }
-}
-
 // ---- the seam to the channel ----
 
 /// One open request that waits for a person. While there is one, its code stays as it is.
@@ -1698,7 +1713,7 @@ impl AppState {
     fn ticket_failed(&self, error: ConnectError) -> ConnectError {
         match error.code.as_str() {
             "unauthorized" => lost(self),
-            "offline" | "person_limit" | "service_limit" | "relay_off" => {
+            "offline" | "unavailable" | "clock" | "person_limit" | "service_limit" | "relay_off" => {
                 self.connect.lock().problem = Some(problem_for(&error.code, self.connect.now()));
                 self.connect.announce(self);
             }
@@ -1820,7 +1835,10 @@ pub fn is_method(method: &str) -> bool {
 pub async fn answer(state: &AppState, method: &str, params: Value) -> Result<Value, RpcError> {
     use crate::rpc::{ok, parse};
     match method {
-        ConnectStatusMethod::NAME => ok(status(state)),
+        ConnectStatusMethod::NAME => {
+            look_again(state);
+            ok(status(state))
+        }
         ConnectSignInStart::NAME => ok(sign_in(state).await?),
         ConnectSignInCancel::NAME => {
             cancel_sign_in(state).await;
@@ -1840,7 +1858,11 @@ pub async fn answer(state: &AppState, method: &str, params: Value) -> Result<Val
             ok(Empty {})
         }
         ConnectSet::NAME => {
-            set(state, parse(params)?)?;
+            let params: ConnectSetParams = parse(params)?;
+            if params.allowed == Some(false) {
+                cancel_sign_in(state).await;
+            }
+            set(state, params)?;
             ok(Empty {})
         }
         ConnectAccountDelete::NAME => {
