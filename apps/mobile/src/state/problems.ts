@@ -16,7 +16,7 @@ import type { IconName } from "../ui/icons.ts";
 export type ProblemTone = "info" | "warning" | "danger" | "neutral";
 
 /** What the phone itself can do about a problem. A fix that runs on the computer is words, not a button. */
-export type ProblemActionId = "retry" | "open_machines" | typeof CONNECT_SIGN_IN_ACTION | typeof CONNECT_SETTINGS_ACTION;
+export type ProblemActionId = "retry" | "open_machines" | "scan_code" | typeof CONNECT_SIGN_IN_ACTION | typeof CONNECT_SETTINGS_ACTION;
 
 export interface ProblemButton {
   id: ProblemActionId;
@@ -186,8 +186,9 @@ export function machineConnectProblem(error: MachineError | undefined, machine: 
     case "connect_removed": return as("removed");
     case "waiting_for_approval":
       return { kind: "waiting_for_approval", subject: CONNECT_SUBJECT, ...problemLook("waiting_for_approval"), title: `Allow this phone on ${machine}`, body: error.approvalCode ? `Open Kybern there and check that it shows ${error.approvalCode}.` : "Open Kybern there and check that it shows the same code.", actions: [], detail: "" };
+    // Its no counts for 10 minutes; the secret in its code gets past it.
     case "approval_refused":
-      return { kind: "permission", subject: CONNECT_SUBJECT, ...problemLook("permission"), title: `${machine} didn't allow this phone`, body: "Ask again, then choose Allow there.", actions: [{ id: "retry", label: "Ask again" }], detail: "" };
+      return { kind: "permission", subject: CONNECT_SUBJECT, ...problemLook("permission"), title: `${machine} didn't allow this phone`, body: "Scan the code it shows in Settings to connect now, or ask again in 10 minutes.", actions: [{ id: "scan_code", label: "Scan QR code" }, { id: "retry", label: "Ask again" }], detail: "" };
     default: return undefined;
   }
 }

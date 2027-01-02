@@ -1,12 +1,12 @@
 // What Home shows until a computer lets this phone in (`firstScreenModel.ts`).
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { connectProblemFor, useConnectDirectory, watchForComputer } from "../../state/connectAccount";
 import type { ProblemModel } from "../../state/problems";
 import { connect, getState, machineHub, phoneConnect } from "../../state/runtime";
 import { Button, T } from "../../ui/primitives";
-import { showProblemToast } from "../../ui/Problem";
+import { fixPress, showProblemToast } from "../../ui/Problem";
 import { useTheme } from "../../ui/theme";
 import type { FirstScreen } from "./firstScreenModel";
 import { GitHubButton, SignInSteps } from "./SignIn";
@@ -43,11 +43,10 @@ const Blocked = ({ problem, fix }: { problem: ProblemModel; fix: ReactNode }) =>
   </ProblemStage>
 );
 function Fix({ problem }: { problem: ProblemModel }) {
-  const [action] = problem.actions;
-  const settings = action?.id === "connect_settings";
+  const action = problem.actions[0] ?? { id: "retry", label: "Try again" };
   return (
-    <Button role="prominent" onPress={settings ? () => router.push({ pathname: "/settings-detail", params: { category: "connect" } }) : tryAgain}>
-      {action?.label ?? "Try again"}
+    <Button role="prominent" onPress={fixPress(action.id, tryAgain, useRouter())}>
+      {action.label}
     </Button>
   );
 }

@@ -6,6 +6,7 @@ import { CONNECT_SERVICE } from "../../../../packages/kybern-client/src/connect/
 import type { SignIn } from "../../../../packages/kybern-client/src/connect/connect";
 import { parseConnectLink, type ConnectLink } from "../../../../packages/kybern-client/src/connect/link";
 import type { Directory } from "../../../../packages/kybern-client/src/connect/service";
+import type { MachineErrorCode } from "../../../../packages/kybern-client/src/machines";
 import { connectStepProblem, type ConnectStep, type ProblemModel } from "./problems";
 import { getState, machineHub, phoneConnect, subscribeApp } from "./runtime";
 
@@ -15,6 +16,9 @@ const SERVICE = process.env.EXPO_PUBLIC_KYBERN_CONNECT_URL || CONNECT_SERVICE;
 export const CONNECT_PAGE = `${SERVICE}/c`;
 /** The code is on screen for a moment before the browser covers it: the page asks whether the phone shows the same. */
 const READ_CODE_MS = 1_200;
+
+/** How long a link waits for the computer's answer. */
+const ANSWER_MS = 8_000;
 
 const store = <V>(initial: V) => {
   let value = initial;
@@ -115,6 +119,25 @@ export function handConnectLink(text: string, source: LinkSource): boolean {
 }
 export const useHandedLink = () => useSyncExternalStore(handed.subscribe, handed.get);
 
+/** What the computer says to this phone: right after a start it has not been asked yet. */
+function answer(machineId: string): Promise<MachineErrorCode | undefined> {
+  const set = machineHub().set;
+  const known = () => {
+    const connection = set.connection(machineId);
+    return connection?.status === "offline" && !connection.error ? undefined : { code: connection?.error?.code };
+  };
+  return new Promise((resolve) => {
+    const done = () => {
+      off();
+      clearTimeout(timer);
+      resolve(known()?.code);
+    };
+    const off = set.onChange(() => void (known() && done()));
+    const timer = setTimeout(done, ANSWER_MS);
+    if (known()) done();
+  });
+}
+
 /** What a link means for this phone. `elsewhere`: the computer is on another account than this phone. */
 export async function linkMeaning(link: ConnectLink): Promise<"join" | "here" | "elsewhere"> {
   await ready();
@@ -130,7 +153,7 @@ export async function linkMeaning(link: ConnectLink): Promise<"join" | "here" | 
   if (removed()) return "join";
   if (!listed()) return "elsewhere";
   // Its secret lets in a phone that waits for someone to allow it.
-  const waits = machineHub().set.connection(link.machineId)?.error?.code;
+  const waits = await answer(link.machineId);
   return waits === "waiting_for_approval" || waits === "approval_refused" ? "join" : "here";
 }
 

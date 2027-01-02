@@ -41,11 +41,12 @@ export interface Fix {
 
 const FIX_PAGE = {
   open_machines: "/machines",
+  scan_code: "/scan-pairing",
   connect_sign_in: "/sign-in",
   connect_settings: { pathname: "/settings-detail", params: { category: "connect" } },
 } as const;
 
-const fixPress = (id: ProblemActionId, onRetry: (() => void) | undefined, router: ReturnType<typeof useRouter>) => (id === "retry" ? onRetry! : () => router.push(FIX_PAGE[id]));
+export const fixPress = (id: ProblemActionId, onRetry: (() => void) | undefined, router: ReturnType<typeof useRouter>) => (id === "retry" ? onRetry! : () => router.push(FIX_PAGE[id]));
 
 /** The buttons the model names that this screen can run: retry needs an `onRetry`, the pages are always there. */
 function useFixes(problem: ProblemModel, onRetry?: () => void): Fix[] {
