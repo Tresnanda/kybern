@@ -21,7 +21,7 @@ import type { EventsSubscribeParams, MethodName, ParamsOf, ResultOf } from "./ty
 export type MachineClient = Pick<
   KybernClient,
   "connect" | "close" | "status" | "failure" | "info" | "endpoint" | "onStatus" | "onNotification" | "call" | "callRaw" | "fetch" | "request" | "openPage" | "subscribeEvents" | "checkConnection"
->;
+> & Partial<Pick<KybernClient, "showThreads" | "follows">>;
 
 /** The machine cannot be reached now. `cached` says whether its last lists are still available. */
 export class OfflineError extends ConnectionClosedError {
@@ -68,6 +68,8 @@ export class MachineClientProxy extends KybernClient {
   private readonly hooked = new Set<string>();
   private readonly routedIsCached: () => boolean;
   private readonly routedName: () => string;
+  /** The threads on screen, told to every connection that is attached (`showThreads`). */
+  private routedShown: readonly string[] | undefined;
   /** HTTP requests in flight on the attached connection; a route change aborts them. */
   private readonly requests = new Set<AbortController>();
   private id: string;
@@ -206,6 +208,15 @@ export class MachineClientProxy extends KybernClient {
     };
   }
 
+  override showThreads(ids: readonly string[]): void {
+    this.routedShown = [...ids];
+    this.inner?.showThreads?.(ids);
+  }
+  /** Changes with the route: over Kybern Connect only the threads on screen arrive in full. */
+  override follows(threadId: string): boolean {
+    return this.inner?.follows?.(threadId) ?? true;
+  }
+
   /** Whether a connection is attached. */
   get attached(): boolean {
     return this.inner !== undefined;
@@ -235,6 +246,7 @@ export class MachineClientProxy extends KybernClient {
     }
     this.detachInner.push(next.onStatus((status, detail) => this.emitStatus(status, detail)));
     for (const method of this.routedHandlers.keys()) this.hook(next, method);
+    if (this.routedShown) next.showThreads?.(this.routedShown);
     for (const sub of this.routedSubs) this.subscribeOn(next, sub);
     this.emitStatus(next.status);
   }

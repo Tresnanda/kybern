@@ -290,6 +290,7 @@ expression: names
 - approvals.respond
 - approvals.list
 - events.subscribe
+- events.follow
 - events.unsubscribe
 - events.range
 - network.cached_lists

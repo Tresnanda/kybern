@@ -11,6 +11,7 @@ can't read. The contract is [`docs/design/connect.md`](../../docs/design/connect
 | `src/login.ts` | One per sign-in, gone after ten minutes. |
 | `src/meter.ts` | One: the whole service's day. |
 | `local/` | The service on this computer, on the real runtime, and a pretend GitHub. |
+| `e2e/` | Everything between a phone and an agent, with real `kybernd` processes. |
 
 ## Run and test
 
@@ -25,6 +26,20 @@ pnpm test:asleep         # the same, with every object taken out of memory befor
 `node local/serve.mjs --port 0` picks a port and prints `{"url","github"}` when it is ready, for tests of other parts.
 Variables of the service can be set in its environment. `--lab` adds the routes under `/lab/` that the tests here use to
 set the clock (`POST /lab/set {"now": ms}`) and limits (`{"vars": {…}}`).
+
+## From end to end
+
+```sh
+cargo build -p kybern --bin kybernd      # or name one: KYBERND=/path/to/kybernd
+pnpm test:e2e                            # under half a minute
+node e2e/measure.mjs                     # messages a minute of the phone app, idle and at work
+```
+
+`e2e/connect.test.mjs` plays what a person does through the shared client's machine set: signing in, a scanned link, a
+network, coming home and leaving, removal, approval, a changed key and every limit. `e2e/messages.test.mjs` runs the phone
+app's own runtime and holds a budget for what it costs. Only GitHub, Tailscale and the agent (`e2e/agent.mjs`) are pretended.
+A tap in front of the service records all that reaches it. It needs Linux, where `127.x.0.n` are addresses of this computer.
+`E2E_KEEP=1` keeps the folder with the daemons' logs, `E2E_LOG=kybern=debug` makes them say more.
 
 ## Rules for a change
 

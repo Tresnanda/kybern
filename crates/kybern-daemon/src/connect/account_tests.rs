@@ -131,10 +131,10 @@ fn kind_of(error: &RpcError) -> ProblemKind {
 /// What a QR code made by this machine holds.
 pub(super) async fn scan(state: &AppState) -> Value {
     let link = call::<ConnectInvite>(state, Empty {}).await.unwrap().url;
-    let (page, secret) = link.split_once('#').unwrap();
-    let held: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(secret).unwrap()).unwrap();
-    assert_eq!(page, format!("{}/c", held["s"].as_str().unwrap()), "the page is the service's own");
-    held
+    let (page, held) = link.split_once("/c#").unwrap();
+    let [version, invite, secret, machine, key, name] = held.split(',').collect::<Vec<_>>().try_into().unwrap();
+    let text = |part: &str| String::from_utf8(URL_SAFE_NO_PAD.decode(part).unwrap()).unwrap();
+    json!({ "v": version, "s": page, "i": invite, "x": secret, "m": machine, "k": B64.encode(URL_SAFE_NO_PAD.decode(key).unwrap()), "n": text(name) })
 }
 
 // ---- signing in ----
@@ -337,12 +337,12 @@ async fn a_scanned_link_lets_one_device_in_within_five_minutes() {
     require_approval(state, true).await;
     let link = scan(state).await;
     assert_eq!(
-        (link["v"].as_u64(), link["s"].as_str(), link["m"].as_str()),
-        (Some(1), Some(service.url.as_str()), Some(node.id().as_str()))
+        (link["v"].as_str(), link["s"].as_str(), link["m"].as_str()),
+        (Some("1"), Some(service.url.as_str()), Some(node.id().as_str()))
     );
     assert_eq!(link["k"].as_str(), Some(node.membership().keys().signing_public_b64().as_str()));
     let secret = link["x"].as_str().unwrap();
-    assert_eq!(URL_SAFE_NO_PAD.decode(secret).unwrap().len(), 32);
+    assert_eq!(URL_SAFE_NO_PAD.decode(secret).unwrap().len(), 16);
 
     let (phone, thief) = (Phone::new("p1"), Phone::new("p2"));
     service.redeem_phone(link["i"].as_str().unwrap(), &phone).unwrap();

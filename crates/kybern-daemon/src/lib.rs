@@ -97,6 +97,7 @@ mod usage_summary;
 mod visuals;
 mod ws;
 mod ws_deflate;
+mod ws_follow;
 mod ws_lanes;
 
 use std::fs::OpenOptions;

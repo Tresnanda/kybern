@@ -10,7 +10,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures::{SinkExt, StreamExt};
-use kybern_protocol::methods::scope_for;
+use kybern_protocol::methods::{EventsFollowParams, EventsFollowResult, scope_for};
 use kybern_protocol::*;
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
@@ -20,7 +20,8 @@ use crate::auth::{Principal, PrincipalKind, authenticate, effective_scopes, prin
 use crate::network::peers::{self, Direction, FrameSink, PeerLink};
 use crate::network::session::GRANT_PREFIX;
 use crate::state::AppState;
-use crate::{ws_deflate, ws_lanes};
+use crate::ws_follow::{Delivery, Follow};
+use crate::{ws_deflate, ws_follow, ws_lanes};
 
 /// The address a request came from, when the listener records it (`into_make_service_with_connect_info`).
 /// Never rejects: tests that serve the router without connection info get `None`.
@@ -284,6 +285,15 @@ struct Subscription {
     floor_seq: EventSeq,
     /// Whether completed tool outputs should be included in the wire event.
     include_tool_output: bool,
+    /// Only these threads in full, and the lists' changes of all others.
+    follow: Option<Follow>,
+}
+
+/// Which events a replay sends.
+struct Replayed {
+    thread_id: Option<ThreadId>,
+    include_tool_output: bool,
+    follow: Option<Follow>,
 }
 
 /// A subscription whose thread has more than this many events after its `after_seq` answers a `gap_snapshot`
@@ -292,8 +302,8 @@ pub const GAP_SNAPSHOT_EVENTS: u32 = 128;
 /// Likewise for more than this many bytes of event payload after `after_seq`.
 pub const GAP_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
-/// Keeps `threads.get` after `events.subscribe` on one connection. Requests run as concurrent tasks, so a get
-/// sent right after a subscribe could read the event head before the subscribe fixed its own. The read loop
+/// Keeps `threads.get` after `events.subscribe` and `events.follow` on one connection. Requests run as concurrent tasks, so
+/// a get sent right after a subscribe could read the event head before the subscribe fixed its own. The read loop
 /// hands each subscribe a ticket (released once its head is read under `delivery`) and each get the number of
 /// tickets issued before it; the get waits until those are released, so its `as_of_seq` is at or after the
 /// head of every subscribe sent earlier on the socket.
@@ -330,7 +340,7 @@ impl SubscribeHeads {
     /// only runs for candidates.
     fn order(self: &Arc<Self>, text: &str) -> RequestOrder {
         use std::sync::atomic::Ordering;
-        if !text.contains("\"events.subscribe\"") && !text.contains("\"threads.get\"") {
+        if !["\"events.subscribe\"", "\"events.follow\"", "\"threads.get\""].iter().any(|method| text.contains(method)) {
             return RequestOrder::Unordered;
         }
         #[derive(serde::Deserialize)]
@@ -339,7 +349,7 @@ impl SubscribeHeads {
             method: Option<std::borrow::Cow<'a, str>>,
         }
         match serde_json::from_str::<Peek>(text).ok().and_then(|peek| peek.method).as_deref() {
-            Some("events.subscribe") => {
+            Some("events.subscribe" | "events.follow") => {
                 let ticket = self.issued.fetch_add(1, Ordering::SeqCst);
                 self.pending.send_modify(|pending| {
                     pending.insert(ticket);
@@ -370,9 +380,9 @@ pub struct ConnectionCtx {
 }
 
 impl ConnectionCtx {
-    pub async fn subscribe(&self, thread_id: Option<ThreadId>, head_seq: EventSeq, include_tool_output: bool) -> SubscriptionId {
+    async fn subscribe(&self, subscription: Subscription) -> SubscriptionId {
         let id = Uuid::now_v7();
-        self.subs.lock().await.insert(id, Subscription { thread_id, floor_seq: head_seq, include_tool_output });
+        self.subs.lock().await.insert(id, subscription);
         id
     }
 
@@ -410,7 +420,10 @@ impl ConnectionCtx {
         // The head is fixed: a `threads.get` sent after this subscribe may read now.
         drop(ticket);
         let include_tool_output = params.include_tool_output.unwrap_or(true);
-        let subscription_id = self.subscribe(params.thread_id, head_seq, include_tool_output).await;
+        let follow = params.follow.filter(|_| params.thread_id.is_none()).map(Follow::new);
+        let mut replayed = Replayed { thread_id: params.thread_id, include_tool_output, follow: follow.clone() };
+        let subscription_id =
+            self.subscribe(Subscription { thread_id: params.thread_id, floor_seq: head_seq, include_tool_output, follow }).await;
         let snapshot = match (params.thread_id, params.after_seq, params.gap_snapshot) {
             (Some(thread_id), Some(after), Some(get)) => gap_snapshot(state, thread_id, after, head_seq, get).await,
             _ => None,
@@ -421,7 +434,7 @@ impl ConnectionCtx {
             return;
         }
         if let Some(after) = replay_after
-            && self.replay(state, subscription_id, params.thread_id, after, head_seq, include_tool_output).await.is_err()
+            && self.replay(state, subscription_id, after, head_seq, &mut replayed).await.is_err()
         {
             let _ =
                 self.out.send(ServerFrame::Notification(RpcNotification::new("events.lagged", serde_json::json!({ "dropped": 0 })))).await;
@@ -429,6 +442,25 @@ impl ConnectionCtx {
         }
         let ready = kybern_protocol::EventsReadyNotification { subscription_id, head_seq };
         let _ = self.out.notify(kybern_protocol::EVENTS_READY_NOTIFICATION, ready).await;
+    }
+
+    /// `events.follow`: from the answered head on, these threads are sent in full.
+    async fn follow(&self, state: &AppState, request_id: RpcId, params: Value, ticket: Option<HeadTicket>) {
+        let _delivery = self.delivery.lock().await;
+        let answer = async {
+            let params: EventsFollowParams = serde_json::from_value(params).map_err(|e| RpcError::invalid_params(e.to_string()))?;
+            let head_seq = state.store.events_head_seq().map_err(|e| RpcError::internal(e.to_string()))?;
+            let mut subs = self.subs.lock().await;
+            let follow = subs.get_mut(&params.subscription_id).and_then(|sub| sub.follow.as_mut());
+            follow.ok_or_else(|| RpcError::invalid_params("This subscription doesn't follow single threads"))?.set(params.threads);
+            Ok::<_, RpcError>(EventsFollowResult { head_seq })
+        };
+        let response = match answer.await {
+            Ok(result) => RpcResponse::ok(request_id, serde_json::to_value(result).unwrap()),
+            Err(error) => RpcResponse::err(request_id, error.ensure_problem()),
+        };
+        drop(ticket);
+        let _ = self.out.send(ServerFrame::Response(response)).await;
     }
 
     /// Forward a terminal's output to this connection until it exits or is unsubscribed.
@@ -529,15 +561,15 @@ impl ConnectionCtx {
         self.terminal_subs.lock().await.insert(id, handle);
     }
 
-    pub async fn replay(
+    async fn replay(
         &self,
         state: &AppState,
         subscription_id: SubscriptionId,
-        thread_id: Option<ThreadId>,
         after: EventSeq,
         head: EventSeq,
-        include_tool_output: bool,
+        what: &mut Replayed,
     ) -> anyhow::Result<()> {
+        let (thread_id, include_tool_output) = (what.thread_id, what.include_tool_output);
         let mut cursor = after;
         while cursor < head {
             let store = state.store.clone();
@@ -557,6 +589,9 @@ impl ConnectionCtx {
                     return Ok(());
                 }
                 cursor = ev.seq;
+                if what.follow.as_mut().is_some_and(|follow| follow.delivery(&ev) == Delivery::No) {
+                    continue;
+                }
                 self.send_event(subscription_id, &ev, include_tool_output).await;
             }
         }
@@ -578,18 +613,47 @@ impl ConnectionCtx {
         let _ = self.out.notify(EVENT_NOTIFICATION, params).await;
     }
 
-    async fn deliver_live(&self, ev: &ThreadEvent) {
+    async fn deliver_live(self: &Arc<Self>, ev: &ThreadEvent) {
         let _delivery = self.delivery.lock().await;
-        let targets: Vec<(SubscriptionId, bool)> = {
-            let subs = self.subs.lock().await;
-            subs.iter()
-                .filter(|(_, s)| s.thread_id.is_none_or(|t| t == ev.thread_id) && ev.seq > s.floor_seq)
-                .map(|(id, s)| (*id, s.include_tool_output))
-                .collect()
-        };
-        for (id, include_tool_output) in targets {
-            self.send_event(id, ev, include_tool_output).await;
+        let mut targets: Vec<(SubscriptionId, bool, Vec<ThreadEvent>)> = Vec::new();
+        for (id, sub) in self.subs.lock().await.iter_mut() {
+            if sub.thread_id.is_some_and(|thread| thread != ev.thread_id) || ev.seq <= sub.floor_seq {
+                continue;
+            }
+            match sub.follow.as_mut().map(|follow| (follow.delivery(ev), follow)) {
+                Some((Delivery::No, _)) => {}
+                Some((Delivery::Soon, follow)) => {
+                    if follow.hold(ev) {
+                        self.release_later(*id);
+                    }
+                }
+                Some((Delivery::Now, follow)) => targets.push((*id, sub.include_tool_output, follow.take())),
+                None => targets.push((*id, sub.include_tool_output, Vec::new())),
+            }
         }
+        for (id, include_tool_output, held) in targets {
+            for event in held.iter().chain([ev]) {
+                self.send_event(id, event, include_tool_output).await;
+            }
+        }
+    }
+
+    /// Send what a subscription holds after [`ws_follow::HOLD`], unless it left earlier with something else.
+    fn release_later(self: &Arc<Self>, id: SubscriptionId) {
+        let ctx = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(ws_follow::HOLD).await;
+            let Some(ctx) = ctx.upgrade() else { return };
+            let _delivery = ctx.delivery.lock().await;
+            let held = {
+                let mut subs = ctx.subs.lock().await;
+                let Some(sub) = subs.get_mut(&id) else { return };
+                (sub.follow.as_mut().map(Follow::take).unwrap_or_default(), sub.include_tool_output)
+            };
+            for event in &held.0 {
+                ctx.send_event(id, event, held.1).await;
+            }
+        });
     }
 }
 
@@ -1366,9 +1430,12 @@ async fn handle_text(state: &AppState, ctx: &Arc<ConnectionCtx>, text: &str, ord
         }
         RequestOrder::Unordered => None,
     };
-    if req.method == "events.subscribe" && ctx.principal.has(Scope::OrchestrationRead) {
-        ctx.establish_subscription(state, req.id, req.params, ticket).await;
-        return;
+    if ctx.principal.has(Scope::OrchestrationRead) {
+        match req.method.as_str() {
+            "events.subscribe" => return ctx.establish_subscription(state, req.id, req.params, ticket).await,
+            "events.follow" => return ctx.follow(state, req.id, req.params, ticket).await,
+            _ => {}
+        }
     }
     drop(ticket);
     let result = match scope_for(&req.method) {

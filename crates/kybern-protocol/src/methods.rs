@@ -4878,6 +4878,11 @@ pub struct EventsSubscribeParams {
     /// through `head_seq` (its `thread_id` and `through_seq` are replaced). Older daemons ignore it and replay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_snapshot: Option<ThreadsGetParams>,
+    /// Without `thread_id`: every event of these threads, and of all others only what a list shows (rows, turns that
+    /// start and end, requests for the user). `events.follow` changes it. Daemons listing
+    /// [`crate::network::features::EVENTS_FOLLOW_V1`] read it; older ones send everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Vec<ThreadId>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EventsSubscribeResult {
@@ -4893,6 +4898,20 @@ pub struct EventsSubscribeResult {
     pub snapshot: Option<Box<ThreadsGetResult>>,
 }
 method!(EventsSubscribe, "events.subscribe", Some(Scope::OrchestrationRead), EventsSubscribeParams, EventsSubscribeResult);
+
+/// Replaces the threads a subscription made with `follow` sends in full. Nothing is replayed: a thread that is new here
+/// was heard in part until now, so read it with a `threads.get` sent after this call. That reads at or after `head_seq`,
+/// and every event after `head_seq` follows.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EventsFollowParams {
+    pub subscription_id: SubscriptionId,
+    pub threads: Vec<ThreadId>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EventsFollowResult {
+    pub head_seq: EventSeq,
+}
+method!(EventsFollow, "events.follow", Some(Scope::OrchestrationRead), EventsFollowParams, EventsFollowResult);
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EventsUnsubscribeParams {
@@ -7021,6 +7040,7 @@ registry!(
     ApprovalsRespond,
     ApprovalsList,
     EventsSubscribe,
+    EventsFollow,
     EventsUnsubscribe,
     EventsRange,
     NetworkCachedLists,

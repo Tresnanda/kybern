@@ -284,6 +284,7 @@ async fn a_large_gap_answers_with_a_snapshot_through_head_and_live_events_contin
             after_seq: Some(first.seq),
             include_tool_output: Some(false),
             gap_snapshot: Some(ThreadsGetParams { thread_id: thread.id, include_tool_output: Some(false), ..Default::default() }),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -352,6 +353,81 @@ async fn a_small_gap_still_replays_and_a_large_one_replays_without_gap_snapshot(
 }
 
 // ---- the subscribe-then-get order on one socket ----
+
+// ---- following single threads ----
+
+fn emitted(host: &Host, thread: &Thread, payload: EventPayload) -> EventSeq {
+    host.state.orchestrator.emit(thread.id, None, payload).unwrap().seq
+}
+
+fn spoken(host: &Host, thread: &Thread, text: &str) -> EventSeq {
+    emitted(host, thread, EventPayload::AssistantTextDelta { message_id: Uuid::nil(), origin: EventOrigin::Root, delta: text.into() })
+}
+
+fn renamed(host: &Host, thread: &Thread, title: &str) -> EventSeq {
+    emitted(host, thread, EventPayload::ThreadUpdated { thread: Thread { title: title.into(), ..thread.clone() } })
+}
+
+fn running_task(thread: &Thread) -> RuntimeTask {
+    let task = json!({
+        "id": "task", "thread_id": thread.id, "origin_turn_id": Uuid::nil(), "kind": "agent", "status": "running", "title": "Look around",
+        "started_at": chrono::Utc::now(), "updated_at": chrono::Utc::now(),
+    });
+    serde_json::from_value(task).unwrap()
+}
+
+fn seqs(events: &[ThreadEvent]) -> Vec<EventSeq> {
+    events.iter().map(|event| event.seq).collect()
+}
+
+#[tokio::test]
+async fn a_client_that_follows_one_thread_hears_it_whole_and_of_the_others_what_lists_show() {
+    let host = Host::start().await;
+    let (open, other) = (host.thread(), host.thread());
+    let client = host.client().await;
+    let follow = EventsSubscribeParams { follow: Some(vec![open.id]), ..Default::default() };
+    let subscribed = client.call::<EventsSubscribe>(follow.clone()).await.unwrap();
+
+    spoken(&host, &other, "not on screen");
+    let heard = spoken(&host, &open, "on screen");
+    // A change that can wait goes with the next thing that can't, in order, and only as it was last.
+    renamed(&host, &other, "First");
+    let last_title = renamed(&host, &other, "Second");
+    let gone = emitted(&host, &other, EventPayload::ThreadArchived);
+    assert_eq!(seqs(&events_until(&client, gone).await), [heard, last_title, gone]);
+
+    // Another thread is opened: from the answer on it is sent whole, and the one before is not.
+    let params = EventsFollowParams { subscription_id: subscribed.subscription_id, threads: vec![other.id] };
+    let answer = client.call::<EventsFollow>(params).await.unwrap();
+    assert_eq!(answer.head_seq, gone);
+    spoken(&host, &open, "left");
+    let now_open = spoken(&host, &other, "opened");
+    assert_eq!(seqs(&events_until(&client, now_open).await), [now_open]);
+
+    // An agent's task counts once, whatever it does until it ends.
+    let mut task = running_task(&open);
+    let started = emitted(&host, &open, EventPayload::RuntimeTaskStarted { task: task.clone() });
+    task.last_tool_name = Some("Read".into());
+    emitted(&host, &open, EventPayload::RuntimeTaskUpdated { task: task.clone() });
+    task.status = RuntimeTaskStatus::Completed;
+    let ended = emitted(&host, &open, EventPayload::RuntimeTaskCompleted { task });
+    assert_eq!(seqs(&events_until(&client, ended).await), [started, ended]);
+
+    // A change that nothing else takes along comes by itself.
+    let alone = renamed(&host, &open, "Third");
+    assert_eq!(seqs(&events_until(&client, alone).await), [alone]);
+
+    // A client that was away gets the same selection of what it missed.
+    let back = host.client().await;
+    back.call::<EventsSubscribe>(EventsSubscribeParams { after_seq: Some(0), ..follow }).await.unwrap();
+    let missed = seqs(&events_until(&back, alone).await);
+    assert!(missed.contains(&heard) && missed.contains(&gone) && !missed.contains(&now_open), "{missed:?}");
+
+    // A subscription to everything, or to one thread, can't be narrowed.
+    let whole = client.call::<EventsSubscribe>(Default::default()).await.unwrap();
+    let params = EventsFollowParams { subscription_id: whole.subscription_id, threads: vec![] };
+    assert!(client.call::<EventsFollow>(params).await.is_err());
+}
 
 #[tokio::test]
 async fn threads_get_sent_after_events_subscribe_reads_at_or_after_its_head() {

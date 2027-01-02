@@ -2,13 +2,11 @@
 // cancellable at any point.
 import { concat, fromUtf8, utf8 } from "./bytes.ts";
 import { MAX_BODY_PIECE, MAX_STREAMS, type Channel, type ChannelStream, type HeadFrame } from "./channel.ts";
-import { ConnectError } from "./errors.ts";
+import { ConnectError, fileTooBig } from "./errors.ts";
 
 export const MAX_BODY = 25 * 1024 * 1024;
 /** Streams kept free for the machine's own WebSocket while many pictures load. */
 const RESERVED = 4;
-
-const tooBig = () => new ConnectError("file_too_big", "Files over 25 MB cannot go through Kybern Connect");
 
 /** What callers use of a `Response`, and `chunks` for writing a body to a file as it arrives. */
 export class ConnectResponse {
@@ -74,7 +72,7 @@ async function bodyBytes(body: RequestInit["body"]): Promise<Uint8Array> {
   if (body instanceof ArrayBuffer) return new Uint8Array(body);
   if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   if (typeof Blob !== "undefined" && body instanceof Blob) {
-    if (body.size > MAX_BODY) throw tooBig();
+    if (body.size > MAX_BODY) throw fileTooBig();
     return new Uint8Array(await body.arrayBuffer());
   }
   throw new TypeError("This kind of request body cannot go through Kybern Connect");
@@ -87,7 +85,7 @@ export async function channelFetch(channel: Channel, path: string, init: Request
   if (signal?.aborted) throw cancelled();
   const method = (init.method ?? "GET").toUpperCase();
   const body = await bodyBytes(init.body);
-  if (body.length > MAX_BODY) throw tooBig();
+  if (body.length > MAX_BODY) throw fileTooBig();
   // Checked again after each wait: another request may have been quicker.
   while (!channel.closed && channel.openStreams >= MAX_STREAMS - RESERVED) await channel.slot(MAX_STREAMS - RESERVED);
   if (signal?.aborted) throw cancelled();
@@ -118,13 +116,13 @@ export async function channelFetch(channel: Channel, path: string, init: Request
     {
       onHead: (value) => {
         const length = Number(value.headers.find(([name]) => name.toLowerCase() === "content-length")?.[1]);
-        if (length > MAX_BODY) fail(tooBig(), "too_big");
+        if (length > MAX_BODY) fail(fileTooBig(), "too_big");
         else resolveHead(value);
       },
       onBinary: (piece) => {
         received += piece.length;
         if (received > MAX_BODY) {
-          fail(tooBig(), "too_big");
+          fail(fileTooBig(), "too_big");
           return;
         }
         // A copy, so a small piece does not keep the whole message it came in.
@@ -139,7 +137,7 @@ export async function channelFetch(channel: Channel, path: string, init: Request
         stream?.end();
         wake?.();
       },
-      onReset: (code) => fail(code === "too_big" ? tooBig() : new ConnectError("channel_closed", `The request was interrupted (${code})`)),
+      onReset: (code) => fail(code === "too_big" ? fileTooBig() : new ConnectError("channel_closed", `The request was interrupted (${code})`)),
     },
   );
   if (!stream) throw new ConnectError("channel_closed", "The connection closed before the request was sent");

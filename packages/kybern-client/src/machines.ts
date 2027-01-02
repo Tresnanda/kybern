@@ -266,6 +266,7 @@ export function connectClient(
       http,
       opensEarly: true,
       heartbeatMs: CONNECT_HEARTBEAT_MS,
+      onlyShown: true,
       createSocket: () => connect.socket(`${route.url}/ws`, token, { ...http.headers, ...authorization }),
       fetch: (url, init) => connect.fetch(url, init),
       pageRelay: () => Promise.reject(new Error(`Previews of ${record.name} need a direct connection. Open this on the same network, or over Tailscale`)),
@@ -2029,7 +2030,10 @@ export class MachineSet {
           if (onConnect) void this.failover(slot);
         } else if (slot.inner && onConnect) {
           // Its client is already on the way back.
-          if (slot.inner.status !== "open") void slot.inner.checkConnection();
+          if (slot.inner.status === "open") continue;
+          // After a daily limit or a removal the channel stays shut: another way, or the reason, right away.
+          if (kind === "limit") void this.failover(slot);
+          else void slot.inner.checkConnection();
         } else if (!LIVE.has(slot.status)) {
           if (slot.attempt) slot.attemptAgain = true;
           else void this.connectSlot(slot);

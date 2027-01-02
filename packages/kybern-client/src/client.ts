@@ -5,6 +5,7 @@ import {
   EVENT_NOTIFICATION,
   EVENTS_LAGGED_NOTIFICATION,
   EVENTS_READY_NOTIFICATION,
+  EVENTS_FOLLOW_FEATURE,
   type EventsReadyNotification,
   codes,
   type DaemonInfo,
@@ -18,11 +19,13 @@ import {
   type RpcResponse,
   type SubscriptionId,
   type ThreadEvent,
+  type ThreadId,
   type ThreadsGetResult,
   type Problem,
   type Settings,
 } from "./types.ts";
 import { httpBase } from "./address.ts";
+import { fileTooBig } from "./connect/errors.ts";
 import { problemOf } from "./problem.ts";
 import { normalizeSettings } from "./settingsShape.ts";
 import {
@@ -112,6 +115,11 @@ export interface ClientOptions {
   /** Makes the HTTP requests instead of the platform's `fetch`: a route that is no address a platform knows. */
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /**
+   * This route counts messages: once the app said which threads it shows (`showThreads`), a subscription to the whole
+   * machine brings those in full and of the others only what lists show.
+   */
+  onlyShown?: boolean;
+  /**
    * Serves one of the machine's ticket routes on a loopback origin of its own (`openPage`). Set by an
    * app for a connection to another machine: a web view or the system browser cannot send the relay
    * member's header, so the opener adds whatever the route needs and the page never sees it.
@@ -165,6 +173,8 @@ interface EventSubscription {
   /** The daemon answered `gap_snapshot` with a fresh page instead of a replay. */
   onSnapshot?: SnapshotHandler;
   ready: { headSeq: number; resumed: boolean } | undefined;
+  /** The threads the daemon was last told to send in full, or undefined when it sends everything. */
+  following?: readonly ThreadId[];
 }
 /** A fresh `threads.get` page as of `headSeq`; live events after it follow. */
 export type SnapshotHandler = (snapshot: ThreadsGetResult, headSeq: number) => void;
@@ -172,6 +182,17 @@ export interface Subscription {
   unsubscribe(): void;
   readonly lastSeq: number | undefined;
 }
+
+/** A daemon that carries a request over Kybern Connect refuses a file it can't; the machine itself takes larger ones. */
+async function carried(response: Response): Promise<Response> {
+  if (response.status !== 413) return response;
+  const refusal = (await response.clone().json().catch(() => undefined)) as { code?: unknown } | undefined;
+  if (refusal?.code === "too_big") throw fileTooBig();
+  return response;
+}
+
+const sameIds = (a: readonly ThreadId[] | undefined, b: readonly ThreadId[] | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((id) => b.includes(id)));
 
 /** On resume, an open socket must answer within this, or it is replaced at once. */
 const RESUME_PROBE_MS = 3_000;
@@ -202,6 +223,7 @@ export class KybernClient {
   private openTimer: ReturnType<typeof setTimeout> | undefined;
   private opening: AbortController | undefined;
   private openedAt = 0;
+  private onScreen: readonly ThreadId[] | undefined;
   // Discovery starts provider processes. Share concurrent requests and reuse
   // recent results across pickers and sends, scoped to this verified endpoint.
   private skills = new Map<string, { expires: number; value: Promise<unknown> }>();
@@ -308,7 +330,7 @@ export class KybernClient {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(target.headers)) headers.set(name, value);
     try {
-      return (this.options.fetch ?? fetch)(target.url, { ...init, headers, redirect: "error" });
+      return (this.options.fetch ?? fetch)(target.url, { ...init, headers, redirect: "error" }).then(carried);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -472,6 +494,42 @@ export class KybernClient {
         return sub.lastSeq;
       },
     };
+  }
+
+  /**
+   * The threads on screen. A route that counts messages then sends only those in full (`follows`); every other route, a
+   * daemon from before that, and an app that never calls this hear everything. A `threads.get` sent after this call
+   * joins up with the events of a thread that is new in it.
+   */
+  showThreads(ids: readonly ThreadId[]): void {
+    this.onScreen = [...new Set(ids)];
+    for (const sub of this.subscriptions) this.followShown(sub);
+  }
+
+  /** Whether every event of this thread arrives. If not, a transcript held of it falls behind without notice. */
+  follows(threadId: ThreadId): boolean {
+    return !this.narrowed || this.onScreen!.includes(threadId);
+  }
+
+  private get narrowed(): boolean {
+    return !!this.options.onlyShown && !!this.onScreen && !!this._info?.features?.includes(EVENTS_FOLLOW_FEATURE);
+  }
+
+  /** Tell the daemon about other threads than it knows of. */
+  private followShown(sub: EventSubscription) {
+    const shown = this.onScreen;
+    if (!sub.remoteId || !this.narrowed || sameIds(sub.following, shown)) return;
+    if (!sub.following) {
+      // It subscribed to everything, before the app said what it shows.
+      if (!sub.params.thread_id) void this.issueSubscribe(sub, !sub.ready);
+      return;
+    }
+    sub.following = shown;
+    const { remoteId } = sub;
+    this.call("events.follow", { subscription_id: remoteId, threads: [...shown!] }).catch(() => {
+      // Without an answer the connection is gone and a new one is told. A refusal leaves only starting over.
+      if (this._status === "open" && sub.remoteId === remoteId) void this.issueSubscribe(sub);
+    });
   }
 
   /**
@@ -772,8 +830,10 @@ export class KybernClient {
     for (const frame of mine) this.subscriptionFrame(frame);
   }
 
-  private async issueSubscribe(sub: EventSubscription) {
+  /** `quietly`: only what it brings changes, so its owner hears of no new subscription. */
+  private async issueSubscribe(sub: EventSubscription, quietly = false) {
     const generation = ++sub.generation;
+    const following = this.narrowed && !sub.params.thread_id ? this.onScreen : undefined;
     const socket = this.ws;
     const resumed = sub.lastSeq !== undefined;
     sub.ready = undefined;
@@ -789,6 +849,7 @@ export class KybernClient {
     try {
       const result = await this.call("events.subscribe", {
         ...sub.params,
+        ...(following ? { follow: [...following] } : {}),
         after_seq: sub.lastSeq,
       });
       if (
@@ -804,6 +865,9 @@ export class KybernClient {
       }
       sub.remoteId = answered = result.subscription_id;
       this.byRemoteId.set(result.subscription_id, sub);
+      sub.following = following;
+      // Before its owner hears of it, so that what the owner reads next joins up with the threads shown by now.
+      this.followShown(sub);
       // A live-only subscription starts at its acknowledged head even if no
       // new events arrive before the first disconnect.
       sub.lastSeq ??= result.head_seq;
@@ -812,6 +876,7 @@ export class KybernClient {
         sub.lastSeq = Math.max(sub.lastSeq, result.head_seq);
         sub.onSnapshot?.(result.snapshot, result.head_seq);
       }
+      if (quietly) return;
       if (result.replay_ready) sub.ready = { headSeq: result.head_seq, resumed };
       sub.onSubscribed?.(result.head_seq, { resumed, supported: result.replay_ready === true });
     } catch (error) {
