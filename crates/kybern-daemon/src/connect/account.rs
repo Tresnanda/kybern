@@ -44,8 +44,9 @@ use crate::state::AppState;
 /// Where the service is when nothing says otherwise.
 const SERVICE: &str = "https://connect.usekybern.dev";
 const SERVICE_ENV: &str = "KYBERN_CONNECT_URL";
-/// The service's page a QR code opens. Everything after `#` stays in the browser.
-const INVITE_PAGE: &str = "/c";
+/// The page a QR code opens, whichever service the link in it names: the app opens this address by itself, and takes no
+/// link from another one. Everything after `#` stays in the browser.
+const INVITE_PAGE: &str = "https://connect.usekybern.dev/c";
 
 const KEY_FILE: &str = "connect.key";
 const SAVED: &str = "connect.account.v1";
@@ -1318,7 +1319,7 @@ async fn invite(state: &AppState) -> Result<ConnectInviteResult, RpcError> {
         }
         inner.invites.push(InviteSecret { hash: Sha256::digest(secret.as_bytes()).into(), expires_at });
     }
-    Ok(ConnectInviteResult { url: format!("{}{INVITE_PAGE}#{}", signed_in.service, URL_SAFE_NO_PAD.encode(link.to_string())), expires_at })
+    Ok(ConnectInviteResult { url: format!("{INVITE_PAGE}#{}", URL_SAFE_NO_PAD.encode(link.to_string())), expires_at })
 }
 
 /// `connect.remove`. It can't get in any more from this moment, on any machine, also when the service can't be told.

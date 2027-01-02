@@ -133,7 +133,7 @@ pub(super) async fn scan(state: &AppState) -> Value {
     let link = call::<ConnectInvite>(state, Empty {}).await.unwrap().url;
     let (page, secret) = link.split_once('#').unwrap();
     let held: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(secret).unwrap()).unwrap();
-    assert_eq!(page, format!("{}/c", held["s"].as_str().unwrap()), "the page is the service's own");
+    assert_eq!(page, "https://connect.usekybern.dev/c", "the address the app opens, whichever service the link names");
     held
 }
 
