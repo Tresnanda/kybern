@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { connectProblem } from '../../../packages/kybern-client/src/connect/errors.ts'
+import { parseConnectLink } from '../../../packages/kybern-client/src/connect/link.ts'
 import { kybernClientFactory } from '../../../packages/kybern-client/src/machines.ts'
 import { describeProblem } from '../../../packages/kybern-client/src/problems.ts'
 import { startGate } from './tap.mjs'
@@ -76,7 +77,7 @@ test("a scanned link lets one phone in, and nobody after it or after five minute
   await phone.redeem(link)
   void phone.set.ensureAll()
   const machine = await phone.reaches(mac.id, 'connect')
-  assert.equal(machine.record.signingKey, JSON.parse(Buffer.from(link.split('#')[1], 'base64url')).k)
+  assert.equal(machine.record.signingKey, parseConnectLink(link).signingKey)
   assert.equal((await phone.client(mac.id).call('daemon.info', {})).machine_id, mac.id)
 
   const second = world.phone({ name: 'Pixel 8' })
@@ -294,6 +295,6 @@ test('a computer too many is told so, and the others stay', async t => {
   await world.approveInBrowser(url)
   const { state, problem } = await mini.connectStatus('why not', status => status.problem)
   assert.equal(state, 'signed_out')
-  assert.equal(words({ data: { problem } }).title, 'Your account has no room for another computer')
+  assert.equal(words({ data: { problem } }).title, 'No room for another computer')
   assert.deepEqual((await mac.online()).machines.map(({ id }) => id), [mac.id])
 })
