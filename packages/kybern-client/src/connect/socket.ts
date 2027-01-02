@@ -10,8 +10,8 @@ const ABNORMAL = 1006;
 function closeCode(reset: string, relayed: boolean): number {
   const number = Number(reset);
   if (Number.isInteger(number) && number >= 1000 && number < 5000) return number;
-  // Through a member, the refusal may be about the member's own token: the client asks which (`probeAuth`).
-  return !relayed && (reset === "401" || reset === "403") ? REFUSED : ABNORMAL;
+  // Any other refusal, or one that may be about a member's own token, is asked about first (`probeAuth`).
+  return !relayed && reset === "401" ? REFUSED : ABNORMAL;
 }
 
 type Listener = (event: never) => void;

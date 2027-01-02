@@ -157,7 +157,7 @@ export class ConnectService {
 
   /** The socket that says when the sign-in is done. */
   loginSocket(login: Login): WebSocket {
-    return this.options.socket(`${this.base.replace(/^http/, "ws")}/v1/logins/${encodeURIComponent(login.login_id)}/wait`, [RELAY_PROTOCOL, `ticket.${login.secret}`], {
+    return this.options.socket(`${this.base.replace(/^http/, "ws")}/v1/logins/${encodeURIComponent(login.login_id)}/wait`, [RELAY_PROTOCOL, `secret.${login.secret}`], {
       Authorization: `Bearer ${login.secret}`,
     });
   }
