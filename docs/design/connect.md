@@ -54,6 +54,9 @@ are in the issue. What they mean for the code:
 `cert` = Ed25519 by the machine signing key over `"kybern-connect-key-v1\0" ‖ machine_id ‖ "\0" ‖ connect_key (32 bytes)`.
 A peer checks it, and pins the signing key: from the QR link, from the network's membership set, from a saved
 `MachineRecord.signingKey`, or else from the directory the first time. A different key later is refused (`key_changed`).
+A pin stays while the service leaves the machine out, and across sign-ins; a person removing the machine ends it. A phone
+that knows a computer only by its address has no key for it, so it never sends that computer's token over Connect: it asks
+for one of its own.
 
 All keys and signatures on the wire are standard base64 unless said otherwise. Ids are strings of 1 to 80 characters from
 `[A-Za-z0-9._:-]`.
@@ -204,7 +207,8 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 ## The link in the code
 
 `https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
-Everything secret is behind `#`, which browsers don't send. The service answers `GET /c` with a page that opens the app or
+Everything secret is behind `#`, which browsers don't send. The address before `#` is the
+service's own (`s` ‖ `/c`); a phone refuses a link where the two differ, because any web page can open one. The service answers `GET /c` with a page that opens the app or
 leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly (the certificate of the
 released APK). The page never reads what is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
