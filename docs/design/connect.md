@@ -66,7 +66,8 @@ All keys and signatures on the wire are standard base64 unless said otherwise. I
 JSON over HTTPS under the service's base address. Errors are `{"error":{"code":"…"}}` with a fitting status.
 
 **Signed calls** carry `Authorization: Kybern1 <account>.<id>.<unix seconds>.<signature b64url>`, where the signature is
-Ed25519 over `"kybern-connect-api-v1\0" ‖ METHOD ‖ "\n" ‖ path with query ‖ "\n" ‖ seconds ‖ "\n" ‖ hex sha256 of the body`.
+Ed25519 over `"kybern-connect-api-v1\0" ‖ ORIGIN ‖ "\n" ‖ METHOD ‖ "\n" ‖ path with query ‖ "\n" ‖ seconds ‖ "\n" ‖ hex sha256 of the body`.
+`ORIGIN` is the service's, as `https://connect.usekybern.dev`, so a signature for one service is worthless at another.
 Accepted within 60 s either way. `<account>` routes the call to its account object without a lookup. Format, time and rate
 are checked before that object is touched, the signature in it, as the key is there.
 
@@ -76,10 +77,13 @@ The login secret travels as `Authorization: Bearer <secret>`, or, where headers 
 | Call | Who | What |
 | --- | --- | --- |
 | `GET /v1/meta` | anyone | `{version: 1, relay: bool, sign_up: bool, limits: {...}}`. Answered by the Worker alone. |
-| `POST /v1/logins` | anyone | `Join` → `{login_id, secret, url, code, expires_at}`. `url` is a page on the service, `code` is `XXXX-XXXX`. Ten minutes. |
-| `GET /v1/logins/{id}/wait` | login secret | WebSocket. Sends one text: `{"t":"done", ...Joined}` or `{"t":"failed","code"}`. |
-| `DELETE /v1/logins/{id}` | login secret | Gives up. |
-| `GET /login/{id}` | browser | Shows the name of what is being added and the code, and "Continue with GitHub". Then GitHub, then "You can close this page". |
+| `POST /v1/logins` | anyone | `{name, way, port?}` → `{login_id, secret, url, code, expires_at}`. `way` is below. `url` is a page on the service, `code` is `XXXX-XXXX`. Ten minutes. Nothing is stored. |
+| `GET /login/{id}` | browser | Shows the name of what is being added and the code, and "Continue with GitHub". Then GitHub, then what `way` says. |
+| `GET /v1/logins/{id}/wait` | login secret | Way `link` only. WebSocket: `{"t":"signed_in","account":Account,"code"}` when GitHub answered, `{"t":"decided"}` when somebody allowed or refused it, `{"t":"failed","code"}`. Opened again it says `signed_in` again. |
+| `POST /v1/logins/{id}/finish` | login secret | `{code, join: Join}` → `Joined`, or `202 {waiting: true, code, machines: string[], expires_at}` while a computer of the account has to allow it. Ask again after `decided`, and after opening the socket again. |
+| `DELETE /v1/logins/{id}` | login secret | Gives up, also while it waits to be allowed. |
+| `POST /v1/waiting/{id}` | machine | `{allow, code}`: answers for a computer that waits to be added. `not_found` when another one waits under that id by now. |
+| `POST /v1/machines/{id}/confirm`, `/v1/devices/{id}/confirm` | machine | Ends `unconfirmed` of an entry. Only by a machine that isn't unconfirmed itself. |
 | `POST /v1/invites` | machine | `{for: "device" \| "machine"}` → `{invite, expires_at}`. Once, five minutes. |
 | `POST /v1/invites/redeem` | anyone | `{invite, join: Join}` → `Joined`. |
 | `GET /v1/directory` | signed | `Directory` |
@@ -93,10 +97,14 @@ type Join = { kind: "machine" | "device"; id: string; name: string; os: string; 
   cert?: string /* machines */; proof: string /* Ed25519 over "kybern-connect-join-v1\0" ‖ kind ‖ "\0" ‖ id ‖ "\0" ‖ connect_key (32 bytes) */ }
 type Joined = { account: Account; directory: Directory }
 type Account = { id: string /* GitHub's numeric id */; login: string }
-type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[] }
+type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[];
+  waiting?: Waiting[] /* for machines alone, when there are any */ }
 type Machine = { id: string; name: string; os: string; signing_key: string; connect_key: string; cert: string;
-  added_at: string; last_active_at: string; online: boolean }
-type Device = { id: string; name: string; os: string; connect_key: string; signing_key: string; added_at: string; last_active_at: string }
+  added_at: string; last_active_at: string; online: boolean; unconfirmed?: true }
+type Device = { id: string; name: string; os: string; connect_key: string; signing_key: string; added_at: string; last_active_at: string;
+  unconfirmed?: true }
+type Waiting = { id: string; name: string; os: string; signing_key: string; connect_key: string; code: string /* four digits */;
+  asked_at: string; expires_at: string }
 ```
 
 `revision` is a 64-bit number that only rises. Links get a new directory when an entry is added, changed or removed, not when
@@ -104,10 +112,44 @@ type Device = { id: string; name: string; os: string; connect_key: string; signi
 
 An id that exists in the account with another signing key is refused (`id_taken`), never replaced. Error codes: `bad_request`,
 `unauthorized`, `not_found`, `expired`, `used`, `id_taken`, `too_many_machines`, `too_many_devices`, `sign_up_off`,
-`relay_off`, `person_limit`, `service_limit`, `rate_limited`, `unavailable`. A signed call by someone who was removed gets
+`relay_off`, `person_limit`, `service_limit`, `rate_limited`, `unavailable`, `refused`, `too_many_waiting`. A signed call by someone who was removed gets
 `unauthorized`; `expired` with status 401 means the caller's clock is wrong.
 
 GitHub is asked for no scopes. Its token is used for one `GET /user` and dropped.
+
+### Signing in
+
+Anybody can start a sign-in, send its link to somebody who is signed in to GitHub, and GitHub asks nothing. So **GitHub's
+answer alone never adds anything.** It makes a **code**, and only the one that holds both the code and the login secret can
+finish. The ways differ in where the code goes and in what it takes after that.
+
+| `way` | For | After GitHub |
+| --- | --- | --- |
+| `desktop`, `port` 1024 to 65535 | a machine | The browser goes to `http://127.0.0.1:<port>/connect/back?login=<login_id>&code=<code>`. Nothing but the port is taken from the caller. |
+| `phone` | a device | The browser goes to `<service>/c/back?login=<login_id>&code=<code>`, which Android opens in the app. The page has a button for a browser that stays there. |
+| `link` | a machine | The code goes to the socket of whoever started it, with who signed in. The person is asked there, and only a yes finishes. |
+
+- **Returned to the app** (`desktop`, `phone`): the browser leads to the app on the device it runs on itself. A link opened
+  elsewhere ends where nobody waits for it. An app that gets a code for a sign-in it didn't start ignores it and tells the
+  service nothing. The listener is on loopback, for one sign-in, and closes with it. It sends the browser on to
+  `/login/done`, or `/login/done?problem=<error code>`.
+- **By link** (`kybern connect`, and a browser on another computer): a device can't use it. "Signed in as @octocat. Is this
+  you?" has to be answered; no answer is none. If the account has a computer, one of them has to **allow** the new one, which
+  shows the same four digits. Until then it isn't in the directory and hears only that it waits, the digits, and what the
+  computers are called that can allow it. Four can wait at a time, ten minutes each.
+- The first computer of an account has nobody to allow it. It may be a stranger's, so it is **unconfirmed** when it came by
+  link: others reach it, but on each of them it has to be allowed first. So is what an unconfirmed machine invites or allows.
+  It ends when a computer that is confirmed allows it once, when such a one invites it, or when somebody signs in on it by way
+  `desktop`.
+
+The id of a sign-in holds its way and the name, signed by the service, so that starting one stores nothing and the page needs
+no object. A code is signed too, holds for one sign-in, one account and ten minutes, works once, and is refused when the account was
+deleted after it was made. It can't be guessed, and a wrong one reaches no object. What is stored before somebody finishes is,
+for `link` alone, who signed in and the code, for twenty minutes.
+
+**Cost.** Starting: no row. `desktop` and `phone`: no object until the code comes back. `link`: one object, two rows when GitHub
+answered. Somebody who waits is told of to the linked machines with one row and one short call to each room; no alarm, and no
+note for rooms that couldn't be told, because the next directory has it too.
 
 **Limits** (Worker variables, so they change without an app update): 10 machines, 32 devices, 100,000 messages per account
 and day, 1,500,000 for the service and day, 1 MiB per relay message, 16 peers per room. Days are UTC. `relay` and `sign_up`
@@ -122,7 +164,7 @@ ticket is `<payload b64url>.<HMAC-SHA256 b64url>` with the room, the role, the p
 
 | To | Message | Meaning |
 | --- | --- | --- |
-| host | `{"t":"directory","directory":Directory}` | First message on a link, and after every change. |
+| host | `{"t":"directory","directory":Directory}` | First message on a link, and after every change, also of `waiting`. |
 | host | `{"t":"open","ch":n,"peer":{"kind","id"}}` | A peer connected. `ch` is a u32, never reused on a link. |
 | host | `{"t":"close","ch":n}` | It left. |
 | service | `{"t":"close","ch":n,"code":c}` | The host ends a channel. |
@@ -212,8 +254,10 @@ a waiting device's id, and could otherwise go on until the code is the one on th
 ## Who gets in
 
 1. The peer is in the directory with that key. Otherwise `unknown_peer`.
-2. Approval is off (the default), or the device was approved on this machine's network before, or message 1 carried the
-   secret of a link this daemon made in the last five minutes and nobody used. Otherwise it waits.
+2. Approval is off (the default) and it isn't `unconfirmed`, or it was approved on this machine's network before, or it is a
+   member of the network, or message 1 carried the secret of a link this daemon made in the last five minutes and nobody
+   used. Otherwise it waits. Whoever allows an `unconfirmed` one tells the service (`…/confirm`), so it is asked about once.
+   Whoever allowed a computer to be added let it in here too.
 
 The daemon enforces this, never the service. Approvals are network registers, like the revocation of a device, so one
 approval counts for every member. The switch is one setting for all members.
@@ -258,33 +302,49 @@ the whole `ConnectStatus`.
 | Method | Params → result |
 | --- | --- |
 | `connect.status` | → `ConnectStatus` |
-| `connect.sign_in` | → `{url, code, expires_at}`. The status changes when it is done. |
+| `connect.sign_in` | `{by_link?}` → `ConnectSignIn`. Way `desktop`, or `link` with `by_link: true`. The status changes when it is done. One that is under way is answered again, or replaced when it goes the other way. |
+| `connect.sign_in.answer` | `{account_id, yes}`: "Is this you?" for the account that was shown. Yes goes on, no ends it and adds nothing. |
 | `connect.sign_in.cancel` | |
 | `connect.sign_out` | This machine leaves the account. |
 | `connect.invite` | → `{url, expires_at}`: the link above, for a QR code. |
 | `connect.remove` | `{kind, id}` |
-| `connect.decide` | `{device_id, allow, code?}` for a waiting device. Send the `code` the person compared: if another device waits under that id by then, nothing is decided. |
+| `connect.decide` | `{device_id, allow, code?}` for anything in `waiting`. Send the `code` the person compared: if another one waits under that id by then, nothing is decided. |
 | `connect.set` | `{require_approval?, allowed?}`. `allowed` is this machine's alone. |
 | `connect.account.delete` | |
 
 ```ts
 type ConnectStatus = {
   state: "off" | "signed_out" | "signing_in" | "connecting" | "online" | "stopped";   // off: not allowed on this machine
-  account?: Account; sign_in?: { url: string; code: string; expires_at: string };
-  machines: { id, name, os, online, last_active_at, this_machine: boolean, member: boolean }[];
+  account?: Account; sign_in?: ConnectSignIn;
+  machines: { id, name, os, online, last_active_at, this_machine: boolean, member: boolean, unconfirmed?: true }[];
   devices: { id, name, os, last_active_at, added_at }[];
-  waiting: { device_id, name, os, code, asked_at }[];
+  waiting: { kind: "connect" | "join", device_id, name, os, code, asked_at }[];   // join: a computer that waits to be added
   joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"; also one that got in and left
   require_approval: boolean; allowed: boolean;
   problem?: Problem;                      // the daemon's usual shape
 }
+type ConnectSignIn = { url: string; code: string; expires_at: string; by_link?: true;
+  signed_in?: Account;                    // by link: ask "Signed in as @… Is this you?" and send connect.sign_in.answer
+  allow?: { code: string; machines: string[] } }   // after the yes: one of these computers has to allow it, showing this code
 ```
+
+**For the desktop.** Call `connect.sign_in {}`, open `url` in the browser of this computer, and wait for `connect.changed`: the
+daemon takes the code itself. Offer `{by_link: true}` for a browser on another computer; then show `signed_in` as a question and
+`allow` as what to wait for. `waiting` is one list and one card: `connect` asks to use this computer, `join` to be added to the
+account. Both are answered with `connect.decide`.
+
+**For the phone.** `ConnectClient.signIn(service)` → `{url, code, expiresAt, done, cancel}`; open `url`. Hand every address the
+system opens the app with to `connect.returned(address)`: `"signed_in"`, or `"not_mine"` for anything that isn't the end of this
+phone's own sign-in, which says and changes nothing. It rejects with a `ConnectError`; after `offline` the same address works again.
+It also works when Android ended the app in between, as the sign-in is kept with the keys. The intent filter needs `https`, the
+host `connect.usekybern.dev` and the paths `/c` and `/c/back`.
 
 Problem kinds, subject `connect`: `connect_offline`, `file_too_big`, `connect_person_limit`, `connect_service_limit`
 (both with when it starts again), `connect_relay_off`, `connect_too_many_machines`, `sign_in_expired`, `waiting_for_approval`,
-`machine_key_changed`, `connect_removed`. Words come from `problems.ts`.
+`machine_key_changed`, `connect_removed`, and with the daemon's own words: not allowed, nobody answered, too many wait. Words come from `problems.ts`.
 
-CLI: `kybern connect` (signs in: link and code, waits), `kybern connect status | devices | allow <code> | remove <name> | sign-out`.
+CLI: `kybern connect` (signs in by link, asks whether it is you, and waits to be allowed), `kybern connect --as <GitHub name>` (answers
+that beforehand; another name ends it. Without a terminal it is needed), `kybern connect status | devices | allow <code> | remove <name> | sign-out`.
 
 Settings: `connect: { allowed: true, require_approval: false }`. The account, keys' state and pins are in the store and the
 secret store, never in `settings.json`.
