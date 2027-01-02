@@ -91,8 +91,18 @@ In `wrangler.jsonc`. Deploying puts back what the file says, so change it there 
 10 sign-ins or invites, and for each member 60 signed calls and 60 sockets. They count per Cloudflare location and roughly.
 
 They don't stop a flood from many addresses. Each refused call still uses one of the free plan's 100,000 Worker requests a
-day, and when those are gone the service is down until 00:00 UTC. It costs nothing then either. With a domain of our own, a
-rate limiting rule in front of the Worker would stop such calls before they count.
+day, and when those are gone the service is down until 00:00 UTC. It costs nothing then either.
+
+Two rules in front of the Worker stop calls before they count. They are only in the Cloudflare dashboard (`usekybern.dev`,
+Security → Security rules), and deploying doesn't touch them:
+
+| Rule | What it blocks |
+| --- | --- |
+| Connect: one address, 40 requests in 10 seconds | More than that from one address, for 10 seconds |
+| Connect: only its own addresses | Every path but `/v1/…`, `/login/…`, `/c`, `/c/back`, `/privacy` and `/.well-known/assetlinks.json` |
+
+**A new path outside that list has to be added to the second rule before it is deployed**, or Cloudflare answers it with 403.
+On the first day, 586 of the 596 calls that got a 401 were for paths the service never had.
 
 ## What is logged
 
