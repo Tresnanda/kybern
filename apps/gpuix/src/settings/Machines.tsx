@@ -98,7 +98,7 @@ export function Machines() {
     {cards.map((card) => <MachineCardRow key={card.machineId} card={card} run={updateRun[card.machineId]} busy={net.busy === card.machineId} onRemove={() => remove(card)} />)}
   </Section>
   if (off) return <>
-    {cards.length > 1 && list}
+    {(cards.length > 1 || !!connect?.account) && list}
     <ConnectSection />
     <PairedDevices />
     <NetworkOff tailscale={status.tailscale} busy={net.busy === 'enabled'} />
