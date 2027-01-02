@@ -45,9 +45,9 @@ const ICON = { alert: glyph(Alert02Icon), download: glyph(Download04Icon), arrow
 
 /**
  * `release-background.png` (AGENTS.md: the branded artwork), from the desktop's public folder or the app's Resources.
- * Off macOS copies pre-filtered near their drawn size (`sips -Z`): 420 px for the compact card (`release-artwork-card.jpg`),
- * 768 px for the dialog (`release-artwork.jpg`). The art is a fine dot grid and the renderer samples images bilinearly
- * without mipmaps, so the 2560 px original drawn into the 326 px card at 1x (8x smaller) showed heavy moire on Windows.
+ * Off macOS copies made near their drawn size (`scripts/waves-artwork.py`): 420 px for the compact card (`release-artwork-card.jpg`),
+ * 768 px for the dialog (`release-artwork.jpg`). The art has film grain and the renderer samples images bilinearly without
+ * mipmaps, so the original drawn into the 326 px card at 1x would turn coarse and shimmer.
  * macOS draws at 2x from the original as before.
  */
 const OFF_MAC_ARTWORK = { card: 'release-artwork-card.jpg', dialog: 'release-artwork.jpg' } as const
