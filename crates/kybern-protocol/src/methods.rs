@@ -3414,6 +3414,15 @@ pub struct TokenInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     pub revoked: bool,
+    /// Whose it is, when it was given to a device or computer that signed in to Kybern Connect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<TokenConnect>,
+}
+/// An entry of the Kybern Connect account, as `ConnectStatus` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TokenConnect {
+    pub kind: ConnectKind,
+    pub id: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct TokensListResult {

@@ -75,6 +75,7 @@ export function Machines() {
   const { phones, others } = useMemo(() => accessOf({
     devices: connect?.allowed ? connect.devices : [], waiting: connect?.waiting.map((item) => item.device_id) ?? [], tokens: access.tokens,
     computers: [...cards.map((card) => card.name), ...machines.map((machine) => machine.name), ...(account ?? []).map((machine) => machine.name)],
+    computerIds: cards.map((card) => card.machineId),
   }), [connect, access.tokens, cards, machines, account])
   const several = cards.length > 1
   const local = cards.find((card) => card.row.isLocal)

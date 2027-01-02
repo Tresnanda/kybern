@@ -1065,7 +1065,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             let p: ExposureSetParams = parse(params)?;
             ok(crate::access::set_exposure(state, p.tailscale).await.map_err(|e| internal(format!("{e:#}")))?)
         }
-        TokensList::NAME => ok(TokensListResult { tokens: state.store.tokens_list().map_err(internal)? }),
+        TokensList::NAME => ok(TokensListResult { tokens: crate::connect::account::paired(state).map_err(internal)? }),
         TokensRevoke::NAME => {
             let p: TokensRevokeParams = parse(params)?;
             if p.token_id == ctx.principal.token_id {

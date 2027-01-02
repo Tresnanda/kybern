@@ -16,6 +16,16 @@ test('a phone that signed in and paired is one phone, and its pairings go with i
   expect(others).toEqual([])
 })
 
+test('a pairing the daemon ties to the account is that phone or computer, whatever it is called', () => {
+  const made = (id: string, label: string, kind: 'device' | 'machine', of: string) => token(id, label, { connect: { kind, id: of } })
+  const { phones, others } = of([device('p', 'Kitchen phone'), device('q', 'Pixel 9')], [made('a', 'Pixel 9', 'device', 'p'), made('b', 'build-server', 'machine', 'm'), token('c', 'Pixel 9'), made('d', 'Studio PC', 'device', 'q')], { computerIds: ['m'] })
+  expect(phones.map((phone) => [phone.name, phone.tokens])).toEqual([['Kitchen phone', ['a']], ['Pixel 9', ['c', 'd']]])
+  expect(others).toEqual([])
+  // One whose entry isn't listed still stands on its own, so it can be taken away.
+  expect(of([], [made('b', 'build-server', 'machine', 'm')]).others.map((item) => item.name)).toEqual(['build-server'])
+  expect(of([], [made('a', 'Pixel 9', 'device', 'gone')]).phones.map((phone) => phone.name)).toEqual(['Pixel 9'])
+})
+
 test('a pairing without a name is the one phone it can be, and stays apart when it could be two', () => {
   const nameless = token('a', 'Kybern mobile')
   expect(of([device('p', 'Pixel 9')], [nameless]).phones.map((phone) => [phone.name, phone.tokens])).toEqual([['Pixel 9', ['a']]])

@@ -4,7 +4,7 @@ import { useWindowSize } from '@gpuix/react'
 import { GithubIcon } from '@hugeicons/core-free-icons'
 import { recordOffer } from '../connect/choice.ts'
 import { Picture, pictureHeight } from '../connect/Picture.tsx'
-import { CopyLink, Details, sceneAction, sceneWords, useFreshLink } from '../connect/Scene.tsx'
+import { Details, sceneAction, sceneWayOut, sceneWords, useElsewhere, useFreshLink } from '../connect/Scene.tsx'
 import { cancelSignIn, connectStore, useConnect, useConnectStep } from '../connect/store.ts'
 import { configDir } from '../environments/registry.ts'
 import { glyph, Icon } from '../icons.tsx'
@@ -34,10 +34,10 @@ function Scene({ status }: { status: ConnectStatus }) {
   const height = size?.height ?? 900
   const step = useConnectStep(status)
   useFreshLink(step)
-  const words = sceneWords(step, status)
+  const words = sceneWords(step, status, useElsewhere())
   const action = sceneAction(step, status)
-  // A problem's headline is a whole sentence: smaller, it stays on one line.
-  const heading = width < 640 || step.kind === 'problem' ? 32 : 40
+  // These headlines are whole sentences: smaller, they stay on one line.
+  const heading = width < 640 || step.kind === 'problem' || step.kind === 'allow' ? 32 : 40
   // What the words and the buttons leave of the window, and never so small that a phone can't read the code.
   const picture = Math.min(460, width - SIDE_PAD * 2 - 48, Math.max(340, Math.round((height - TITLEBAR - 300) * 1.57)))
   const done = () => {
@@ -45,9 +45,9 @@ function Scene({ status }: { status: ConnectStatus }) {
     recordOffer(configDir(), connectStore.get().status && status.account ? 'signed-in' : 'later')
     finishFlow('built', getImportSummary().recentProjectId)
   }
-  const back = () => { if (step.kind === 'browser') cancelSignIn(); else goFrom('connect', 'prefs') }
-  const primary = action ? action.run : done
-  useScenePrimary('connect', action?.busy ? null : primary)
+  const out = sceneWayOut(step, cancelSignIn)
+  const back = () => { cancelSignIn(); goFrom('connect', 'prefs') }
+  useScenePrimary('connect', action ? (action.busy || action.deliberate ? null : action.run) : out ? null : done)
   return (
     <div testId="onboarding-connect-step" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', overflowY: 'scroll' }}>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexShrink: 0, minHeight: height, paddingTop: TITLEBAR + 8, paddingBottom: 32, paddingLeft: SIDE_PAD, paddingRight: SIDE_PAD }}>
@@ -57,7 +57,6 @@ function Scene({ status }: { status: ConnectStatus }) {
           <div key={words.title} role="status" aria-live="polite" paintTransform={riseTransform({ y: 6, duration: 0.3 })} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, minHeight: 46 + 10 + 62, width: Math.min(560, width - SIDE_PAD * 2) }}>
             <Label color={t.text} size={heading} lineHeight={Math.round(heading * 1.15)} font="Cal Sans" style={{ textAlign: 'center' }}>{words.title}</Label>
             {words.body && <Label color={t.textSecondary} size={16} lineHeight={24} style={{ textAlign: 'center', maxWidth: 440 }}>{words.body}</Label>}
-            <CopyLink step={step} />
             <Details words={words} />
           </div>
         </SceneHeading>
@@ -65,10 +64,11 @@ function Scene({ status }: { status: ConnectStatus }) {
         <In delay={0.3} y={10} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: Math.min(560, width - SIDE_PAD * 2) }}>
           <Button testId="onboarding-connect-back" variant="ghost" size="lg" icon="arrowLeft" onClick={back}>Back</Button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {action && <Button testId="onboarding-connect-later" variant="ghost" size="lg" onClick={done}>Not now</Button>}
+            {out ? <Button key="out" testId={out.testId} variant={action ? 'ghost' : 'secondary'} size="lg" disabled={action?.busy} onClick={out.run}>{out.label}</Button>
+              : action && <Button testId="onboarding-connect-later" variant="ghost" size="lg" onClick={done}>Not now</Button>}
             {action
-              ? <Cta testId={action.testId} busy={action.busy} arrow={false} onClick={action.run} lead={action.github ? <Icon source={GITHUB} size={17} color={ctaForeground(t)} style={{ pointerEvents: 'none' }} /> : undefined}>{action.label}</Cta>
-              : <Cta testId="onboarding-done" onClick={done}>Start building</Cta>}
+              ? <Cta key={action.testId} testId={action.testId} busy={action.busy} arrow={false} onClick={action.run} lead={action.github ? <Icon source={GITHUB} size={17} color={ctaForeground(t)} style={{ pointerEvents: 'none' }} /> : undefined}>{action.label}</Cta>
+              : !out && <Cta testId="onboarding-done" onClick={done}>Start building</Cta>}
           </div>
         </In>
       </div>
