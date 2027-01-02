@@ -5,7 +5,7 @@ import type { KybernClient } from '../../../../packages/kybern-client/src/client
 import { OfflineError, type MachineTransport } from '../../../../packages/kybern-client/src/machines.ts'
 import type { ConnectMachine, Project, Thread } from '../../../../packages/kybern-client/src/types.ts'
 import type { EnvironmentProfile } from '../environments/registry.ts'
-import { MachineHub, type MachineHubOptions } from './hub.ts'
+import { MachineHub, machineClientOptions, type MachineHubOptions } from './hub.ts'
 import { LEGACY_PREFIX, recordOfProfile, recordsFromRegistry } from './records.ts'
 import { finishMachineSetup } from '../composer/machineSetup.ts'
 
@@ -213,6 +213,21 @@ test('several machines: lists merge, rows carry their machine, and clients are r
   expect(hub.clientForProject('p10')).toBe(hub.clientFor('vps-1'))
   expect(hub.clientForProject('p1')).toBe(hub.clientFor('mac-1'))
   expect(mac.calls).toEqual([])
+})
+
+test('only the route that counts messages is asked for less than every event', () => {
+  const options = (kind: string) => machineClientOptions({ record: { machineId: 'vps-1', name: 'VPS' }, route: { kind, url: 'https://vps.example' }, token: 'tok' } as never).options
+  expect(['connect', 'direct_tailnet', 'direct_advertised', 'relay', 'ssh'].map(kind => options(kind).onlyShown)).toEqual([true, false, false, false, false])
+})
+
+test('the streams of a whole machine ask for no thread in full: an open one has a stream of its own', async () => {
+  const shown: string[][] = []
+  const vps = Object.assign(new FakeDaemon('vps-1', { 'projects.list': () => ({ projects: [] }), 'threads.list': () => ({ threads: [] }) }), { showThreads: (ids: string[]) => { shown.push(ids) }, follows: () => false })
+  const { hub } = makeHub([saved('vps', { environment_id: 'vps-1' })], { transport: { createClient: () => vps as never } })
+  await openPrimary(hub, new FakeDaemon('mac-1'))
+  await hub.set.ensureAll()
+  expect(shown.at(-1)).toEqual([])
+  expect(hub.clientFor('vps-1').follows('t')).toBe(false)
 })
 
 test('an offline machine stays listed from its last read, greyed, and its client says so', async () => {

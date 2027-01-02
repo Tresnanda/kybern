@@ -62,6 +62,8 @@ export function machineClientOptions(args: Parameters<MachineTransport['createCl
       createSocket: socket,
       probeAuth: () => probeAuth(url, token, http.headers, isRelayed(route)),
       http,
+      // Kybern Connect counts messages (`docs/design/connect.md`, "What a client follows").
+      onlyShown: route.kind === 'connect',
       // Its pages (artifact previews, visual frames, Preview) load from a loopback relay that adds the member's token itself.
       pageRelay: (upstream, options) => openRelay(upstream, httpBase(route.url), { ...options, relayAuth: relayToken }),
       ...(legacy ? {} : { expectedEnvironmentId: record.machineId }),
@@ -472,6 +474,10 @@ export class MachineHub {
       if (this.watched.has(id) || this.adopted.has(id) || (connection.record.legacyProfileId && isLegacyMachineId(id))) continue
       this.watched.add(id)
       const handle = this.set.handleFor(id)
+      // The thread a pane shows comes in full over a subscription of its own (`transcript/openFlow.ts`), so the streams of the whole
+      // machine need no thread in full: where messages count they bring what the lists show. `follows` then says whether a hidden
+      // thread may stay subscribed (`state.ts`). Other routes and older daemons send everything, as before.
+      handle.showThreads([])
       const refresh = () => void this.refreshMachine(id).catch(() => {})
       handle.onNotification('projects.changed', refresh)
       handle.onNotification('threads.changed', refresh)
