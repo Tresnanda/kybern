@@ -1,8 +1,9 @@
 // The link in a machine's QR code. Everything in it is behind `#`, which browsers don't send. It is read strictly: a
 // link decides which service this device signs in at and which key it trusts.
+import { CONNECT_SERVICE } from "./address.ts";
 import { fromBase64Url, fromUtf8, keyFromBase64, toBase64Url, utf8 } from "./bytes.ts";
 
-export const CONNECT_LINK_BASE = "https://kybern.treshnanda.tech/connect";
+export const CONNECT_LINK_BASE = `${CONNECT_SERVICE}/c`;
 const ID = /^[A-Za-z0-9._:-]{1,80}$/;
 /** What the service and the daemon make their one-time secrets from. */
 const SECRET = /^[A-Za-z0-9._~+/=-]{8,512}$/;

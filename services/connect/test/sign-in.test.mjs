@@ -208,3 +208,18 @@ test('each address may try a few times a minute, and a refused try wakes nothing
   assert.equal((await mac.call('GET', '/v1/directory')).status, 200)
   assert.deepEqual([(await mac.call('GET', '/v1/directory')).code, (await service.counts()).calls['account.call']], ['rate_limited', 1])
 })
+
+test('the code in a QR leads to the app, and Android may open it there at once', async t => {
+  const service = await Service.start(t)
+  const browser = new Browser(service)
+  const android = await browser.open(`${service.url}/c`)
+  assert.equal(heading(android), 'Get Kybern for Android')
+  assert.match(android.html, /href="https:\/\/github\.com\/Tresnanda\/kybern\/releases\/download\/mobile-android\/kybern\.apk"/)
+  assert.doesNotMatch(android.html, /<script/, 'the page cannot read what is behind #')
+  const iphone = await browser.go('GET', `${service.url}/c`, { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)' })
+  assert.equal(heading(iphone), 'Kybern isn’t on iPhone yet')
+  assert.doesNotMatch(iphone.html, /kybern\.apk/)
+  const links = await browser.go('GET', `${service.url}/.well-known/assetlinks.json`)
+  assert.equal(links.headers.get('content-type'), 'application/json')
+  assert.equal(JSON.parse(links.html)[0].target.package_name, 'dev.kybern.mobile')
+})

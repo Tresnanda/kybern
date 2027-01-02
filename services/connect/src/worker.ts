@@ -6,7 +6,7 @@ import {
 } from './crypto.ts'
 import { accountOf, type Env, limits, loginOf, relayOn, roomOf, signInReady, signUpOn } from './env.ts'
 import { authorizeUrl, githubOrigin, whoIs } from './github.ts'
-import { addedPage, cancelledPage, confirmPage, finishedPage, githubPage, problemPage } from './pages.ts'
+import { addedPage, appPage, cancelledPage, confirmPage, finishedPage, githubPage, problemPage } from './pages.ts'
 import { answer, cleanName, close, isId, Refusal, refuse, type Kind } from './wire.ts'
 
 export { Account } from './account.ts'
@@ -21,10 +21,21 @@ const SKEW = 60_000
 const LONGEST_BODY = 8_192
 const PROTOCOL = 'kybern.connect.v1'
 const COOKIE = '__Host-kybern-sign-in'
+/** Lets Android open `/c` in the app at once: the app and the certificate its releases are signed with. */
+const ANDROID_APP = [{
+  relation: ['delegate_permission/common.handle_all_urls'],
+  target: {
+    namespace: 'android_app', package_name: 'dev.kybern.mobile',
+    sha256_cert_fingerprints: ['D9:5E:D1:BB:43:7B:04:DD:93:AD:28:0D:F0:C6:8A:A9:DA:91:36:39:0B:88:6F:85:CD:E8:FF:A9:2B:41:FE:08'],
+  },
+}]
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const pages = new URL(request.url).pathname.startsWith('/login/')
+    const { pathname } = new URL(request.url)
+    if (request.method === 'GET' && pathname === '/c') return appPage(/iPhone|iPad|iPod/.test(request.headers.get('user-agent') ?? ''))
+    if (request.method === 'GET' && pathname === '/.well-known/assetlinks.json') return Response.json(ANDROID_APP)
+    const pages = pathname.startsWith('/login/')
     try {
       return await (pages ? browser(request, env) : api(request, env))
     } catch (error) {

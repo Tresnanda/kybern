@@ -162,7 +162,7 @@ is at most 16 KiB from a host, because a phone can't pause inside a record. It i
 | 7 credit | u32 BE bytes the sender may send more |
 
 - The peer opens streams with odd ids, rising. The host opens none.
-- Window: 4 MiB per stream and direction, counting the bodies of types 3 and 4; a frame may go while any credit is left; credit is returned when half of it was consumed, so acknowledgements stay rare.
+- Window: 4 MiB per stream and direction, counting the bodies of types 3 and 4; a frame may go while any credit is left; credit is returned when half of it was consumed, so acknowledgements stay rare. Credit alone never starts the 30 ms pace below.
 - At most 32 streams per channel. Body pieces are up to 256 KiB. A body over 25 MiB ends with reset `too_big`, checked on
   both sides; the length is refused up front when it is known. Files only: a WebSocket stream has no total limit.
 - **Sending**: collect frames and send one relay message when 250 ms passed since the last one. For one second after the
@@ -174,6 +174,13 @@ The host serves a stream by opening a local connection to its own listener, as `
 not reach through a relay today are refused here too, except one hop of the relay itself: `/relay/<member>/…` works when the
 host has an open network session with that member, so one machine on Connect reaches the members that aren't. It never
 starts a Connect channel of its own, and a second hop is refused. The relay checks its caller's token as always.
+
+The listener sees such a request come from this machine, so what it gives only to local callers stays shut: the agents'
+endpoints (`/native-tools`, `/mcp`), this machine's own app token and another machine's session grant. Until a peer was let
+in, by `/connect/session` or with a device token that is valid, it reaches only `/connect/session…` and the identity check
+(30 times a channel); everything else is `403 {"code":"not_admitted"}`, or `401` with a token that isn't valid. An unknown
+peer gets the encrypted `unknown_peer` and then 4007; 4003 is for a removal only. A daemon that dials may send the header
+`x-kybern-connect-head` with a WebSocket and is then told by a frame 2 how it was answered.
 
 `POST /connect/session` `{"device_id","label"}` → `200 {"token","scopes","machine_id"}`. The token is an ordinary device
 token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
@@ -198,8 +205,8 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 
 `https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
 Everything secret is behind `#`, which browsers don't send. The service answers `GET /c` with a page that opens the app or
-leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly. The page never reads what
-is behind `#`. `invite` is the service's, `secret` only the daemon's.
+leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly (the certificate of the
+released APK). The page never reads what is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
 ## Machines of one network
 
@@ -214,8 +221,9 @@ Machines on the account outside the network appear as machines that are not memb
 
 `RouteKind::Connect` (`connect`), after `relay`. On the desktop the route is
 `http://127.0.0.1:<port>/relay/<machine id>` of the local daemon, `via` the local machine; its relay uses the channel
-of `connect/dial` when no session to the target is open, and `network.client_grant` mints through the channel. On the phone
-the route's address is `connect://<machine id>` and the shared client opens the channel itself.
+of `connect/dial` when no session to the target is open, and `network.client_grant` mints through the channel. Both
+are for the app on this machine alone: a phone uses its own sign-in, since removing it would not reach a token it got here.
+On the phone the route's address is `connect://<machine id>` and the shared client opens the channel itself.
 
 A direct route gets 500 ms before Connect is tried. A client on Connect keeps looking for a better route at the pace it does
 today, and moves without losing its place.

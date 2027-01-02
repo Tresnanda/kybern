@@ -304,11 +304,11 @@ test("a scanned link is read strictly", () => {
   assert.deepEqual(parseConnectLink(` ${link}\n`), LINK);
   const bad = [
     link.replace("https://", "http://"),
-    link.replace("kybern.treshnanda.tech", "kybern.treshnanda.tech.evil.example"),
-    link.replace("/connect#", "/connect?x=1#"),
+    link.replace("connect.usekybern.dev", "connect.usekybern.dev.evil.example"),
+    link.replace("/c#", "/c?x=1#"),
     `${link}!`,
     `${link}=`,
-    "https://kybern.treshnanda.tech/connect#",
+    "https://connect.usekybern.dev/c#",
     "kybern://pair?code=123456",
     connectLink({ ...LINK, service: "http://connect.example.com" }),
     connectLink({ ...LINK, service: "https://user@connect.example.com" }),

@@ -48,7 +48,7 @@ background:var(--wall)}
 .window svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .window .good{color:var(--good)}
 
-@media (min-width:600px) and (min-height:620px){main{justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:auto;min-width:280px;margin-inline:auto}}
+@media (min-width:600px) and (min-height:620px){main{justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:fit-content;min-width:280px;margin-inline:auto}}
 @media (max-height:680px){.device .screen{width:132px;height:212px;padding:5px;border-radius:28px}.device .window{min-height:52px;padding:10px 9px;border-radius:13px}.device .code{font-size:.875rem}.thing{margin-bottom:32px}}
 @media (max-height:560px){.computer{width:220px}.computer .code{font-size:1.25rem}}
 @media (prefers-reduced-motion:no-preference){
@@ -66,6 +66,7 @@ const CHECK = '<svg class="good" viewBox="0 0 24 24" aria-hidden="true"><path d=
 const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>'
 const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7v10M15 7v10"/></svg>'
 const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>'
+const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v13M6.5 12.5 12 18l5.5-5.5"/></svg>'
 const ALERT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v7M12 17.5v.01"/></svg>'
 
 /** The computer or phone this is about, with `inside` in a window on its screen. Grey when nothing will come of it. */
@@ -123,6 +124,12 @@ export const confirmPage = (id: string, { kind, name, code }: { kind: Kind; name
 const CLOSE = 'You can close this page.'
 export const addedPage = (name: string, kind?: Kind) => page({ title: '% is connected', name, picture: drawn(kind, CHECK), next: CLOSE })
 export const finishedPage = (kind?: Kind) => page({ title: 'This sign-in is finished', picture: drawn(kind, CHECK), next: CLOSE, status: 409 })
+
+const APP = 'https://github.com/Tresnanda/kybern/releases/download/mobile-android/kybern.apk'
+/** Where the code in a machine's QR leads without the app. What is behind `#` in the address stays in the browser, unread. */
+export const appPage = (apple: boolean) => apple
+  ? page({ title: 'Kybern isn’t on iPhone yet', picture: drawn('device', PAUSE, true), next: 'Use Kybern on an Android phone or another computer.' })
+  : page({ title: 'Get Kybern for Android', picture: drawn('device', DOWN), next: 'Install it, then scan the code again.', action: `<a class="go" href="${APP}">Download</a>` })
 
 const again = (id: string) => `<a class="go" href="/login/${escape(id)}">Try again</a>`
 export const cancelledPage = (id: string) => page({ title: 'Sign-in was cancelled', picture: drawn(undefined, CROSS, true), action: again(id) })

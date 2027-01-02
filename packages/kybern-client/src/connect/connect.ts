@@ -180,17 +180,6 @@ export class ConnectClient implements ConnectRoutes {
     await this.joined(api, me, joined);
   }
 
-  /** The service moved (`connect.json` names another address). The account moved with it. */
-  async moveTo(service: string): Promise<void> {
-    await this.load();
-    const base = serviceBase(service);
-    if (!base || !this.saved || this.saved.service === base) return;
-    for (const room of this.rooms.values()) room.drop("moved");
-    this.service = this.api(base);
-    await this.keep({ ...this.saved, service: base });
-    for (const room of this.rooms.values()) room.redial();
-  }
-
   /** Reads the directory again. */
   async refresh(): Promise<void> {
     await this.load();
