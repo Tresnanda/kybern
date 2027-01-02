@@ -1,6 +1,7 @@
 mod accounts;
 mod acp;
 mod cleanup;
+mod connect;
 mod continue_on;
 mod coordinator;
 mod credentials;
@@ -483,6 +484,11 @@ enum Cmd {
     Machines {
         #[command(subcommand)]
         cmd: machines::MachinesCmd,
+    },
+    /// Reach this computer from anywhere: sign in with GitHub, in a browser on any computer.
+    Connect {
+        #[command(subcommand)]
+        cmd: Option<connect::ConnectCmd>,
     },
     /// Give another machine a copy of a thread's work: a hand-off note, its branch and your uncommitted changes.
     Fork(fork::ForkArgs),
@@ -2442,6 +2448,7 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Spaces { cmd } => spaces::run(&client, cmd, json).await?,
         Cmd::Machines { cmd } => machines::run(&client, cmd, json).await?,
+        Cmd::Connect { cmd } => connect::run(&client, cmd, json).await?,
         Cmd::Fork(args) => fork::run(&client, args, json).await?,
         Cmd::Continue(args) => continue_on::run(&client, args, json).await?,
         Cmd::ContinueAbandon(args) => continue_on::abandon(&client, args, json).await?,

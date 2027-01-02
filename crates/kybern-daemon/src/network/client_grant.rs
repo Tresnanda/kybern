@@ -27,6 +27,7 @@ use super::peers::PeerLink;
 use super::{Network, TARGET};
 use crate::auth::Principal;
 use crate::connect::dial::{Dialer, Granted};
+use crate::connect::{Accounts, ConnectError};
 use crate::state::AppState;
 
 const MAX_DEVICE_ID: usize = 80;
@@ -82,13 +83,13 @@ fn ancestry(origin: &kybern_store::TokenOrigin) -> Vec<String> {
 
 /// Make a device token on this machine for a client. Any older token this machine issued to the
 /// same device for the same requester goes, so a client that asks again holds one.
-fn mint_local(
+pub(crate) fn mint_local(
     state: &AppState,
     device_id: &str,
     label: &str,
     via: Option<&str>,
     lineage: &[String],
-) -> Result<(String, Vec<Scope>), RpcError> {
+) -> Result<(String, Vec<Scope>, Uuid), RpcError> {
     let store = &state.store;
     let internal = |error: anyhow::Error| RpcError::internal(format!("{error:#}"));
     if let Some(via) = via {
@@ -103,7 +104,7 @@ fn mint_local(
     let label = if crate::auth::is_reserved_label(label) { "paired device" } else { label };
     store.token_insert(id, &crate::auth::hash(&token), &clip(label, MAX_LABEL), &scopes).map_err(internal)?;
     store.token_set_device(id, device_id, via, lineage).map_err(internal)?;
-    Ok((token, scopes))
+    Ok((token, scopes, id))
 }
 
 /// `network.client_grant`: a device token for `machine_id`, for the client `principal`.
@@ -123,10 +124,18 @@ pub async fn grant(
     // A token minted through Connect belongs to this machine's own sign-in there, and revoking a phone that got it from
     // here would not reach it. So Connect is for the app on this machine alone; a phone signs in with Connect itself.
     let connect = || crate::auth::is_bootstrap(state, principal).then(|| super::relay::connect_route(state, &params.machine_id)).flatten();
+    // A machine with another key than before is never dialed, and the person hears why.
+    let key_changed = |machine_id: &str| {
+        let error = state.host_key(machine_id).err().filter(|error| error.code == "key_changed")?;
+        crate::auth::is_bootstrap(state, principal).then(|| crate::connect::account::no_grant(state, machine_id, &error, None))
+    };
     let Some(entry) = projection.entry(&params.machine_id).filter(|entry| entry.removed.is_none()) else {
         return match connect() {
-            Some(dialer) => grant_through_connect(state, &dialer, principal, &params.machine_id, None).await,
-            None => Err(RpcError::not_found("machine")),
+            Some(dialer) => {
+                let signing_key = state.connect.known_key(state, &params.machine_id);
+                grant_through_connect(state, &dialer, principal, &params.machine_id, signing_key).await
+            }
+            None => Err(key_changed(&params.machine_id).unwrap_or_else(|| RpcError::not_found("machine"))),
         };
     };
     let origin = state.store.token_origin(principal.token_id).map_err(RpcError::internal)?.unwrap_or_default();
@@ -166,6 +175,9 @@ pub async fn grant(
             return grant_through_connect(state, &dialer, principal, &params.machine_id, signing_key).await;
         }
         let link = link.ok_or_else(|| {
+            if let Some(changed) = key_changed(&params.machine_id) {
+                return changed;
+            }
             RpcError::new(
                 codes::NOT_AVAILABLE,
                 format!("{} is not connected to this machine right now. Try again when it is online.", entry.descriptor.name),
@@ -207,10 +219,6 @@ async fn grant_through_connect(
         crate::auth::BOOTSTRAP_LABEL => crate::rpc::hostname(),
         label => base_label(label).to_string(),
     };
-    let refuse = |kind: &str, code: Option<&str>, message: &str| {
-        let problem = serde_json::json!({ "kind": kind, "subject": "connect", "detail": message, "retryable": true });
-        RpcError::new(codes::NOT_AVAILABLE, message).with_data(serde_json::json!({ "problem": problem, "code": code }))
-    };
     match dialer.session(machine_id, &label).await {
         Ok(Granted::Token(granted)) => {
             tracing::info!(target: TARGET, machine = %machine_id, "got a client token through Kybern Connect");
@@ -218,19 +226,9 @@ async fn grant_through_connect(
             Ok(NetworkClientGrantResult { token: granted.token, scopes: granted.scopes, routes, signing_key })
         }
         Ok(Granted::Waiting { code }) => {
-            Err(refuse("waiting_for_approval", Some(&code), "That machine has to allow this one first. Allow it there, then try again."))
+            Err(crate::connect::account::no_grant(state, machine_id, &ConnectError::new("waiting"), Some(&code)))
         }
-        Err(error) => {
-            let (kind, message) = match error.code.as_str() {
-                "person_limit" => ("connect_person_limit", "Kybern Connect has reached today's limit for this account."),
-                "service_limit" => ("connect_service_limit", "Kybern Connect has reached today's limit."),
-                "relay_off" => ("connect_relay_off", "Kybern Connect is turned off right now."),
-                "key_changed" => ("machine_key_changed", "That machine's key has changed."),
-                "removed" | "unknown_peer" | "refused" => ("connect_removed", "That machine doesn't accept this one."),
-                _ => ("connect_offline", "That machine can't be reached right now. Try again when it is online."),
-            };
-            Err(refuse(kind, None, message))
-        }
+        Err(error) => Err(crate::connect::account::no_grant(state, machine_id, &error, None)),
     }
 }
 
@@ -274,7 +272,7 @@ pub fn mint_for_peer(state: &AppState, link: &PeerLink, params: PeerClientTokenM
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| RpcError::internal("the requesting machine's sealing key is not valid"))?;
-    let (token, mut scopes) = mint_local(state, &params.device_id, &params.label, Some(&link.machine_id), &lineage)?;
+    let (token, mut scopes, _) = mint_local(state, &params.device_id, &params.label, Some(&link.machine_id), &lineage)?;
     // A daemon from before `accounts:write` can't read a scope list naming it, and would lose this machine.
     let understands = network
         .peers
@@ -311,6 +309,10 @@ pub fn revoke_device_local(state: &AppState, device_id: &str) -> usize {
 /// Revoke a device here and on every member: the `device.<id>.revoked` register reaches members
 /// that are offline when they next sync, and `peer.device.revoke` tells the connected ones at once.
 pub async fn revoke_device_everywhere(state: &AppState, device_id: &str) {
+    if crate::connect::account::is_pass(device_id) {
+        // Its tokens are easy to get again through Kybern Connect, so the entry itself is barred first.
+        state.connect.bar(state, device_id);
+    }
     revoke_device_local(state, device_id);
     if let Some(membership) = state.network.membership()
         && membership.has_network()

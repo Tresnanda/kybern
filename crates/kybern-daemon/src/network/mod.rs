@@ -502,6 +502,7 @@ impl Network {
             features::MCP_GATEWAY_V1.to_string(),
             features::MCP_GATEWAY_PEERS_V1.to_string(),
             features::MCP_GATEWAY_ACCOUNTS_V1.to_string(),
+            features::CONNECT_V1.to_string(),
         ];
         list.extend(self.lock(&self.dynamic_features).iter().map(|feature| feature.to_string()));
         #[cfg(test)]

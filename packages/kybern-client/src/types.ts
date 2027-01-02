@@ -104,7 +104,26 @@ export type ProblemKind =
   /** An MCP gateway server answered with a redirect, which Kybern never follows (subject: the server). */
   | "mcp_upstream_redirect"
   /** The machine that runs an MCP gateway server is offline (subject: the machine). */
-  | "machine_offline";
+  | "machine_offline"
+  // Kybern Connect (subject: `connect`).
+  /** The service can't be reached. */
+  | "connect_offline"
+  /** A file over the size that Connect carries. */
+  | "file_too_big"
+  /** This account used up today's messages. The action's `params.at` is when it starts again. */
+  | "connect_person_limit"
+  /** The service is full for today. The action's `params.at` is when it starts again. */
+  | "connect_service_limit"
+  /** Forwarding is switched off for everyone. */
+  | "connect_relay_off"
+  | "connect_too_many_machines"
+  | "sign_in_expired"
+  /** This device waits until someone allows it. The action's `params.code` is what both show. */
+  | "waiting_for_approval"
+  /** A machine shows another key than before, or a Connect key it didn't sign (`title` names it). */
+  | "machine_key_changed"
+  /** This machine was removed from its account. */
+  | "connect_removed";
 /** `id`: what the client does (`install_tool`, `sign_in`, `retry`, ...); `params`: what it needs, e.g. `{ tool: "gh" }`. */
 export interface ProblemAction {
   id: string;
@@ -4185,6 +4204,8 @@ export interface Settings {
   preview_allowed_folders?: string[];
   /** Joining and staying joined to the machine network. Absent from a daemon older than the network. */
   network?: NetworkSettings;
+  /** Kybern Connect. Absent from a daemon without `connect.v1`. */
+  connect?: ConnectSettings;
   /** When long threads are compacted. Absent from a daemon older than 0.24 (When you return, harness thresholds). */
   compaction?: CompactionSettings;
   /** "Move inactive threads to Older". Absent from a daemon older than 0.25 (no Older group). */
@@ -5619,6 +5640,96 @@ export const NETWORK_FEATURES = {
   mcpGatewayAccounts: "mcp.gateway.accounts.v1",
 } as const;
 
+// ---- Kybern Connect (`docs/design/connect.md`; mirrors crates/kybern-protocol/src/connect.rs) ----
+
+/** `DaemonInfo.features`: `connect.*`. */
+export const CONNECT_FEATURE = "connect.v1";
+/** Carries the whole `ConnectStatus`. Needs `network:read`. */
+export const CONNECT_CHANGED_NOTIFICATION = "connect.changed";
+/** `Problem.subject` of every problem with Kybern Connect. */
+export const CONNECT_SUBJECT = "connect";
+
+/** `off`: not allowed on this machine. `stopped`: `problem` says why, and it isn't dialed again by itself for now. */
+export type ConnectState = "off" | "signed_out" | "signing_in" | "connecting" | "online" | "stopped";
+export type ConnectKind = "machine" | "device";
+/** The GitHub user that signed in, by GitHub's numeric id. */
+export interface ConnectAccount {
+  id: string;
+  login: string;
+}
+/** A sign-in that waits for a browser on any computer. The page shows the same `code` (`XXXX-XXXX`). */
+export interface ConnectSignIn {
+  url: string;
+  code: string;
+  expires_at: DateTime;
+}
+export interface ConnectMachine {
+  id: MachineId;
+  name: string;
+  os: string;
+  online: boolean;
+  last_active_at: DateTime;
+  this_machine: boolean;
+  /** It is a member of this machine's network too. */
+  member: boolean;
+}
+export interface ConnectDevice {
+  id: string;
+  name: string;
+  os: string;
+  last_active_at: DateTime;
+  added_at: DateTime;
+}
+/** A device that waits for `connect.decide`. It shows the same four digits. */
+export interface ConnectWaiting {
+  device_id: string;
+  name: string;
+  os: string;
+  code: string;
+  asked_at: DateTime;
+}
+/** Something that signed in, until a client says it showed it (`connect.set` `seen`). */
+export interface ConnectJoined {
+  kind: ConnectKind;
+  id: string;
+  name: string;
+  at: DateTime;
+}
+export interface ConnectStatus {
+  state: ConnectState;
+  account?: ConnectAccount;
+  sign_in?: ConnectSignIn;
+  machines: ConnectMachine[];
+  devices: ConnectDevice[];
+  waiting: ConnectWaiting[];
+  joined?: ConnectJoined[];
+  /** New devices wait until someone allows them. One setting for every machine of the network. */
+  require_approval: boolean;
+  /** Connect may be used on this machine. */
+  allowed: boolean;
+  problem?: Problem;
+}
+/** A link for a QR code. It works once. */
+export interface ConnectInviteResult {
+  url: string;
+  expires_at: DateTime;
+}
+export interface ConnectSetParams {
+  /** For every machine of the network. */
+  require_approval?: boolean;
+  /** For this machine alone. */
+  allowed?: boolean;
+  /** Ids of `ConnectStatus.joined` that were shown: no client hears of them again. */
+  seen?: string[];
+  /** Connect to the service again now, also after it said to stop. What "Try again" of a `connect_*` problem does. */
+  try_again?: boolean;
+}
+/** `Settings.connect`. Read it there, change it with `connect.set`: a saved settings document leaves it as it is. */
+export interface ConnectSettings {
+  allowed: boolean;
+  require_approval: boolean;
+}
+
 /** Scopes only a daemon-to-daemon grant carries, never a device token. */
 export type MachineScope =
   | "machine_peer"
@@ -7025,6 +7136,18 @@ export interface Methods {
   "network.keep_reachable.set": [{ enabled: boolean }, NetworkStatus];
   "network.relay_page.open": [NetworkRelayPageOpenParams, NetworkRelayPageOpenResult];
   "network.relay_page.close": [{ ticket: string }, Empty];
+  "connect.status": [Empty, ConnectStatus];
+  /** Answers with what to show. The status changes when the browser is done. */
+  "connect.sign_in": [Empty, ConnectSignIn];
+  "connect.sign_in.cancel": [Empty, Empty];
+  /** This machine leaves the account. */
+  "connect.sign_out": [Empty, Empty];
+  "connect.invite": [Empty, ConnectInviteResult];
+  "connect.remove": [{ kind: ConnectKind; id: string }, Empty];
+  "connect.decide": [{ device_id: string; allow: boolean }, Empty];
+  "connect.set": [ConnectSetParams, Empty];
+  "connect.account.delete": [Empty, Empty];
+  "peer.connect.offer": [{ sealed: string }, { outcome: "joined" | "signed_in" | "left" | "not_allowed" | "failed" }];
   "peer.ops.sync": [PeerOpsSyncParams, PeerOpsSyncResult];
   "peer.ops.push": [{ ops: OpEnvelope[] }, { accepted: number; rejected: number }];
   "peer.presence": [PeerPresence, Empty];

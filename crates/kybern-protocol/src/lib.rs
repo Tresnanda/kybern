@@ -10,6 +10,7 @@
 //! bump it; clients must ignore unknown event kinds and fields.
 
 pub mod auth;
+pub mod connect;
 pub mod event;
 pub mod fork;
 pub mod forward;
@@ -49,6 +50,7 @@ pub mod user_input;
 pub mod utilities;
 
 pub use auth::*;
+pub use connect::*;
 pub use event::*;
 pub use fork::*;
 pub use forward::*;

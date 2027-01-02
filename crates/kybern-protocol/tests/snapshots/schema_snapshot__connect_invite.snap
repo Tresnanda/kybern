@@ -1,0 +1,23 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectInviteResult)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectInviteResult",
+  "description": "`connect.invite`: a link for a QR code. It works once.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "url",
+    "expires_at"
+  ]
+}

@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Scope;
+use crate::connect::*;
 use crate::event::ThreadEvent;
 use crate::fork::*;
 use crate::forward::*;
@@ -6446,12 +6447,24 @@ method!(MachinesInfo, "machines.info", Some(Scope::NetworkRead), Empty, MachineI
 method!(NetworkFollowUpdatesSet, "network.follow_updates.set", Some(Scope::NetworkAdmin), NetworkFollowUpdatesParams, NetworkStatus);
 method!(NetworkKeepReachableSet, "network.keep_reachable.set", Some(Scope::NetworkAdmin), NetworkKeepReachableParams, NetworkStatus);
 
+// Kybern Connect.
+method!(ConnectStatusMethod, "connect.status", Some(Scope::NetworkRead), Empty, ConnectStatus);
+method!(ConnectSignInStart, "connect.sign_in", Some(Scope::NetworkAdmin), Empty, ConnectSignIn);
+method!(ConnectSignInCancel, "connect.sign_in.cancel", Some(Scope::NetworkAdmin), Empty, Empty);
+method!(ConnectSignOut, "connect.sign_out", Some(Scope::NetworkAdmin), Empty, Empty);
+method!(ConnectInvite, "connect.invite", Some(Scope::NetworkAdmin), Empty, ConnectInviteResult);
+method!(ConnectRemove, "connect.remove", Some(Scope::NetworkAdmin), ConnectRemoveParams, Empty);
+method!(ConnectDecide, "connect.decide", Some(Scope::NetworkAdmin), ConnectDecideParams, Empty);
+method!(ConnectSet, "connect.set", Some(Scope::NetworkAdmin), ConnectSetParams, Empty);
+method!(ConnectAccountDelete, "connect.account.delete", Some(Scope::NetworkAdmin), Empty, Empty);
+
 // Daemon-to-daemon. A device token never carries a machine scope, so these refuse clients.
 method!(PeerOpsSync, "peer.ops.sync", Some(Scope::MachinePeer), PeerOpsSyncParams, PeerOpsSyncResult);
 method!(PeerOpsPush, "peer.ops.push", Some(Scope::MachinePeer), PeerOpsPushParams, PeerOpsPushResult);
 method!(PeerPresenceMethod, "peer.presence", Some(Scope::MachinePeer), PeerPresence, Empty);
 method!(PeerClientTokenMint, "peer.client_token.mint", Some(Scope::MachinePeer), PeerClientTokenMintParams, PeerClientTokenMintResult);
 method!(PeerDeviceRevoke, "peer.device.revoke", Some(Scope::MachinePeer), PeerDeviceRevokeParams, Empty);
+method!(PeerConnectOffer, "peer.connect.offer", Some(Scope::MachinePeer), PeerConnectOfferParams, PeerConnectOfferResult);
 method!(PeerRelayOpen, "peer.relay.open", Some(Scope::MachineRelay), PeerRelayOpenParams, Empty);
 method!(PeerRelayData, "peer.relay.data", Some(Scope::MachineRelay), PeerRelayDataParams, Empty);
 method!(PeerRelayClose, "peer.relay.close", Some(Scope::MachineRelay), PeerRelayCloseParams, Empty);
@@ -7042,6 +7055,16 @@ registry!(
     PeerPresenceMethod,
     PeerClientTokenMint,
     PeerDeviceRevoke,
+    ConnectStatusMethod,
+    ConnectSignInStart,
+    ConnectSignInCancel,
+    ConnectSignOut,
+    ConnectInvite,
+    ConnectRemove,
+    ConnectDecide,
+    ConnectSet,
+    ConnectAccountDelete,
+    PeerConnectOffer,
     PeerRelayOpen,
     PeerRelayData,
     PeerRelayClose,

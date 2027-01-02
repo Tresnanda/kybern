@@ -12,6 +12,7 @@ pub const MAX_RECORD: usize = 65_535;
 /// What the authentication tag adds to a record.
 pub const TAG: usize = 16;
 /// The most plaintext one record holds.
+#[cfg(test)]
 pub const MAX_PLAIN: usize = MAX_RECORD - TAG;
 
 /// Why a handshake or a record failed. It says no more, on purpose: the channel ends either way.
@@ -122,7 +123,7 @@ impl Responder {
 pub struct Transport(TransportState);
 
 impl Transport {
-    /// Encrypt one record of at most [`MAX_PLAIN`] bytes onto the end of `out`.
+    /// Encrypt one record of at most `MAX_RECORD - TAG` bytes onto the end of `out`.
     pub fn seal(&mut self, plain: &[u8], out: &mut Vec<u8>) -> Result<(), NoiseError> {
         let start = out.len();
         out.resize(start + plain.len() + TAG, 0);

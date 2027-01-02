@@ -15,8 +15,6 @@ mod chips;
 mod cli_login;
 mod computer;
 mod config;
-// The account side starts it (`connect::start`); until it does, only the tests run the channel.
-#[allow(dead_code)]
 mod connect;
 mod cursor_setup;
 mod discovery;
@@ -422,6 +420,7 @@ async fn serve() -> Result<()> {
         tracing::warn!(%error, "could not note this machine's accounts before sharing them");
     }
     let network_worker = tokio::spawn(network::peers::run(state.clone()));
+    let connect_worker = tokio::spawn(connect::account::run(state.clone()));
     // The boxes of threads that run in a sandbox.
     let sandbox_worker = tokio::spawn(sandbox::run(state.clone()));
     let phone_worker = tokio::spawn(phones::run(state.clone()));
@@ -491,6 +490,7 @@ async fn serve() -> Result<()> {
     let _ = phone_worker.await;
     let _ = sandbox_keeper.await;
     let _ = sandbox_preparer.await;
+    connect_worker.abort();
     outbox_worker.abort();
     schedules_worker.abort();
     accounts_worker.abort();

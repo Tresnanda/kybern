@@ -11,10 +11,19 @@
 //!   paused clock.
 //! * [`link`] is the host's one socket to the service, [`host`] what it does with a peer's streams, [`dial`] this daemon
 //!   as a peer.
-//! * Who may come in is not decided here but by [`Accounts`].
+//! * Who may come in is not decided by the channel but by [`Accounts`], which is the account side: [`account`] is who is
+//!   signed in, who gets in, removal, offers to network members and the `connect.*` methods, [`api`] the signed calls to
+//!   the service, and [`directory`] what the service says is on the account and what of it this machine believes.
 
+pub mod account;
+#[cfg(test)]
+mod account_tests;
+pub mod api;
 pub mod channel;
 pub mod dial;
+pub mod directory;
+#[cfg(test)]
+mod fake_service;
 #[cfg(test)]
 mod fixtures;
 pub mod frames;
@@ -27,25 +36,25 @@ mod service_tests;
 mod testing;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod together_tests;
 
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-// For the account side, which starts the link and ends the channels of whoever is removed.
-#[allow(unused_imports)]
 pub use link::{Link, start};
 
 const TARGET: &str = "kybern::connect";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerKind {
     Device,
     Machine,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId {
     pub kind: PeerKind,
     pub id: String,
@@ -150,6 +159,11 @@ struct Running {
 impl Hook {
     fn set(&self, dialer: Arc<dial::Dialer>, woke: Arc<Notify>) {
         *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Running { dialer, woke });
+    }
+
+    /// The daemon stops. What runs here holds the daemon's state, and that holds this.
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
     /// The dialer, when `machine_id` can be asked for through it: it is another machine of the account.

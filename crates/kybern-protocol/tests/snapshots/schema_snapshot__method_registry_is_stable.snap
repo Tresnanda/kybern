@@ -324,6 +324,16 @@ expression: names
 - peer.presence
 - peer.client_token.mint
 - peer.device.revoke
+- connect.status
+- connect.sign_in
+- connect.sign_in.cancel
+- connect.sign_out
+- connect.invite
+- connect.remove
+- connect.decide
+- connect.set
+- connect.account.delete
+- peer.connect.offer
 - peer.relay.open
 - peer.relay.data
 - peer.relay.close

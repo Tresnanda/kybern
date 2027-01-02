@@ -1,0 +1,49 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(PeerConnectOfferResult)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PeerConnectOfferResult",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/ConnectOfferOutcome"
+    }
+  },
+  "required": [
+    "outcome"
+  ],
+  "$defs": {
+    "ConnectOfferOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "joined"
+          ]
+        },
+        {
+          "description": "It is signed in already, or somebody is signing in on it right now.",
+          "type": "string",
+          "const": "signed_in"
+        },
+        {
+          "description": "It left on purpose, or was removed from its account.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "Connect isn't allowed there.",
+          "type": "string",
+          "const": "not_allowed"
+        },
+        {
+          "description": "The service didn't take it.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    }
+  }
+}

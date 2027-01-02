@@ -4,7 +4,7 @@
 // contain "RpcCallError", "invalid params", "not found:", exit codes or paths; the technical text is only `detail`.
 import { classifyPrError } from "./prReview.ts"
 import { errorMessage, problemOf } from "./problem.ts"
-import { SANDBOX_SUBJECTS } from "./types.ts"
+import { CONNECT_SUBJECT, SANDBOX_SUBJECTS } from "./types.ts"
 import type { JsonValue, Problem, ProblemKind, ProviderKind } from "./types.ts"
 
 /** What the person was doing when it failed. */
@@ -70,6 +70,11 @@ export const SANDBOX_RETRY_ACTION = "sandbox_retry"
 export const SANDBOX_RUN_HERE_ACTION = "sandbox_run_here"
 /** Leads to deleting sandboxes: `params.threads` has one thread of each. */
 export const SANDBOX_DELETE_ACTION = "sandbox_delete"
+
+/** Start a sign-in to Kybern Connect (`connect.sign_in`). */
+export const CONNECT_SIGN_IN_ACTION = "connect_sign_in"
+/** Open the settings of Kybern Connect, where computers and devices are removed. */
+export const CONNECT_SETTINGS_ACTION = "connect_settings"
 
 export interface ProblemViewAction {
   /** What the client does: `install_tool`, `sign_in`, `retry`, `open_machines`, `copy_detail`, `update`, … */
@@ -230,6 +235,75 @@ export function mainSandboxProblem(problems: readonly (Problem | null | undefine
   return problems.filter((problem) => problem != null).reduce<Problem | undefined>((first, next) => (first && rank(first) <= rank(next) ? first : next), undefined)
 }
 
+/** What goes on while Kybern Connect doesn't. */
+const CONNECT_SAFE = "Your threads keep running, and your devices still connect on the same network."
+
+/** When the day's limit starts over, by this device's clock: what the daemon said, else the next 00:00 UTC. */
+function startsAgain(problem: Problem): string {
+  const said = (problem.action?.params as { at?: unknown } | undefined)?.at
+  const at = typeof said === "string" ? Date.parse(said) : Number.NaN
+  const day = 86_400_000
+  const time = Number.isNaN(at) ? (Math.floor(Date.now() / day) + 1) * day : at
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(time)
+}
+
+/** Kybern Connect: everything with a kind of its own, and the daemon's words for the rest. */
+function connectCopy(problem: Problem, context: ProblemContext): Copy | null {
+  const settings: ProblemViewAction = { id: CONNECT_SETTINGS_ACTION, label: "Open Settings" }
+  const signIn: ProblemViewAction = { id: CONNECT_SIGN_IN_ACTION, label: "Sign in" }
+  const params = problem.action?.params as { code?: unknown; name?: unknown } | undefined
+  switch (problem.kind) {
+    case "connect_offline":
+      return { title: "Kybern Connect can't be reached", body: "Check your connection. Kybern keeps trying, and your threads keep running.", action: retry(), retryable: true }
+    case "connect_person_limit":
+      return { title: "You've reached today's limit of Kybern Connect", body: `It starts again at ${startsAgain(problem)}. ${CONNECT_SAFE}`, action: retry(), retryable: true }
+    case "connect_service_limit":
+      return { title: "Kybern Connect is full for today", body: `It starts again at ${startsAgain(problem)}. ${CONNECT_SAFE}`, action: retry(), retryable: true }
+    case "connect_relay_off":
+      return { title: "Kybern Connect is paused for everyone", body: `Try again later. ${CONNECT_SAFE}`, action: retry(), retryable: true }
+    case "file_too_big":
+      return { title: "This file is too big for Kybern Connect", body: "It carries files up to 25 MB. Open it on the computer itself, or from the same network.", retryable: false }
+    case "connect_too_many_machines":
+      return { title: "Your account has no room for another computer", body: "Remove a computer you no longer use from Kybern Connect, then sign in again.", action: settings, secondary: retry(), retryable: true }
+    case "sign_in_expired":
+      return { title: "The sign-in took too long", body: "Nothing changed. Sign in again to get a new link.", action: signIn, retryable: true }
+    case "waiting_for_approval":
+      return {
+        title: "Allow this device on one of your computers",
+        body: typeof params?.code === "string" && /^\d{4}$/.test(params.code) ? `Open Kybern there and check that it shows ${params.code}.` : "Open Kybern there and check that it shows the same code.",
+        retryable: true,
+      }
+    case "machine_key_changed": {
+      const name = context.machine ?? (typeof params?.name === "string" && params.name ? params.name : undefined)
+      return {
+        title: `${name ?? "This computer"} doesn't have the key Kybern knows it by`,
+        body: `Kybern won't connect to it. If you set ${name ?? "it"} up again, remove it from Kybern Connect, then sign in on it.`,
+        action: settings,
+        secondary: copyDetail,
+        retryable: false,
+      }
+    }
+    case "connect_removed":
+      return {
+        title: `${context.machine ?? "This computer"} was removed from Kybern Connect`,
+        body: "Your threads are still on it. Sign in again to reach it from anywhere.",
+        action: signIn,
+        retryable: true,
+      }
+    default: {
+      if (problem.subject !== CONNECT_SUBJECT) return null
+      const action = fixOf(problem.action) ?? (problem.kind === "signed_out" ? signIn : problem.retryable ? retry() : undefined)
+      return {
+        title: problem.title ?? `Couldn't ${context.action}`,
+        body: plainSentence(problem.hint ?? "") ?? TRY_AGAIN_OR_REPORT,
+        ...(action ? { action } : {}),
+        secondary: copyDetail,
+        retryable: problem.retryable ?? true,
+      }
+    }
+  }
+}
+
 function copyFor(problem: Problem, message: string, context: ProblemContext): Copy {
   const where = context.machine ?? "this computer"
   const goal = context.goal ?? context.action
@@ -280,6 +354,8 @@ function copyFor(problem: Problem, message: string, context: ProblemContext): Co
     }
   const sandbox = sandboxCopy(problem)
   if (sandbox) return sandbox
+  const connect = connectCopy(problem, context)
+  if (connect) return connect
   switch (problem.kind) {
     case "tool_missing": {
       if (!subject) {

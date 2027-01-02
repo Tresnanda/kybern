@@ -703,6 +703,8 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
         .principal
         .has(Scope::NetworkRead)
         .then(|| forward_network_changes(crate::network::status::subscribe_changes(&state), ctx.out.clone()));
+    let connect_changes =
+        ctx.principal.has(Scope::NetworkRead).then(|| forward_connect_changes(state.connect.subscribe(), ctx.out.clone()));
     tracing::info!(conn = %ctx.id, label = %ctx.principal.label, "client connected");
 
     let input_state = state.clone();
@@ -1145,7 +1147,7 @@ async fn run(state: AppState, socket: ClientSocket, principal: Principal) {
     for (_, h) in ctx.terminal_subs.lock().await.drain() {
         h.abort();
     }
-    if let Some(forwarder) = network_changes {
+    for forwarder in [network_changes, connect_changes].into_iter().flatten() {
         forwarder.abort();
     }
     state.app_updates.detach(ctx.id);
@@ -1170,6 +1172,27 @@ fn forward_network_changes(
             let Some(status) = status else { continue };
             if out.notify(kybern_protocol::NETWORK_CHANGED_NOTIFICATION, &*status).await.is_err() {
                 break;
+            }
+        }
+    })
+}
+
+/// Send `connect.changed`, which carries the whole status: one that was missed is made up for by the next.
+fn forward_connect_changes(
+    mut changes: tokio::sync::broadcast::Receiver<kybern_protocol::ConnectStatus>,
+    out: Outbox,
+) -> tokio::task::JoinHandle<()> {
+    use tokio::sync::broadcast::error::RecvError;
+    tokio::spawn(async move {
+        loop {
+            match changes.recv().await {
+                Ok(status) => {
+                    if out.notify(kybern_protocol::CONNECT_CHANGED_NOTIFICATION, status).await.is_err() {
+                        break;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
             }
         }
     })

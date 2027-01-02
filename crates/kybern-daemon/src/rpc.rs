@@ -1720,6 +1720,7 @@ async fn dispatch_part_16(state: &AppState, ctx: &ConnectionCtx, method: &str, s
         | PeerPresenceMethod::NAME
         | PeerClientTokenMint::NAME
         | PeerDeviceRevoke::NAME
+        | PeerConnectOffer::NAME
         | PeerRelayOpen::NAME
         | PeerRelayData::NAME
         | PeerRelayClose::NAME
@@ -1807,6 +1808,7 @@ async fn dispatch_part_17(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             }
             ok(Empty {})
         }
+        method if crate::connect::account::is_method(method) => crate::connect::account::answer(state, method, params).await,
         method if crate::phones::rpc::is_method(method) => crate::phones::rpc::answer(state, ctx, method, params).await,
         SandboxDelete::NAME => ok(crate::sandbox::keep::delete(state, parse(params)?)?),
         SandboxCheckOut::NAME => ok(crate::sandbox::keep::check_out(state, parse(params)?).await?),

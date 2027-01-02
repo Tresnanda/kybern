@@ -164,6 +164,25 @@ pub enum ProblemKind {
     McpUpstreamRedirect,
     /// The machine that runs an MCP gateway server is offline (subject: the machine).
     MachineOffline,
+    // Kybern Connect (subject: `connect`).
+    /// The service can't be reached.
+    ConnectOffline,
+    /// A file over the size that Connect carries.
+    FileTooBig,
+    /// This account used up today's messages. The action's `at` is when it starts again.
+    ConnectPersonLimit,
+    /// The service is full for today. The action's `at` is when it starts again.
+    ConnectServiceLimit,
+    /// Forwarding is switched off for everyone.
+    ConnectRelayOff,
+    ConnectTooManyMachines,
+    SignInExpired,
+    /// This device waits until someone allows it.
+    WaitingForApproval,
+    /// A machine shows another key than before, or a Connect key it didn't sign (`title` names it).
+    MachineKeyChanged,
+    /// This machine was removed from its account.
+    ConnectRemoved,
 }
 
 /// A button a client can offer. `id` is what the client does (`install_tool`, `sign_in`,
@@ -232,6 +251,14 @@ impl ProblemKind {
                 | Self::McpSignInRequired
                 | Self::McpServerFailed
                 | Self::MachineOffline
+                | Self::ConnectOffline
+                | Self::ConnectPersonLimit
+                | Self::ConnectServiceLimit
+                | Self::ConnectRelayOff
+                | Self::ConnectTooManyMachines
+                | Self::SignInExpired
+                | Self::WaitingForApproval
+                | Self::ConnectRemoved
         )
     }
 

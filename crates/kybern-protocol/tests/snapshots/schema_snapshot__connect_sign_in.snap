@@ -1,0 +1,28 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(ConnectSignIn)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConnectSignIn",
+  "description": "A sign-in that waits for the browser, on this computer or any other.",
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string"
+    },
+    "code": {
+      "description": "`XXXX-XXXX`; the page shows the same.",
+      "type": "string"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "url",
+    "code",
+    "expires_at"
+  ]
+}

@@ -130,10 +130,6 @@ impl Channel {
     pub fn close(&self) {
         self.closed.cancel();
     }
-
-    pub fn is_closed(&self) -> bool {
-        self.closed.is_cancelled()
-    }
 }
 
 /// One stream. Dropping both halves before it is over ends it for the other side too.

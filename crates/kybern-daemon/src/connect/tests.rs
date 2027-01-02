@@ -76,15 +76,23 @@ pub(super) type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::M
 
 /// A client of `via` on `target`, as the desktop app connects.
 pub(super) async fn client(via: &Machine, target: &Machine, token: &str) -> Result<Socket, SocketError> {
-    let mut request = format!("ws://{}/relay/{}/ws", via.node.primary, target.id()).into_client_request().unwrap();
-    let own = &via.node.state.bootstrap_token;
+    client_on(&via.node, &target.id(), token).await
+}
+
+pub(super) async fn client_on(via: &Node, target: &str, token: &str) -> Result<Socket, SocketError> {
+    let mut request = format!("ws://{}/relay/{target}/ws", via.primary).into_client_request().unwrap();
+    let own = &via.state.bootstrap_token;
     request.headers_mut().insert(relay::RELAY_AUTH_HEADER, format!("Bearer {own}").parse().unwrap());
     request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
     soon("the relayed socket", tokio_tungstenite::connect_async(request)).await.map(|(socket, _)| socket)
 }
 
 async fn local(at: &Machine, token: &str) -> Socket {
-    let mut request = at.node.ws_url().into_client_request().unwrap();
+    local_on(&at.node, token).await
+}
+
+pub(super) async fn local_on(at: &Node, token: &str) -> Socket {
+    let mut request = at.ws_url().into_client_request().unwrap();
     request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
     tokio_tungstenite::connect_async(request).await.unwrap().0
 }
@@ -412,7 +420,7 @@ async fn a_machine_that_asks_first_lets_in_who_is_allowed() {
     assert_eq!(waiting["error"]["data"]["code"], "1234");
     b.account.decide(&machine(&a.id()), false);
     let refused = grant(&a, &b).await;
-    assert_eq!(refused["error"]["data"]["problem"]["kind"], "connect_removed", "{refused}");
+    assert_eq!(refused["error"]["data"]["problem"]["kind"], "permission", "{refused}");
 }
 
 /// What a caller from this machine's own loopback address may do, a peer may not, although its requests arrive from there.
