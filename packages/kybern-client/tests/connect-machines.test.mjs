@@ -42,6 +42,30 @@ test("a scanned link leads to the machine: its key is pinned, a token is kept, a
   for (const secret of ["the-plaintext-marker", "daemon.info", "Bearer", token, "secret-12345"]) assert.ok(!seen.includes(secret), `the service saw ${secret}`);
 });
 
+test("the token of a computer paired at home never goes to whoever the account lists under its id", async (t) => {
+  const w = await world(t);
+  const { daemon, host } = w.machine("studio");
+  host.approval = {};
+  const sent = new Set();
+  const authorized = daemon.authorized.bind(daemon);
+  daemon.authorized = (headers) => { sent.add(headers.authorization); return authorized(headers); };
+  const records = [{ machineId: "studio", name: "studio", member: false, routes: [{ kind: "direct_advertised", url: "http://127.0.0.1:1" }] }];
+  const { set, store, creds } = await w.phone({ records, credentials: { studio: "from-pairing" } });
+  void set.ensureAll();
+  // It has to let this phone in first, and until then nothing says that its key is the right one.
+  await w.until(() => code(set, "studio") === "waiting_for_approval", "the question");
+  await set.flush();
+  assert.equal(creds.tokens.get("studio"), "from-pairing");
+  assert.equal(store.records[0].signingKey, undefined);
+  await w.until(() => host.approval.decide);
+  host.approval.decide(true);
+  await w.until(online(set, "studio"), "the machine online");
+  await set.flush();
+  assert.equal(store.records[0].signingKey, daemon.signingKey);
+  assert.ok(daemon.tokens.has(creds.tokens.get("studio")));
+  assert.ok(sent.size > 0 && !sent.has("Bearer from-pairing"), [...sent].join());
+});
+
 test("a dropped socket comes back by itself, and no event is lost or heard twice", async (t) => {
   const w = await world(t);
   const { daemon } = w.machine("studio");

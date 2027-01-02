@@ -1713,6 +1713,17 @@ export class MachineSet {
         note(identity.code, route, identity.until !== undefined ? { until: identity.until } : {});
         continue;
       }
+      if (route.kind === "connect" && isConnectUrl(route.url) && !record.signingKey) {
+        // Paired at its own address, so nothing here says which key is the machine's: whoever the account lists under its
+        // id could be anyone. The token from that pairing stays here; the machine at the other end gives one of its own.
+        const own = await this.connectToken(slot);
+        if (gen !== slot.gen || race?.over) return { kind: "none" };
+        if (typeof own !== "string") {
+          note(own?.code ?? "unreachable", route, own);
+          continue;
+        }
+        token = { value: own };
+      }
       let retried = false;
       for (;;) {
         const tried = token.value;
@@ -1822,7 +1833,7 @@ export class MachineSet {
   }
 
   /** The machine's own channel: open, and held by the key this device pinned (the first one it proves, when none was). */
-  private async openChannel(slot: Slot): Promise<{ ok: true; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
+  private async openChannel(slot: Slot): Promise<{ ok: true; signingKey: string; latencyMs?: number } | { ok: false; code: MachineErrorCode; until?: number }> {
     const { record } = slot;
     const { connect } = this.options;
     if (!connect) return { ok: false, code: "unreachable" };
@@ -1830,11 +1841,12 @@ export class MachineSet {
     const opened = await connect.open(record.machineId, record.signingKey);
     if (opened.kind === "closed") return { ok: false, code: CONNECT_ERRORS[opened.code] ?? "unreachable", ...(opened.until !== undefined ? { until: opened.until } : {}) };
     if (record.signingKey && record.signingKey !== opened.signingKey) return { ok: false, code: "key_changed" };
-    if (!record.signingKey) {
+    // Not while there is a token from another way to it: that one was never given to the holder of this key.
+    if (!record.signingKey && !(await this.options.credentials.get(record.machineId))) {
       record.signingKey = opened.signingKey;
       this.persist();
     }
-    return { ok: true, ...(opened.latencyMs !== undefined ? { latencyMs: opened.latencyMs } : {}) };
+    return { ok: true, signingKey: opened.signingKey, ...(opened.latencyMs !== undefined ? { latencyMs: opened.latencyMs } : {}) };
   }
 
   private async connectProbe(url: string, headers: Record<string, string>): Promise<unknown> {
@@ -2189,6 +2201,10 @@ export class MachineSet {
     if (session.kind === "waiting") return failed("waiting_for_approval", { approvalCode: session.code });
     if (session.kind === "failed") return failed(CONNECT_ERRORS[session.code] ?? "unreachable");
     await this.options.credentials.set(record.machineId, session.token);
+    if (!record.signingKey) {
+      record.signingKey = channel.signingKey;
+      this.persist();
+    }
     slot.mintedAt = this.clock.now();
     return session.token;
   }
