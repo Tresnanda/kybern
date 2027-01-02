@@ -121,10 +121,14 @@ channel, the service's calls and the route are in `packages/kybern-client/src/co
   (`connect.status`): devices that wait, devices that just signed in, the approval switch. `connectBlock.ts` is why a
   machine doesn't let this phone in, as a problem with its button.
 - Screens: `features/connect`. `firstScreenModel.ts` decides what stands in Home's place while no computer lets the phone
-  in; `Stage.tsx` is the page they share, on waves drawn by `scripts/connect-waves.py`. `/sign-in` and `/c` use it too.
+  in; `Stage.tsx` is the page they share, on waves drawn by `scripts/connect-waves.py`. `/sign-in`, `/c` and `/back` use it too.
   Settings → Kybern Connect is `features/settings/Connect.tsx`, and `ConnectCards.tsx` has the cards on Home.
 - `https://connect.usekybern.dev/c#…` opens the app (an intent filter in `app.json`, so a native build). What is behind
   `#` is secret: `app/+native-intent.ts` keeps it in memory and sends the router to `/c` without it.
+- After GitHub the browser opens the app with `…/c/back?…`, which goes the same way to `/back` (`app/back.tsx`).
+  `state/connectReturn.ts` gives it to `phoneConnect().returned` and says what came of it. Anybody can send such a link, so
+  one that isn't this phone's own changes nothing. Android starts an app it ended with the link of the last time: which
+  ones had their answer is in `kybern-connect-returns.json`.
 - Live previews and live visuals need an address, which Connect has none of: `useOverConnect` tells a screen to say so.
 - `EXPO_PUBLIC_KYBERN_CONNECT_URL` names another service for a build, as `KYBERN_CONNECT_URL` does for the daemon. To try
   it on an emulator: `node services/connect/local/serve.mjs`, `adb reverse tcp:8787 tcp:8787`, and the same for the port

@@ -7,6 +7,8 @@ import type { SignIn } from "../../../../packages/kybern-client/src/connect/conn
 import { parseConnectLink, type ConnectLink } from "../../../../packages/kybern-client/src/connect/link";
 import type { Directory } from "../../../../packages/kybern-client/src/connect/service";
 import type { MachineErrorCode } from "../../../../packages/kybern-client/src/machines";
+import { connectReturn, type ReturnState } from "./connectReturn";
+import { fileStorage } from "./listCacheFile";
 import { connectStepProblem, type ConnectStep, type ProblemModel } from "./problems";
 import { getState, machineHub, phoneConnect, subscribeApp } from "./runtime";
 
@@ -76,6 +78,8 @@ export async function startSignIn(): Promise<void> {
     const started = await phoneConnect().signIn(CONNECT_ADDRESS);
     if (over()) return started.cancel();
     current = started;
+    await back.started(started.url);
+    if (over()) return;
     signIn.set({ step: "browser", url: started.url });
     openSignInPage();
     await started.done;
@@ -94,6 +98,18 @@ export function cancelSignIn() {
   current = undefined;
   signIn.set({ step: "idle" });
 }
+
+const returnedWith = store<ReturnState | undefined>(undefined);
+const back = connectReturn({
+  connect: () => ready().then(phoneConnect),
+  file: fileStorage("kybern-connect-returns.json"),
+  show: returnedWith.set,
+});
+/** Where the browser left this app to finish a sign-in. Only `app/back.tsx` tells the person about it. */
+export const handReturnLink = back.open;
+export const lookAtReturn = back.look;
+/** Undefined when nothing came back: the page was opened by itself. */
+export const useReturn = () => useSyncExternalStore(returnedWith.subscribe, returnedWith.get);
 
 // ---- the link in a computer's code ----
 

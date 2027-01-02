@@ -336,6 +336,8 @@ function Navigation() {
         <Stack.Screen name="visual" options={{ title: "Visual", presentation: "fullScreenModal" }} />
         <Stack.Screen name="sign-in" options={page({ headerShown: false })} />
         <Stack.Screen name="c" options={page({ headerShown: false })} />
+        {/* The browser hands over to it, and under it is often the page that waits for the browser: it stands there at once. */}
+        <Stack.Screen name="back" options={ANDROID ? page({ headerShown: false }, pushOptions({ reduced, instant: true })) : { headerShown: false, animation: "none" }} />
         <Stack.Screen name="connect-device" options={{ title: "Device", ...smallSheet }} />
         <Stack.Screen name="scan-pairing" options={page({ title: "" }, withHeader)} />
         <Stack.Screen

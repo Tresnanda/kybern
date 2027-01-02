@@ -410,7 +410,8 @@ export class TestWorld {
     const error = (code, status = 400) => ({ status, body: json({ error: { code } }) });
     const data = body.length ? JSON.parse(body.toString()) : undefined;
     if (request.url === "/v1/logins") {
-      const login = { login_id: `login-${this.next++}`, secret: toHex(randomBytes(8)), url: `${this.base}/login/x`, code: "ABCD-EFGH", expires_at: new Date(this.clock.now() + 600_000).toISOString() };
+      const login_id = `login-${this.next++}`;
+      const login = { login_id, secret: toHex(randomBytes(8)), url: `${this.base}/login/${login_id}`, code: "ABCD-EFGH", expires_at: new Date(this.clock.now() + 600_000).toISOString() };
       this.logins.set(login.login_id, { ...login, asked: data });
       return ok(login);
     }
