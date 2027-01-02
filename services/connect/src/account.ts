@@ -430,7 +430,11 @@ export class Account extends DurableObject<Env> {
 
   // --- What is stored
 
-  private book = () => this.ctx.storage.kv.get<Book>('book')
+  private book(): Book | undefined {
+    const kept = this.ctx.storage.kv.get<Book>('book')
+    // One that was stored before there was anything new here doesn't have it.
+    return kept && { ...kept, waiting: kept.waiting ?? {}, used: kept.used ?? {} }
+  }
   private outbox = () => this.ctx.storage.kv.get<Outbox>('outbox')
   private save = (live: Live) => this.ctx.storage.kv.put('live', live)
 
