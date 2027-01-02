@@ -19,3 +19,9 @@ export function createNativeSocket(url: string, token: string, extraHeaders?: Re
     },
   });
 }
+
+/** A socket to the Kybern Connect service. Its one-time ticket travels as a subprotocol, as a browser has to send it. */
+export function createConnectSocket(url: string, protocols: string[], headers?: Record<string, string>): WebSocket {
+  const NativeWebSocket = WebSocket as unknown as new (url: string, protocols: string[], options?: { headers: Record<string, string> }) => WebSocket;
+  return headers ? new NativeWebSocket(url, protocols, { headers }) : new NativeWebSocket(url, protocols);
+}

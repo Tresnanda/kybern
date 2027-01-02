@@ -22,11 +22,16 @@ import {
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
-import { createNativeSocket } from "./nativeSocket";
+import { createConnectSocket, createNativeSocket } from "./nativeSocket";
 import { getRandomValues, randomUUID } from "expo-crypto";
 import { ItemCache } from "../../../../packages/kybern-client/src/itemCache";
 import { defaultTranscriptStore as itemStore } from "./transcriptDisk";
 import { MachineCache } from "../../../../packages/kybern-client/src/machineCache";
+import { ConnectClient } from "../../../../packages/kybern-client/src/connect/connect";
+import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
+import { nobleConnectCrypto } from "../machines/connectCrypto";
+import { connectStorage } from "../machines/connectStorage";
+import { SetPrimary } from "../machines/setPrimary";
 import { MachineHub } from "../machines/hub";
 import { machineCacheFile } from "../machines/cacheFile";
 import { computerOfRecord, routeUrl } from "../machines/records";
@@ -555,6 +560,27 @@ const randomId = () => {
   getRandomValues(bytes);
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
+// ---- Kybern Connect (`packages/kybern-client/src/connect`) ----
+
+let connectClient: ConnectClient | undefined;
+/** The phone's side of Kybern Connect: its account, and the encrypted channels to the machines on it. */
+export function phoneConnect(): ConnectClient {
+  connectClient ??= new ConnectClient({
+    storage: connectStorage(secureKv, fileStorage("kybern-connect.json")),
+    crypto: nobleConnectCrypto((bytes) => {
+      getRandomValues(bytes);
+    }),
+    device: { id: () => phoneDeviceId, name: phoneName(), os: Platform.OS },
+    socket: createConnectSocket,
+  });
+  return connectClient;
+}
+/** What the computers' lists call this phone. */
+function phoneName(): string {
+  const constants = (Platform as unknown as { constants?: { Model?: string; interfaceIdiom?: string } }).constants;
+  return constants?.Model ?? (Platform.OS === "ios" ? (constants?.interfaceIdiom === "pad" ? "iPad" : "iPhone") : "Phone");
+}
+
 /** This phone's id for `network.client_grant`, read at boot. */
 let phoneDeviceId = "kybern-mobile";
 /** Boot's read of the saved machines, handed to the hub's first load so the secure store is read once. */
@@ -589,6 +615,7 @@ export function machineHub(): MachineHub {
         getRandomValues(bytes);
       },
       socket: Platform.OS === "web" ? undefined : createNativeSocket,
+      ...(Platform.OS === "web" ? {} : { connect: phoneConnect() }),
       onRekey: (oldId, newId) => {
         // The daemon answered with its real id: the saved computer follows it.
         publish({
@@ -602,14 +629,44 @@ export function machineHub(): MachineHub {
     hub.onHomeChange(() => homeMoved());
     hub.set.onChange((event) => {
       if (event.type === "status" || event.type === "records") syncHomeStatus();
+      if (event.type === "records") syncAccountMachines();
     });
   }
   return hub;
+}
+/**
+ * The machines of the Connect account are computers the phone can be at, like paired ones. The first one becomes the
+ * computer the phone works through; the one it is at changes hands when it joins or leaves the account, because then
+ * the machine set dials it, or the phone does.
+ */
+function syncAccountMachines() {
+  if (!hub || !state.ready) return;
+  const records = new Map(hub.connections().map((connection) => [connection.record.machineId, connection.record]));
+  const environments = state.environments.filter((e) => !isConnectUrl(e.url) || records.get(e.id)?.connect);
+  for (const record of records.values()) {
+    const computer = record.connect && !environments.some((e) => e.id === record.machineId) ? computerOfRecord(record, undefined) : undefined;
+    if (computer) environments.push(computer);
+  }
+  const same = environments.length === state.environments.length && environments.every((e, i) => e === state.environments[i]);
+  if (!same) {
+    // A machine that left the account takes its transcripts with it, as a removed one does.
+    for (const gone of state.environments) if (!environments.some((e) => e.id === gone.id)) forgetCopies(gone.id, environments.length > 0);
+    publish({ environments });
+  }
+  const active = state.activeId && environments.some((e) => e.id === state.activeId) ? state.activeId : (environments[0]?.id ?? null);
+  const managed = !!active && !!records.get(active)?.connect;
+  if (active === state.activeId && (!active || managed === client instanceof SetPrimary)) return;
+  // Not inside the set's own change: it may still be working through its list.
+  queueMicrotask(() => {
+    if (state.activeId !== active || managed !== client instanceof SetPrimary) connect(active);
+  });
 }
 /** Tests: forget the hub so the next use builds a fresh one. */
 export function resetMachineHub() {
   hub?.dispose();
   hub = undefined;
+  connectClient?.dispose();
+  connectClient = undefined;
 }
 /** The merged projects and threads of every machine. */
 export function useMachineView() {
@@ -1059,6 +1116,7 @@ export async function boot() {
     const reading = loadMachines(secureKv);
     savedRead = reading;
     const hubLoad = machineHub().set.load().catch(() => {});
+    if (Platform.OS !== "web") void phoneConnect().load().catch(() => {});
     const [device, saved] = await Promise.all([loadDeviceId(secureKv, randomId), reading]);
     phoneDeviceId = device;
     const credentials = machineCredentials(secureKv);
@@ -1072,6 +1130,7 @@ export async function boot() {
     publish({ environments, activeId: environments.some((e) => e.id === saved.activeId) ? saved.activeId : null });
     publish({ ready: true });
     if (state.activeId) connect(state.activeId);
+    syncAccountMachines();
   } catch {
     publish({
       ready: true,
@@ -1082,9 +1141,12 @@ export async function boot() {
     if (next === "active") {
       // Sockets rarely survive a trip to the background. Reconnect at once and keep everything on screen; the
       // grace (`reconnectGrace.ts`) keeps "offline" away unless the machine really does not come back.
+      connectClient?.resume();
       void hub?.foreground().catch(() => {});
       void client?.checkConnection({ resume: true });
     } else {
+      // Every message over Connect counts against the day's allowance: nothing streams to a phone nobody looks at.
+      if (next === "background") connectClient?.suspend();
       cacheFile?.flush();
       listCache().flush();
       rowFacts().flush();
@@ -1214,16 +1276,9 @@ export async function pairEnvironment(
     );
   }
 }
-/** Forget a machine on this phone: its token, cached lists and record. The computer itself is untouched. */
-export async function removeMachine(id: string) {
-  const environments = state.environments.filter((e) => e.id !== id);
-  const wasActive = state.activeId === id;
-  const next = wasActive ? (environments[0]?.id ?? null) : state.activeId;
-  if (wasActive) connect(null);
-  publish({ environments });
-  await machineHub().removeMachine(id);
-  // Its transcripts and lists leave the phone with it; forgetting the last machine leaves nothing behind.
-  if (environments.length) {
+/** A machine's transcripts and lists leave the phone with it; forgetting the last machine leaves nothing behind. */
+function forgetCopies(id: string, others: boolean) {
+  if (others) {
     void transcriptDisk()?.wipeMachine(id);
     listCache().wipeMachine(id);
     rowFacts().wipeMachine(id);
@@ -1232,9 +1287,19 @@ export async function removeMachine(id: string) {
     listCache().clear();
     rowFacts().clear();
   }
-  for (const key of [...diskSeqs.keys()]) if (!environments.length || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
+  for (const key of [...diskSeqs.keys()]) if (!others || key.startsWith(`${id}\u0000`)) diskSeqs.delete(key);
   // Notes kept in memory for a quick reopen (`noteSession.ts`) go with it.
   savedNotes.clear();
+}
+/** Forget a machine on this phone: its token, cached lists and record. The computer itself is untouched. */
+export async function removeMachine(id: string) {
+  const environments = state.environments.filter((e) => e.id !== id);
+  const wasActive = state.activeId === id;
+  const next = wasActive ? (environments[0]?.id ?? null) : state.activeId;
+  if (wasActive) connect(null);
+  publish({ environments });
+  await machineHub().removeMachine(id);
+  forgetCopies(id, environments.length > 0);
   if (wasActive) {
     await saveActive(secureKv, next);
     connect(next);
@@ -1306,11 +1371,11 @@ export function connect(id: string | null) {
   const thisGeneration = generation;
   let appliedDefaults = false;
   let earlyRead = false;
-  const next = new KybernClient(env, {
+  const machines = machineHub();
+  const next = machines.setClient(env.id) ?? new KybernClient(env, {
     createSocket: Platform.OS === "web" ? undefined : createNativeSocket,
   });
   client = next;
-  const machines = machineHub();
   void machines.beginPrimary(next, { machineId: env.id, name: env.name, url: env.url }).catch(() => {});
   // Empty until the first refresh answers: the set keeps the machine's cached lists until then (#245).
   machines.setPrimaryLists(next, () => ({ projects: state.projects, threads: state.threads, activity: state.activity }), { ready: false });
@@ -1498,7 +1563,8 @@ let offFailoverWatch: (() => void) | undefined;
  * (verified as that computer by the machine set first), and move the saved computer to the first that opens.
  */
 function tryOtherAddresses(thisGeneration: number, env: Environment, current: KybernClient) {
-  if (generation !== thisGeneration || client !== current || !hub) return;
+  // A machine the set dials is moved between its addresses by the set.
+  if (generation !== thisGeneration || client !== current || !hub || current instanceof SetPrimary) return;
   const now = Date.now();
   if (!shouldTryOtherAddresses({ status: current.status, failure: current.failure, downSince: failover.downSince, lastTry: failover.lastTry, trying: failover.trying, now })) return;
   const round = failover;

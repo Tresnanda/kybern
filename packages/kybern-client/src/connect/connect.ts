@@ -139,6 +139,10 @@ export class ConnectClient implements ConnectRoutes {
   get account(): ConnectAccount | undefined {
     return this.saved?.directory.account;
   }
+  /** The address this device signed in at. */
+  get serviceAddress(): string | undefined {
+    return this.saved?.service;
+  }
   get directory(): Directory | undefined {
     return this.saved?.directory;
   }
@@ -174,6 +178,17 @@ export class ConnectClient implements ConnectRoutes {
     const named = joined.directory.machines.find((machine) => machine.id === link.machineId);
     if (named && named.signing_key !== link.signingKey) throw new ConnectError("key_changed", "The account lists another key for this machine");
     await this.joined(api, me, joined);
+  }
+
+  /** The service moved (`connect.json` names another address). The account moved with it. */
+  async moveTo(service: string): Promise<void> {
+    await this.load();
+    const base = serviceBase(service);
+    if (!base || !this.saved || this.saved.service === base) return;
+    for (const room of this.rooms.values()) room.drop("moved");
+    this.service = this.api(base);
+    await this.keep({ ...this.saved, service: base });
+    for (const room of this.rooms.values()) room.redial();
   }
 
   /** Reads the directory again. */

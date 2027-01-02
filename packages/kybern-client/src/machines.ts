@@ -839,6 +839,35 @@ export class MachineSet {
   }
 
   /**
+   * Take a machine's connection back from the app (`adoptConnection`): from now on the set dials it, like every other.
+   * Needed once the way to it can change, as with Kybern Connect. The app's own client is let go, not closed.
+   */
+  async manage(machineId: MachineId, options: Pick<AdoptOptions, "autoRefresh"> = {}): Promise<void> {
+    await this.load();
+    const slot = this.slots.get(machineId);
+    if (!slot || this.disposed) return;
+    slot.autoRefresh = options.autoRefresh ?? true;
+    if (slot.external) {
+      slot.external = false;
+      slot.gen++;
+      slot.attempt = undefined;
+      slot.offInner?.();
+      slot.offInner = undefined;
+      slot.inner = undefined;
+      slot.owned = true;
+      slot.route = undefined;
+      slot.status = "offline";
+      slot.proxy.attach(undefined);
+    }
+    if (slot.record.paused) {
+      slot.record.paused = false;
+      this.persist();
+    }
+    this.touch(slot, "status");
+    if (!LIVE.has(slot.status)) await this.connectSlot(slot);
+  }
+
+  /**
    * A machine has a new id (a stand-in became the daemon's real one). Its record, cached lists, connection and
    * token move to `newId` in one step with one change event, and it keeps its place in the order. Rejects
    * when `oldId` is unknown or `newId` is already listed; nothing changes then.
@@ -1927,7 +1956,7 @@ export class MachineSet {
       changed = true;
       delete slot.record.connect;
       // Nothing else leads to it: it goes, as a member that was removed does.
-      if (!slot.record.member && !slot.external && !slot.record.routes.length && !slot.record.learned?.length) void this.removeMachine(slot.record.machineId);
+      if (!slot.record.member && !slot.external && !slot.record.routes.length && !slot.record.learned?.length) this.removeMachine(slot.record.machineId).catch(() => {});
     }
     if (!changed) return;
     this.persist();
