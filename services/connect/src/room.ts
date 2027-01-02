@@ -23,9 +23,13 @@ type Seat = {
   left: number
   /** Closed by this room and reported: whatever still arrives on it is ignored. */
   gone?: true
+  /** What arrived on it since. */
+  late?: number
 }
 
 const LONGEST_TEXT = 4096
+/** Messages that may still be under way when a socket is closed. */
+const LATE = 100
 
 const seatOf = (socket: WebSocket) => socket.deserializeAttachment() as Seat
 const keep = (socket: WebSocket, seat: Seat) => socket.serializeAttachment(seat)
@@ -162,7 +166,7 @@ export class Room extends DurableObject<Env> {
 
   override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const seat = seatOf(socket)
-    if (seat.gone) return
+    if (seat.gone) return this.late(socket, seat)
     if (!relayOn(this.env)) {
       for (const link of this.links()) this.end(link, close.relayOff)
       return this.endPeers(close.relayOff)
@@ -253,6 +257,17 @@ export class Room extends DurableObject<Env> {
     const report: Left = { role, host, id, seq, day, left }
     // If this gets lost the messages stay counted, which is the safe side.
     this.ctx.waitUntil(accountOf(this.env, seat.account).left(report).catch(() => {}))
+  }
+
+  /**
+   * A client can ignore the close frame and go on sending for as long as it likes. Every message wakes the room, which
+   * is billed, and none is counted any more. Nothing takes the connection from it but dropping the whole room: everybody
+   * else in it is on the same account and dials again.
+   */
+  private late(socket: WebSocket, seat: Seat): void {
+    const late = (seat.late ?? 0) + 1
+    keep(socket, { ...seat, late })
+    if (late > LATE) this.ctx.abort('messages after the close')
   }
 
   private endPeers(code: number): void {

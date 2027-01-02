@@ -12,7 +12,7 @@
 //! Approvals, revocations and tokens belong to an [`Entry::pass`], never to a bare id: the service can name any id, but
 //! it can't make a device with another key pass for one that was approved.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -61,6 +61,9 @@ const LONGEST_SIGN_IN: Duration = Duration::from_secs(15 * 60);
 const LIST_FRESH: Duration = Duration::from_secs(60);
 const LIST_FRESH_UNLINKED: Duration = Duration::from_secs(3);
 const MAX_WAITING: usize = 64;
+/// New codes in [`WAITING_FOR`]. A code has four digits, and the service can put another key under a waiting device's name:
+/// without an end to it, it would do so until the code is the one on the device's screen.
+const MAX_CODES: usize = 32;
 const MAX_INVITES: usize = 8;
 const MAX_JOINED: usize = 20;
 /// Pins, approvals and revocations kept of each kind; far more than an account can have at once.
@@ -198,6 +201,8 @@ struct Inner {
     link: LinkState,
     sign_in: Option<SignIn>,
     waiting: BTreeMap<PeerId, Waiting>,
+    /// When the last codes were made.
+    codes: VecDeque<DateTime<Utc>>,
     denied: HashMap<String, DateTime<Utc>>,
     invites: Vec<InviteSecret>,
     /// Members whose sign-in this machine is causing right now: their arrival is no news here.
@@ -477,6 +482,7 @@ impl Connect {
                 link: LinkState::Off,
                 sign_in: None,
                 waiting: Default::default(),
+                codes: Default::default(),
                 denied: Default::default(),
                 invites: Vec::new(),
                 expected: Default::default(),
@@ -741,10 +747,11 @@ impl Connect {
         let pass = entry.pass();
         let code = {
             let mut inner = self.lock();
+            inner.codes.retain(|made| after(*made, WAITING_FOR) > now);
             let current = |waiting: &Waiting| waiting.pass == pass && (waiting.open > 0 || after(waiting.asked_at, WAITING_FOR) > now);
             match inner.waiting.get(&entry.peer()).filter(|waiting| current(waiting)) {
                 Some(waiting) => waiting.code.clone(),
-                None if inner.waiting.len() >= MAX_WAITING => return Admission::Refused,
+                None if inner.waiting.len() >= MAX_WAITING || inner.codes.len() >= MAX_CODES => return Admission::Refused,
                 None => {
                     let code = loop {
                         let code = format!("{:04}", rand::rng().random_range(0..10_000));
@@ -756,6 +763,7 @@ impl Connect {
                     let label = label.to_string();
                     let waiting = Waiting { pass, name, os, label, code: code.clone(), asked_at: now, open: 0 };
                     inner.waiting.insert(entry.peer(), waiting);
+                    inner.codes.push_back(now);
                     code
                 }
             }
@@ -763,6 +771,14 @@ impl Connect {
         self.announce(state);
         self.wake.notify_one();
         Admission::Waiting { code }
+    }
+
+    /// A person removed or revoked an entry, so it is no news any more that it signed in.
+    pub fn seen(&self, pass: &str) {
+        let mut inner = self.lock();
+        let Some(saved) = inner.saved.as_mut().filter(|saved| saved.joined.iter().any(|new| new.pass == pass)) else { return };
+        saved.joined.retain(|new| new.pass != pass);
+        self.save(&inner);
     }
 
     /// Record that an entry may not come in any more, before its tokens are revoked. Also called when its token is revoked
@@ -774,9 +790,6 @@ impl Connect {
                 self.save_keep(&inner);
             }
             inner.waiting.retain(|_, waiting| waiting.pass != pass);
-            if let Some(saved) = inner.saved.as_mut() {
-                saved.joined.retain(|new| new.pass != pass);
-            }
             let listed = inner.saved.iter().flat_map(|saved| &saved.directory.entries);
             listed.filter(|entry| entry.pass() == pass).map(Entry::peer).collect()
         };
@@ -900,6 +913,7 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
         let own_key = inner.key.as_ref().map(|key| B64.encode(public_key(key)));
         let live_invites = inner.invites.iter().map(|invite| invite.expires_at).filter(|at| *at > connect.now()).max();
         let (expected, revoked) = (inner.expected.clone(), inner.keep.revoked.clone());
+        let let_in: BTreeSet<String> = inner.keep.tokens.keys().cloned().collect();
         let Some(saved) = inner.saved.as_mut() else { return false };
         let own = new.machine(&saved.machine_id);
         if new.account.id != saved.account.id
@@ -917,7 +931,8 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             if entry.kind == PeerKind::Machine {
                 pins.push((entry.id.clone(), Pin { signing_key: entry.signing_key.clone(), pass: pass.clone() }));
             }
-            let news = !before.contains(&pass) && entry.id != saved.machine_id && !expected.contains(&entry.id) && !revoked.contains(&pass);
+            let offered = entry.kind == PeerKind::Machine && expected.contains(&entry.id);
+            let news = !before.contains(&pass) && entry.id != saved.machine_id && !offered && !revoked.contains(&pass);
             if news && !saved.joined.iter().any(|new| new.pass == pass) {
                 let kind = match entry.kind {
                     PeerKind::Machine => ConnectKind::Machine,
@@ -929,7 +944,8 @@ pub async fn apply(state: &AppState, raw: &Value) -> bool {
             }
         }
         let listed: BTreeSet<String> = new.entries.iter().map(Entry::pass).collect();
-        saved.joined.retain(|new| listed.contains(&new.pass));
+        // Whoever got in here is told about also when it is gone again: it may have left so that nobody would see.
+        saved.joined.retain(|new| listed.contains(&new.pass) || let_in.contains(&new.pass));
         let extra = saved.joined.len().saturating_sub(MAX_JOINED);
         saved.joined.drain(..extra);
         saved.account = new.account.clone();
@@ -1345,6 +1361,7 @@ async fn remove(state: &AppState, params: ConnectRemoveParams) -> Result<(), Rpc
         inner.keep.pins.remove(&entry.id);
         connect.save_keep(&inner);
     }
+    connect.seen(&pass);
     write_register(state, &removed_register(&pass), true);
     if kind == PeerKind::Machine && active(&state.network).is_some_and(|membership| membership.is_member(&entry.id)) {
         write_register(state, &closed_register(&entry.id), true);
@@ -1377,7 +1394,10 @@ fn decide(state: &AppState, params: ConnectDecideParams) -> Result<(), RpcError>
     let pass = {
         let mut inner = connect.lock();
         // Everything on an account has an id of its own.
-        let peer = inner.waiting.keys().find(|peer| peer.id == params.device_id).cloned().ok_or_else(gone)?;
+        // With the code the person compared: the service can put another device in its place at that very moment.
+        let asked =
+            |peer: &PeerId, waiting: &Waiting| peer.id == params.device_id && params.code.as_ref().is_none_or(|code| *code == waiting.code);
+        let peer = inner.waiting.iter().find(|(peer, waiting)| asked(peer, waiting)).map(|(peer, _)| peer.clone()).ok_or_else(gone)?;
         let pass = inner.waiting.remove(&peer).ok_or_else(gone)?.pass;
         if !params.allow {
             inner.denied.insert(pass.clone(), after(connect.now(), WAITING_FOR));
@@ -1660,6 +1680,11 @@ pub async fn tick(state: &AppState) -> Duration {
         if removed.contains(&pass) {
             write_register(state, &removed_register(&pass), true);
         }
+    }
+    // What a person removed on another member is no news here either.
+    let told: Vec<String> = connect.lock().saved.iter().flat_map(|saved| saved.joined.iter().map(|new| new.pass.clone())).collect();
+    for pass in told.iter().filter(|pass| connect.register_is_true(state, &removed_register(pass))) {
+        connect.seen(pass);
     }
     // Whoever another member removed, and a machine that left the network in between, loses its channel now.
     let me = connect.lock().saved.as_ref().map(|saved| saved.machine_id.clone());

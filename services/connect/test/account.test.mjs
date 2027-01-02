@@ -196,7 +196,7 @@ test('a room that could not be told is told later', async t => {
   assert.equal((await service.counts()).calls['room.update'], undefined, 'and then no more')
 })
 
-test('deleting the account closes everything and leaves nothing stored', async t => {
+test('deleting the account closes everything and leaves nothing about it stored', async t => {
   const service = await Service.start(t)
   const mac = service.machine('My very own Mac'), phone = service.device('My very own Pixel')
   await mac.signIn()
@@ -221,7 +221,8 @@ test('deleting the account closes everything and leaves nothing stored', async t
   await service.lab('evict')
   const kept = service.stored()
   for (const text of waiting) assert.equal(kept.includes(text), false, `${text} is gone`)
-  assert.deepEqual(['Account', 'Login', 'Room'].map(service.storedRows, service), [0, 0, 0])
+  // How much of the day was used stays until midnight (limits.test.mjs).
+  assert.deepEqual(['Account', 'Login', 'Room'].map(service.storedRows, service), [2, 0, 0])
 
   // The same person may start again, and what the daemons kept from before counts as older.
   await service.wait(SECOND)
@@ -244,5 +245,5 @@ test('deleting works when a room cannot hear it: names and keys go at once, the 
   await service.ring('account', mac.account)
   assert.equal(await link.closed, 4003)
   await service.lab('evict')
-  assert.equal(service.storedRows('Account'), 0)
+  assert.equal(service.storedRows('Account'), 2, 'the day’s counts')
 })

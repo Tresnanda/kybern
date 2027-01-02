@@ -129,6 +129,9 @@ pub struct ConnectRemoveParams {
 pub struct ConnectDecideParams {
     pub device_id: String,
     pub allow: bool,
+    /// The code the person compared. When another device waits under this id by now, nothing is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

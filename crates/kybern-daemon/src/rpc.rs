@@ -1077,6 +1077,7 @@ async fn dispatch_part_11(state: &AppState, ctx: &ConnectionCtx, method: &str, s
             state.network.pages.revoke_principal(p.token_id);
             // A device is revoked on every machine, not only the one it was revoked on (§3.4).
             if let Some(device) = device {
+                state.connect.seen(&device);
                 crate::network::client_grant::revoke_device_everywhere(state, &device).await;
             }
             ok(Empty {})

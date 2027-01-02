@@ -45,6 +45,26 @@ test('a person’s day ends at its limit, for everyone in the room, and starts a
   assert.deepEqual(await (await phone.dial(mac)).next(), { t: 'ready' })
 })
 
+test('deleting the account and signing up again doesn’t start the day anew', async t => {
+  const vars = { ACCOUNT_MESSAGES: 20, LEASE: 10 }
+  const { service, mac, phone } = await pair(t, vars)
+  const link = await mac.link(), peer = await phone.dial(mac)
+  await link.next()
+  await peer.next()
+  assert.deepEqual(await pour(peer, link, 50), { arrived: 20, code: 4004 })
+  await link.close()
+  await mac.call('DELETE', '/v1/account')
+  const again = await pair(service)
+  assert.equal((await again.phone.call('POST', '/v1/tickets', { host: again.mac.id })).code, 'person_limit')
+
+  // Two counts are all that is kept of a deleted account, and they go at midnight.
+  await again.mac.call('DELETE', '/v1/account')
+  await service.at(MIDNIGHT)
+  await service.ring('account', again.mac.account)
+  await service.lab('evict')
+  assert.equal(service.storedRows('Account'), 0)
+})
+
 test('the whole service’s day ends at its limit, for other people too', async t => {
   const { service, mac, phone } = await pair(t, { SERVICE_MESSAGES: 20, LEASE: 10 })
   const other = await pair(service, {}, { id: 2002, login: 'other' })

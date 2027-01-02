@@ -107,7 +107,7 @@ export class Account extends watched(RealAccount, 'account', ['call', 'join', 'r
     return super.left(report)
   }
 }
-export class Login extends watched(RealLogin, 'login', ['start', 'page', 'finish', 'fetch', 'cancel', 'alarm', 'webSocketClose']) {}
+export class Login extends watched(RealLogin, 'login', ['start', 'page', 'finish', 'fetch', 'cancel', 'alarm', 'webSocketMessage', 'webSocketClose']) {}
 export class Meter extends watched(RealMeter, 'meter', ['take', 'give']) {
   take(...args) {
     if (lab.meterless) throw new Error('lab: meterless')

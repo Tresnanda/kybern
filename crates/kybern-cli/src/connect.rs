@@ -101,7 +101,8 @@ async fn act(client: &Client, cmd: Option<ConnectCmd>, json: bool) -> Result<()>
         ConnectCmd::Allow { code } => {
             let status = fresh(client).await?;
             let waiting = by_code(&status.waiting, &code)?;
-            client.call::<ConnectDecide>(ConnectDecideParams { device_id: waiting.device_id.clone(), allow: true }).await?;
+            let decision = ConnectDecideParams { device_id: waiting.device_id.clone(), allow: true, code: Some(waiting.code.clone()) };
+            client.call::<ConnectDecide>(decision).await?;
             format!("{} can connect to your computers now.", waiting.name)
         }
         ConnectCmd::Remove { name } => {
