@@ -1,7 +1,7 @@
 // Who can reach this computer, as Settings → Machines lists it: the phones of the account and the ones that paired with a code, each
 // person's phone once, and apart from them the access other computers have. Pure, so the rules are tested without a window.
 import { shortMachineName } from '../../../../packages/kybern-client/src/forkMachine.ts'
-import type { ConnectDevice, TokenInfo } from '../../../../packages/kybern-client/src/types.ts'
+import type { ConnectDevice, ConnectKind, TokenInfo } from '../../../../packages/kybern-client/src/types.ts'
 import { lastSeen } from '../machines/format.ts'
 import { osName } from './machinesModel.ts'
 
@@ -43,33 +43,40 @@ function seen(time: number, now: number): { active: boolean; status: string } {
   return { active, status: active ? 'Active now' : time ? sentence(lastSeen(time, now)) : 'Not used yet' }
 }
 
-export function accessOf({ devices, waiting = [], tokens, computers, now = Date.now() }: {
+export function accessOf({ devices, waiting = [], tokens, computers, computerIds = [], now = Date.now() }: {
   devices: readonly ConnectDevice[]
   /** Ids that wait for approval: their card asks about them. */
   waiting?: readonly string[]
   tokens: readonly TokenInfo[]
   /** The names of this person's computers. */
   computers: readonly string[]
+  /** The ids of those the page lists. */
+  computerIds?: readonly string[]
   now?: number
 }): { phones: PhoneRow[]; others: OtherAccess[] } {
   const machines = new Set(computers.map(plain))
   const isComputer = (name: string) => name.toLowerCase() === 'bootstrap' || /^kybern desktop\b/i.test(name) || machines.has(plain(name))
   const live = tokens.filter((token) => !token.revoked && token.label !== 'bootstrap').map((token) => ({ token, ...read(token.label) }))
-  const own = live.filter((item) => isComputer(item.name))
-  const paired = live.filter((item) => !isComputer(item.name))
+  const entryOf = (item: (typeof live)[number], kind: ConnectKind) => (item.token.connect?.kind === kind ? item.token.connect.id : null)
+  const phoneOf = (item: (typeof live)[number]) => entryOf(item, 'device')
+  const computerOf = (item: (typeof live)[number]) => entryOf(item, 'machine')
+  const own = live.filter((item) => computerOf(item) || (!phoneOf(item) && isComputer(item.name)))
+  const paired = live.filter((item) => !own.includes(item))
   const account = devices.filter((device) => !waiting.includes(device.id))
 
-  // A phone of the account connects under its own name, so a pairing with that name is the same phone.
-  const mine = new Map(account.map((device) => [device.id, paired.filter((item) => plain(item.name) === plain(device.name))]))
+  // The daemon says which phone of the account a pairing was made for. For the others, from before it signed in or from an older
+  // daemon, a pairing with its name is the same phone.
+  const mine = new Map(account.map((device) => [device.id, paired.filter((item) => (phoneOf(item) ?? device.id) === device.id && (phoneOf(item) || plain(item.name) === plain(device.name)))]))
   const claimed = new Set([...mine.values()].flat())
   let rest = paired.filter((item) => !claimed.has(item))
   // The phone app pairs without a name. What nobody used since a phone signed in is what that phone left behind.
   const nameless = (item: (typeof live)[number]) => item.name.toLowerCase() === NAMELESS
+  const guessed = (item: (typeof live)[number]) => nameless(item) && !phoneOf(item)
   const firstSignIn = account.length ? Math.min(...account.map((device) => at(device.added_at))) : 0
-  const old = rest.filter((item) => nameless(item) && Math.max(at(item.token.last_used_at), at(item.token.created_at)) < firstSignIn)
+  const old = rest.filter((item) => guessed(item) && Math.max(at(item.token.last_used_at), at(item.token.created_at)) < firstSignIn)
   rest = rest.filter((item) => !old.includes(item))
   // And one that is in use while exactly one phone of the account never connected under its name is that phone.
-  const unnamed = rest.filter(nameless), silent = account.filter((device) => !mine.get(device.id)!.length)
+  const unnamed = rest.filter(guessed), silent = account.filter((device) => !mine.get(device.id)!.length)
   if (unnamed.length === 1 && silent.length === 1) { mine.set(silent[0]!.id, unnamed); rest = rest.filter((item) => item !== unnamed[0]) }
 
   const phones: PhoneRow[] = account.map((device) => {
@@ -97,7 +104,10 @@ export function accessOf({ devices, waiting = [], tokens, computers, now = Date.
   return {
     phones,
     others: [
-      ...own.filter((item) => !machines.has(plain(item.name)) && !(item.via && machines.has(plain(item.via)))).map((item) => other(item, item.via ?? 'Another computer')),
+      ...own.filter((item) => {
+        const id = computerOf(item)
+        return id ? !computerIds.includes(id) : !machines.has(plain(item.name)) && !(item.via && machines.has(plain(item.via)))
+      }).map((item) => other(item, item.via ?? (computerOf(item) ? item.name : 'Another computer'))),
       ...old.map((item) => other(item, 'An earlier phone')),
     ],
   }

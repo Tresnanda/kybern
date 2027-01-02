@@ -5601,6 +5601,8 @@ export interface TokenInfo {
   created_at: DateTime;
   last_used_at?: DateTime | null;
   revoked: boolean;
+  /** Whose it is, when it was given to a device or computer of the Kybern Connect account. Older daemons don't say. */
+  connect?: { kind: ConnectKind; id: string };
 }
 export interface ProjectsBrowseResult {
   path: string;

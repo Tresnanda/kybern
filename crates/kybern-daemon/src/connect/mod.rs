@@ -56,6 +56,15 @@ pub enum PeerKind {
     Machine,
 }
 
+impl From<PeerKind> for kybern_protocol::ConnectKind {
+    fn from(kind: PeerKind) -> Self {
+        match kind {
+            PeerKind::Device => Self::Device,
+            PeerKind::Machine => Self::Machine,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId {
     pub kind: PeerKind,

@@ -1,0 +1,191 @@
+---
+source: crates/kybern-protocol/tests/schema_snapshot.rs
+expression: schema_for!(TokenInfo)
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TokenInfo",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "label": {
+      "type": "string"
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Scope"
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "last_used_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "revoked": {
+      "type": "boolean"
+    },
+    "connect": {
+      "description": "Whose it is, when it was given to a device or computer that signed in to Kybern Connect.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenConnect"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "label",
+    "scopes",
+    "created_at",
+    "revoked"
+  ],
+  "$defs": {
+    "Scope": {
+      "oneOf": [
+        {
+          "description": "Read threads, events, projects, provider status.",
+          "type": "string",
+          "const": "orchestration_read"
+        },
+        {
+          "description": "Send messages, interrupt, change modes, resolve approvals.",
+          "type": "string",
+          "const": "orchestration_operate"
+        },
+        {
+          "description": "Create and drive terminals.",
+          "type": "string",
+          "const": "terminal_operate"
+        },
+        {
+          "description": "Read diff previews and submit review comments.",
+          "type": "string",
+          "const": "review_write"
+        },
+        {
+          "description": "Inspect pairing links and client sessions.",
+          "type": "string",
+          "const": "access_read"
+        },
+        {
+          "description": "Create or revoke pairing links and client sessions.",
+          "type": "string",
+          "const": "access_write"
+        },
+        {
+          "description": "Sign this machine's provider accounts in and out, see their sign-in pages and codes, and\nremove them. Paired clients carry it, so a desktop signs accounts in on every machine.",
+          "type": "string",
+          "const": "accounts_write"
+        },
+        {
+          "description": "See the machine network: members, found machines, routes, doctor.",
+          "type": "string",
+          "const": "network_read"
+        },
+        {
+          "description": "Change the machine network: add, remove, pause, rename, merge.",
+          "type": "string",
+          "const": "network_admin"
+        },
+        {
+          "description": "Op sync, presence and device token minting between members.",
+          "type": "string",
+          "const": "machine_peer"
+        },
+        {
+          "description": "Relaying a client's connection through this machine to another member.",
+          "type": "string",
+          "const": "machine_relay"
+        },
+        {
+          "description": "New threads, delegations, sends, git bundles and move leases.",
+          "type": "string",
+          "const": "machine_delegate"
+        },
+        {
+          "description": "Forwarded agent tools.",
+          "type": "string",
+          "const": "machine_tools"
+        },
+        {
+          "description": "Forwarded terminal tools.",
+          "type": "string",
+          "const": "machine_terminals"
+        },
+        {
+          "description": "File reads, writes and pushes from other machines.",
+          "type": "string",
+          "const": "machine_files"
+        },
+        {
+          "description": "Explicit clipboard send and paste.",
+          "type": "string",
+          "const": "machine_clipboard"
+        },
+        {
+          "description": "Universal clipboard (opt-in).",
+          "type": "string",
+          "const": "machine_clipboard_auto"
+        },
+        {
+          "description": "Port forwarding to this machine's loopback.",
+          "type": "string",
+          "const": "machine_ports"
+        },
+        {
+          "description": "Settings fan-out.",
+          "type": "string",
+          "const": "machine_settings"
+        },
+        {
+          "description": "Receiving pushed keys.",
+          "type": "string",
+          "const": "machine_secrets"
+        },
+        {
+          "description": "Borrowing logins from this machine when it is the broker.",
+          "type": "string",
+          "const": "machine_logins"
+        }
+      ]
+    },
+    "TokenConnect": {
+      "description": "An entry of the Kybern Connect account, as `ConnectStatus` lists it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ConnectKind"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ]
+    },
+    "ConnectKind": {
+      "description": "What is on an account.",
+      "type": "string",
+      "enum": [
+        "machine",
+        "device"
+      ]
+    }
+  }
+}
