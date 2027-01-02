@@ -5,6 +5,7 @@
 import type { MachineRecord } from "../../../../packages/kybern-client/src/machines";
 import type { Endpoint } from "../../../../packages/kybern-client/src/client";
 import { normalizeDaemonUrl } from "../../../../packages/kybern-client/src/address";
+import { connectUrl } from "../../../../packages/kybern-client/src/connect/route";
 
 /** What `runtime.ts` saves for one computer. */
 export type SavedComputer = Endpoint & { id: string; name: string };
@@ -37,10 +38,13 @@ export const recordsFromComputers = (computers: readonly SavedComputer[]): Machi
 
 /**
  * A record back as a computer the phone can open itself: it needs a direct address and a token.
- * A machine only reachable through a member has neither and is the set's to connect.
+ * A machine only reachable through a member has neither and is the set's to connect. One on the Connect account
+ * needs neither.
  */
 export function computerOfRecord(record: MachineRecord, token: string | null | undefined): SavedComputer | undefined {
   const route = record.routes.find((r) => r.kind === "direct_advertised" && r.url);
+  // On the phone's Kybern Connect account: the machine set finds the way, and the token too.
+  if (record.connect && (!route || !token)) return { id: record.machineId, name: record.name, url: connectUrl(record.machineId), token: token ?? "", environmentId: record.machineId };
   if (!route || !token) return undefined;
   let url: string;
   try {

@@ -5964,14 +5964,14 @@ export interface KeepReachableStatus {
   warnings?: string[];
 }
 
-export type RouteKind = "direct_tailnet" | "direct_advertised" | "ssh" | "relay";
+export type RouteKind = "direct_tailnet" | "direct_advertised" | "ssh" | "relay" | "connect";
 
 /** One way to reach a machine. Routes are tried in order. */
 export interface Route {
   kind: RouteKind;
   /** The base URL (`http`/`https`; the client derives `ws`/`wss`). */
   url: string;
-  /** The member a `relay` route goes through. */
+  /** The member a `relay` route goes through; on a desktop's `connect` route, the local machine. */
   via?: MachineId | null;
 }
 

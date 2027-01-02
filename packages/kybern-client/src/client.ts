@@ -90,6 +90,11 @@ export interface ClientOptions {
    * anything else keeps retrying.
    */
   probeAuth?: () => Promise<"rejected" | "accepted" | "unknown">;
+  /**
+   * The socket opens before the machine answered, so a close before its first answer may be a refusal too and is asked
+   * about with `probeAuth`. Sockets over Kybern Connect do, to save a round trip.
+   */
+  opensEarly?: boolean;
   requestTimeoutMs?: number;
   heartbeatMs?: number;
   /**
@@ -104,6 +109,8 @@ export interface ClientOptions {
    * reaches the target under the member's `/relay/<id>/http`, and needs the member's own `headers`.
    */
   http?: { base: string; headers?: Record<string, string> };
+  /** Makes the HTTP requests instead of the platform's `fetch`: a route that is no address a platform knows. */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /**
    * Serves one of the machine's ticket routes on a loopback origin of its own (`openPage`). Set by an
    * app for a connection to another machine: a web view or the system browser cannot send the relay
@@ -181,6 +188,9 @@ export class KybernClient {
   private statuses = new Set<StatusHandler>();
   private subscriptions = new Set<EventSubscription>();
   private byRemoteId = new Map<SubscriptionId, EventSubscription>();
+  /** `events.subscribe` calls whose answer was not handled yet, and the events that came in right behind one. */
+  private subscribing = 0;
+  private early: RpcNotification[] = [];
   private _status: ConnectionStatus = "idle";
   private _failure: ClientFailure | undefined;
   private _info: DaemonInfo | null = null;
@@ -298,7 +308,7 @@ export class KybernClient {
     const headers = new Headers(init.headers);
     for (const [name, value] of Object.entries(target.headers)) headers.set(name, value);
     try {
-      return fetch(target.url, { ...init, headers, redirect: "error" });
+      return (this.options.fetch ?? fetch)(target.url, { ...init, headers, redirect: "error" });
     } catch (error) {
       return Promise.reject(error);
     }
@@ -559,11 +569,12 @@ export class KybernClient {
       };
       socket.onerror = () => {}; // onclose owns retries; never expose a credential-bearing URL.
       let opened = false;
+      let answered = false;
       socket.onclose = (event) => {
         if (this.ws !== socket || this.stopped) return;
         if (event.code === 4401)
           this.fail("Access to this computer was revoked. Pair it again", "auth");
-        else if (!opened && this.options.createSocket && this.options.probeAuth)
+        else if (!(this.options.opensEarly ? answered : opened) && this.options.createSocket && this.options.probeAuth)
           void this.probeRefusal(socket, generation);
         else
           this.retry(
@@ -599,6 +610,7 @@ export class KybernClient {
             return;
           }
           this.opening = undefined;
+          answered = true;
           this._info = info;
           clearTimeout(this.openTimer);
           this.attempt = 0;
@@ -645,6 +657,7 @@ export class KybernClient {
       reject(error);
     }
     this.busyRetries.clear();
+    this.early = [];
     this.byRemoteId.clear();
     for (const sub of this.subscriptions) {
       sub.remoteId = undefined;
@@ -710,28 +723,12 @@ export class KybernClient {
       if (frame.error) pending.reject(new RpcCallError(frame.error));
       else pending.resolve(frame.result);
     } else if ("method" in frame) {
-      if (frame.method === EVENT_NOTIFICATION) {
-        const params = frame.params as EventNotification;
-        const sub =
-          params?.event && this.byRemoteId.get(params.subscription_id);
-        if (
-          sub &&
-          (sub.lastSeq === undefined || params.event.seq > sub.lastSeq)
-        ) {
-          sub.lastSeq = params.event.seq;
-          sub.handler(params.event);
-        }
-      } else if (frame.method === EVENTS_READY_NOTIFICATION) {
-        const ready = frame.params as EventsReadyNotification;
-        const sub = ready && this.byRemoteId.get(ready.subscription_id);
-        if (sub?.ready && ready.head_seq === sub.ready.headSeq) {
-          const { resumed } = sub.ready;
-          sub.ready = undefined;
-          // For a filtered subscription there may be no event at the global
-          // head. The barrier still advances its safe reconnect cursor.
-          sub.lastSeq = Math.max(sub.lastSeq ?? 0, ready.head_seq);
-          sub.onReady?.(ready.head_seq, resumed);
-        }
+      if (frame.method === EVENT_NOTIFICATION || frame.method === EVENTS_READY_NOTIFICATION) {
+        const id = (frame.params as { subscription_id?: SubscriptionId } | null)?.subscription_id;
+        // One message of a Connect channel can carry the answer to a subscribe and its first events together; they
+        // wait until the answer was handled, a microtask or two later.
+        if (id && this.subscribing && !this.byRemoteId.has(id)) this.early.push(frame);
+        else this.subscriptionFrame(frame);
       } else if (frame.method === EVENTS_LAGGED_NOTIFICATION) {
         for (const sub of this.subscriptions) void this.issueSubscribe(sub);
       }
@@ -739,6 +736,40 @@ export class KybernClient {
       for (const handler of this.notifications.get(frame.method) ?? [])
         handler(frame.params);
     }
+  }
+
+  private subscriptionFrame(frame: RpcNotification) {
+    if (frame.method === EVENT_NOTIFICATION) {
+      const params = frame.params as EventNotification;
+      const sub =
+        params?.event && this.byRemoteId.get(params.subscription_id);
+      if (
+        sub &&
+        (sub.lastSeq === undefined || params.event.seq > sub.lastSeq)
+      ) {
+        sub.lastSeq = params.event.seq;
+        sub.handler(params.event);
+      }
+      return;
+    }
+    const ready = frame.params as EventsReadyNotification;
+    const sub = ready && this.byRemoteId.get(ready.subscription_id);
+    if (sub?.ready && ready.head_seq === sub.ready.headSeq) {
+      const { resumed } = sub.ready;
+      sub.ready = undefined;
+      // For a filtered subscription there may be no event at the global
+      // head. The barrier still advances its safe reconnect cursor.
+      sub.lastSeq = Math.max(sub.lastSeq ?? 0, ready.head_seq);
+      sub.onReady?.(ready.head_seq, resumed);
+    }
+  }
+
+  /** One subscribe was answered and handled: its events that came early follow now, in their order. */
+  private subscribed(id: SubscriptionId | undefined) {
+    this.subscribing--;
+    const mine = this.early.filter((frame) => (frame.params as { subscription_id?: SubscriptionId }).subscription_id === id);
+    this.early = this.subscribing ? this.early.filter((frame) => !mine.includes(frame)) : [];
+    for (const frame of mine) this.subscriptionFrame(frame);
   }
 
   private async issueSubscribe(sub: EventSubscription) {
@@ -753,6 +784,8 @@ export class KybernClient {
       }).catch(() => {});
       sub.remoteId = undefined;
     }
+    let answered: SubscriptionId | undefined;
+    this.subscribing++;
     try {
       const result = await this.call("events.subscribe", {
         ...sub.params,
@@ -769,7 +802,7 @@ export class KybernClient {
           }).catch(() => {});
         return;
       }
-      sub.remoteId = result.subscription_id;
+      sub.remoteId = answered = result.subscription_id;
       this.byRemoteId.set(result.subscription_id, sub);
       // A live-only subscription starts at its acknowledged head even if no
       // new events arrive before the first disconnect.
@@ -804,6 +837,8 @@ export class KybernClient {
       } else {
         this.retry("Unable to sync with this computer; retrying");
       }
+    } finally {
+      this.subscribed(answered);
     }
   }
 }

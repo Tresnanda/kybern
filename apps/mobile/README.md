@@ -107,6 +107,25 @@ each machine's last lists for "Offline · last seen".
 - Screen: Settings → Machines (`app/machines.tsx`): status, Pause, Remove (forget on this
   phone, remove from the network, lost or stolen), Found on your tailnet · Add, Add by code.
 
+## Kybern Connect
+
+The way to a machine that no address reaches. The contract is [docs/design/connect.md](../../docs/design/connect.md); the
+channel, the service's calls and the route are in `packages/kybern-client/src/connect`, without dependencies. The phone adds:
+
+- `src/machines/connectCrypto.ts`: the primitives, on `@noble`. `connectStorage.ts`: the keys in SecureStore
+  (`kybern.ink.connect.keys`, this device only), the account and its directory in `kybern-connect.json`.
+- `phoneConnect()` in `state/runtime.ts` is the one client; the machine set has it as its last route. Its sockets close
+  when the app goes to the background.
+- `state/connectAccount.ts` is what screens call: `signInToConnect`, `openConnectLink`, `useConnectAccount`.
+- A computer on the account is dialed by the machine set, also when it is the one the phone is at
+  (`src/machines/setPrimary.ts`), so it moves between its address and Connect by itself.
+- Requests over Connect have a `connect://<machine>/…` address. Only `client.fetch` and `loadToFile`
+  (`state/assetFile.ts`) know it: show a machine's picture with `AuthedImage`, never with a plain `Image`.
+- Every message counts against a daily allowance. Don't poll, and subscribe only to what is on screen.
+
+`node --experimental-strip-types packages/kybern-client/tests/connect-live.mjs` runs the machine set against the real
+service on this computer.
+
 ## Workflows
 
 - Start, search, pin, archive, and resume conversations across every machine in your network (see Machines).

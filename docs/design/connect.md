@@ -38,7 +38,7 @@ are in the issue. What they mean for the code:
 - Rooms use `acceptWebSocket`, tags and attachments. No timers, alarms, `fetch` or outgoing sockets. State that must
   outlive sleep is in the attachment (16 KiB at most).
 - The one exception: a room makes a short call to its account object when a socket opens, when it closes, and once per
-  1,000 forwarded messages (**lease**). Nothing else.
+  250 forwarded messages (**lease**). Nothing else.
 - Bad paths, tickets and signatures are refused in the Worker, before any object is touched.
 - Keep-alive: protocol pings from daemons every 30 s; the text `p`, answered `q` by `setWebSocketAutoResponse`, from phones.
 
@@ -149,7 +149,7 @@ handshake message is one relay message.
 
 After that a relay message is one or more **records**: `length (u16 BE) ‖ ciphertext`, each at most 65,535 bytes of
 ciphertext, in order, in one relay message of at most 1 MiB. Any failure to decrypt ends the channel. A record's plaintext
-is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) ‖ body`; a frame may span records.
+is at most 16 KiB from a host, because a phone can't pause inside a record. It is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) ‖ body`; a frame may span records.
 
 | Type | Body |
 | --- | --- |
@@ -158,11 +158,11 @@ is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) �
 | 3 binary | Bytes of a body, or one whole WebSocket message |
 | 4 text | One whole WebSocket text message |
 | 5 end | Empty: no more from this side |
-| 6 reset | JSON `{"code"}`: both directions are over |
+| 6 reset | JSON `{"code","status"?}`: both directions are over. `status` is the HTTP status when a WebSocket was refused |
 | 7 credit | u32 BE bytes the sender may send more |
 
 - The peer opens streams with odd ids, rising. The host opens none.
-- Window: 4 MiB per stream and direction; credit is returned when half of it was consumed, so acknowledgements stay rare.
+- Window: 4 MiB per stream and direction, counting the bodies of types 3 and 4; a frame may go while any credit is left; credit is returned when half of it was consumed, so acknowledgements stay rare.
 - At most 32 streams per channel. Body pieces are up to 256 KiB. A body over 25 MiB ends with reset `too_big`, checked on
   both sides; the length is refused up front when it is known. Files only: a WebSocket stream has no total limit.
 - **Sending**: collect frames and send one relay message when 250 ms passed since the last one. For one second after the
@@ -170,8 +170,10 @@ is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) �
   handshake. Both directions follow this.
 
 The host serves a stream by opening a local connection to its own listener, as `network/relay.rs` does, with the peer's own
-`Authorization`. Two exceptions: the path `/connect/session` is answered by the channel itself, and the paths a remote
-client must not reach through a relay today are refused here too.
+`Authorization`. Two exceptions. The path `/connect/session` is answered by the channel itself. Paths a remote client must
+not reach through a relay today are refused here too, except one hop of the relay itself: `/relay/<member>/…` works when the
+host has an open network session with that member, so one machine on Connect reaches the members that aren't. It never
+starts a Connect channel of its own, and a second hop is refused. The relay checks its caller's token as always.
 
 `POST /connect/session` `{"device_id","label"}` → `200 {"token","scopes","machine_id"}`. The token is an ordinary device
 token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
@@ -194,8 +196,10 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 
 ## The link in the code
 
-`https://kybern.treshnanda.tech/connect#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
-Everything secret is behind `#`, which browsers don't send. `invite` is the service's, `secret` only the daemon's.
+`https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
+Everything secret is behind `#`, which browsers don't send. The service answers `GET /c` with a page that opens the app or
+leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly. The page never reads what
+is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
 ## Machines of one network
 
@@ -257,8 +261,9 @@ secret store, never in `settings.json`.
 
 ## Where the service is
 
-Built-in default, replaced by `https://kybern.treshnanda.tech/connect.json` `{"service": "https://…"}`, asked at most once a
-day, and by `KYBERN_CONNECT_URL` for tests. A machine keeps the address it signed in at until that file names another.
+`https://connect.usekybern.dev`, built in, on the project's own domain so that it never has to change. `KYBERN_CONNECT_URL`
+replaces it for tests and for people who run their own. A scanned link names its service, and a machine keeps the one it
+signed in at.
 
 ## Tests
 
