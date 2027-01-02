@@ -50,7 +50,7 @@ function WaitingCard({ device }: { device: WaitingDevice }) {
   const { busy, run, error } = useWork();
   const [title, meta, no, yes] =
     device.kind === "join"
-      ? [`Add ${device.name} to your computers?`, "Add it only if it shows this code.", "Don’t add", "Add"]
+      ? [`Add ${device.name}?`, "Add it only if it shows this code.", "Don’t add", "Add computer"]
       : [`Allow ${device.name}?`, "Allow it only if it shows this code.", "Don’t allow", "Allow"];
   return (
     <RequestCardShell>
@@ -130,7 +130,8 @@ export function ConnectRequests() {
       const key = `${device.device_id} ${device.code}`;
       if (told.current.has(key)) continue;
       told.current.add(key);
-      if (pathname === "/" || pathname === "/settings-detail") continue;
+      // The card stands there itself, or where the page leads that finishes this phone's sign-in.
+      if (["/", "/back", "/settings-detail"].includes(pathname)) continue;
       showToast(device.kind === "join" ? `Computer ${device.name} wants to be added` : `${device.name} wants to connect`, { title: "Show", label: "Show the request", onPress: () => router.dismissTo("/") }, 8000);
     }
   }, [waiting]);
