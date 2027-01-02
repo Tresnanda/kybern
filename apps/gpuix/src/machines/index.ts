@@ -12,6 +12,7 @@ import type { MachineConnectionStatus, MergedView } from '../../../../packages/k
 import { configDir, localProfile, readLegacyRegistry } from '../environments/registry.ts'
 import { readCredential, removeCredential, writeCredential } from '../environments/credentials.ts'
 import { ensureSshTunnel } from '../environments/ssh.ts'
+import type { RouteKind } from '../../../../packages/kybern-client/src/types.ts'
 import { MachineHub } from './hub.ts'
 import { fileCacheStorage, machineCredentials, migrateEnvironments, writeMachineRecords, type GpuixMachineRecord } from './store.ts'
 import { staleSelfRecords } from './staleSelf.ts'
@@ -79,8 +80,8 @@ export interface MachineRow {
   error?: string
   /** On the Kybern Connect account of this computer. */
   connect?: boolean
-  /** This app reaches it through Kybern Connect. */
-  overConnect?: boolean
+  /** The way this app reaches it now. */
+  route?: RouteKind
   errorCode?: string
   /** The code to compare while somebody has to allow this computer there. */
   approvalCode?: string
@@ -118,7 +119,7 @@ export function machineRows(h: MachineHub): MachineRow[] {
       ...(connection.error ? { errorCode: connection.error.code } : {}),
       ...(connection.error?.approvalCode ? { approvalCode: connection.error.approvalCode } : {}),
       ...(connection.record.connect ? { connect: true } : {}),
-      ...(connection.route?.kind === 'connect' ? { overConnect: true } : {}),
+      ...(connection.route ? { route: connection.route.kind } : {}),
       ...(connection.connecting ? { connecting: true } : {}),
     }
   })

@@ -1,8 +1,6 @@
 // Kybern Connect on the desktop, the pure part: when it is offered, where a sign-in stands, and what a device or computer of the
 // account is called. The daemon does the work (`docs/design/connect.md`); `store.ts` follows it.
-import { lastSeen } from '../machines/format.ts'
-import { osName } from '../settings/machinesModel.ts'
-import type { ConnectDevice, ConnectInviteResult, ConnectStatus } from '../../../../packages/kybern-client/src/types.ts'
+import type { ConnectInviteResult, ConnectStatus } from '../../../../packages/kybern-client/src/types.ts'
 
 /** How the one offer was answered: signed in from it, or "Not now". */
 export type OfferChoice = 'signed-in' | 'later'
@@ -58,15 +56,6 @@ export function stepOf({ status, starting, error, link, before, adding }: FlowIn
 export const RENEW_BEFORE_MS = 45_000
 /** When to ask for the next code. One that is about to run out, or ran out while the computer slept, is replaced at once. */
 export const renewIn = (link: Pick<ConnectInviteResult, 'expires_at'>, now: number): number => Math.max(0, Date.parse(link.expires_at) - now - RENEW_BEFORE_MS)
-
-/** "Android · last seen 2h ago"; a device that was there in the last minutes is "active now". */
-export function deviceDetail(device: Pick<ConnectDevice, 'os' | 'last_active_at'>, now = Date.now()): string {
-  const at = Date.parse(device.last_active_at)
-  const active = Number.isFinite(at) && now - at < 3 * 60_000 ? 'active now' : lastSeen(Number.isFinite(at) ? at : undefined, now)
-  const os = MOBILE_OS[device.os.toLowerCase()] ?? osName(device.os)
-  return os ? `${os} · ${active}` : `${active[0]!.toUpperCase()}${active.slice(1)}`
-}
-const MOBILE_OS: Record<string, string> = { android: 'Android', ios: 'iOS' }
 
 /** "Pixel 9", "Pixel 9 and Studio PC", "Pixel 9 and 2 others". */
 export function joinedNames(names: readonly string[]): string {

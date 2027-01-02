@@ -4,12 +4,14 @@ import { useEffect } from 'react'
 import { useWindowSize } from '@gpuix/react'
 import { GithubIcon } from '@hugeicons/core-free-icons'
 import type { ConnectStatus } from '../../../../packages/kybern-client/src/types.ts'
+import { showEnvironmentDialog } from '../environments/Dialogs.tsx'
 import { configDir } from '../environments/registry.ts'
 import { glyph } from '../icons.tsx'
 import { Button } from '../kit/Button.tsx'
 import { Dialog } from '../nav/overlay.tsx'
 import { flow, useFlow } from '../onboarding/flow.ts'
 import { riseTransform } from '../onboarding/motion.tsx'
+import { openMachinesSheet } from '../settings/machinesSheet.ts'
 import { Label, useTheme } from '../ui.tsx'
 import { offerChoice, recordOffer } from './choice.ts'
 import { offerConnect } from './model.ts'
@@ -26,7 +28,10 @@ export function ConnectSheet() {
   const sheet = connectFlow.use((s) => s.sheet)
   const status = useConnect()
   useNotice()
-  return sheet && status ? <Sheet sheet={sheet} status={status} /> : null
+  // Signed in to add a computer: on to what is done on that one.
+  const on = sheet === 'computer' && !!status?.account
+  useEffect(() => { if (on) { closeConnectSheet(); openMachinesSheet({ kind: 'add' }) } }, [on])
+  return sheet && status && !on ? <Sheet sheet={sheet} status={status} /> : null
 }
 
 /** The notice, once: never over setup, and not right after it either, when somebody left setup before its last step. */
@@ -66,6 +71,8 @@ function Sheet({ sheet, status }: { sheet: SheetKind; status: ConnectStatus }) {
         <Details words={words} />
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0, width: '100%', marginTop: sheet === 'phone' ? 24 : 12 }}>
+        {/* The one other way to add a phone, which needs no account. */}
+        {sheet === 'phone' && (step.kind === 'offer' || step.kind === 'scan' || step.kind === 'problem') && <><Button size="lg" variant="ghost" testId="connect-use-code" onClick={() => { close(); showEnvironmentDialog({ kind: 'pair' }) }}>Add without GitHub</Button><div style={{ flexGrow: 1 }} /></>}
         {action
           ? <>
             <Button size="lg" variant="ghost" testId="connect-later" onClick={close}>{sheet === 'notice' ? 'Not now' : 'Cancel'}</Button>

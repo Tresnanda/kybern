@@ -88,8 +88,9 @@ export const tryConnectAgain = () => setConnect({ try_again: true })
 
 // ---- one sign-in, whoever shows it ----
 
-/** The scene in a sheet over the app: the notice for existing people, a sign-in from Settings or from a problem, or a phone to add. */
-export type SheetKind = 'notice' | 'sign-in' | 'phone'
+/** The scene in a sheet over the app: the notice for existing people, a sign-in from Settings or from a problem, a phone to add, or the
+ *  sign-in that adding a computer starts with. */
+export type SheetKind = 'notice' | 'sign-in' | 'phone' | 'computer'
 interface Flow {
   sheet: SheetKind | null
   starting: boolean
@@ -155,7 +156,7 @@ export function openConnectSheet(sheet: SheetKind) {
   const signing = !!status && !!status.sign_in
   connectFlow.set({ ...IDLE, sheet, signingIn: signing, before: status && status.account ? devicesOf(status) : null })
   // From a button that says "Continue with GitHub" the browser opens at once; the sheet shows the code.
-  if (sheet === 'sign-in' && status && !status.account && !signing) void signIn()
+  if ((sheet === 'sign-in' || sheet === 'computer') && status && !status.account && !signing) void signIn()
 }
 export function closeConnectSheet() {
   cancelSignIn()

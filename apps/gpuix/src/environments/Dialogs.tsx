@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { parsePairingInvitation, pairingInvitation, normalizeDaemonUrl } from '../../../../packages/kybern-client/src/address.ts'
-import type { Exposure, PairingCreateResult, TokenInfo } from '../../../../packages/kybern-client/src/types.ts'
+import type { Exposure, PairingCreateResult } from '../../../../packages/kybern-client/src/types.ts'
 import { Dialog } from '../nav/overlay.tsx'
-import { Switch } from '../kit/Switch.tsx'
 import { activeEnvironment } from '../shell/environment.ts'
-import { machineHub } from '../machines/index.ts'
+import { openConnectSheet, useConnect } from '../connect/store.ts'
+import { setExposure, useAccess } from '../settings/access.ts'
+import { useSettingsModal } from '../settings/controls.tsx'
 import { getClient } from '../state.ts'
 import { ink, Label, REDUCED_MOTION, useTheme, tone } from '../ui.tsx'
 import { DURATION, EASE } from '../motion/tokens.ts'
@@ -35,8 +36,8 @@ export function EnvironmentDialogs() {
   const value = useSyncExternalStore((fn) => { listeners.add(fn); return () => { listeners.delete(fn) } }, () => screen)
   if (!value) return null
   const close = () => showEnvironmentDialog(null)
-  return <Dialog onClose={close} width={512} testId="environment-dialog">
-    {value.kind === 'add' ? <EnvironmentForm close={close} target={value.target} name={value.name} /> : <DeviceAccess close={close} />}
+  return <Dialog onClose={close} width={value.kind === 'pair' ? 440 : 512} testId="environment-dialog">
+    {value.kind === 'add' ? <EnvironmentForm close={close} target={value.target} name={value.name} /> : <PairPhone close={close} />}
   </Dialog>
 }
 
@@ -85,10 +86,10 @@ function SshForm({ close, chooser, busy, setBusy, initialTarget, initialName }: 
   const suggestions = hosts.filter(host => host.startsWith(target.trim()) && host !== target.trim()).slice(0, 6)
   const host = target.trim().replace(/^ssh:\/\//, '').replace(/^[^@]*@/, '')
   return <>
-    <DialogHeader title="Add a machine" onClose={close} />
+    <DialogHeader title="Add computer" onClose={close} />
     <DialogBody footer>
       {chooser}
-      <Field label="Machine"><TextField size="lg" width="100%" testId="environment-machine" label="SSH machine" autoFocus value={target} onChange={value => setTarget(sshTarget(value))} disabled={busy} placeholder="user@host" onSubmit={() => void submit()} />
+      <Field label="Computer"><TextField size="lg" width="100%" testId="environment-machine" label="SSH address" autoFocus value={target} onChange={value => setTarget(sshTarget(value))} disabled={busy} placeholder="user@host" onSubmit={() => void submit()} />
         {suggestions.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{suggestions.map(item => <Button key={item} size="sm" testId={`ssh-host-${item}`} onClick={() => setTarget(item)}>{item}</Button>)}</div>}
       </Field>
       <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" value={name} onChange={setName} disabled={busy} placeholder={usual || 'Dev server'} onSubmit={() => void submit()} /></Field>
@@ -152,14 +153,14 @@ function AddressForm({ close, chooser, busy, setBusy }: { close: () => void; cho
     } finally { setBusy(false) }
   }
   return <>
-    <DialogHeader title="Add a machine" onClose={close} />
+    <DialogHeader title="Add computer" onClose={close} />
     <DialogBody footer>
       {chooser}
       <Field label="Address or pairing invitation"><TextField size="lg" width="100%" testId="environment-address" autoFocus label="Address or pairing invitation" value={address} onChange={setAddressOrInvitation} disabled={busy} invalid={!!addressError} onBlur={() => { if (address.trim()) validateAddress() }} placeholder="https://machine.example.ts.net" onSubmit={() => void submit()} />
         {!!addressError && <ErrorText testId="environment-address-error">{addressError}</ErrorText>}</Field>
       <Field label="Pairing code"><TextField size="lg" width="100%" testId="environment-code" label="Pairing code" value={code} onChange={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setToken('') }} disabled={busy} placeholder="000000" onSubmit={() => void submit()} /></Field>
       <Field label="Name"><TextField size="lg" width="100%" testId="environment-name" label="Name" value={name} onChange={setName} disabled={busy} placeholder={usual || 'Dev server'} onSubmit={() => void submit()} /></Field>
-      <Hint>On the other machine, open Settings → Machines and choose Pair a device. For a server or VPS, run kybern pair over SSH.</Hint>
+      <Hint>On the other computer, open Settings → Machines and choose Add phone, then Add without GitHub. On a server, run kybern pair.</Hint>
       <Disclosure testId="environment-token-toggle" label="Use an existing device token" open={advanced} toggle={() => setAdvanced(!advanced)} />
       {advanced && <Field label="Device token"><TextField size="lg" width="100%" secure testId="environment-token" label="Device token" value={token} onChange={value => { setToken(value); setCode('') }} disabled={busy} placeholder="Device token" onSubmit={() => void submit()} /></Field>}
       {!!error && <AddMachineProblem error={error} loopback={isLoopback(address)} retry={() => void submit()} />}
@@ -182,81 +183,72 @@ export function suggestedAddress(endpoints: string[], exposure: Exposure | null,
   return ''
 }
 
-/** The invitation code in `font-mono text-3xl tracking-[0.25em]`: one 18px cell per digit, 7.5px apart (GPUIX text has no letter spacing). */
-function CodeDigits({ code }: { code: string }) {
+/**
+ * The way to add a phone that needs no account: a code for the phone app, scanned or typed, good for one phone on a network that
+ * reaches this computer. It is there as soon as the sheet is, a new one follows when it runs out, and the phone that used it closes it.
+ */
+function PairPhone({ close }: { close: () => void }) {
   const t = useTheme()
-  return <div testId="pairing-code" style={{ display: 'flex', justifyContent: 'center', gap: 7.5, paddingLeft: 7.5 }}>{code.split('').map((digit, index) => <div key={index} style={{ display: 'flex', justifyContent: 'center', width: 18 }}><Label color={t.text} size={30} lineHeight={36} font={FONT_MONO}>{digit}</Label></div>)}</div>
-}
-
-const DEVICES_POLL_MS = 5000
-function DeviceAccess({ close }: { close: () => void }) {
-  const t = useTheme()
+  useSettingsModal(true)
   const [client] = useState(() => getClient()!)
-  const [exposure, setExposure] = useState<Exposure | null>(null)
-  const [devices, setDevices] = useState<TokenInfo[]>([])
+  const { tokens, exposure } = useAccess()
   const [invitation, setInvitation] = useState<PairingCreateResult | null>(null)
   const [address, setAddress] = useState('')
-  const [expired, setExpired] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [exposureBusy, setExposureBusy] = useState(false)
   const [error, setError] = useState<Failure | null>(null)
-  useEffect(() => {
-    let live = true
-    void client.call('access.exposure.get', {}).then((value) => { if (live) setExposure(value) }, () => { /* Older daemons have no exposure control; the row stays hidden. */ })
-    return () => { live = false }
-  }, [client])
-  // The paired-device list follows the other machines: refreshed every 5 s while this dialog is open, like the desktop.
-  useEffect(() => {
-    let live = true, loading = false
-    const refresh = () => {
-      if (loading || client.status !== 'open') return
-      loading = true
-      void client.call('access.tokens.list', {}).then((value) => { if (live) setDevices(value.tokens) }, (e) => { if (live) setError(failure('list the paired devices', e)) }).finally(() => { loading = false })
-    }
-    refresh()
-    const timer = setInterval(refresh, DEVICES_POLL_MS)
-    return () => { live = false; clearInterval(timer) }
-  }, [client])
+  const account = useConnect()
+  const create = async (reach = exposure) => {
+    setError(null)
+    try {
+      const next = await client.call('access.pairing.create', {})
+      setInvitation(next)
+      setAddress(suggestedAddress(next.endpoints, reach, activeEnvironment().local ? null : client.endpoint.url))
+    } catch (e) { setError(failure('make a code', e)) }
+  }
+  useEffect(() => { void create() }, [])
+  // The address over Tailscale is known a moment later than the code.
+  useEffect(() => { if (invitation && !address) setAddress(suggestedAddress(invitation.endpoints, exposure, activeEnvironment().local ? null : client.endpoint.url)) }, [exposure])
   useEffect(() => {
     if (!invitation) return
-    const left = Date.parse(invitation.expires_at) - Date.now()
-    setExpired(left <= 0)
-    if (left <= 0) return
-    const timer = setTimeout(() => setExpired(true), left)
+    const timer = setTimeout(() => void create(), Math.max(1000, Date.parse(invitation.expires_at) - Date.now()))
     return () => clearTimeout(timer)
   }, [invitation])
+  // A new pairing since the code came up is the phone that used it.
+  const before = useRef<ReadonlySet<string> | null>(null)
+  useEffect(() => {
+    if (!invitation) return
+    if (!before.current) { before.current = new Set(tokens.map((token) => token.id)); return }
+    const since = Date.parse(invitation.expires_at) - PAIRING_MS
+    if (tokens.some((token) => !before.current!.has(token.id) && !token.revoked && Date.parse(token.created_at) >= since - 5000)) { toast.success('Phone added'); close() }
+  }, [tokens, invitation])
   const link = useMemo(() => { try { return invitation && address && client.info ? pairingInvitation(address, invitation.code, client.info.environment_id) : null } catch { return null } }, [invitation, address, client])
-  const qr = useMemo(() => { if (!link || expired || isLoopbackAddress(address)) return null; try { return pairingQrSvg(link) } catch { return null } }, [link, expired, address])
-  const create = async (nextExposure = exposure) => {
-    const next = await client.call('access.pairing.create', {})
-    setInvitation(next)
-    setAddress(suggestedAddress(next.endpoints, nextExposure, activeEnvironment().local ? null : client.endpoint.url))
-  }
-  const run = async (action: () => Promise<void>) => { setBusy(true); setError(null); try { await action() } catch (e) { setError(failure('create the invitation', e)) } finally { setBusy(false) } }
-  const paired = devices.filter(d => d.label !== 'bootstrap')
-  // `bg-muted/40`, measured in the desktop frontend: one level over the popover in dark (46 → 47), 1.6% black in light (255 → 251).
-  const card = { display: 'flex', borderRadius: 14, backgroundColor: t.variant === 'dark' ? ink(t, .005) : ink(t, .016) }
+  const reachable = !!address && !isLoopbackAddress(address)
+  const qr = useMemo(() => { if (!link || !reachable) return null; try { return pairingQrSvg(link) } catch { return null } }, [link, reachable])
+  const turnOn = () => { setBusy(true); void setExposure(true).then((next) => create(next), (e) => setError(failure('change how this computer is reached', e))).finally(() => setBusy(false)) }
+  const copy = () => { if (link) { copyText(link); toast('Copied') } }
   return <>
-    <DialogHeader title="Pair a device" description={`Give another device access to ${activeEnvironment().name}${machineHub().machineCount > 1 ? ' and, through it, your other machines' : ''}.`} onClose={close} />
-    <DialogBody testId="environment-access-body" scroll>
-      {exposure && <div style={{ ...card, alignItems: 'center', gap: 16, paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}><div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, minWidth: 0 }}><Label color={t.text} size={14} lineHeight={21} weight={500}>Reachable over Tailscale</Label><Hint>{exposure.tailscale_ip ? exposure.tailscale ? `Devices on your tailnet connect to ${exposure.tailscale_ip} directly.` : 'Lets phones and other devices on your tailnet pair without a tunnel.' : 'Tailscale is not running on this machine.'}</Hint></div><Switch testId="environment-tailscale" aria-label="Reachable over Tailscale" checked={exposure.tailscale} disabled={exposureBusy || (!exposure.tailscale && !exposure.tailscale_ip)} onCheckedChange={tailscale => { setExposureBusy(true); setError(null); void (async () => { try { const value = await client.call('access.exposure.set', { tailscale }); setExposure(value); if (invitation) await create(value) } catch (e) { setError(failure('change how this machine is reached', e)) } finally { setExposureBusy(false) } })() }} /></div>}
-      {invitation && <>
-        {qr && <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}><div role="img" aria-label="Pairing QR code" style={{ width: 176, height: 176, padding: 12, borderRadius: 14, backgroundColor: '#ffffff' }}><svg testId="pairing-qr" source={qr} style={{ width: 152, height: 152, color: '#000000' }} /></div><Hint center>Scan with the Kybern mobile app, or copy the invitation below.</Hint></div>}
-        <div style={{ ...card, flexDirection: 'column', alignItems: 'center', gap: 8, padding: 16 }}><CodeDigits code={invitation.code} /><Hint>{expired ? 'Code expired. Create a new invitation.' : `Use once before ${new Date(invitation.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}</Hint></div>
-        <Field label="Connection address"><TextField size="lg" width="100%" testId="pairing-address" label="Connection address" value={address} onChange={setAddress} placeholder="https://machine.example.ts.net" /></Field>
-        {!address && <Hint>Enter an address the other device can reach, such as your Tailscale HTTPS address or SSH tunnel address.</Hint>}
-        {!!address && isLoopbackAddress(address) && <Hint>{`This address only works on the machine itself.${exposure?.tailscale_ip && !exposure.tailscale ? ' Turn on Reachable over Tailscale to get one other devices can use.' : ' Enter an address the other device can reach.'}`}</Hint>}
-        <Button size="lg" block icon="copy" testId="pairing-copy" disabled={!link || expired} onClick={() => { if (link) { copyText(link); toast('Copied pairing invitation') } }}>Copy invitation</Button>
-      </>}
-      <Button size="lg" block variant={invitation && !expired ? 'secondary' : 'primary'} testId="pairing-create" busy={busy} onClick={() => void run(() => create())}>{invitation ? 'Create new invitation' : 'Create pairing invitation'}</Button>
-      <div style={{ display: 'flex', flexDirection: 'column', paddingTop: 16 }}><div style={{ paddingBottom: 4 }}><Label color={t.text} size={14} lineHeight={21} weight={500}>Paired devices</Label></div>
-        {!paired.length && <div style={{ paddingTop: 8, paddingBottom: 8 }}><Hint>Create an invitation, then open it on the device you want to connect.</Hint></div>}
-        {paired.map(device => <div key={device.id} style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 8, paddingBottom: 8 }}><Label color={t.text} size={13} lineHeight={21.125} style={{ flexGrow: 1, minWidth: 0 }}>{device.label}</Label>{device.revoked ? <Label color={t.textSecondary} size={12} lineHeight={16}>Revoked</Label> : <Button variant="ghost" size="sm" testId={`revoke-${device.id}`} onClick={() => void run(async () => { await client.call('access.tokens.revoke', { token_id: device.id }); setDevices(list => list.map(d => d.id === device.id ? { ...d, revoked: true } : d)) })}>Revoke access</Button>}</div>)}
-      </div>
-      {!!error && <ProblemLine error={error.error} action={error.action} retry={() => void run(() => create())} testId="environment-access-error" />}
+    <DialogHeader title="Add phone" {...(qr ? { description: 'Scan this in the Kybern app.' } : {})} onClose={close} />
+    <DialogBody testId="environment-access-body" scroll footer>
+      {qr ? <div style={{ display: 'flex', justifyContent: 'center' }}><div role="img" aria-label="Pairing QR code" style={{ width: 200, height: 200, padding: 12, borderRadius: 14, backgroundColor: '#ffffff' }}><svg testId="pairing-qr" source={qr} style={{ width: 176, height: 176, color: '#000000' }} /></div></div>
+        : invitation && (exposure?.tailscale_ip && !exposure.tailscale
+          ? <ProblemRow tone="info" icon="offline" testId="pairing-reach" title="Phones can’t reach this computer yet" body="Let them connect over Tailscale, which has to run on the phone too." primary={{ label: 'Turn on', testId: 'environment-tailscale', busy, onClick: turnOn }} />
+          : <ProblemRow tone="info" icon="offline" testId="pairing-reach" title="Phones can’t reach this computer yet" body="Start Tailscale on both, or enter an address that leads to this computer." />)}
+      {invitation && <div style={{ display: 'flex', gap: 12 }}>
+        <Field label="Code"><div testId="pairing-code" style={{ display: 'flex', alignItems: 'center', height: 32 }}><Label color={t.text} size={18} lineHeight={24} weight={600} font={FONT_MONO} style={{ userSelect: 'text' }}>{invitation.code}</Label></div></Field>
+        <div style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}><Field label="Address"><TextField size="lg" width="100%" testId="pairing-address" label="Address" value={address} onChange={setAddress} placeholder="https://computer.example.ts.net" /></Field></div>
+      </div>}
+      {!invitation && !error && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 200 }}><Spinner size={20} color={t.textSecondary} /></div>}
+      {!!error && <ProblemLine error={error.error} action={error.action} retry={() => void create()} testId="environment-access-error" />}
     </DialogBody>
+    <DialogFooter>
+      {account?.allowed && !account.account && <Button size="lg" variant="ghost" testId="pairing-use-github" onClick={() => { close(); openConnectSheet('phone') }}>Add with GitHub</Button>}
+      <div style={{ flexGrow: 1 }} />
+      <Button size="lg" icon="copy" testId="pairing-copy" disabled={!link || !reachable} onClick={copy}>Copy invitation</Button>
+    </DialogFooter>
   </>
 }
+/** How long a pairing code lasts (`access.rs`). */
+const PAIRING_MS = 10 * 60_000
 
 /** Adding over SSH failed. A refused key gets its own fix (the `ssh-copy-id` line to run); anything else is worded by `describeProblem`. */
 export function SshProblem({ error, target, showKeyCommand }: { error: Error; target: string; showKeyCommand: boolean }) {

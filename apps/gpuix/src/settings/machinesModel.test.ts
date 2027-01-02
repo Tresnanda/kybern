@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test'
 import type { ConnectMachine, KeepReachableStatus, MachineCard } from '../../../../packages/kybern-client/src/types.ts'
 import type { MachineRow } from '../machines/index.ts'
 import { footerText } from '../machines/format.ts'
-import { buildCards, doctorRows, doctorSummary, outboxRows, reachableRow, unnamedMachines } from './machinesModel.ts'
+import { buildCards, doctorRows, doctorSummary, nameTrouble, outboxRows, reachableRow, tailscaleTrouble } from './machinesModel.ts'
 
 const row = (over: Partial<MachineRow> & { machineId: string; name: string }): MachineRow => ({ status: 'online', offline: false, isLocal: false, glyph: { letter: over.name[0]!, hue: 10 }, showGlyph: true, member: true, paused: false, ...over })
 const member = (over: Partial<MachineCard> & { machine_id: string; name: string }): MachineCard => ({ os: 'linux', status: 'online', ...over })
 
 test('a card: status, facts, harnesses, relay name, and whether it is behind', () => {
   const cards = buildCards({
-    rows: [row({ machineId: 'mac', name: 'This Mac', isLocal: true, version: '0.19.0' }), row({ machineId: 'vps', name: 'VPS', status: 'relaying', version: '0.18.0' }), row({ machineId: 'sat', name: 'satyamas', status: 'offline', offline: true, lastSeenAt: 0 })],
+    rows: [row({ machineId: 'mac', name: 'This Mac', isLocal: true, version: '0.19.0' }), row({ machineId: 'vps', name: 'VPS', status: 'relaying', route: 'relay', version: '0.18.0' }), row({ machineId: 'sat', name: 'satyamas', status: 'offline', offline: true, lastSeenAt: 0 })],
     members: [member({ machine_id: 'mac', name: 'Mac', os: 'macos' }), member({ machine_id: 'vps', name: 'VPS', ts_name: 'vps.tail.ts.net', relay_via: 'mac', harnesses: [{ kind: 'claude-code', available: true, signed_in: false }] }), member({ machine_id: 'sat', name: 'satyamas', os: 'windows', status: 'offline' })],
     infos: { sat: { cpu: { model: 'Ryzen', logical_cores: 12 } } },
     behind: new Set(['mac', 'vps']),
@@ -19,7 +19,9 @@ test('a card: status, facts, harnesses, relay name, and whether it is behind', (
   expect([mac!.os, mac!.osLabel, mac!.version]).toEqual(['macos', 'macOS', '0.19.0'])
   expect(mac!.canPause).toBe(false)
   expect(mac!.behind).toBe(false)
-  expect(vps!.status).toBe('Relaying via This Mac')
+  // How it is reached is for its sheet; the row says what matters there.
+  expect([vps!.status, vps!.way]).toEqual(['Online', 'Through This Mac'])
+  expect([mac!.way, sat!.way]).toEqual([null, null])
   expect([vps!.os, vps!.tsName, vps!.version]).toEqual(['linux', 'vps.tail.ts.net', '0.18.0'])
   expect(vps!.harnesses).toEqual([{ kind: 'claude-code', label: 'Claude', signedOut: true }])
   expect(vps!.behind).toBe(true)
@@ -56,10 +58,21 @@ test('the outbox lists only work that has not arrived, with the actions that mak
   expect(outboxRows([item({ id: '7', kind: 'move' })], names)[0]).toMatchObject({ title: 'Move of a thread', detail: 'Waiting for satyamas' })
 })
 
-test('only machines with a host-made name get the "Name your machines" hint', () => {
-  const card = (name: string, over: object = {}) => ({ name, member: true, canRename: true, ...over })
-  const cards = [card('srv1544252'), card('VM-3-60-ubuntu'), card('os-kdi'), card('ip-10-0-0-1', { member: false }), card('3f9a1c07', { canRename: false })]
-  expect(unnamedMachines(cards).map((c) => c.name)).toEqual(['srv1544252', 'VM-3-60-ubuntu'])
+test('a name is asked about only where this person can change it, and two of one name come first', () => {
+  const card = (machineId: string, name: string, over: object = {}) => ({ machineId, name, member: true, canRename: true, row: { isLocal: false }, ...over })
+  expect(nameTrouble([card('a', 'srv1544252'), card('b', 'os-kdi')])).toEqual({ kind: 'made-up', machineId: 'a', name: 'srv1544252' })
+  expect(nameTrouble([card('a', 'srv1544252'), card('b', 'Studio PC', { row: { isLocal: true } }), card('c', 'studio pc')])).toEqual({ kind: 'same', machineId: 'c', name: 'studio pc' })
+  expect(nameTrouble([card('a', 'ip-10-0-0-1', { member: false }), card('b', '3f9a1c07', { canRename: false })])).toBeNull()
+})
+
+test('Tailscale asks for attention only while a computer that needs it is away', () => {
+  const off = { enabled: true, tailscale: { installed: true, running: false } } as never
+  const [away] = buildCards({ rows: [row({ machineId: 'vps', name: 'VPS', status: 'offline', offline: true })], members: [], infos: {} })
+  const [here] = buildCards({ rows: [row({ machineId: 'vps', name: 'VPS' })], members: [], infos: {} })
+  expect(tailscaleTrouble(off, [away!])).toBe('stopped')
+  expect(tailscaleTrouble(off, [here!])).toBeNull()
+  expect(tailscaleTrouble({ enabled: true, tailscale: { installed: false, running: false } } as never, [away!])).toBe('missing')
+  expect(tailscaleTrouble({ enabled: false, tailscale: { installed: true, running: false } } as never, [away!])).toBeNull()
 })
 
 test('a check run lists failures first with what to do, and says which machine a check is about', () => {
@@ -78,10 +91,9 @@ test('a check run lists failures first with what to do, and says which machine a
   expect(doctorSummary({ ...report, checks: [report.checks[0]!] })).toBe('All 1 check passed')
 })
 
-test('the reachable row explains the switch, shows a problem instead, and hides where nothing can be registered', () => {
+test('the reachable row says only what is wrong or why it is fixed, and hides where nothing can be registered', () => {
   const on: KeepReachableStatus = { enabled: true, wanted: true, kind: 'task_scheduler', registered: true, running: false }
-  expect(reachableRow(on)?.description).toContain('with the app closed')
-  expect(reachableRow({ ...on, enabled: false, registered: false })?.description).toBe('Your other machines reach this one only while Kybern is open.')
+  expect(reachableRow(on)).toEqual({ description: null, problem: false, locked: false })
   expect(reachableRow({ ...on, registered: false, error: 'Kybern could not register itself to start at login: Access is denied.' })).toEqual({ description: 'Kybern could not register itself to start at login: Access is denied.', problem: true, locked: false })
   expect(reachableRow({ ...on, external: 'The systemd user service kybernd.service already starts Kybern at login.' })?.locked).toBe(true)
   expect(reachableRow({ ...on, kind: null })).toBeNull()
@@ -147,7 +159,7 @@ test('a computer of the Connect account is one card in the list, and says how it
   const cards = buildCards({
     rows: [
       row({ machineId: 'mac', name: 'This computer', isLocal: true, member: false }),
-      row({ machineId: 'studio', name: 'Studio PC', member: false, connect: true, overConnect: true }),
+      row({ machineId: 'studio', name: 'Studio PC', member: false, connect: true, route: 'connect' }),
       row({ machineId: 'asks', name: 'Office PC', member: false, connect: true, status: 'offline', offline: true, errorCode: 'waiting_for_approval', approvalCode: '0427' }),
     ],
     members: [], infos: {}, selfName: 'MacBook Pro', now: Date.parse('2027-01-01T12:00:00Z'),
@@ -155,7 +167,7 @@ test('a computer of the Connect account is one card in the list, and says how it
   })
   expect(cards.map((card) => [card.name, card.status])).toEqual([
     ['MacBook Pro', 'Online'],
-    ['Studio PC', 'Online over Kybern Connect'],
+    ['Studio PC', 'Online'],
     ['Office PC', 'Waiting to be allowed there · code 0427'],
     // This app has no way to it, and it is on the account all the same.
     ['Home server', 'Offline · last seen 2h ago'],
