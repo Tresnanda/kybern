@@ -591,18 +591,28 @@ Run these commands from `apps/mobile`:
 ```sh
 # Installable Android development app (connects to Metro):
 npx eas-cli@latest build --platform android --profile development
-# Android APK that runs without Metro:
+# Android APK that runs without Metro, for the Dev track or for Stable:
+npx eas-cli@latest build --platform android --profile dev
 npx eas-cli@latest build --platform android --profile preview
 # iOS simulator development app:
 npx eas-cli@latest build --platform ios --profile development-simulator
 # Store builds:
 npx eas-cli@latest build --platform all --profile production
-# Compatible JavaScript update for installed preview builds:
-npx eas-cli@latest update --channel preview --environment preview --platform android --message "Describe the fix"
+# Compatible JavaScript update, to the Dev track first:
+npx eas-cli@latest update --channel dev --environment preview --platform android --message "Describe the fix"
 ```
 
-Mobile 0.1.1 includes EAS Update. Preview and production builds use their matching
-channels; runtime compatibility uses the native fingerprint. Native dependencies,
+Settings → App updates chooses the update track: Stable is the channel `preview`
+(every install from before 0.4.0 follows it, so it keeps that name), Dev the
+channel `dev`. The channel in the build is only the default. The person's choice is
+the channel override expo-updates keeps, so it outlives a new APK, and
+`patches/expo-updates@58.0.23.patch` keeps the update inside the APK startable on
+both. New native parts need a new APK: the app reads its track's `kybern.json`,
+which `scripts/app-file.mjs` writes. How an update and an APK get to Dev and then
+to Stable is in [RELEASING.md](../../RELEASING.md#the-phone-app).
+
+Production builds use their own channel; runtime compatibility uses the native
+fingerprint, which is the same for builds of both tracks from one commit. Native dependencies,
 plugins, and configuration changes need a new binary. Do not override the
 fingerprint to force incompatible updates. APKs built before OTA was enabled need
 one new install. Updates download on launch without blocking startup and apply on

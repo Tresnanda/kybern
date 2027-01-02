@@ -59,6 +59,46 @@ apart from version lines and `CHANGELOG.md`: cut one more dev release first if
 anything landed since. `--allow-unshipped` overrides that for an urgent fix. The
 stable tag needs the full gate below.
 
+### The phone app
+
+The phone app has the same two tracks, per phone (Settings → App updates), and its
+own versions. Run everything from `apps/mobile`.
+
+| Track | JavaScript updates | App file (Android) |
+| --- | --- | --- |
+| Dev | EAS channel `dev` | the prerelease `mobile-android-dev`, or `mobile-android` when that is newer |
+| Stable | EAS channel `preview` | the prerelease `mobile-android` |
+
+**An update** goes to Dev, and the same one then to Stable:
+
+```sh
+npx eas-cli@latest update --channel dev --environment preview --platform android --message "Describe the fix"
+# The group ID is in the output above, and here:
+npx eas-cli@latest update:list --branch dev
+npx eas-cli@latest update:republish --group <group ID> --destination-channel preview --message "Describe the fix"
+```
+
+`update:republish` publishes the same bundle again, for the same runtime, without
+building it. Never publish only to Stable: a phone on Dev doesn't look there.
+
+**An APK**, when native parts changed. Raise `expo.version`, commit, then:
+
+```sh
+npx eas-cli@latest build --platform android --profile dev
+npx eas-cli@latest build:download --build-id <build ID>
+node scripts/app-file.mjs dev <path to the APK>
+gh release upload mobile-android-dev dist/mobile-android-dev/* --clobber
+```
+
+`app-file.mjs` reads the version, version code and channel from the APK and refuses
+one that isn't signed with Kybern's certificate. For Stable, build the same commit
+with `--profile preview`, run the script with `stable` and upload
+`dist/mobile-android/*` to `mobile-android`. The channel is part of the APK, so the
+Dev file can't be reused; the runtime is the same, so updates fit both.
+
+Android never installs a lower version code over a higher one. A phone that leaves
+Dev keeps its APK until Stable's is newer.
+
 ## The release gate
 
 The tag-triggered release workflow requires successful main CI for the exact
@@ -128,7 +168,8 @@ not from Microsoft's link, whose file Microsoft replaces every few weeks (that
 forced eight follow-up releases up to 0.30.1). The weekly `webview2-watch.yml` uploads
 a replaced file there after checking Microsoft's signature and proposes the new
 pin; merging it is never urgent. `build-deps` is a prerelease, never `latest`,
-and its tag matches no release trigger, like `mobile-android` and `dev-feed`.
+and its tag matches no release trigger, like `mobile-android`, `mobile-android-dev`
+and `dev-feed`.
 Never delete its assets: a release built from an older commit fetches its own
 pin. `apps/gpuix/packaging/README.md` has the details.
 
