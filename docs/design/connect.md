@@ -1,0 +1,260 @@
+# Kybern Connect
+
+Sign in once with GitHub and reach your computers from anywhere. What it does for people, what was agreed and what is out
+of scope is in [issue #569](https://github.com/Tresnanda/kybern/issues/569); this document is the contract its parts are
+built against. Change it first, in its own commit, when a part needs something else.
+
+## Words
+
+| Word | Meaning |
+| --- | --- |
+| **Service** | The Cloudflare Worker in `services/connect`. It knows accounts, machines and devices, and forwards bytes it can't read. |
+| **Account** | One GitHub user, keyed by GitHub's numeric id. |
+| **Machine** | A `kybernd` that signed in. Its id is the machine id of the network (`environment_id`). |
+| **Device** | A phone that signed in. A desktop app is no device: it uses its own daemon, which is a machine. |
+| **Peer** | The side that dials: a device or another machine. The side that answers is the **host**. |
+| **Room** | One Durable Object per host. It holds the host's **link** (one socket) and one socket per peer. |
+| **Channel** | One encrypted connection between a peer and a host, through a room. |
+
+## Parts
+
+```
+phone ── TypeScript channel ─┐                     ┌─ link ── kybernd (host) ── its own listener
+                             ├── room (service) ───┤
+desktop ─ its local kybernd ─┘   forwards bytes    └─ sees: who, when, how much. Never what.
+```
+
+- `services/connect`: the service. Own package, own deploy, not in the Cargo workspace or the release trains.
+- `crates/kybern-daemon/src/connect/`: `noise` and `channel` (encryption, streams), `link` (the host's socket), `dial`
+  (this daemon as a peer), `account` (sign-in, directory, devices, approval), `api` (signed calls to the service).
+- `packages/kybern-client/src/connect/`: the same channel in TypeScript for the phone, and later the browser.
+- The RPC methods below are all the apps see.
+
+## Cost rules
+
+A connected, idle machine costs no running time; forwarding reads and writes no storage; nothing is ever billed. The rules
+are in the issue. What they mean for the code:
+
+- Rooms use `acceptWebSocket`, tags and attachments. No timers, alarms, `fetch` or outgoing sockets. State that must
+  outlive sleep is in the attachment (16 KiB at most).
+- The one exception: a room makes a short call to its account object when a socket opens, when it closes, and once per
+  1,000 forwarded messages (**lease**). Nothing else.
+- Bad paths, tickets and signatures are refused in the Worker, before any object is touched.
+- Keep-alive: protocol pings from daemons every 30 s; the text `p`, answered `q` by `setWebSocketAutoResponse`, from phones.
+
+## Keys
+
+| Key | Made by | Used for |
+| --- | --- | --- |
+| Machine signing key (Ed25519) | exists (`network/keys.rs`) | Signs API calls and the machine's Connect key |
+| Machine Connect key (X25519) | new, beside it, same protection | Noise static key |
+| Device signing key (Ed25519) | phone, secure store | Signs API calls |
+| Device Connect key (X25519) | phone, secure store | Noise static key |
+
+`cert` = Ed25519 by the machine signing key over `"kybern-connect-key-v1\0" ‖ machine_id ‖ "\0" ‖ connect_key (32 bytes)`.
+A peer checks it, and pins the signing key: from the QR link, from the network's membership set, from a saved
+`MachineRecord.signingKey`, or else from the directory the first time. A different key later is refused (`key_changed`).
+
+All keys and signatures on the wire are standard base64 unless said otherwise. Ids are strings of 1 to 80 characters from
+`[A-Za-z0-9._:-]`.
+
+## Service API
+
+JSON over HTTPS under the service's base address. Errors are `{"error":{"code":"…"}}` with a fitting status.
+
+**Signed calls** carry `Authorization: Kybern1 <account>.<id>.<unix seconds>.<signature b64url>`, where the signature is
+Ed25519 over `"kybern-connect-api-v1\0" ‖ METHOD ‖ "\n" ‖ path with query ‖ "\n" ‖ seconds ‖ "\n" ‖ hex sha256 of the body`.
+Accepted within 60 s either way. `<account>` routes the call to its account object without a lookup.
+
+| Call | Who | What |
+| --- | --- | --- |
+| `GET /v1/meta` | anyone | `{version: 1, relay: bool, sign_up: bool, limits: {...}}`. Answered by the Worker alone. |
+| `POST /v1/logins` | anyone | `Join` → `{login_id, secret, url, code, expires_at}`. `url` is a page on the service, `code` is `XXXX-XXXX`. Ten minutes. |
+| `GET /v1/logins/{id}/wait` | login secret | WebSocket. Sends one text: `{"t":"done", ...Joined}` or `{"t":"failed","code"}`. |
+| `DELETE /v1/logins/{id}` | login secret | Gives up. |
+| `GET /login/{id}` | browser | Shows the name of what is being added and the code, and "Continue with GitHub". Then GitHub, then "You can close this page". |
+| `POST /v1/invites` | machine | `{for: "device" \| "machine"}` → `{invite, expires_at}`. Once, five minutes. |
+| `POST /v1/invites/redeem` | anyone | `{invite, join: Join}` → `Joined`. |
+| `GET /v1/directory` | signed | `Directory` |
+| `POST /v1/tickets` | signed | `{host: machine_id}` or `{link: true}` → `{url, ticket, directory?}`. `url` is the WebSocket, the ticket lasts 60 s. `directory` comes with a link ticket. |
+| `PATCH /v1/self` | signed | `{name}` |
+| `DELETE /v1/machines/{id}`, `/v1/devices/{id}` | signed | Removes it, closes its sockets, tells every linked machine. |
+| `DELETE /v1/account` | signed | Deletes everything stored about the account. |
+
+```ts
+type Join = { kind: "machine" | "device"; id: string; name: string; os: string; signing_key: string; connect_key: string;
+  cert?: string /* machines */; proof: string /* Ed25519 over "kybern-connect-join-v1\0" ‖ kind ‖ "\0" ‖ id ‖ "\0" ‖ connect_key */ }
+type Joined = { account: Account; directory: Directory }
+type Account = { id: string /* GitHub's numeric id */; login: string }
+type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[] }
+type Machine = { id: string; name: string; os: string; signing_key: string; connect_key: string; cert: string;
+  added_at: string; last_active_at: string; online: boolean }
+type Device = { id: string; name: string; os: string; connect_key: string; signing_key: string; added_at: string; last_active_at: string }
+```
+
+An id that exists in the account with another signing key is refused (`id_taken`), never replaced. Error codes: `bad_request`,
+`unauthorized`, `not_found`, `expired`, `used`, `id_taken`, `too_many_machines`, `too_many_devices`, `sign_up_off`,
+`relay_off`, `person_limit`, `service_limit`, `rate_limited`.
+
+GitHub is asked for no scopes. Its token is used for one `GET /user` and dropped.
+
+**Limits** (Worker variables, so they change without an app update): 10 machines, 32 devices, 100,000 messages per account
+and day, 1,500,000 for the service and day, 1 MiB per relay message, 16 peers per room. Days are UTC. `relay` and `sign_up`
+are switches.
+
+## Relay socket
+
+`wss://…/v1/relay` with the subprotocols `kybern.connect.v1` and `ticket.<ticket>`; the service answers the first. The
+ticket is `<payload b64url>.<HMAC-SHA256 b64url>` with the room, the role, the peer and the expiry.
+
+**Text messages are between the service and one side. Binary messages are forwarded.**
+
+| To | Message | Meaning |
+| --- | --- | --- |
+| host | `{"t":"directory","directory":Directory}` | First message on a link, and after every change. |
+| host | `{"t":"open","ch":n,"peer":{"kind","id"}}` | A peer connected. `ch` is a u32, never reused on a link. |
+| host | `{"t":"close","ch":n}` | It left. |
+| service | `{"t":"close","ch":n,"code":c}` | The host ends a channel. |
+| peer | `{"t":"ready"}` | The host is linked and was told about this peer. Start the handshake now, also when it comes again. |
+| peer | `{"t":"waiting"}` | The host is not linked. Keep the socket; `ready` follows when it returns. |
+
+Binary on the link is `ch (u32 BE) ‖ relay message`; on a peer's socket it is the relay message alone. A new link replaces
+the old one, and every waiting peer gets `ready`.
+
+Close codes: 4001 replaced, 4003 removed, 4004 `person_limit`, 4005 `service_limit`, 4006 `relay_off`, 4007 bad message,
+4008 too many peers. After 4003 nobody dials again by itself. After 4004, 4005 and 4006 a client waits until 00:00 UTC or a
+person's tap. Otherwise reconnect at 1, 2, 4 … 300 s, each with a random spread of half.
+
+## Channel
+
+`Noise_IK_25519_ChaChaPoly_SHA256`. The peer starts. Prologue: `"kybern-connect-v1\0" ‖ host id ‖ "\0" ‖ peer id`.
+
+1. Peer → host, payload JSON `{"v":1,"invite":"…"?}`. `invite` is the secret from a scanned link.
+2. Host → peer, payload JSON `{"v":1}` or `{"v":1,"error":"unknown_peer" | "version"}`.
+
+The host answers only when the static key in message 1 is the `connect_key` its directory has for the peer named in `open`.
+Message 1 can be replayed, so the host does nothing because of it until the first transport message decrypts. Each
+handshake message is one relay message.
+
+After that a relay message is one or more **records**: `length (u16 BE) ‖ ciphertext`, each at most 65,535 bytes of
+ciphertext, in order, in one relay message of at most 1 MiB. Any failure to decrypt ends the channel. A record's plaintext
+is one or more **frames**: `type (u8) ‖ stream (u32 BE) ‖ length (u32 BE) ‖ body`; a frame may span records.
+
+| Type | Body |
+| --- | --- |
+| 1 open | JSON `{"kind":"ws"\|"http","method"?,"path","headers":[[k,v]]}` |
+| 2 head | JSON `{"status","headers":[[k,v]]}`: the answer to an HTTP stream |
+| 3 binary | Bytes of a body, or one whole WebSocket message |
+| 4 text | One whole WebSocket text message |
+| 5 end | Empty: no more from this side |
+| 6 reset | JSON `{"code"}`: both directions are over |
+| 7 credit | u32 BE bytes the sender may send more |
+
+- The peer opens streams with odd ids, rising. The host opens none.
+- Window: 4 MiB per stream and direction; credit is returned when half of it was consumed, so acknowledgements stay rare.
+- At most 32 streams per channel. Body pieces are up to 256 KiB. A body over 25 MiB ends with reset `too_big`, checked on
+  both sides; the length is refused up front when it is known. Files only: a WebSocket stream has no total limit.
+- **Sending**: collect frames and send one relay message when 250 ms passed since the last one. For one second after the
+  other side sent something, 30 ms instead. At once when nothing was sent in that time, when 256 KiB are waiting, and for a
+  handshake. Both directions follow this.
+
+The host serves a stream by opening a local connection to its own listener, as `network/relay.rs` does, with the peer's own
+`Authorization`. Two exceptions: the path `/connect/session` is answered by the channel itself, and the paths a remote
+client must not reach through a relay today are refused here too.
+
+`POST /connect/session` `{"device_id","label"}` → `200 {"token","scopes","machine_id"}`. The token is an ordinary device
+token with the scopes pairing gives, tied to the Connect device, listed under paired devices and revoked with it. While
+approval is needed the answer is `202 {"waiting":true,"code":"1234"}` and the peer then asks `GET /connect/session/wait`,
+which stays open until someone decides and answers like the `200` above, or `403 {"code":"refused"}`. If the channel ends
+first, the peer starts again with `POST /connect/session`; the code stays the same for ten minutes.
+
+## Who gets in
+
+1. The peer is in the directory with that key. Otherwise `unknown_peer`.
+2. Approval is off (the default), or the device was approved on this machine's network before, or message 1 carried the
+   secret of a link this daemon made in the last five minutes and nobody used. Otherwise it waits.
+
+The daemon enforces this, never the service. Approvals are network registers, like the revocation of a device, so one
+approval counts for every member. The switch is one setting for all members.
+
+**Removing** a device or machine: the service drops it and sends the new directory to every link; each daemon that sees an
+entry disappear ends its channels and revokes its tokens through the register that exists, so members without Connect hear
+it too. A daemon that was offline gets the directory before it gets any `open`.
+
+## The link in the code
+
+`https://kybern.treshnanda.tech/connect#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
+Everything secret is behind `#`, which browsers don't send. `invite` is the service's, `secret` only the daemon's.
+
+## Machines of one network
+
+A member that signed in makes an invite for each online member that lists `connect.v1` and isn't on the account, and sends
+it over the peer session: `peer.connect.offer {invite, service}`, sealed to that member's key. The member redeems it with its
+own keys, unless Connect isn't allowed there or it is signed in to another account. A machine that left on purpose
+(`connect.sign_out`) isn't offered again until someone signs in on it.
+
+Machines on the account outside the network appear as machines that are not members. Connect never changes membership.
+
+## Routes
+
+`RouteKind::Connect` (`connect`), after `relay`. On the desktop the route is
+`http://127.0.0.1:<port>/relay/<machine id>` of the local daemon, `via` the local machine; its relay uses the channel
+of `connect/dial` when no session to the target is open, and `network.client_grant` mints through the channel. On the phone
+the route's address is `connect://<machine id>` and the shared client opens the channel itself.
+
+A direct route gets 500 ms before Connect is tried. A client on Connect keeps looking for a better route at the pace it does
+today, and moves without losing its place.
+
+## RPC
+
+Feature `connect.v1`. Read needs `network:read`, everything else `network:admin`. Notification `connect.changed` carries
+the whole `ConnectStatus`.
+
+| Method | Params → result |
+| --- | --- |
+| `connect.status` | → `ConnectStatus` |
+| `connect.sign_in` | → `{url, code, expires_at}`. The status changes when it is done. |
+| `connect.sign_in.cancel` | |
+| `connect.sign_out` | This machine leaves the account. |
+| `connect.invite` | → `{url, expires_at}`: the link above, for a QR code. |
+| `connect.remove` | `{kind, id}` |
+| `connect.decide` | `{device_id, allow}` for a waiting device |
+| `connect.set` | `{require_approval?, allowed?}`. `allowed` is this machine's alone. |
+| `connect.account.delete` | |
+
+```ts
+type ConnectStatus = {
+  state: "off" | "signed_out" | "signing_in" | "connecting" | "online" | "stopped";   // off: not allowed on this machine
+  account?: Account; sign_in?: { url: string; code: string; expires_at: string };
+  machines: { id, name, os, online, last_active_at, this_machine: boolean, member: boolean }[];
+  devices: { id, name, os, last_active_at, added_at }[];
+  waiting: { device_id, name, os, code, asked_at }[];
+  joined?: { kind, id, name, at }[];      // new since a client last dismissed it, for "Pixel 9 signed in"
+  require_approval: boolean; allowed: boolean;
+  problem?: Problem;                      // the daemon's usual shape
+}
+```
+
+Problem kinds, subject `connect`: `connect_offline`, `file_too_big`, `connect_person_limit`, `connect_service_limit`
+(both with when it starts again), `connect_relay_off`, `connect_too_many_machines`, `sign_in_expired`, `waiting_for_approval`,
+`machine_key_changed`, `connect_removed`. Words come from `problems.ts`.
+
+CLI: `kybern connect` (signs in: link and code, waits), `kybern connect status | devices | allow <code> | remove <name> | sign-out`.
+
+Settings: `connect: { allowed: true, require_approval: false }`. The account, keys' state and pins are in the store and the
+secret store, never in `settings.json`.
+
+## Where the service is
+
+Built-in default, replaced by `https://kybern.treshnanda.tech/connect.json` `{"service": "https://…"}`, asked at most once a
+day, and by `KYBERN_CONNECT_URL` for tests. A machine keeps the address it signed in at until that file names another.
+
+## Tests
+
+- **Main seam:** the shared client's machine set, against real `kybernd` processes and the real service on `workerd`, with
+  a pretend GitHub (`GITHUB_BASE_URL`).
+- The service alone on `workerd`, with a clock the test sets. It includes the cost checks: an idle room leaves memory while
+  its sockets are pinged, forwarding touches no storage, and the recorded stream stays within its messages.
+- `fixtures/connect/`: handshakes and frames both languages must produce and read, beside the published Noise vectors.
+
+No test sleeps or watches a clock, except the one that waits for a room to leave memory.

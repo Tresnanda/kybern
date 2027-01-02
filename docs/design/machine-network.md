@@ -53,7 +53,8 @@ answer. Until the user answers, lanes follow the recommended default.
 - **Multi-user.** One owner only. No sharing with other people, no roles, no
   team tailnets as a supported setup.
 - **A hosted relay or any Kybern cloud service.** Relays are the user's own
-  member machines.
+  member machines. (Changed 2027-01-01: Kybern Connect adds an optional hosted
+  relay that can't read what it forwards; see `connect.md`.)
 - **CRDT or replicated thread state.** Each daemon owns and is the only writer
   of its projects, threads, notes and tasks. The membership set (§2.3) is
   signed operations plus last-writer registers. It is not thread state.
