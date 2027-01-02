@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.36.2
+
+<!-- kybern-release-title: Codex uses apps on Windows again -->
+<!-- kybern-release-summary: Codex on Windows gets Kybern's computer use, because OpenAI's own only works in browsers there now. -->
+
+- **Codex can use apps on Windows again.** OpenAI replaced its computer use on Windows with one that only works in browsers, so Codex had none. It now gets Kybern's, like every other agent. Turn it on in Settings → Computer use, then start a new thread.
+
 ## 0.36.1
 
 <!-- kybern-release-title: Threads in the cloud, and a calmer Kybern -->
