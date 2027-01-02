@@ -24,6 +24,9 @@ type Live = {
   invites: Record<string, { kind: Kind; by: string; until: number }>
 }
 
+/** What is left of a deleted account until its day is over, so that deleting it doesn't start the day anew. */
+type Spent = Pick<Live, 'day' | 'used' | 'opened'>
+
 /** Rooms that haven't heard about a change yet, each with the revision it has to hear. */
 type Outbox = { account: string; rooms: Record<string, number>; tries: number }
 
@@ -209,15 +212,20 @@ export class Account extends DurableObject<Env> {
   /** Some rooms didn't hear a change. Each try waits twice as long; then the next connection has to do. */
   override async alarm(): Promise<void> {
     const outbox = this.outbox()
-    if (!outbox) return
+    if (!outbox) return this.book() ? undefined : this.wipe()
     if (outbox.tries < KEEP_TELLING) return this.tell({ ...outbox, tries: outbox.tries + 1 })
     if (this.book()) this.ctx.storage.kv.delete('outbox')
     else await this.wipe()
   }
 
+  /** Deletes everything but the day's two counts, and those at midnight. */
   private async wipe(): Promise<void> {
+    const { day, used, opened } = this.live()
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
+    if (!used && !opened) return
+    this.ctx.storage.kv.put<Spent>('spent', { day, used, opened })
+    await this.ctx.storage.setAlarm(Date.now() + (day + 1) * 86_400_000 - clock.now())
   }
 
   // --- Connections. Only rooms call these.
@@ -318,7 +326,7 @@ export class Account extends DurableObject<Env> {
   private live(asked = 0): Live {
     const day = Math.max(today(), asked)
     const kept = this.ctx.storage.kv.get<Live>('live')
-      ?? { day, used: 0, pool: 0, opened: 0, full: -1, seq: 0, links: {}, seen: {}, tickets: {}, invites: {} }
+      ?? { day, used: 0, opened: 0, ...this.ctx.storage.kv.get<Spent>('spent'), pool: 0, full: -1, seq: 0, links: {}, seen: {}, tickets: {}, invites: {} }
     return kept.day >= day ? kept : { ...kept, day, used: 0, pool: 0, opened: 0 }
   }
 

@@ -83,7 +83,7 @@ The login secret travels as `Authorization: Bearer <secret>`, or, where headers 
 | `POST /v1/tickets` | signed | `{host: machine_id}` or `{link: true}` → `{url, ticket, directory?}`. `url` is the WebSocket, the ticket lasts 60 s. `directory` comes with a link ticket. |
 | `PATCH /v1/self` | signed | `{name}` |
 | `DELETE /v1/machines/{id}`, `/v1/devices/{id}` | signed | Removes it, closes its sockets, tells every linked machine. |
-| `DELETE /v1/account` | signed | Deletes everything stored about the account. |
+| `DELETE /v1/account` | signed | Deletes everything stored about the account. Only how much of the day it used stays until 00:00 UTC, or deleting would start the day anew. |
 
 ```ts
 type Join = { kind: "machine" | "device"; id: string; name: string; os: string; signing_key: string; connect_key: string;
