@@ -42,14 +42,15 @@ background:var(--wall)}
 .device .screen{width:166px;height:296px;padding:6px;border-radius:34px}
 .device .wall{border-radius:28px}
 .window{display:grid;place-items:center;min-width:64px;min-height:64px;padding:16px 20px;border-radius:16px;background:var(--window);color:var(--window-ink);box-shadow:0 0 0 1px var(--line),0 12px 32px -8px rgb(0 0 0/.35)}
-.code{font-size:clamp(1.0625rem,6.6vw,1.625rem);line-height:1.1;font-weight:600;letter-spacing:.035em;white-space:nowrap}
+.code{font-size:clamp(1rem,5.8vw,1.625rem);line-height:1.1;font-weight:600;letter-spacing:.035em;white-space:nowrap}
 .device .code{font-size:1rem;letter-spacing:.01em}
 .device .window{padding:14px 13px}
 .window svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .window .good{color:var(--good)}
 
 @media (min-width:600px) and (min-height:620px){main{justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:auto;min-width:280px;margin-inline:auto}}
-@media (max-height:560px){.thing{margin-bottom:32px}.computer{width:220px}.computer .code{font-size:1.25rem}}
+@media (max-height:680px){.device .screen{width:132px;height:212px;padding:5px;border-radius:28px}.device .window{min-height:52px;padding:10px 9px;border-radius:13px}.device .code{font-size:.875rem}.thing{margin-bottom:32px}}
+@media (max-height:560px){.computer{width:220px}.computer .code{font-size:1.25rem}}
 @media (prefers-reduced-motion:no-preference){
 .thing,.words,.act{animation:rise 300ms ease-out both}.words{animation-delay:100ms}.act{animation-delay:200ms}
 .good path{stroke-dasharray:24;animation:draw 350ms 350ms ease-out both}
