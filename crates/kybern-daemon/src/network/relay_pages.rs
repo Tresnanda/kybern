@@ -19,7 +19,7 @@ use kybern_protocol::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::relay::route_check;
+use super::relay::reach_check;
 use crate::auth::{Principal, PrincipalKind};
 use crate::previews::tickets::{HARD_CAP, MAX_TICKETS, SLIDING_EXPIRY};
 use crate::state::AppState;
@@ -228,7 +228,7 @@ pub fn open(state: &AppState, principal: &Principal, params: NetworkRelayPageOpe
             "path is /preview-proxy/<id>/…, /preview-files/<id>/…, /visual-frame/<id> or /artifact-preview/<id>",
         ));
     };
-    route_check(state, &params.machine_id).map_err(|(status, message)| mint_error(status, message))?;
+    reach_check(state, &params.machine_id).map_err(|(status, message)| mint_error(status, message))?;
     let ticket = state.network.pages.mint(PageInfo {
         token_id: principal.token_id,
         target: params.machine_id.clone(),

@@ -671,6 +671,7 @@ fn route_label(kind: RouteKind, via: Option<&str>) -> String {
         RouteKind::DirectAdvertised => "Advertised URL".into(),
         RouteKind::Ssh => "SSH tunnel".into(),
         RouteKind::Relay => via.map_or_else(|| "Relay".into(), |via| format!("Relay via {via}")),
+        RouteKind::Connect => "Kybern Connect".into(),
     }
 }
 
