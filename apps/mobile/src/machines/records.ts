@@ -5,7 +5,7 @@
 import type { MachineRecord } from "../../../../packages/kybern-client/src/machines";
 import type { Endpoint } from "../../../../packages/kybern-client/src/client";
 import { normalizeDaemonUrl } from "../../../../packages/kybern-client/src/address";
-import { connectUrl } from "../../../../packages/kybern-client/src/connect/route";
+import { connectUrl, isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
 
 /** What `runtime.ts` saves for one computer. */
 export type SavedComputer = Endpoint & { id: string; name: string };
@@ -60,3 +60,6 @@ export function computerOfRecord(record: MachineRecord, token: string | null | u
     ...(isLegacyMachineId(record.machineId) ? {} : { environmentId: record.machineId }),
   };
 }
+
+/** It was paired by its address. One that is only on the Kybern Connect account wasn't paired at all. */
+export const hasOwnAddress = (record: Pick<MachineRecord, "routes">): boolean => record.routes.some((route) => !isConnectUrl(route.url));

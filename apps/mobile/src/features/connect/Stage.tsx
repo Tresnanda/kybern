@@ -48,7 +48,7 @@ export function Stage({ title, body, detail, window, children }: {
         <View style={{ flexGrow: 1, width: "100%", maxWidth: 440, alignSelf: "center", paddingHorizontal: space.xl, paddingTop: insets.top + space["2xl"], paddingBottom: insets.bottom + space.lg }}>
           {title ? (
             <Animated.View key={title} entering={FadeIn.duration(200)} accessibilityLiveRegion="polite" style={{ gap: space.sm }}>
-              <T variant="largeTitle" accessibilityRole="header">
+              <T variant="largeTitle" accessibilityRole="header" textBreakStrategy="balanced">
                 {title}
               </T>
               {body ? <T tone="secondary">{body}</T> : null}
