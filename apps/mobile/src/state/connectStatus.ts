@@ -94,7 +94,7 @@ async function atAll(machines: readonly MachineId[], work: (id: MachineId) => Pr
 export const decideDevice = (device: WaitingDevice, allow: boolean) =>
   atAll(device.machines, async (id) => {
     const client = machineHub().clientFor(id);
-    await client.call("connect.decide", { device_id: device.device_id, allow });
+    await client.call("connect.decide", { device_id: device.device_id, allow, code: device.code });
     // Whoever allowed it knows that it signed in.
     if (allow) await client.call("connect.set", { seen: [device.device_id] }).catch(() => {});
   });

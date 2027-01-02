@@ -29,7 +29,7 @@ export default function ScanPairing() {
   );
   function accept(values: string[]) {
     if (handled.current) return;
-    const connect = values.some(handConnectLink);
+    const connect = values.some((value) => handConnectLink(value, "scanned"));
     const invitation = connect ? undefined : values.find((value) => parsePairingInvitation(value));
     if (!connect && !invitation) {
       setError("This isn’t a Kybern code. Scan the one on your computer.");
@@ -50,7 +50,8 @@ export default function ScanPairing() {
       if (codes.length) accept(codes.map((code) => code.data));
       else setError("No code found. Choose an image that shows the whole code.");
     } catch (e) {
-      setError(errorText(e, "read that image"));
+      // Android reads codes in images with Google Play services, which some phones don't have.
+      setError(/play services|mlkit/i.test(String((e as Error)?.message)) ? "This phone can’t read codes from images. Use the camera instead." : errorText(e, "read that image"));
     } finally {
       setBusy(false);
     }

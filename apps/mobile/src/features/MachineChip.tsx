@@ -4,16 +4,18 @@
 // so one computer looks as Home always did. The chip shrinks with the row: the machine's name truncates, never overlaps.
 import { router } from "expo-router";
 import { View } from "react-native";
+import { isConnectUrl } from "../../../../packages/kybern-client/src/connect/route";
 import { shortMachineName } from "../../../../packages/kybern-client/src/forkMachine";
 import { machineGlyph } from "../../../../packages/kybern-client/src/machineMerge";
 import { machineReachable } from "../../../../packages/kybern-client/src/machineTarget";
+import type { MachineId } from "../../../../packages/kybern-client/src/types";
 import type { MachineTarget } from "../state/machineTarget";
 import { pickMachine } from "../state/machineTarget";
 import { MenuButton } from "../ui/ActionMenu";
 import { Icon, T } from "../ui/primitives";
 import { radius, space, useTheme } from "../ui/theme";
 import { machineParity } from "../state/machineActions";
-import { useMachineView } from "../state/runtime";
+import { machineHub, useMachineView } from "../state/runtime";
 import { machineMenuRows } from "../state/threadMachineModel";
 import { MachineGlyph } from "./MachineGlyph";
 import { CAPSULE_MAX, CAPSULE_SLOP, ContextCapsule } from "./ComposerContext";
@@ -36,8 +38,10 @@ export function MachineChip({
   if (!chosen || (!target.show && !always)) return null;
   // The machine that sends the project to one without it: an online one with a checkout.
   const sender = target.choices.find((c) => c.selectable && c.projectId && c.state === "online");
+  const overConnect = (id: MachineId) => isConnectUrl(machineHub().set.connection(id)?.route?.url ?? "");
   const rows = machineMenuRows({
-    choices: target.choices,
+    // Over Kybern Connect the phone isn't paired with the machine it is at.
+    choices: target.choices.map((choice) => (choice.isLocal && overConnect(choice.machineId) ? { ...choice, isLocal: false } : choice)),
     chosen: chosen.machineId,
     online: (id) => machineReachable(view.machines.find((m) => m.machineId === id)?.status ?? "offline"),
     canSetUp: (id) => !!sender?.projectId && machineParity(sender.machineId) && machineParity(id),

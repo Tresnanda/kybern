@@ -81,6 +81,7 @@ export default function MachineDetail() {
         <Section first>
           <ListRow
             title={connection.record.name}
+            titleLines={3}
             subtitle={status}
             subtitleLines={3}
             leading={summary ? <MachineGlyph glyph={summary.glyph} size={28} /> : "laptopcomputer"}

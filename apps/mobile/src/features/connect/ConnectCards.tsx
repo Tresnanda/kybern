@@ -49,7 +49,7 @@ function WaitingCard({ device }: { device: WaitingDevice }) {
   const { busy, run, error } = useWork();
   return (
     <RequestCardShell>
-      <RequestHeader title={`Allow ${device.name}?`} meta="Only if it shows this code." />
+      <RequestHeader title={`Allow ${device.name}?`} meta="Allow it only if it shows this code." />
       <View accessible accessibilityLabel={`Code ${[...device.code].join(" ")}`} style={{ alignItems: "center", paddingVertical: space.lg, borderRadius: radius.md, backgroundColor: colors.raised }}>
         <T variant="title" style={{ letterSpacing: 4, fontVariant: ["tabular-nums"] }}>
           {device.code}
@@ -91,8 +91,8 @@ function JoinedCard({ entry }: { entry: JoinedEntry }) {
 }
 export const confirmRemoval = (kind: ConnectKind, name: string, onConfirm: () => void) =>
   confirm({
-    title: `Remove “${name}”?`,
-    message: kind === "device" ? "It loses access to all your computers, on every network." : "Your devices can’t reach it from other networks any more. Its threads stay on it.",
+    title: `Remove ${name}?`,
+    message: kind === "device" ? "It loses access to all your computers, on every network." : "It leaves your account, and your devices can’t reach it through Kybern Connect. Its threads stay on it.",
     confirm: kind === "device" ? "Remove device" : "Remove computer",
     onConfirm,
   });

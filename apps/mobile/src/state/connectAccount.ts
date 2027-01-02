@@ -11,6 +11,8 @@ import { getState, machineHub, phoneConnect, subscribeApp } from "./runtime";
 
 /** Another service for a build of one's own, as `KYBERN_CONNECT_URL` is for the daemon. */
 const SERVICE = process.env.EXPO_PUBLIC_KYBERN_CONNECT_URL || CONNECT_SERVICE;
+/** The address in a computer's code, before the `#`. */
+export const CONNECT_PAGE = `${SERVICE}/c`;
 /** The code is on screen for a moment before the browser covers it: the page asks whether the phone shows the same. */
 const READ_CODE_MS = 1_200;
 
@@ -98,41 +100,46 @@ export function cancelSignIn() {
 
 // ---- the link in a computer's code ----
 
-/** What the camera read or the system opened, until the page that uses it (`app/c.tsx`) takes it. Never a route's param: it holds secrets. */
-const handed = store<{ link: ConnectLink | null } | null>(null);
+/**
+ * `scanned`: the person read the code in this app. `opened`: the system brought the link, and any web page can open one,
+ * so the phone asks before it joins.
+ */
+export type LinkSource = "scanned" | "opened";
+/** The link for `app/c.tsx`; null when what was opened can't be read. Never a route's param: it holds secrets. */
+const handed = store<{ link: ConnectLink | null; source: LinkSource }>({ link: null, source: "opened" });
 /** Keep a Connect link for `/c`. False when `text` is none. */
-export function handConnectLink(text: string): boolean {
+export function handConnectLink(text: string, source: LinkSource): boolean {
   const link = parseConnectLink(text);
-  if (link) handed.set({ link });
+  if (link || source === "opened") handed.set({ link, source });
   return !!link;
 }
-/** The system opened an address of ours that can't be read: the page says so. */
-export const handBrokenLink = () => handed.set({ link: null });
 export const useHandedLink = () => useSyncExternalStore(handed.subscribe, handed.get);
 
-/**
- * What a link means for this phone: it joins the account, the computer is there already, or the computer is on another
- * account than the one this phone is on.
- */
-export async function linkMeaning(link: ConnectLink): Promise<"join" | "here" | "other_account"> {
+/** What a link means for this phone. `elsewhere`: the computer is on another account than this phone. */
+export async function linkMeaning(link: ConnectLink): Promise<"join" | "here" | "elsewhere"> {
   await ready();
   const connect = phoneConnect();
-  if (!connect.account) return "join";
+  const removed = () => connect.problem?.code === "removed";
   const listed = () => connect.serviceAddress === link.service && !!connect.directory?.machines.some((machine) => machine.id === link.machineId);
   // Removed from the account, this phone asks again like a new one.
-  if (connect.problem?.code === "removed") return "join";
-  if (!listed()) await connect.refresh().catch(() => {});
-  if (!listed()) return "other_account";
+  if (!connect.account || removed()) return "join";
+  if (!listed())
+    await connect.refresh().catch((error) => {
+      if (!removed()) throw error;
+    });
+  if (removed()) return "join";
+  if (!listed()) return "elsewhere";
   // Its secret lets in a phone that waits for someone to allow it.
   const waits = machineHub().set.connection(link.machineId)?.error?.code;
   return waits === "waiting_for_approval" || waits === "approval_refused" ? "join" : "here";
 }
 
-/** Join through the link. `leave`: sign out of the account this phone is on first. */
-export async function joinByLink(link: ConnectLink, leave = false): Promise<void> {
+/** Join through the link. An account this phone is still on stays: the client refuses a link of another one. */
+export async function joinByLink(link: ConnectLink): Promise<void> {
   await ready();
   const connect = phoneConnect();
-  if (connect.account && (leave || connect.serviceAddress !== link.service)) await connect.signOut();
+  // What is left of an account that removed this phone must not keep it from another one.
+  if (connect.problem?.code === "removed" && !connect.directory?.machines.some((machine) => machine.id === link.machineId)) await connect.signOut();
   await connect.redeem(link);
   connect.retry();
 }

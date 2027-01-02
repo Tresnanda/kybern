@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import type { FoundMachine, MachineId, NetworkStatus } from "../../../../../packages/kybern-client/src/types";
 import { parityFooter } from "../../machines/gate";
+import { isConnectUrl } from "../../../../../packages/kybern-client/src/connect/route";
 import { connectStatusWord, machineStatusLine, sameNameAddresses } from "../../machines/labels";
 import { cancelOutboxText, deviceSubtitle, groupDevices, MACHINES_COPY, outboxEntries, type DeviceGroup, type OutboxEntry } from "../../machines/settingsModel";
 import {
@@ -186,7 +187,7 @@ export function MachinesSettings() {
             <ListRow
               key={id}
               title={connection.record.name}
-              subtitle={updates[id]?.phase === "restarting" ? "Restarting…" : here ? `${line} · Paired with this phone` : line}
+              subtitle={updates[id]?.phase === "restarting" ? "Restarting…" : here && !isConnectUrl(connection.route?.url ?? "") ? `${line} · Paired with this phone` : line}
               subtitleLines={2}
               leading={summary ? <MachineGlyph glyph={summary.glyph} size={24} /> : "laptopcomputer"}
               trailing={<StatusDot status={connection.status} connecting={connection.connecting} />}

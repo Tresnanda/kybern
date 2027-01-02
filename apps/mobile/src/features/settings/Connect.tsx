@@ -51,7 +51,7 @@ export function ConnectSettings() {
   const deleteAccount = () =>
     confirm({
       title: "Delete your Kybern Connect account?",
-      message: "Every computer and device is signed out, and the account with its list of them is erased. Your threads stay on your computers.",
+      message: `Kybern Connect deletes what it keeps about ${directory.account.login}, and your phones lose access to all your computers. Your projects and threads stay on them.`,
       confirm: "Delete account",
       onConfirm: () => void run(() => phoneConnect().deleteAccount()),
     });

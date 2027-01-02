@@ -163,6 +163,17 @@ export function connectStepProblem(error: unknown, step: ConnectStep, context: P
   return problemModel(error, context);
 }
 
+/** A scanned or opened link of a computer on another account. Only the person leaves the account this phone is on. */
+export const otherAccountProblem = (machine: string, login?: string): ProblemModel => ({
+  kind: "conflict",
+  subject: CONNECT_SUBJECT,
+  ...problemLook("conflict"),
+  title: `${machine} is on another account`,
+  body: `This phone is signed in${login ? ` as ${login}` : ""}. Sign out first, then scan a new code.`,
+  actions: [{ id: "connect_settings", label: "Open settings" }],
+  detail: "",
+});
+
 /** Why a machine that is reached over Kybern Connect isn't answering, when it is more than being away. */
 export function machineConnectProblem(error: MachineError | undefined, machine: string): ProblemModel | undefined {
   if (!error) return undefined;

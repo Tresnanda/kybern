@@ -20,8 +20,8 @@ export function SignInSteps({ start, onLeave }: { start: (busy: boolean) => Reac
   };
   if (state.step === "browser")
     return (
-      <Stage title="Continue in your browser" window={<CodeWindow code={state.code} />}>
-        <Button onPress={openSignInPage}>Open browser again</Button>
+      <Stage title="Continue in your browser" body="Make sure the page shows this code." window={<CodeWindow code={state.code} />}>
+        <Button onPress={openSignInPage}>Open page</Button>
         <Button role="plain" onPress={leave}>
           Cancel
         </Button>

@@ -2,68 +2,69 @@
 // itself is kept in `connectAccount.ts`; here the phone joins, and goes to its threads.
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
+import { connectCode } from "../../../packages/kybern-client/src/connect/errors";
 import type { ConnectLink } from "../../../packages/kybern-client/src/connect/link";
-import { BusyWindow, ProblemStage, Stage } from "../src/features/connect/Stage";
+import { BusyWindow, IconWindow, ProblemStage, Stage } from "../src/features/connect/Stage";
 import { usePageSettled } from "../src/navigation/PageSettled";
-import { connectProblemFor, joinByLink, linkMeaning, useConnectDirectory, useHandedLink } from "../src/state/connectAccount";
-import type { ProblemModel } from "../src/state/problems";
+import { connectProblemFor, joinByLink, linkMeaning, useHandedLink } from "../src/state/connectAccount";
+import { otherAccountProblem, type ProblemModel } from "../src/state/problems";
+import { phoneConnect } from "../src/state/runtime";
 import { Busy } from "../src/ui/Busy";
 import { haptics } from "../src/ui/haptics";
 import { Button } from "../src/ui/primitives";
 
+type Step = { at: "looking" } | { at: "asking" } | { at: "joining" } | { at: "done" } | { at: "failed"; problem: ProblemModel };
 const home = () => router.dismissTo("/");
 
 export default function OpenLink() {
-  const handed = useHandedLink();
-  const login = useConnectDirectory()?.account.login;
-  const [problem, setProblem] = useState<ProblemModel | null>(null);
-  const [other, setOther] = useState<ConnectLink | null>(null);
-  const [done, setDone] = useState(false);
-  const link = handed?.link;
-  const join = async (link: ConnectLink, leave = false) => {
-    setOther(null);
-    setProblem(null);
+  const { link, source } = useHandedLink();
+  const [step, setStep] = useState<Step>({ at: "looking" });
+  const failed = (link: ConnectLink, error: unknown) =>
+    setStep({ at: "failed", problem: connectCode(error) === "id_taken" && phoneConnect().account ? elsewhere(link) : connectProblemFor(error, "link", link.name) });
+  const join = async (link: ConnectLink) => {
+    setStep({ at: "joining" });
     try {
-      if (!leave) {
-        const meaning = await linkMeaning(link);
-        if (meaning === "other_account") return setOther(link);
-        if (meaning === "here") return setDone(true);
-      }
-      await joinByLink(link, leave);
+      await joinByLink(link);
       haptics.success();
-      setDone(true);
+      setStep({ at: "done" });
     } catch (error) {
-      setProblem(connectProblemFor(error, "link", link.name));
+      failed(link, error);
+    }
+  };
+  const look = async (link: ConnectLink) => {
+    setStep({ at: "looking" });
+    try {
+      const meaning = await linkMeaning(link);
+      if (meaning === "elsewhere") setStep({ at: "failed", problem: elsewhere(link) });
+      else if (meaning === "here") setStep({ at: "done" });
+      // Any web page can open a link, and would otherwise sign this phone in to a stranger's account.
+      else if (source === "opened") setStep({ at: "asking" });
+      else await join(link);
+    } catch (error) {
+      failed(link, error);
     }
   };
   useEffect(() => {
-    setDone(false);
-    if (link) void join(link);
+    if (link) void look(link);
   }, [link]);
   // Leaving a page that still slides in is ignored: a computer that is here already would leave the phone on this one.
   const settled = usePageSettled();
   useEffect(() => {
-    if (done && settled) home();
-  }, [done, settled]);
+    if (step.at === "done" && settled) home();
+  }, [step, settled]);
 
-  if (other)
+  if (!link || step.at === "failed") {
+    const problem = step.at === "failed" && link ? step.problem : UNREADABLE;
     return (
-      <Stage title={`${other.name} is on another account`} body={`To reach it, this phone has to leave ${login ?? "its account"} and the computers there.`}>
-        <Button role="prominent" onPress={() => void join(other, true)}>
-          Switch account
-        </Button>
-        <Button role="plain" onPress={home}>
-          Cancel
-        </Button>
-      </Stage>
-    );
-  if (problem || !link)
-    return (
-      <ProblemStage problem={problem ?? UNREADABLE}>
-        {/* Only the network is worth a second try with the same code. */}
-        {problem?.kind === "connect_offline" ? (
-          <Button role="prominent" onPress={() => void join(link!)}>
+      <ProblemStage problem={problem}>
+        {problem.kind === "connect_offline" ? (
+          // Only the network is worth a second try with the same code.
+          <Button role="prominent" onPress={() => void look(link!)}>
             Try again
+          </Button>
+        ) : problem.kind === "conflict" && problem.actions[0]?.id === "connect_settings" ? (
+          <Button role="prominent" onPress={() => router.replace({ pathname: "/settings-detail", params: { category: "connect" } })}>
+            {problem.actions[0].label}
           </Button>
         ) : (
           <Button role="prominent" icon="qrcode.viewfinder" onPress={() => router.replace("/scan-pairing")}>
@@ -75,8 +76,22 @@ export default function OpenLink() {
         </Button>
       </ProblemStage>
     );
-  return <Stage title={`Connecting to ${link.name}`} window={<BusyWindow label="Connecting"><Busy /></BusyWindow>} />;
+  }
+  if (step.at === "asking")
+    return (
+      <Stage title={`Connect to ${link.name}?`} window={<IconWindow icon="laptopcomputer" />}>
+        <Button role="prominent" onPress={() => void join(link)}>
+          Connect
+        </Button>
+        <Button role="plain" onPress={home}>
+          Cancel
+        </Button>
+      </Stage>
+    );
+  return <Stage title={step.at === "looking" ? undefined : `Connecting to ${link.name}`} window={<BusyWindow label="Connecting"><Busy /></BusyWindow>} />;
 }
+
+const elsewhere = (link: ConnectLink) => otherAccountProblem(link.name, phoneConnect().directory?.account.login);
 
 const UNREADABLE: ProblemModel = {
   kind: "invalid_input",
