@@ -44,9 +44,8 @@ use crate::state::AppState;
 /// Where the service is when nothing says otherwise.
 const SERVICE: &str = "https://connect.usekybern.dev";
 const SERVICE_ENV: &str = "KYBERN_CONNECT_URL";
-/// The page a QR code opens, whichever service the link in it names: the app opens this address by itself, and takes no
-/// link from another one. Everything after `#` stays in the browser.
-const INVITE_PAGE: &str = "https://connect.usekybern.dev/c";
+/// The service's page a QR code opens. Everything after `#` stays in the browser.
+const INVITE_PAGE: &str = "/c";
 
 const KEY_FILE: &str = "connect.key";
 const SAVED: &str = "connect.account.v1";
@@ -1320,12 +1319,14 @@ async fn invite(state: &AppState) -> Result<ConnectInviteResult, RpcError> {
     let connect = &state.connect;
     let signed_in = connect.signed_in(state).filter(|_| usable(state)).ok_or_else(signed_out)?;
     let made = connect.api.invite(&signed_in.caller(), "device").await.map_err(|error| refusal(problem_for(&error.code, connect.now())))?;
-    let mut secret = [0u8; 32];
+    let mut secret = [0u8; 16];
     rand::rng().fill(&mut secret);
     let secret = URL_SAFE_NO_PAD.encode(secret);
     let expires_at = made.expires_at.min(after(connect.now(), INVITE_FOR));
-    let link = json!({ "v": 1, "s": signed_in.service, "i": made.invite, "x": secret, "m": signed_in.machine_id, "n": own_name(state).await,
-        "k": signed_in.keys.signing_public_b64() });
+    // Every character makes the code finer and harder to scan, so these are bare fields, and the address names the service.
+    let key = URL_SAFE_NO_PAD.encode(B64.decode(signed_in.keys.signing_public_b64()).unwrap_or_default());
+    let name = URL_SAFE_NO_PAD.encode(own_name(state).await);
+    let url = format!("{}{INVITE_PAGE}#1,{},{secret},{},{key},{name}", signed_in.service, made.invite, signed_in.machine_id);
     {
         let mut inner = connect.lock();
         let now = connect.now();
@@ -1335,7 +1336,7 @@ async fn invite(state: &AppState) -> Result<ConnectInviteResult, RpcError> {
         }
         inner.invites.push(InviteSecret { hash: Sha256::digest(secret.as_bytes()).into(), expires_at });
     }
-    Ok(ConnectInviteResult { url: format!("{INVITE_PAGE}#{}", URL_SAFE_NO_PAD.encode(link.to_string())), expires_at })
+    Ok(ConnectInviteResult { url, expires_at })
 }
 
 /// `connect.remove`. It can't get in any more from this moment, on any machine, also when the service can't be told.

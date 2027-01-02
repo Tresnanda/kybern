@@ -306,12 +306,15 @@ test("a scanned link is read strictly", () => {
   const bad = [
     link.replace("https://", "http://"),
     link.replace("connect.example.com", "connect.example.com.evil.example"),
-    // Our own page, which a phone opens in the app, with another service inside.
-    link.replace("https://connect.example.com", CONNECT_SERVICE),
     link.replace("/c#", "/c?x=1#"),
     `${link}!`,
     `${link}=`,
-    "https://connect.usekybern.dev/c#",
+    `${link},more`,
+    link.slice(0, link.lastIndexOf(",")),
+    link.replace("#1,", "#2,"),
+    link.replace(",", "%2C"),
+    `${CONNECT_SERVICE}/c#`,
+    `https://evil.example/?${link}`,
     "kybern://pair?code=123456",
     connectLink({ ...LINK, service: "http://connect.example.com" }),
     connectLink({ ...LINK, service: "https://user@connect.example.com" }),

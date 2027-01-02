@@ -224,10 +224,10 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 
 ## The link in the code
 
-`https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
-Everything secret is behind `#`, which browsers don't send. The address before `#` is the
-service's own (`s` ‖ `/c`); a phone refuses a link where the two differ, because any web page can open one. The service answers `GET /c` with a page that opens the app or
-leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly (the certificate of the
+`<service>/c#1,<invite>,<secret>,<machine id>,<signing key, b64url>,<name, b64url>`, where the service is
+`https://connect.usekybern.dev`. Short on purpose: every character makes the QR code finer. Everything secret is behind `#`,
+which browsers don't send. Only the address names the service, because any web page can open a link. The service answers
+`GET /c` with a page that opens the app or leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly (the certificate of the
 released APK). The page never reads what is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
 ## Machines of one network
