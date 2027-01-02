@@ -38,7 +38,7 @@ are in the issue. What they mean for the code:
 - Rooms use `acceptWebSocket`, tags and attachments. No timers, alarms, `fetch` or outgoing sockets. State that must
   outlive sleep is in the attachment (16 KiB at most).
 - The one exception: a room makes a short call to its account object when a socket opens, when it closes, and once per
-  1,000 forwarded messages (**lease**). Nothing else.
+  250 forwarded messages (**lease**). Nothing else.
 - Bad paths, tickets and signatures are refused in the Worker, before any object is touched.
 - Keep-alive: protocol pings from daemons every 30 s; the text `p`, answered `q` by `setWebSocketAutoResponse`, from phones.
 
@@ -196,8 +196,10 @@ it too. A daemon that was offline gets the directory before it gets any `open`.
 
 ## The link in the code
 
-`https://kybern.treshnanda.tech/connect#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
-Everything secret is behind `#`, which browsers don't send. `invite` is the service's, `secret` only the daemon's.
+`https://connect.usekybern.dev/c#<b64url JSON {"v":1,"s":service base,"i":invite,"x":secret,"m":machine id,"n":name,"k":signing key}>`.
+Everything secret is behind `#`, which browsers don't send. The service answers `GET /c` with a page that opens the app or
+leads to its download, and `/.well-known/assetlinks.json` so that Android opens the app directly. The page never reads what
+is behind `#`. `invite` is the service's, `secret` only the daemon's.
 
 ## Machines of one network
 
@@ -259,8 +261,9 @@ secret store, never in `settings.json`.
 
 ## Where the service is
 
-Built-in default, replaced by `https://kybern.treshnanda.tech/connect.json` `{"service": "https://…"}`, asked at most once a
-day, and by `KYBERN_CONNECT_URL` for tests. A machine keeps the address it signed in at until that file names another.
+`https://connect.usekybern.dev`, built in, on the project's own domain so that it never has to change. `KYBERN_CONNECT_URL`
+replaces it for tests and for people who run their own. A scanned link names its service, and a machine keeps the one it
+signed in at.
 
 ## Tests
 

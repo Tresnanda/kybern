@@ -32,13 +32,13 @@ The service runs on the free plan and must never cost anything. Before changing 
 contract. In a room: no `accept()`, timers, alarms, `fetch` or storage, and no state outside the sockets' attachments.
 `test/sleep.test.mjs` and `test/cost.test.mjs` fail otherwise.
 
-Messages are handed out in leases of 1,000 and counted as used at that moment, so anything that gets lost makes the
+Messages are handed out in leases (`LEASE`) and counted as used at that moment, so anything that gets lost makes the
 service stop early and never run over.
 
 ## Deploy
 
 Needs a Cloudflare account **without a paid plan** and a GitHub OAuth app whose callback is
-`https://<address>/login/callback`.
+`https://connect.usekybern.dev/login/callback`.
 
 ```sh
 pnpm dlx wrangler@4.177.0 login
@@ -65,7 +65,7 @@ In `wrangler.jsonc`. Deploying puts back what the file says, so change it there 
 | `ACCOUNT_MESSAGES` | 100000 | For each account and UTC day |
 | `ACCOUNT_CONNECTIONS` | 2000 | Sockets an account may open in a day |
 | `SERVICE_MESSAGES` | 1500000 | For everyone together and UTC day |
-| `LEASE` | 1000 | Messages handed to a socket at a time |
+| `LEASE` | 250 | Messages handed to a socket at a time |
 
 `GITHUB_BASE_URL` names a pretend GitHub, for tests only.
 

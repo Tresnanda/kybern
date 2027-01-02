@@ -3,7 +3,8 @@
   "name": "kybern-connect",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-17",
-  "workers_dev": true,
+  "workers_dev": false,
+  "routes": [{ "pattern": "connect.usekybern.dev", "custom_domain": true }],
   "preview_urls": false,
   // Nothing about requests is kept: no logs, no traces. README, "What is logged".
   "observability": { "enabled": false },
@@ -30,7 +31,7 @@
     "DEVICES": "32",
     "PEERS": "16",
     "MESSAGE_BYTES": "1048576",
-    "LEASE": "1000",
+    "LEASE": "250",
     "ACCOUNT_MESSAGES": "100000",
     "ACCOUNT_CONNECTIONS": "2000",
     "SERVICE_MESSAGES": "1500000"
