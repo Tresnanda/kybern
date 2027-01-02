@@ -32,7 +32,7 @@ For a standalone simulator build without Metro:
 pnpm exec expo run:ios --configuration Release --device
 ```
 
-Connect using a pairing invitation from the desktop (Settings → Pair a device) or an access
+Connect using a pairing invitation from the desktop (Settings → Machines → Add phone → Add without GitHub) or an access
 token. `kybern://pair?...` invitations fill the connection sheet. Pairing credentials are saved in device secure storage as soon as the invitation
 is redeemed, so a failed live connection can be retried from Settings → Machines.
 Every live connection verifies the daemon identity before exposing its data.

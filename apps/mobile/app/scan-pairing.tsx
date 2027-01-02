@@ -67,7 +67,7 @@ export default function ScanPairing() {
         Scan the code on your computer
       </T>
       <T tone="secondary" style={{ marginTop: space.sm }}>
-        It’s in Kybern’s Settings, under Machines.
+        Choose Add phone in Kybern’s Settings there.
       </T>
       <ErrorBanner error={error} />
       {/* The finder takes the room that is left, so the page needs no scrolling on a small phone. */}

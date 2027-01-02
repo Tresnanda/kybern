@@ -90,7 +90,7 @@ export default function Connect() {
           <T variant="title" accessibilityRole="header">
             Pair a computer
           </T>
-          <T tone="secondary">On your computer, choose Pair a device in Kybern’s Settings.</T>
+          <T tone="secondary">On your computer, choose Add phone in Kybern’s Settings, then Add without GitHub.</T>
         </View>
         <Button
           icon="qrcode.viewfinder"
