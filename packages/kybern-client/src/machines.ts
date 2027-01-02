@@ -701,6 +701,8 @@ export class MachineSet {
   private pushed: { slot: Slot; status: NetworkStatus } | undefined;
   private syncAgain = false;
   private disposed = false;
+  /** Gives up each attempt to open a route that is still going on. */
+  private readonly attempts = new Set<() => void>();
   private readonly offConnect: (() => void) | undefined;
   private _version = 0;
   private mergedView: MergedView | undefined;
@@ -1104,6 +1106,7 @@ export class MachineSet {
   /** Close every connection and stop every timer. The set cannot be used afterwards. */
   dispose(): void {
     this.disposed = true;
+    for (const giveUp of [...this.attempts]) giveUp();
     this.offConnect?.();
     this.clock.clearTimeout(this.probeTimer);
     this.clock.clearTimeout(this.syncTimer);
@@ -1926,14 +1929,17 @@ export class MachineSet {
         if (settled) return;
         settled = true;
         this.clock.clearTimeout(timer);
+        this.attempts.delete(giveUp);
         off();
         resolve(value);
       };
+      const giveUp = () => done("failed");
+      this.attempts.add(giveUp);
       const off = inner.onStatus((status) => {
         if (status === "open") done("open");
         else if (status === "failed" || status === "closed") done(inner.failure === "auth" ? "revoked" : "failed");
       });
-      timer = this.clock.setTimeout(() => done("failed"), this.options.connectTimeoutMs ?? 15_000);
+      timer = this.clock.setTimeout(giveUp, this.options.connectTimeoutMs ?? 15_000);
       inner.connect();
       if (inner.status === "open") done("open");
     });

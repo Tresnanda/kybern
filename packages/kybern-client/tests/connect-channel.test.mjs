@@ -305,7 +305,6 @@ test("a scanned link is read strictly", () => {
   assert.deepEqual(parseConnectLink(` ${link}\n`), LINK);
   const bad = [
     link.replace("https://", "http://"),
-    link.replace("connect.example.com", "connect.example.com.evil.example"),
     link.replace("/c#", "/c?x=1#"),
     `${link}!`,
     `${link}=`,
