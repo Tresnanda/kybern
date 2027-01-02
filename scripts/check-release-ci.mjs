@@ -21,11 +21,17 @@ export const isDevTag = (tag) => /^v\d+\.\d+\.\d+-dev\.\d+$/.test(tag ?? '')
 /** Whether a successful run qualifies `tag`: always for a dev release, otherwise only when every required job passed. */
 export const qualifies = (tag, jobs) => isDevTag(tag) || verifyJobs(jobs)
 
-export function assessCI(runs, sha) {
-  // PR checks may test a merge ref. Require this exact commit from main (a push, a manual run).
-  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === 'main')
+/** Where the tagged commit may have been tested: main, and for a stable patch (`vX.Y.1` and up) also its own line, `release/X.Y`. */
+export const branchesFor = (tag) => {
+  const line = /^v(\d+\.\d+)\.[1-9]\d*$/.exec(tag ?? '')?.[1]
+  return line ? ['main', `release/${line}`] : ['main']
+}
+
+export function assessCI(runs, sha, branches = ['main']) {
+  // PR checks may test a merge ref. Require this exact commit from one of these branches (a push, a manual run).
+  const run = runs.filter(run => run.head_sha === sha && ['push', 'workflow_dispatch'].includes(run.event) && branches.includes(run.head_branch))
     .sort((a, b) => b.run_number - a.run_number || b.run_attempt - a.run_attempt)[0]
-  if (!run) return { state: 'waiting', reason: 'No main CI run exists for the release commit yet.' }
+  if (!run) return { state: 'waiting', reason: `No CI run of ${branches.join(' or ')} exists for the release commit yet.` }
   if (run.status !== 'completed') return { state: 'waiting', reason: `CI is ${run.status}.`, run }
   return { state: run.conclusion === 'success' ? 'success' : 'failed', reason: `CI concluded ${run.conclusion}.`, run }
 }
@@ -44,7 +50,7 @@ async function main() {
   if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid release commit or repository.')
   const deadline = Date.now() + 90 * 60_000
   for (;;) {
-    const result = assessCI(api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=100`).workflow_runs, sha)
+    const result = assessCI(api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100`).workflow_runs, sha, branchesFor(tag))
     console.log(`${sha}: ${result.reason}${result.run ? ` ${result.run.html_url}` : ''}`)
     if (result.state === 'failed') throw new Error('Release blocked: exact-commit CI did not pass.')
     if (result.state === 'success') {
