@@ -1,5 +1,6 @@
 // The sandboxes themselves, for the Run on picker and the desktops a thread can show: read from each machine that has the project
-// while something shows them, and read again when the machine says that they changed. The app's own threads don't show one where only agents work.
+// while something shows them, and read again when the machine says that they changed. The app's own threads don't show one where
+// only agents work.
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { SANDBOXES_CHANGED_NOTIFICATION } from '../../../../packages/kybern-client/src/types.ts'
 import { useLiveMachines } from '../machines/away.ts'

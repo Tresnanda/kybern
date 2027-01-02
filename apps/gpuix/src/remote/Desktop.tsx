@@ -1,5 +1,5 @@
-// A sandbox's desktop as a tab of a thread: the thread's own sandbox, or another of its project. The picture has the whole tab, and what an agent does on it floats at the bottom
-// (`ControlPill.tsx`).
+// A sandbox's desktop as a tab of a thread: of the thread's own sandbox, or of another of its project. The picture has the whole
+// tab, and what an agent does on it floats at the bottom (`ControlPill.tsx`).
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import { sandboxClosed } from '../../../../packages/kybern-client/src/sandboxes.ts'
 import type { Thread } from '../../../../packages/kybern-client/src/types.ts'

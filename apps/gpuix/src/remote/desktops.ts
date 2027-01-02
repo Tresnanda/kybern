@@ -1,6 +1,6 @@
 // The desktops of sandboxes: which one a thread sees, its stream from the daemon, and how long that stays open. A desktop is asked
-// for by a thread in its sandbox, over the machine that keeps it, so a client never learns the box's address. Looking at a sleeping box never wakes
-// it: the stream begins once it is awake.
+// for by a thread in its sandbox, over the machine that keeps it, so a client never learns the box's address. Looking at a
+// sleeping box never wakes it: the stream begins once it is awake.
 import { useEffect } from 'react'
 import { describeProblem } from '../../../../packages/kybern-client/src/problems.ts'
 import { sandboxPrice } from '../../../../packages/kybern-client/src/sandboxes.ts'
