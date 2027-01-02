@@ -9,6 +9,7 @@ import type { Thread, ToolCall } from '../../../../packages/kybern-client/src/ty
 import { Button } from '../kit/Button.tsx'
 import { WebCover } from '../native/WebCover.tsx'
 import { addWindowKeyHandler } from '../nav/keys.ts'
+import { useNav } from '../nav/store.ts'
 import { isPrimaryChord, keyCaps } from '../platform/keys.ts'
 import { useApp } from '../state.ts'
 import { THEMES } from '../theme.ts'
@@ -36,7 +37,10 @@ export function toggleControl(id: string) {
 function useLine(thread: Thread, agent: NonNullable<RemoteScreen['agent']>, mine: boolean): { title: string | null; doing: string | null } {
   const other = agent.thread && agent.thread !== thread.id ? agent.thread : null
   const words = (call: ToolCall) => screenAction(call, mine)
-  const title = useApp((s) => (other ? s.threads.find((one) => one.id === other)?.title || agent.name : null))
+  const listed = useApp((s) => (other ? s.threads.find((one) => one.id === other)?.title : null))
+  // An agent that a thread started isn't among the threads.
+  const child = useNav((s) => (other ? s.children[other]?.title : null))
+  const title = other ? listed || child || agent.name : null
   const here = useApp((s) => (!other && s.selectedId === thread.id ? callInFlight(s.open.blocks, words) : null))
   const doing = other ? agent.call ? words(agent.call) : null : here
   const [line, setLine] = useState(doing)

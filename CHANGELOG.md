@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.37.0-dev.3
+
+<!-- kybern-release-title: See a sandbox's desktop from any thread -->
+<!-- kybern-release-summary: Every thread of a project can open the desktop of its sandboxes, and the + menu is short enough to see whole. -->
+
+- **Desktop in every thread.** Open a sandbox's desktop from any thread of the same project, also one that runs on your computer. With several sandboxes you choose one. Looking at a sleeping sandbox doesn't wake it.
+- **A shorter + menu.** Nothing is hidden below the edge anymore: agents are under **Agent CLI**, and **Pull request…** starts with the one of your branch, so **Review** is no longer a second entry.
+
 ## 0.37.0-dev.2
 
 <!-- kybern-release-title: Agents no longer hang -->

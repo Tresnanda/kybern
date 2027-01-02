@@ -662,8 +662,8 @@ in the client's tests holds its callers to the apps' code, so a new refusal or a
 
 ## The screen
 
-`crates/kybern-daemon/src/screen/`, `apps/gpuix/src/remote/`. The Desktop tab shows the screen of a thread's box and lets a
-person use it.
+`crates/kybern-daemon/src/screen/`, `apps/gpuix/src/remote/`. The Desktop tab shows the screen of a box and lets a person
+use it.
 
 ```text
 web view ──loopback relay (another machine's page only)──> home daemon ──the box connection──> box daemon ──loopback──> screen-relay
@@ -672,6 +672,9 @@ web view ──loopback relay (another machine's page only)──> home daemon �
 
 - **`ThreadSandbox.screen`** says that the box has one: `shared` by its threads, or each agent session's `own` (t3os). Without
   it a client offers no Desktop. `display.rs` has the table of systems.
+- **Any thread of the project** can show it, also one that runs on a computer: `SandboxListItem.screen` says which sandboxes
+  have one, and the client asks for it by a thread that is in the sandbox (`remote/projectDesktops.ts`). One that the thread's own
+  agents work in comes first, whatever its project. A sandbox no thread is in yet has none. Looking never wakes one.
   instabox's Xvnc redraws about twice a second while it has no viewer, so `awake.rs` is one, without pictures or input.
 - **Tickets.** `sandbox.screen.open` (read) gives one to watch with; `sandbox.screen.control` (operate) lets that ticket use the
   mouse, the keyboard, the clipboard and drop files. The home daemon looks at it again every 2 seconds, so a revoked device

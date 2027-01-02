@@ -158,7 +158,7 @@ let tries = 0
 const again = () => { tries++; emit({ problem: null }) }
 
 /** The thread to name to a machine when it is about the sandbox itself: any of those in it. */
-export const threadIn = (item: SandboxListItem): string | undefined => {
+export const threadIn = (item: Pick<SandboxListItem, 'used_by'>): string | undefined => {
   for (const use of item.used_by) {
     if (use.inside) return use.thread_id
     if (use.agents?.length) return use.agents[0]

@@ -110,7 +110,7 @@ function TabBody({ leafId, threadId, tab, children }: { leafId: string; threadId
       return thread ? <DiffPane key={tab.path ?? '*'} thread={thread} mode="all" path={tab.path} /> : <LoadingLines />
     case 'terminal': return <TerminalTab leafId={leafId} threadId={threadId} tab={tab} />
     case 'preview': return <PreviewPane threadId={threadId} />
-    case 'desktop': return thread ? <DesktopPane thread={thread} /> : <LoadingLines />
+    case 'desktop': return thread ? <DesktopPane key={tabKey(tab)} thread={thread} box={tab.box} /> : <LoadingLines />
     case 'phone': return thread ? <PhonePane key={tabKey(tab)} thread={thread} tab={{ leafId, id: tab.id }} /> : <LoadingLines />
     case 'review': return thread ? <Measured>{(width) => <ReviewPane thread={thread} width={width} />}</Measured> : <LoadingLines />
     case 'pr': return <PrTab projectId={tab.projectId} number={tab.number} repo={tab.repo} viewKey={`${threadId}:${tabKey(tab)}`} />

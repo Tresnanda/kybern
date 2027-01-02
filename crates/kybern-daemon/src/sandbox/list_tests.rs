@@ -47,6 +47,20 @@ async fn a_sandbox_is_listed_once_with_everyone_who_uses_it() {
     let used: Vec<_> = one.used_by.iter().map(|one| (one.thread_id, one.inside, one.agents.len())).collect();
     assert_eq!(used, [(first, true, 0), (second, true, 0)]);
 
+    // What one of its threads knows of its screen is true for everybody. The machine of this test may have a screen itself.
+    let tells = |id, screen| {
+        let change = |thread: &mut Thread| {
+            thread.sandbox.as_mut().unwrap().screen = screen;
+            true
+        };
+        world.home.state.orchestrator.update_sandbox(id, change).unwrap();
+    };
+    tells(first, None);
+    tells(second, None);
+    assert_eq!(world.only().await.screen, None);
+    tells(second, Some(SandboxScreen::Shared));
+    assert_eq!(world.only().await.screen, Some(SandboxScreen::Shared));
+
     world.service.script.open("here");
     world.says(first, "one").await;
     world.eventually("nobody works", async || world.only().await.state == SandboxListState::On).await;

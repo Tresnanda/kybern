@@ -143,6 +143,8 @@ const provider = (kind: ProviderKind, display_name: string): ProviderStatus => (
  *  Codex's models. `SANDBOX_AGENT` is the agent the new thread had on the computer. */
 const BUSY = process.env.SANDBOX_HOME === 'busy'
 const claudeModels = [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', is_default: true, efforts: ['low', 'medium', 'high', 'max'], default_effort: 'high' }, { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'], default_effort: 'medium' }, { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }]
+/** With `REMOTE_MORE` the projects have pull requests and the agents their own programs, as on a real computer. */
+const pull = (number: number, title: string, head: string) => ({ number, title, head, base: 'main', state: 'OPEN', is_draft: false, author: 'sam', url: `https://github.com/acme/web/pull/${number}`, updated_at: ago(number) })
 const providers = BUSY
   ? [{ ...provider('claude-code', 'Claude Code'), models: claudeModels }, provider('codex', 'Codex'), { ...provider('cursor', 'Grok Build'), models: [{ id: 'grok-build-2', display_name: 'Grok Build 2', is_default: true }] }, provider('opencode', 'OpenCode'), { ...provider('pi', 'pi'), available: false, models: [], supported_permission_modes: [] }, { ...provider('antigravity', 'Antigravity'), models: [{ id: 'gemini-3.5-pro', display_name: 'Gemini 3.5 Pro', is_default: true }] }] as ProviderStatus[]
   : [provider('claude-code', 'Claude Code'), provider('codex', 'Codex'), provider('cursor', 'Grok Build'), provider('opencode', 'OpenCode'), provider('pi', 'Pi')]
@@ -219,7 +221,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'queue.list': () => ({ messages: queue[p.thread_id] ?? [] }),
       'queue.add': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, p.message.parts[0].text); return {} },
       'settings.get': () => settings, 'settings.update': () => Object.assign(settings, p.settings),
-      'providers.list': () => ({ providers }), 'providers.accounts.list': () => ({ accounts: accounts.filter((item) => !p.kind || item.provider.kind === p.kind) }), 'providers.accounts.catalog': () => providers[0], 'usage.limits': () => ({ providers: [], accounts: [] }),
+      'providers.list': () => ({ providers: process.env.REMOTE_MORE ? providers.map((item) => ({ ...item, binary_path: `/usr/bin/${item.kind}` })) : providers }), 'providers.accounts.list': () => ({ accounts: accounts.filter((item) => !p.kind || item.provider.kind === p.kind) }), 'providers.accounts.catalog': () => providers[0], 'usage.limits': () => ({ providers: [], accounts: [] }),
       'git.branches': () => ({ current: 'main', branches: [{ name: 'main', is_current: true, remote: false }, { name: 'next', is_current: false, remote: false }] }),
       'approvals.list': () => ({ approvals: self.keeps ? agentRequests() : [] }),
       'approvals.respond': () => {
@@ -300,6 +302,7 @@ const serve = (self: { id: string; projects: object[]; away?: boolean; keeps: bo
       'sandbox.get': () => ({ threads: shared(p.thread_id), unsaved: [], ...lostWith(p.thread_id), ...unsavedWith(p.thread_id) }), 'sandboxes.list': () => (self.keeps ? listBoxes() : { sandboxes: [] }), 'sandboxes.prepared.delete': () => { template = false; notify('sandboxes.changed', {}); return {} },
       'sandbox.sleep': () => { moveBox(p.thread_id, { stage: 'asleep', state: 'asleep' }); notify('sandboxes.changed', {}); return {} },
       'sandbox.delete': () => { if (process.env.SANDBOX_SENT) writeFileSync(process.env.SANDBOX_SENT, JSON.stringify(p)); const done = deleteBox(p); moveBox(p.thread_id, { stage: 'deleted', state: 'gone' }); notify('sandboxes.changed', {}); return done }, 'projects.remove': () => projectHasBoxes(threads.filter((item) => item.project_id === p.project_id)), 'sandbox.check_out': () => ({ path: '/fixture/worktrees/router', branch: 'kybern/try-the-new-router' }),
+      ...(process.env.REMOTE_MORE ? { 'git.status': () => ({ is_git: true, branch: 'notes', pull_request: pull(41, 'Tidy the release notes', 'notes') }), 'github.pr.list': () => ({ pull_requests: [pull(44, 'Port the settings page', 'settings'), pull(43, 'Coupons at the checkout', 'coupons'), pull(41, 'Tidy the release notes', 'notes')] }) } : {}),
     }
     const handler = handlers[request.method]
     const answer = (body: object) => ws.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...body }))

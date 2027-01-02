@@ -80,8 +80,10 @@ pub async fn run(state: AppState) {
 fn shows_another(shown: &mut HashMap<ThreadId, String>, thread: &Thread) -> bool {
     let Some(sandbox) = &thread.sandbox else { return shown.remove(&thread.id).is_some() };
     let Thread { status, provider, title, .. } = thread;
-    let now =
-        format!("{:?} {:?} {:?} {:?} {status:?} {:?} {title}", sandbox.box_id, sandbox.name, sandbox.state, sandbox.stage, provider.kind);
+    let now = format!(
+        "{:?} {:?} {:?} {:?} {:?} {status:?} {:?} {title}",
+        sandbox.box_id, sandbox.name, sandbox.state, sandbox.stage, sandbox.screen, provider.kind
+    );
     shown.insert(thread.id, now.clone()) != Some(now)
 }
 
@@ -136,6 +138,7 @@ fn items(
             used_by: used_by(store, &threads)?,
             box_id: row.id,
             system: systems::of(&row).unusual(),
+            screen: threads.iter().find_map(|thread| thread.sandbox.as_ref()?.screen),
             name: names::shown(&row.name),
             project_id: row.project_id,
             project_name: projects.get(&row.project_id).cloned(),
@@ -160,6 +163,7 @@ fn items(
             project_name: projects.get(&row.project_id).cloned(),
             prepared: true,
             system: None,
+            screen: None,
             ahead: false,
             problem: None,
             cpus: facts.map(|facts| facts.cpus),

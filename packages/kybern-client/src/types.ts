@@ -1046,6 +1046,8 @@ export interface SandboxListItem {
   problem?: Problem;
   state: SandboxListState;
   system?: SandboxSystem;
+  /** It has a screen that `sandbox.screen.open` shows, for any thread in it. Absent: none, or nothing ran there yet. */
+  screen?: SandboxScreen;
   /** Absent while the service hasn't said what its sizes have. */
   cpus?: number;
   memory_mb?: number;

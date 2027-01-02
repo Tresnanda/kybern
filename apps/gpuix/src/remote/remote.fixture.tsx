@@ -4,6 +4,7 @@
 // `REMOTE_DESKTOP`: `watching`, `mine`, `other` and `other-rests` (the agent of another thread has it), `free` (nobody uses it), `sound`, `asleep`, `reconnecting` or `lost`, for the sandbox of the
 // thread `shared-1`, or of `asleep-pay`. `REMOTE_DOCK` is the width of the right sidebar. `REMOTE_PHONES`: `mac` (several machines, two
 // phones on), `android` (the one that is on is Android), `off`, `one` (a single Mac), `cloud` (an iPhone sandbox that is off), or a machine without phones: see `HOSTS`.
+// `REMOTE_MORE`: the sandbox of `asleep-pay` has a desktop too, asleep.
 // `REMOTE_PHONE`: the phase of the phone that opens. `REMOTE_AGENT`: `works`, `waits` or `none`, with an app in front.
 import { FakeDesktop } from './FakeDesktop.tsx'
 import { homeScreen, shopApp } from './FakePhone.tsx'
@@ -57,7 +58,7 @@ const phase = (process.env.REMOTE_PHONE ?? 'live') as RemoteScreen['phase']
 const phoneScreen = (phone: Phone, patch: Partial<RemoteScreen> = {}): RemoteScreen => ({ phase: 'live', size: phone.size, mine: false, detail: DETAIL, ...patch })
 
 setRemote({
-  desktops: { [process.env.SANDBOX_THREAD === 'asleep-pay' ? 'i3' : 'i2']: DESKTOPS[process.env.REMOTE_DESKTOP ?? 'free']! },
+  desktops: { [process.env.SANDBOX_THREAD === 'asleep-pay' ? 'i3' : 'i2']: DESKTOPS[process.env.REMOTE_DESKTOP ?? 'free']!, ...(process.env.REMOTE_MORE ? { i3: DESKTOPS.asleep! } : {}) },
   phones: PHONES, hosts,
   phoneSettings: Object.fromEntries(PHONES.map((phone) => [phone.id, process.env.REMOTE_AGENT ? { app: { name: 'Acme', may: ['Photos', 'Notifications'] as const } } : {}])),
   phoneScreens: first ? { ...(kind === 'mac' ? { pixel: phoneScreen(PHONES.find((one) => one.id === 'pixel')!) } : {}), [first.id]: phoneScreen(first, { phase, ...(['works', 'waits'].includes(process.env.REMOTE_AGENT ?? '') ? { agent: CLAUDE, pointer: { x: 344, y: 450 }, mine: process.env.REMOTE_AGENT === 'waits' } : {}) }) } : {},
