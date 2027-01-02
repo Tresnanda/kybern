@@ -398,6 +398,8 @@ export class ConnectClient implements ConnectRoutes {
     this.use(me, { v: 1, service: api.base, directory: joined.directory, keys: { ...this.saved?.keys, ...scanned } });
     for (const [id, room] of this.rooms) {
       if (scanned[id] && room.signingKey !== scanned[id]) room.drop("key_changed");
+      // The link's secret travels in a channel's first message: one that only waits, or was refused, starts over.
+      else if (scanned[id] && this.sessions.delete(id)) room.drop("scanned");
       room.redial(true);
     }
     await this.options.storage.writeAccount(JSON.stringify(this.saved));
