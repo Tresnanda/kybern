@@ -208,7 +208,7 @@ impl Service {
                     }
                 });
                 while let Some(Ok(message)) = source.next().await {
-                    self.from_host(host, message);
+                    self.host_said(host, message);
                 }
                 self.change(|rooms| {
                     let room = rooms.rooms.get_mut(host).unwrap();
@@ -231,7 +231,7 @@ impl Service {
                 });
                 while let Some(Ok(message)) = source.next().await {
                     if let Message::Binary(bytes) = message {
-                        self.from_peer(host, &tx, bytes);
+                        self.peer_said(host, &tx, bytes);
                     }
                 }
                 self.change(|rooms| {
@@ -249,7 +249,7 @@ impl Service {
         }
     }
 
-    fn from_host(&self, host: &str, message: Message) {
+    fn host_said(&self, host: &str, message: Message) {
         self.change(|rooms| match message {
             Message::Binary(bytes) => {
                 let ch = u32::from_be_bytes(bytes[..4].try_into().unwrap());
@@ -274,7 +274,7 @@ impl Service {
         });
     }
 
-    fn from_peer(&self, host: &str, socket: &Socket, bytes: Bytes) {
+    fn peer_said(&self, host: &str, socket: &Socket, bytes: Bytes) {
         self.change(|rooms| {
             let mut bytes = bytes.to_vec();
             if let Some(alter) = &mut rooms.alter {

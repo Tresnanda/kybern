@@ -167,10 +167,10 @@ async fn signing_in_needs_only_a_link_and_a_code() {
 
     // The key is in its own protected file, and nowhere else.
     let key = state.own_key().unwrap();
-    let file = node.root.join("network/connect.key");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let file = node.root.join("network/connect.key");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     }
     let settings = std::fs::read_to_string(node.root.join("settings.json")).unwrap();

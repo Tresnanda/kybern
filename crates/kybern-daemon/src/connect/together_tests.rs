@@ -67,14 +67,14 @@ async fn app(node: &Node) -> Client {
     Client::connect(&Endpoint { url: node.ws_url(), token: node.state.bootstrap_token.clone() }).await.unwrap()
 }
 
-async fn grant(via: &Node, target: &str) -> Result<NetworkClientGrantResult, Problem> {
+async fn grant(via: &Node, target: &str) -> Result<NetworkClientGrantResult, Box<Problem>> {
     let mut app = local_on(via, &via.state.bootstrap_token).await;
     let answer = raw(&mut app, "network.client_grant", json!({ "machine_id": target, "device_id": "desktop" })).await;
     let read = |value: &Value| serde_json::from_value(value.clone()).unwrap_or_else(|_| panic!("{answer}"));
     if answer["error"].is_null() {
         Ok(read(&answer["result"]))
     } else {
-        Err(serde_json::from_value(answer["error"]["data"]["problem"].clone()).unwrap())
+        Err(Box::new(serde_json::from_value(answer["error"]["data"]["problem"].clone()).unwrap()))
     }
 }
 
