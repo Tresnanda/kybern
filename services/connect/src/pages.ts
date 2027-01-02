@@ -53,7 +53,17 @@ font:600 1.0625rem/1.3 system-ui,sans-serif;text-decoration:none;cursor:pointer;
 .window svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .window .good{color:var(--good)}
 
-@media (min-width:600px) and (min-height:620px){main{justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:fit-content;min-width:280px;margin-inline:auto}}
+.window .kybern{width:40px;height:25px;fill:currentColor;stroke:none}
+.quiet{display:inline-block;margin-top:8px;padding:12px;color:var(--soft);font-size:.9375rem}
+.quiet:focus-visible,.text a:focus-visible{outline:3px solid #0071e3;outline-offset:2px;border-radius:4px}
+.text{display:block;max-width:600px;padding-block:48px 24px;text-align:start}
+.text h1{font-size:2rem}
+.text h2{margin-top:36px;font-size:1.1875rem;line-height:1.3;font-weight:600;text-wrap:balance}
+.text ul{margin-top:10px;padding-inline-start:1.2em;color:var(--soft)}
+.text li+li{margin-top:6px}
+.text a{color:inherit}
+
+@media (min-width:600px) and (min-height:620px){main:not(.text){justify-content:center;padding-bottom:36px}.say{flex:none;padding-block:0 32px}.go{width:fit-content;min-width:280px;margin-inline:auto}}
 @media (max-height:680px){.device .screen{width:132px;height:212px;padding:5px;border-radius:28px}.device .window{min-height:52px;padding:10px 9px;border-radius:13px}.device .code{font-size:.875rem}.thing{margin-bottom:32px}}
 @media (max-height:560px){.computer{width:220px}.computer .code{font-size:1.25rem}}
 @media (prefers-reduced-motion:no-preference){
@@ -67,7 +77,9 @@ font:600 1.0625rem/1.3 system-ui,sans-serif;text-decoration:none;cursor:pointer;
 @keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 `
 
-const MARK = '<svg class="mark" viewBox="0 0 504 315" role="img" aria-label="Kybern"><path transform="scale(.99942 1.11595)" d="M423.92.59c105.84 15.68 112.56 281.68-12.32 281.68-62.72 0-101.92-73.36-136.64-92.4-10.08-5.04-21.28-7.28-33.04-4.48-34.16 7.84-63.28 67.76-118.16 90.16-8.96 3.36-20.16 6.72-33.04 6.16C35.84 282.83 0 215.63 0 140.59 0 65.55 36.4-1.65 90.72.03c60.48.56 91.84 53.76 127.12 81.76 13.44 10.64 23.52 15.68 37.52 15.12 40.88-1.68 62.16-52.08 112.56-82.88 13.44-7.84 33.04-15.12 56-13.44z"/></svg>'
+const SHAPE = '<path transform="scale(.99942 1.11595)" d="M423.92.59c105.84 15.68 112.56 281.68-12.32 281.68-62.72 0-101.92-73.36-136.64-92.4-10.08-5.04-21.28-7.28-33.04-4.48-34.16 7.84-63.28 67.76-118.16 90.16-8.96 3.36-20.16 6.72-33.04 6.16C35.84 282.83 0 215.63 0 140.59 0 65.55 36.4-1.65 90.72.03c60.48.56 91.84 53.76 127.12 81.76 13.44 10.64 23.52 15.68 37.52 15.12 40.88-1.68 62.16-52.08 112.56-82.88 13.44-7.84 33.04-15.12 56-13.44z"/>'
+const MARK = `<svg class="mark" viewBox="0 0 504 315" role="img" aria-label="Kybern">${SHAPE}</svg>`
+const KYBERN = `<svg class="kybern" viewBox="0 0 504 315" aria-hidden="true">${SHAPE}</svg>`
 const GITHUB = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>'
 const CHECK = '<svg class="good" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.7 4.7L19 7.5"/></svg>'
 const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>'
@@ -96,23 +108,25 @@ const hashed = () => styleHash ??= crypto.subtle.digest('SHA-256', new TextEncod
 
 type Page = { /** `%` stands for `name`. */ title: string; name?: string; picture: string; next?: string; action?: string; status?: number; /** Where the button's form may lead, also by way of GitHub. */ leads?: string[] }
 
-async function page({ title, name = '', picture, next, action, status = 200, leads }: Page): Promise<Response> {
-  const html = `<!doctype html>
+const page = ({ title, name = '', picture, next, action, status, leads }: Page) => html(escape(title.replace('%', () => name)), `<main>
+<div class="say">${picture}<div class="words"><h1>${escape(title).replace('%', () => `<bdi>${escape(name)}</bdi>`)}</h1>${next ? `<p>${escape(next)}</p>` : ''}</div></div>
+${action ? `<div class="act">${action}</div>` : ''}
+</main>`, status, leads)
+
+async function html(title: string, main: string, status = 200, leads?: string[]): Promise<Response> {
+  const body = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#fff" media="(prefers-color-scheme:light)">
 <meta name="theme-color" content="#101011" media="(prefers-color-scheme:dark)">
-<title>${escape(title.replace('%', () => name))}</title>
+<title>${title}</title>
 <style>${style}</style>
 ${MARK}
-<main>
-<div class="say">${picture}<div class="words"><h1>${escape(title).replace('%', () => `<bdi>${escape(name)}</bdi>`)}</h1>${next ? `<p>${escape(next)}</p>` : ''}</div></div>
-${action ? `<div class="act">${action}</div>` : ''}
-</main>
+${main}
 </html>
 `
-  return new Response(html, {
+  return new Response(body, {
     status,
     headers: {
       'content-type': 'text/html; charset=utf-8',
@@ -131,11 +145,12 @@ ${action ? `<div class="act">${action}</div>` : ''}
 const thing = (kind: Kind | undefined) => kind === 'device' ? 'phone' : 'computer'
 
 export const confirmPage = (id: string, { kind, name, way }: Pick<SignIn, 'kind' | 'name' | 'way'>, code: string, leads: string[]) => page({
-  title: 'Add %?', name, picture: drawn(kind, `<span class="code">${escape(code)}</span>`),
-  next: way === 'link'
-    ? 'Continue only if you started this yourself just now, and the computer shows this code.'
-    : `Continue only if your ${thing(kind)} shows this code.`,
-  action: `<form method="post" action="/login/${escape(id)}"><button class="go">${GITHUB}Continue with GitHub</button></form>`, leads,
+  title: 'Add %?', name,
+  // Only a terminal shows a code. An app gets the browser back, so there is nothing to compare.
+  ...way === 'link'
+    ? { picture: drawn(kind, `<span class="code">${escape(code)}</span>`), next: 'Continue only if you started this yourself just now, and the computer shows this code.' }
+    : { picture: drawn(kind, KYBERN) },
+  action: `<form method="post" action="/login/${escape(id)}"><button class="go">${GITHUB}Continue with GitHub</button></form><a class="quiet" href="/privacy">Privacy</a>`, leads,
 })
 
 const CLOSE = 'You can close this page.'
@@ -179,3 +194,29 @@ export function problemPage(code: Code, env: Env, kind?: Kind): Promise<Response
     default: return say('Sign-in isn’t available', 'Try again later.', 503)
   }
 }
+
+const points = (...items: string[]) => `<ul>${items.map(item => `<li>${item}</li>`).join('')}</ul>`
+/** Says what `account.ts`, `login.ts` and `room.ts` keep and see. Change it with them. */
+export const privacyPage = () => html('Privacy of Kybern Connect', `<main class="text">
+<h1>Privacy</h1>
+<p>Kybern Connect carries messages between your devices and your computers. They are encrypted on one and decrypted on the other, so the service can’t read them.</p>
+<h2>What it can’t read</h2>
+<p>Your threads, files, terminals, and the private keys of your devices.</p>
+<h2>What it stores</h2>
+${points(
+    'Your GitHub user number and name. It asks GitHub for no access to your account.',
+    'For each computer and device: its name, system, public keys, when it was added and when it was last active.',
+    'Which computers are connected, and how many messages and connections you used today.',
+    'For up to 20 minutes: open sign-ins and codes.',
+  )}
+<h2>What it sees but doesn’t store</h2>
+${points(
+    'Your IP address.',
+    'Which device talks to which computer, when, and how much.',
+  )}
+<p>The service keeps no logs, shows no ads, and shares nothing with anyone else. It runs on Cloudflare, which handles the traffic under <a href="https://www.cloudflare.com/privacypolicy/">its own policy</a>.</p>
+<h2>Deleting it</h2>
+<p>Choose Delete account in Kybern’s Settings. Everything above is deleted at once, except how much you used today, which goes at the end of the day. Cloudflare can keep a backup for up to 30 days.</p>
+<h2>Questions</h2>
+<p>The service is <a href="https://github.com/Tresnanda/kybern/tree/main/services/connect">open source</a>. Ask anything in <a href="https://github.com/Tresnanda/kybern/issues">Kybern’s issues</a>.</p>
+</main>`)

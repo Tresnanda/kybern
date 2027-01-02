@@ -6,7 +6,7 @@ import {
 } from './crypto.ts'
 import { accountOf, type Env, limits, loginOf, relayOn, roomOf, signInReady, signUpOn } from './env.ts'
 import { authorizeUrl, githubOrigin, whoIs } from './github.ts'
-import { answerPage, appPage, backPage, cancelledPage, confirmPage, donePage, finishedPage, githubPage, problemPage } from './pages.ts'
+import { answerPage, appPage, backPage, cancelledPage, confirmPage, donePage, finishedPage, githubPage, privacyPage, problemPage } from './pages.ts'
 import { answer, cleanName, close, isCode, isId, Refusal, refuse } from './wire.ts'
 
 export { Account } from './account.ts'
@@ -39,6 +39,7 @@ export default {
     const agent = request.headers.get('user-agent') ?? ''
     if (request.method === 'GET' && pathname === '/c') return appPage(/iPhone|iPad|iPod/.test(agent))
     if (request.method === 'GET' && pathname === PHONE_BACK) return phoneBack(new URL(request.url), env, /Android/.test(agent))
+    if (request.method === 'GET' && pathname === '/privacy') return privacyPage()
     if (request.method === 'GET' && pathname === '/.well-known/assetlinks.json') return Response.json(ANDROID_APP)
     const pages = pathname.startsWith('/login/')
     try {

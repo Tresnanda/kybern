@@ -17,7 +17,7 @@ test('a computer signs in with the code its own browser brings back', async t =>
   const browser = new Browser(service)
   const page = await browser.open(login.url)
   assert.equal(heading(page), 'Add mac-mini?')
-  assert.ok(page.html.includes(login.code))
+  assert.ok(!page.html.includes(login.code), 'the app shows no code, so the page asks for none')
   assert.equal(service.github.asked.length, 0, 'nobody reaches GitHub before they saw the page')
   // Chrome checks every address the button ends at, also behind GitHub.
   assert.ok(page.headers.get('content-security-policy').includes(`form-action 'self' ${service.github.url} http://127.0.0.1:${PORT};`))

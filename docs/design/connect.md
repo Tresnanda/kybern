@@ -78,12 +78,13 @@ The login secret travels as `Authorization: Bearer <secret>`, or, where headers 
 | --- | --- | --- |
 | `GET /v1/meta` | anyone | `{version: 1, relay: bool, sign_up: bool, limits: {...}}`. Answered by the Worker alone. |
 | `POST /v1/logins` | anyone | `{name, way, port?}` → `{login_id, secret, url, code, expires_at}`. `way` is below. `url` is a page on the service, `code` is `XXXX-XXXX`. Ten minutes. Nothing is stored. |
-| `GET /login/{id}` | browser | Shows the name of what is being added and the code, and "Continue with GitHub". Then GitHub, then what `way` says. |
+| `GET /login/{id}` | browser | Shows the name of what is being added, with the code by way `link`, and "Continue with GitHub". Then GitHub, then what `way` says. |
 | `GET /v1/logins/{id}/wait` | login secret | Way `link` only. WebSocket: `{"t":"signed_in","account":Account,"code"}` when GitHub answered, `{"t":"decided"}` when somebody allowed or refused it, `{"t":"failed","code"}`. Opened again it says `signed_in` again. |
 | `POST /v1/logins/{id}/finish` | login secret | `{code, join: Join}` → `Joined`, or `202 {waiting: true, code, machines: string[], expires_at}` while a computer of the account has to allow it. Ask again after `decided`, and after opening the socket again. |
 | `DELETE /v1/logins/{id}` | login secret | Gives up, also while it waits to be allowed. |
 | `POST /v1/waiting/{id}` | machine | `{allow, code}`: answers for a computer that waits to be added. `not_found` when another one waits under that id by now. |
 | `POST /v1/machines/{id}/confirm`, `/v1/devices/{id}/confirm` | machine | Ends `unconfirmed` of an entry. Only by a machine that isn't unconfirmed itself. |
+| `GET /privacy` | browser | What the service stores and sees. |
 | `POST /v1/invites` | machine | `{for: "device" \| "machine"}` → `{invite, expires_at}`. Once, five minutes. |
 | `POST /v1/invites/redeem` | anyone | `{invite, join: Join}` → `Joined`. |
 | `GET /v1/directory` | signed | `Directory` |
