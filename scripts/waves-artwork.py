@@ -35,5 +35,5 @@ if __name__ == '__main__':
     # 64 colours are enough under the grain and keep the PNG under a megabyte.
     big = picture(1600, 975).quantize(64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     big.save(ROOT / 'assets/release-background.png', optimize=True)
-    picture(768, 468).save(ROOT / 'apps/gpuix/src/assets/release-artwork.jpg', quality=88)
-    picture(420, 256, grain=.1).save(ROOT / 'apps/gpuix/src/assets/release-artwork-card.jpg', quality=88)
+    picture(768, 468, grain=.095).save(ROOT / 'apps/gpuix/src/assets/release-artwork.jpg', quality=88)
+    picture(420, 256, grain=.08).save(ROOT / 'apps/gpuix/src/assets/release-artwork-card.jpg', quality=88)
