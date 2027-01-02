@@ -10,6 +10,8 @@ type State = { expires: number; code: string } & (
 )
 
 const WAITERS = 4
+/** Whoever waits has nothing to say but `p`, which never gets here. Some messages may be under way when it is hung up on. */
+const LATE = 20
 
 /** One sign-in, from the moment something asks to be added until ten minutes later. */
 export class Login extends DurableObject<Env> {
@@ -72,9 +74,21 @@ export class Login extends DurableObject<Env> {
     return this.cancel()
   }
 
+  /** Anybody can start a sign-in, and each message is billed: the first one ends the socket, and a flood the connection. */
+  override webSocketMessage(socket: WebSocket): void {
+    const heard = (socket.deserializeAttachment() as number | null ?? 0) + 1
+    socket.serializeAttachment(heard)
+    if (heard > LATE) this.ctx.abort('messages on a sign-in')
+    this.hang(socket, 1008)
+  }
+
   override webSocketClose(socket: WebSocket): void {
+    this.hang(socket, 1000)
+  }
+
+  private hang(socket: WebSocket, code: number): void {
     try {
-      socket.close(1000)
+      socket.close(code)
     } catch {
       // Already closed.
     }
