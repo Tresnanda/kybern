@@ -198,6 +198,7 @@ pub fn waiting(raw: &Value, now: DateTime<Utc>) -> Vec<Asking> {
     let listed = raw.get("waiting").and_then(Value::as_array).into_iter().flatten().take(MAX_ENTRIES);
     let read = |listed: Listed| {
         let fine = valid_id(&listed.id) && listed.code.len() == 4 && listed.code.bytes().all(|byte| byte.is_ascii_digit());
+        fine.then_some(())?;
         Some(Asking {
             name: clean_name(&listed.name, "Computer"),
             os: clean_name(&listed.os, ""),
@@ -209,7 +210,6 @@ pub fn waiting(raw: &Value, now: DateTime<Utc>) -> Vec<Asking> {
             code: listed.code,
             id: listed.id,
         })
-        .filter(|_| fine)
     };
     listed.filter_map(|raw| Listed::deserialize(raw).ok().and_then(read)).collect()
 }
