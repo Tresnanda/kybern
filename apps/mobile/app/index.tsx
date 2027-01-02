@@ -39,6 +39,7 @@ import { isGroupProject } from "../../../packages/kybern-client/src/groups";
 import { optimisticThread } from "../../../packages/kybern-client/src/newChat";
 import { useLayout } from "../src/state/layout";
 import { Brand } from "../src/ui/Brand";
+import { AppFileCard } from "../src/features/AppFile";
 import { ConnectCards } from "../src/features/connect/ConnectCards";
 import { firstScreen } from "../src/features/connect/firstScreenModel";
 import { FirstScreenView, tryAgain } from "../src/features/connect/FirstScreen";
@@ -432,6 +433,7 @@ function HomePage({ block }: { block?: ProblemModel }) {
             ) : null}
             <View style={{ marginTop: 24 }}>
               <ConnectCards />
+              <AppFileCard />
               <HomeBento bento={bento} onOpen={openColumn} />
             </View>
             <SectionHeader

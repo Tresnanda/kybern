@@ -1,36 +1,32 @@
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
+import type { Track } from "../../state/appFile";
+import { updateCheckProblem } from "../../state/problems";
+import { checkForUpdates, chooseTrack, useAppUpdates, useRestartReady } from "../../state/useAppUpdates";
 import { confirm } from "../../ui/Alert";
 import { ListRow } from "../../ui/List";
 import { Button, ErrorBanner } from "../../ui/primitives";
+import { Segmented } from "../../ui/Segmented";
 import { space } from "../../ui/theme";
+import { downloadApp } from "../AppFile";
 import { Section } from "./common";
 
 export const appVersion = () =>
   Constants.expoConfig?.version ?? Constants.nativeAppVersion ?? "";
 
+const TRACKS: { value: Track; label: string }[] = [
+  { value: "stable", label: "Stable" },
+  { value: "dev", label: "Dev" },
+];
+
 export function AppUpdatesSettings() {
-  const { isChecking, isDownloading, isUpdatePending } = Updates.useUpdates();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [checked, setChecked] = useState(false);
-  async function check() {
-    setBusy(true);
-    setChecked(false);
-    setError("");
-    try {
-      const result = await Updates.checkForUpdateAsync();
-      if (result.isAvailable || result.isRollBackToEmbedded)
-        await Updates.fetchUpdateAsync();
-      setChecked(true);
-    } catch {
-      setError("Unable to check for updates. Check your internet connection and try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { isChecking, isDownloading } = Updates.useUpdates();
+  const { track, newer, ahead, checking, checked, error } = useAppUpdates();
+  const restartReady = useRestartReady();
+  const { fontScale } = useWindowDimensions();
+  const [restartError, setRestartError] = useState("");
   const restart = () =>
     confirm({
       title: "Restart to update?",
@@ -39,21 +35,23 @@ export function AppUpdatesSettings() {
       destructive: false,
       onConfirm: () => {
         void Updates.reloadAsync().catch(() =>
-          setError("Unable to restart. Close and reopen Kybern to apply the update."),
+          setRestartError("Unable to restart. Close and reopen Kybern to apply the update."),
         );
       },
     });
   const status = !Updates.isEnabled
     ? "Release builds only"
-    : isUpdatePending
-      ? "Update ready"
+    : newer
+      ? "New version ready"
       : isDownloading
         ? "Downloading…"
-        : busy || isChecking
+        : checking || isChecking
           ? "Checking…"
-          : checked
-            ? "Up to date"
-            : undefined;
+          : restartReady
+            ? "Update ready"
+            : checked
+              ? "Up to date"
+              : undefined;
   return (
     <>
       <Section
@@ -62,30 +60,50 @@ export function AppUpdatesSettings() {
         footer={
           !Updates.isEnabled
             ? "App updates are available in an installed Kybern release build."
-            : "Updates download in the background when Kybern starts and apply the next time you open it."
+            : newer
+              ? undefined
+              : ahead
+                ? "Stable takes over once it is newer than this version."
+                : "Updates download in the background when Kybern starts and apply the next time you open it."
         }
       >
         <ListRow title="Version" value={appVersion()} />
         {status ? <ListRow title="Status" value={status} /> : null}
+        {track ? (
+          <ListRow
+            title="Update track"
+            titleLines={2}
+            trailing={
+              <View style={{ width: 148 * Math.min(fontScale, 1.35) }}>
+                <Segmented compact label="Update track" options={TRACKS} value={track} onChange={(next) => void chooseTrack(next)} />
+              </View>
+            }
+          />
+        ) : null}
       </Section>
       {Updates.isEnabled ? (
         <View style={{ marginTop: space.xl }}>
-          {isUpdatePending ? (
+          {newer ? (
+            <Button role="prominent" icon="arrow.down.circle" onPress={() => downloadApp(newer.url)}>
+              Download
+            </Button>
+          ) : restartReady && !checking ? (
             <Button role="prominent" icon="arrow.clockwise" onPress={restart}>
               Restart to update
             </Button>
           ) : (
             <Button
               icon="arrow.clockwise"
-              busy={busy || isChecking || isDownloading}
-              onPress={() => void check()}
+              busy={checking || isChecking || isDownloading}
+              onPress={() => void checkForUpdates()}
             >
               Check for updates
             </Button>
           )}
         </View>
       ) : null}
-      <ErrorBanner error={error} onRetry={() => void check()} />
+      <ErrorBanner error={restartError} />
+      <ErrorBanner error={error && !newer && !restartReady ? updateCheckProblem(error) : null} onRetry={() => void checkForUpdates()} />
     </>
   );
 }
