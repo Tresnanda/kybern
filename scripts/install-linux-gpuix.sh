@@ -170,11 +170,12 @@ main() {
 
   PINNED=0
   if [ "$VERSION" = "latest" ]; then
-    # Newest release that already carries this build. A release that is still
-    # being published is skipped instead of failing the install.
-    URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=10" \
-      | grep -o "\"browser_download_url\": *\"[^\"]*/kybern-gpuix_[^\"/]*_x86_64\\.$FORMAT\"" \
-      | head -n 1 | sed 's/.*"\(https[^"]*\)"/\1/')"
+    # Newest stable release that already carries this build. A release that is still
+    # being published is skipped instead of failing the install, and so are Dev
+    # builds (vX.Y.Z-dev.N): many of them can precede the newest stable one.
+    URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=100" \
+      | grep -o "\"browser_download_url\": *\"[^\"]*/download/v[0-9.]*/kybern-gpuix_[0-9.]*_x86_64\\.$FORMAT\"" \
+      | sed -n '1s/.*"\(https[^"]*\)"/\1/p')"
     [ -n "$URL" ] || die "no published Kybern GPUIX $FORMAT for Linux found for $REPO"
   else
     PINNED=1
