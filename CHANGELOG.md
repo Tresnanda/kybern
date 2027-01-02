@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.37.0-dev.2
+
+<!-- kybern-release-title: Agents no longer hang -->
+<!-- kybern-release-summary: Two ways an agent could get stuck are fixed, and agents look like every other thread in the sidebar. -->
+
+- **Fixed:** an agent whose sign-in was renewed in the middle of its work now carries on. Before, it stayed at "Retrying" until someone stopped it.
+- **Fixed:** a Claude thread ends when the agent is done. Before, it could say "Thinking" for hours when a message arrived while the agent dealt with a background task.
+- **Agents in the sidebar** have the same second line as every other thread, wherever they run.
+
 ## 0.37.0-dev.1
 
 <!-- kybern-release-title: See the desktop and the phone your agents use -->
