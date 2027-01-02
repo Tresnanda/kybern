@@ -719,6 +719,8 @@ pub enum RouteKind {
     Ssh,
     /// `<member route>/relay/<machine_id>/ws`.
     Relay,
+    /// Kybern Connect: an encrypted channel through its service. On the desktop, the local daemon's relay address.
+    Connect,
 }
 
 /// One way to reach a machine. Routes are tried in order.

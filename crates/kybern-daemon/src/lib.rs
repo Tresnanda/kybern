@@ -15,6 +15,9 @@ mod chips;
 mod cli_login;
 mod computer;
 mod config;
+// The account side starts it (`connect::start`); until it does, only the tests run the channel.
+#[allow(dead_code)]
+mod connect;
 mod cursor_setup;
 mod discovery;
 mod exposure;

@@ -88,6 +88,7 @@ async fn poll_tailnet(state: &AppState) {
         if running.is_some() {
             network.peers.give_up_attempts();
         }
+        network.connect.woke();
         network.wake();
     }
 }
@@ -110,6 +111,7 @@ pub async fn run(state: AppState) {
         let elapsed = now.duration_since(last_wall).ok();
         last_wall = now;
         if resumed(elapsed, tick) {
+            network.connect.woke();
             if network.is_enabled() {
                 tracing::info!(target: TARGET, slept = ?elapsed.unwrap_or_default(), "this machine woke up; reconnecting to the other machines now");
                 network.after_resume();
