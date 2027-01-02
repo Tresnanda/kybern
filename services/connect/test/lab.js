@@ -91,7 +91,7 @@ export class Room extends watched(RealRoom, 'room', ['fetch', 'update', 'webSock
     return super.update(directory)
   }
 }
-export class Account extends watched(RealAccount, 'account', ['call', 'join', 'redeem', 'joined', 'open', 'lease', 'left', 'alarm']) {
+export class Account extends watched(RealAccount, 'account', ['call', 'finish', 'withdraw', 'redeem', 'open', 'lease', 'left', 'alarm']) {
   async open(...args) {
     const answer = super.open(...args)
     if (lab.hold > 0) {
@@ -113,7 +113,7 @@ export class Account extends watched(RealAccount, 'account', ['call', 'join', 'r
     return this.changed(book)
   }
 }
-export class Login extends watched(RealLogin, 'login', ['start', 'page', 'finish', 'fetch', 'cancel', 'alarm', 'webSocketMessage', 'webSocketClose']) {}
+export class Login extends watched(RealLogin, 'login', ['signedIn', 'decided', 'fetch', 'cancel', 'alarm', 'webSocketMessage', 'webSocketClose']) {}
 export class Meter extends watched(RealMeter, 'meter', ['take', 'give']) {
   take(...args) {
     if (lab.meterless) throw new Error('lab: meterless')

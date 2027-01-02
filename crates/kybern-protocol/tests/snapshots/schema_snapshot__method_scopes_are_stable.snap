@@ -652,6 +652,8 @@ expression: scopes
   - "network:read"
 - - connect.sign_in
   - "network:admin"
+- - connect.sign_in.answer
+  - "network:admin"
 - - connect.sign_in.cancel
   - "network:admin"
 - - connect.sign_out

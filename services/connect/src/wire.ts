@@ -1,6 +1,8 @@
 /** What goes over the wire, as in docs/design/connect.md. */
 
 export type Kind = 'machine' | 'device'
+/** How a sign-in goes on after GitHub: back to the app on the same device, or by a yes where the link came from. */
+export type Way = 'phone' | 'desktop' | 'link'
 
 export type Join = {
   kind: Kind
@@ -23,9 +25,22 @@ export type Machine = {
   added_at: string
   last_active_at: string
   online: boolean
+  /** It came by link and no computer of the account allowed it, or one like that brought it. */
+  unconfirmed?: true
+}
+/** A computer that somebody has to allow before it is on the account. */
+export type Waiting = {
+  id: string
+  name: string
+  os: string
+  signing_key: string
+  connect_key: string
+  code: string
+  asked_at: string
+  expires_at: string
 }
 export type Device = Omit<Machine, 'cert' | 'online'>
-export type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[] }
+export type Directory = { revision: number; account: Account; machines: Machine[]; devices: Device[]; waiting?: Waiting[] }
 export type Joined = { account: Account; directory: Directory }
 
 const status = {
@@ -42,11 +57,14 @@ const status = {
   person_limit: 429,
   service_limit: 503,
   rate_limited: 429,
+  refused: 403,
+  too_many_waiting: 409,
   // Not in the contract's list: the service itself failed. Trying again later is right.
   unavailable: 503,
 } as const
 
 export type Code = keyof typeof status
+export const isCode = (value: string): value is Code => Object.hasOwn(status, value)
 
 /** Close codes of the relay socket. */
 export const close = {

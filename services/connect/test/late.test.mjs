@@ -52,7 +52,7 @@ test('a closed relay socket that goes on sending is cut off, and the others come
 test('whoever waits for a sign-in has nothing to say, and the sign-in goes on', async t => {
   const service = await Service.start(t)
   const mac = service.machine('mac')
-  const login = await mac.startLogin()
+  const login = await mac.startLogin('link')
   const polite = await mac.waitLogin(login)
   await polite.send('hello')
   assert.equal(await polite.closed, 1008)

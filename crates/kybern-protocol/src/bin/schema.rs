@@ -428,6 +428,7 @@ fn main() {
     method::<PeerDeviceRevoke>(&mut methods);
     method::<ConnectStatusMethod>(&mut methods);
     method::<ConnectSignInStart>(&mut methods);
+    method::<ConnectSignInAnswer>(&mut methods);
     method::<ConnectSignInCancel>(&mut methods);
     method::<ConnectSignOut>(&mut methods);
     method::<ConnectInvite>(&mut methods);

@@ -14,8 +14,8 @@ use kybern_protocol::*;
 use serde_json::{Value, json};
 
 use super::account::{self, LinkControl};
-use super::fake_service::{ACCOUNT, Phone, Service};
-use super::{Accounts, Admission, ConnectError, LinkState, PeerId, PeerKind, SessionToken};
+use super::fake_service::{ACCOUNT, Phone, Service, visit};
+use super::{Accounts, Admission, ConnectError, LinkState, PeerId, PeerKind, SessionToken, sign_in};
 use crate::network::MachineKeys;
 use crate::network::harness::*;
 use crate::state::AppState;
@@ -58,8 +58,8 @@ pub(super) async fn until(state: &AppState, what: &str, wanted: impl Fn(&Connect
 
 pub(super) async fn sign_in(service: &Service, state: &AppState) {
     state.connect.use_service(&service.url);
-    account::sign_in(state).await.unwrap();
-    service.approve(ACCOUNT);
+    sign_in::start(state, Default::default()).await.unwrap();
+    service.approve(ACCOUNT).await;
     until(state, "signed in", |status| status.account.is_some()).await;
 }
 
@@ -149,20 +149,20 @@ async fn signing_in_needs_only_a_link_and_a_code() {
     assert_eq!(account::status(state).state, ConnectState::SignedOut);
     assert!(state.own_key().is_none());
 
-    let shown = call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    let shown = call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
     assert!(shown.url.starts_with(&format!("{}/login/", service.url)));
     assert_eq!(shown.code, "AB12-CD34");
     let status = account::status(state);
     assert_eq!((status.state, status.sign_in.as_ref()), (ConnectState::SigningIn, Some(&shown)));
-    assert_eq!(call::<ConnectSignInStart>(state, Empty {}).await.unwrap(), shown, "asking again shows the same");
+    assert_eq!(call::<ConnectSignInStart>(state, Default::default()).await.unwrap(), shown, "asking again shows the same");
 
-    service.approve(ACCOUNT);
+    service.approve(ACCOUNT).await;
     let status = until(state, "signed in", |status| status.account.is_some()).await;
     assert_eq!(status.state, ConnectState::Connecting);
     assert_eq!(status.account.unwrap(), ConnectAccount { id: ACCOUNT.into(), login: "octo".into() });
     assert!(status.sign_in.is_none() && status.joined.is_empty() && status.problem.is_none());
     assert!(status.machines.len() == 1 && status.machines[0].this_machine && status.machines[0].id == node.id());
-    let again = call::<ConnectSignInStart>(state, Empty {}).await.unwrap_err();
+    let again = call::<ConnectSignInStart>(state, Default::default()).await.unwrap_err();
     assert_eq!(kind_of(&again), ProblemKind::Conflict);
 
     // The key is in its own protected file, and nowhere else.
@@ -184,25 +184,171 @@ async fn signing_in_needs_only_a_link_and_a_code() {
     assert!(reopened.is_signed_in());
 }
 
+/// Somebody else's link brings nobody here, and somebody here gets in with no other code than their own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_sign_in_can_be_canceled_unless_the_browser_was_faster() {
+async fn only_the_browser_of_this_sign_in_finishes_it() {
     let cluster = Cluster::alone("a");
     let node = cluster.start("a", false).await;
     let service = Service::start().await;
     let state = &node.state;
     state.connect.use_service(&service.url);
-    call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
+    // The browser of somebody else, who is sent the same link, ends at their own computer.
+    let port = service.port();
+    let at = |query: &str| format!("http://127.0.0.1:{port}/connect/back{query}");
+    for query in ["", "?login=login9&code=code-login9", "?login=login1", "?code=code-login1"] {
+        assert_eq!(visit(&at(query)).await.unwrap(), (404, String::new()), "{query}");
+    }
+    assert_eq!(service.calls("finish"), 0, "the service hears nothing of it");
+    let wrong = visit(&at("?login=login1&code=guess")).await.unwrap();
+    assert_eq!(wrong, (303, format!("{}/login/done?problem=bad_request", service.url)));
+    assert_eq!(account::status(state).state, ConnectState::SigningIn, "a wrong code ends nothing");
+
+    let back = service.approve(ACCOUNT).await;
+    assert!(account::status(state).account.is_some());
+    assert!(visit(&back[0]).await.is_err(), "nothing listens any more");
+
+    call::<ConnectSignOut>(state, Empty {}).await.unwrap();
+    call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
     call::<ConnectSignInCancel>(state, Empty {}).await.unwrap();
-    service.approve(ACCOUNT);
+    let back = service.approve(ACCOUNT).await;
+    eventually("the port is free", WAIT, || std::net::TcpListener::bind(back[0][7..].split('/').next().unwrap()).is_ok()).await;
     let status = account::status(state);
     assert_eq!((status.state, status.sign_in, status.problem), (ConnectState::SignedOut, None, None));
     assert!(!service.lists_machine(&node.id()));
+}
 
-    call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
-    eventually("it waits for the browser", WAIT, || service.waited_for()).await;
-    service.approve(ACCOUNT);
-    call::<ConnectSignInCancel>(state, Empty {}).await.unwrap();
-    until(state, "it counts", |status| status.account.is_some()).await;
+async fn start_by_link(service: &Service, state: &AppState) -> ConnectSignIn {
+    state.connect.use_service(&service.url);
+    call::<ConnectSignInStart>(state, ConnectSignInParams { by_link: true }).await.unwrap();
+    service.approve(ACCOUNT).await;
+    until(state, "who signed in", |status| status.sign_in.as_ref().is_some_and(|shown| shown.signed_in.is_some())).await.sign_in.unwrap()
+}
+
+async fn say(state: &AppState, account_id: &str, yes: bool) -> Result<Empty, RpcError> {
+    call::<ConnectSignInAnswer>(state, ConnectSignInAnswerParams { account_id: account_id.into(), yes }).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn by_link_nothing_is_added_before_the_person_here_says_yes() {
+    let cluster = Cluster::alone("a");
+    let node = cluster.start("a", false).await;
+    let service = Service::start().await;
+    let state = &node.state;
+    let shown = start_by_link(&service, state).await;
+    assert_eq!((shown.by_link, shown.signed_in.unwrap().login.as_str()), (true, "octo"));
+    assert!(!service.lists_machine(&node.id()) && account::status(state).account.is_none());
+    assert_eq!(kind_of(&say(state, "1", true).await.unwrap_err()), ProblemKind::NotFound, "a yes to somebody else");
+    say(state, ACCOUNT, false).await.unwrap();
+    let status = account::status(state);
+    assert_eq!((status.state, status.sign_in, status.problem), (ConnectState::SignedOut, None, None));
+    assert!(!service.lists_machine(&node.id()) && service.calls("finish") == 0);
+    assert!(say(state, ACCOUNT, true).await.is_err(), "a no stays one");
+
+    start_by_link(&service, state).await;
+    // The service can't be reached for a moment: the question stays.
+    service.break_with(Some((StatusCode::BAD_GATEWAY, "unavailable")));
+    assert_eq!(kind_of(&say(state, ACCOUNT, true).await.unwrap_err()), ProblemKind::ConnectOffline);
+    service.break_with(None);
+    say(state, ACCOUNT, true).await.unwrap();
+    let status = account::status(state);
+    assert!(status.account.is_some() && status.machines[0].unconfirmed, "nobody was there to allow it");
+
+    // The other way replaces one that is under way, and the same way goes on with it.
+    call::<ConnectSignOut>(state, Empty {}).await.unwrap();
+    let here = call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
+    let link = call::<ConnectSignInStart>(state, ConnectSignInParams { by_link: true }).await.unwrap();
+    assert!(here.url != link.url && link.by_link && !here.by_link);
+    assert_eq!(call::<ConnectSignInStart>(state, ConnectSignInParams { by_link: true }).await.unwrap(), link);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_next_computer_by_link_is_allowed_on_one_that_is_there() {
+    let (_cluster, node, service, _link) = one().await;
+    let a = &node.state;
+    require_approval(a, true).await;
+    let others = Cluster::alone("b");
+    let other = others.start("b", false).await;
+    let b = &other.state;
+    let asks = async || {
+        start_by_link(&service, b).await;
+        say(b, ACCOUNT, true).await.unwrap();
+        let allow = account::status(b).sign_in.unwrap().allow.unwrap();
+        hear(&service, a).await;
+        let waiting = account::status(a).waiting;
+        assert_eq!((waiting.len(), waiting[0].kind, waiting[0].device_id.as_str()), (1, ConnectWaitingKind::Join, other.id().as_str()));
+        assert_eq!(waiting[0].code, allow.code, "both show the same code");
+        assert_eq!(allow.machines, [account::status(a).machines[0].name.clone()]);
+        assert!(!service.lists_machine(&other.id()) && account::status(b).account.is_none());
+        allow.code
+    };
+    let decide = |allow: bool, code: &str| ConnectDecideParams { device_id: other.id(), allow, code: Some(code.into()) };
+
+    let code = asks().await;
+    assert_eq!(kind_of(&call::<ConnectDecide>(a, decide(true, "9999")).await.unwrap_err()), ProblemKind::NotFound);
+    call::<ConnectDecide>(a, decide(false, &code)).await.unwrap();
+    assert!(account::status(a).waiting.is_empty());
+    let refused = until(b, "it was refused", |status| status.problem.is_some()).await;
+    assert_eq!(
+        (refused.state, refused.problem.unwrap().title.unwrap().as_str()),
+        (ConnectState::SignedOut, "This computer wasn't allowed")
+    );
+
+    // Nobody answers.
+    asks().await;
+    a.connect.advance(Duration::from_secs(10 * 60 + 1));
+    account::tick(a).await;
+    assert!(account::status(a).waiting.is_empty());
+    service.fail_logins("expired");
+    service.ring();
+    let late = until(b, "nobody allowed it", |status| status.problem.is_some()).await;
+    assert_eq!(
+        (late.state, late.problem.unwrap().title.unwrap().as_str()),
+        (ConnectState::SignedOut, "Nobody allowed this computer in time")
+    );
+
+    // It goes on by itself once it is allowed, and whoever allowed it has let it in there too.
+    let code = asks().await;
+    call::<ConnectDecide>(a, decide(true, &code)).await.unwrap();
+    let status = until(b, "it is on the account", |status| status.account.is_some()).await;
+    assert!(status.machines.iter().all(|machine| !machine.unconfirmed));
+    hear(&service, a).await;
+    assert!(account::status(a).joined.is_empty(), "no news for whoever allowed it");
+    token(a.admit(&machine(&other.id()), "b", None).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_nobody_allowed_waits_on_every_other_computer_until_one_does() {
+    let (_cluster, node, service, _link) = one().await;
+    let state = &node.state;
+    let (phone, scanned) = (Phone::new("p1"), Phone::new("p2"));
+    service.add_machine("first", &MachineKeys::generate(), &[5u8; 32]);
+    service.add_phone(&phone);
+    service.add_phone(&scanned);
+    service.mark_unconfirmed("first");
+    service.mark_unconfirmed("p2");
+    hear(&service, state).await;
+    assert!(!account::status(state).require_approval);
+    token(state.admit(&device(&phone), "Pixel", None).await);
+    let code_of = code(state.admit(&machine("first"), "first", None).await);
+    code(state.admit(&device(&scanned), "Pixel", None).await);
+    assert!(state.host_key("first").is_ok(), "others reach it");
+
+    let yes = ConnectDecideParams { device_id: "first".into(), allow: true, code: Some(code_of) };
+    call::<ConnectDecide>(state, yes).await.unwrap();
+    token(state.admit(&machine("first"), "first", None).await);
+    eventually("the others are told", WAIT, || service.calls("POST /v1/machines/first/confirm") == 1).await;
+    hear(&service, state).await;
+    assert!(account::status(state).machines.iter().all(|machine| !machine.unconfirmed));
+
+    // One that isn't confirmed itself lets in whom it likes, and tells nobody that it did.
+    service.mark_unconfirmed(&node.id());
+    hear(&service, state).await;
+    let shown = code(state.admit(&device(&scanned), "Pixel", None).await);
+    call::<ConnectDecide>(state, ConnectDecideParams { device_id: "p2".into(), allow: true, code: Some(shown) }).await.unwrap();
+    token(state.admit(&device(&scanned), "Pixel", None).await);
+    account::tick(state).await;
+    assert_eq!(service.calls("POST /v1/devices/p2/confirm"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -212,25 +358,26 @@ async fn a_sign_in_that_ended_says_why_and_can_be_repeated() {
     let service = Service::start().await;
     let state = &node.state;
     state.connect.use_service(&service.url);
-    call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
     service.fail_logins("expired");
+    service.approve(ACCOUNT).await;
     let status = until(state, "it expired", |status| status.problem.is_some()).await;
     assert_eq!((status.state, status.problem.unwrap().kind), (ConnectState::SignedOut, ProblemKind::SignInExpired));
 
-    let first = call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    let first = call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
     assert!(account::status(state).problem.is_none());
     state.connect.advance(Duration::from_secs(11 * 60));
     // By this computer's clock the first one is over, whatever the service says.
-    let second = call::<ConnectSignInStart>(state, Empty {}).await.unwrap();
+    let second = call::<ConnectSignInStart>(state, Default::default()).await.unwrap();
     assert_ne!(first.url, second.url);
 
     service.break_with(Some((StatusCode::BAD_GATEWAY, "down")));
     call::<ConnectSignInCancel>(state, Empty {}).await.unwrap();
     service.break_with(Some((StatusCode::FORBIDDEN, "sign_up_off")));
-    let error = call::<ConnectSignInStart>(state, Empty {}).await.unwrap_err();
+    let error = call::<ConnectSignInStart>(state, Default::default()).await.unwrap_err();
     assert_eq!(kind_of(&error), ProblemKind::Permission);
     state.connect.use_service("http://127.0.0.1:1");
-    let error = call::<ConnectSignInStart>(state, Empty {}).await.unwrap_err();
+    let error = call::<ConnectSignInStart>(state, Default::default()).await.unwrap_err();
     assert_eq!(kind_of(&error), ProblemKind::ConnectOffline);
     assert!(!error.message.contains("127.0.0.1") && !error.message.contains("offline"), "{}", error.message);
 }
@@ -664,7 +811,7 @@ async fn the_link_says_how_things_are_and_off_means_off() {
     call::<ConnectSet>(state, ConnectSetParams { allowed: Some(false), ..Default::default() }).await.unwrap();
     assert_eq!(account::status(state).state, ConnectState::Off);
     assert!(state.own_key().is_none() && refused(state.admit(&device(&phone), "Pixel", None).await));
-    assert_eq!(kind_of(&call::<ConnectSignInStart>(state, Empty {}).await.unwrap_err()), ProblemKind::Permission);
+    assert_eq!(kind_of(&call::<ConnectSignInStart>(state, Default::default()).await.unwrap_err()), ProblemKind::Permission);
     // A whole settings document, as the app saves it, changes neither.
     let mut document = state.settings.get();
     document.connect = ConnectSettings { allowed: true, require_approval: true };

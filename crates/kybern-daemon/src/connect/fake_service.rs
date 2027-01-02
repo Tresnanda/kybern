@@ -22,9 +22,31 @@ use super::directory::cert_message;
 use crate::network::{MachineKeys, keys};
 
 struct Login {
-    join: Value,
+    name: Value,
+    /// The port of way `desktop`; none by link.
+    port: Option<u64>,
     secret: String,
-    end: watch::Sender<Option<Value>>,
+    /// Who GitHub said is at the browser.
+    account: Option<String>,
+    fails: Option<String>,
+    /// What its socket says last. The number tells two of the same apart.
+    news: watch::Sender<(u32, Option<Value>)>,
+}
+
+impl Login {
+    fn say(&self, news: Value) {
+        self.news.send_modify(|(count, said)| {
+            *count += 1;
+            *said = Some(news);
+        });
+    }
+}
+
+/// A computer that waits to be added, and its answer.
+struct Asking {
+    login: String,
+    listed: Value,
+    answer: Option<bool>,
 }
 
 #[derive(Default)]
@@ -32,6 +54,7 @@ struct Account {
     revision: u64,
     machines: BTreeMap<String, Value>,
     devices: BTreeMap<String, Value>,
+    waiting: BTreeMap<String, Asking>,
 }
 
 type Lie = Box<dyn Fn(&mut Value) + Send>;
@@ -87,11 +110,54 @@ impl Books {
     fn directory(&self, account: &str) -> Value {
         let books = &self.accounts[account];
         let mut directory = json!({ "revision": books.revision, "account": { "id": account, "login": "octo" },
-            "machines": books.machines.values().collect::<Vec<_>>(), "devices": books.devices.values().collect::<Vec<_>>() });
+            "machines": books.machines.values().collect::<Vec<_>>(), "devices": books.devices.values().collect::<Vec<_>>(),
+            "waiting": books.waiting.values().filter(|asking| asking.answer.is_none()).map(|asking| &asking.listed).collect::<Vec<_>>() });
         if let Some(lie) = &self.lie {
             lie(&mut directory);
         }
         directory
+    }
+
+    /// Finish a sign-in. By link somebody of the account has to allow it, if there is a computer.
+    fn finish(&mut self, id: &str, code: &str, join: &Value) -> Result<Value, String> {
+        let login = self.logins.get(id).ok_or("expired")?;
+        if let Some(code) = &login.fails {
+            return Err(code.clone());
+        }
+        let account = login.account.clone().filter(|_| code == format!("code-{id}") && login.name == join["name"]).ok_or("bad_request")?;
+        let machine = text(join, "id").to_string();
+        let books = self.accounts.entry(account.clone()).or_default();
+        if login.port.is_some() || books.machines.contains_key(&machine) {
+            return self.join(&account, join).map_err(Into::into);
+        }
+        if books.machines.is_empty() {
+            self.join(&account, join)?;
+            self.accounts.get_mut(&account).unwrap().machines.get_mut(&machine).unwrap()["unconfirmed"] = json!(true);
+            return Ok(json!({ "account": { "id": account, "login": "octo" }, "directory": self.directory(&account) }));
+        }
+        if books.waiting.get(&machine).is_none_or(|asking| asking.login != id) {
+            self.made += 1;
+            let mut listed = join.clone();
+            listed["code"] = json!(format!("{:04}", self.made));
+            listed["asked_at"] = json!(Utc::now());
+            listed["expires_at"] = json!(Utc::now() + chrono::Duration::minutes(10));
+            books.waiting.insert(machine.clone(), Asking { login: id.into(), listed, answer: None });
+            books.revision += 1;
+        }
+        let asking = &books.waiting[&machine];
+        match asking.answer {
+            None => {
+                let machines: Vec<&Value> = books.machines.values().map(|machine| &machine["name"]).collect();
+                Ok(
+                    json!({ "waiting": true, "code": asking.listed["code"], "machines": machines, "expires_at": asking.listed["expires_at"] }),
+                )
+            }
+            Some(false) => Err("refused".into()),
+            Some(true) => {
+                books.waiting.remove(&machine);
+                self.join(&account, join).map_err(Into::into)
+            }
+        }
     }
 
     fn join(&mut self, account: &str, join: &Value) -> Result<Value, &'static str> {
@@ -124,7 +190,7 @@ impl Books {
     }
 
     /// The account and id of a signed call.
-    fn signed(&self, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<(String, String)> {
+    fn signed(&self, origin: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<(String, String)> {
         let value = headers.get("authorization")?.to_str().ok()?.strip_prefix("Kybern1 ")?;
         let (rest, signature) = value.rsplit_once('.')?;
         let (rest, seconds) = rest.rsplit_once('.')?;
@@ -132,7 +198,7 @@ impl Books {
         let books = self.accounts.get(account)?;
         let caller = books.machines.get(id).or_else(|| books.devices.get(id))?;
         let hash: String = Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect();
-        let message = format!("kybern-connect-api-v1\0{method}\n{}\n{seconds}\n{hash}", uri.path_and_query()?);
+        let message = format!("kybern-connect-api-v1\0{origin}\n{method}\n{}\n{seconds}\n{hash}", uri.path_and_query()?);
         keys::verify_signature(text(caller, "signing_key"), message.as_bytes(), &URL_SAFE_NO_PAD.decode(signature).ok()?).ok()?;
         Some((account.to_string(), id.to_string()))
     }
@@ -143,38 +209,62 @@ async fn start_login(State(service): State<Service>, body: Bytes) -> Response {
     if let Some((status, code)) = &books.broken {
         return refuse(*status, code);
     }
-    let join: Value = serde_json::from_slice(&body).unwrap_or_default();
-    if !join_is_sound(&join) {
-        return refuse(StatusCode::BAD_REQUEST, "bad_request");
-    }
+    let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let port = match text(&asked, "way") {
+        "desktop" => asked["port"].as_u64(),
+        "link" => None,
+        _ => return refuse(StatusCode::BAD_REQUEST, "bad_request"),
+    };
     books.made += 1;
     let (id, secret) = (format!("login{}", books.made), format!("secret{}", books.made));
     let answer = json!({ "login_id": id, "secret": secret, "url": format!("{}/login/{id}", service.url), "code": "AB12-CD34",
         "expires_at": Utc::now() + chrono::Duration::minutes(10) });
-    books.logins.insert(id, Login { join, secret, end: watch::channel(None).0 });
+    let news = watch::channel((0, None)).0;
+    books.logins.insert(id, Login { name: asked["name"].clone(), port, secret, account: None, fails: None, news });
     axum::Json(answer).into_response()
 }
 
-fn login_of(books: &Books, id: &str, headers: &HeaderMap) -> Option<watch::Receiver<Option<Value>>> {
+fn login_of<'a>(books: &'a Books, id: &str, headers: &HeaderMap) -> Option<&'a Login> {
     let login = books.logins.get(id)?;
     let secret = headers.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")?;
-    (secret == login.secret).then(|| login.end.subscribe())
+    (secret == login.secret).then_some(login)
 }
 
 async fn wait_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap, socket: WebSocketUpgrade) -> Response {
-    let Some(mut end) = login_of(&service.books.lock().unwrap(), &id, &headers) else {
+    let Some(mut news) = login_of(&service.books.lock().unwrap(), &id, &headers).map(|login| login.news.subscribe()) else {
         return refuse(StatusCode::NOT_FOUND, "not_found");
     };
+    news.mark_changed();
     socket.on_upgrade(move |mut socket| async move {
-        let end = end
-            .wait_for(Option::is_some)
-            .await
-            .map(|end| end.clone())
-            .unwrap_or_else(|_| Some(json!({ "t": "failed", "code": "expired" })));
-        if let Some(end) = end {
-            let _ = socket.send(Message::Text(end.to_string().into())).await;
+        loop {
+            let over = news.changed().await.is_err();
+            let said = if over { Some(json!({ "t": "failed", "code": "expired" })) } else { news.borrow_and_update().1.clone() };
+            let gone = match said {
+                Some(said) => socket.send(Message::Text(said.to_string().into())).await.is_err(),
+                None => false,
+            };
+            if gone || over {
+                break;
+            }
         }
     })
+}
+
+async fn finish_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let mut books = service.books.lock().unwrap();
+    books.calls.push("finish".into());
+    if let Some((status, code)) = &books.broken {
+        return refuse(*status, code);
+    }
+    if login_of(&books, &id, &headers).is_none() {
+        return refuse(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    match books.finish(&id, text(&body, "code"), &body["join"]) {
+        Ok(answer) if answer["waiting"] == json!(true) => (StatusCode::ACCEPTED, axum::Json(answer)).into_response(),
+        Ok(joined) => axum::Json(joined).into_response(),
+        Err(code) => refuse(StatusCode::CONFLICT, &code),
+    }
 }
 
 async fn cancel_login(State(service): State<Service>, Path(id): Path<String>, headers: HeaderMap) -> Response {
@@ -182,8 +272,11 @@ async fn cancel_login(State(service): State<Service>, Path(id): Path<String>, he
     if login_of(&books, &id, &headers).is_none() {
         return refuse(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    // Whoever waits hears that it ended, unless they heard an account before.
+    // Whoever waits hears that it ended.
     books.logins.remove(&id);
+    for account in books.accounts.values_mut() {
+        account.waiting.retain(|_, asking| asking.login != id);
+    }
     axum::Json(json!({})).into_response()
 }
 
@@ -213,7 +306,7 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
         let date = if books.no_date { String::new() } else { now.to_rfc2822() };
         return ([("date", date)], refuse(StatusCode::UNAUTHORIZED, "expired")).into_response();
     }
-    let Some((account, caller)) = books.signed(&method, &uri, &headers, &body) else {
+    let Some((account, caller)) = books.signed(&service.url, &method, &uri, &headers, &body) else {
         return refuse(StatusCode::UNAUTHORIZED, "unauthorized");
     };
     let body: Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -244,6 +337,27 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
             books.revision += 1;
             StatusCode::NO_CONTENT.into_response()
         }
+        ("POST", ["waiting", id]) => {
+            let (allow, id) = (body["allow"] == json!(true), id.to_string());
+            let Books { accounts, logins, .. } = &mut *books;
+            let books = accounts.get_mut(&account).unwrap();
+            let open = |asking: &&mut Asking| asking.answer.is_none() && asking.listed["code"] == body["code"];
+            let Some(asking) = books.waiting.get_mut(&id).filter(open) else { return refuse(StatusCode::NOT_FOUND, "not_found") };
+            asking.answer = Some(allow);
+            books.revision += 1;
+            if let Some(login) = logins.get(&asking.login) {
+                login.say(json!({ "t": "decided" }));
+            }
+            axum::Json(json!({})).into_response()
+        }
+        ("POST", [list, id, "confirm"]) => {
+            let books = books.accounts.get_mut(&account).unwrap();
+            let list = if *list == "machines" { &mut books.machines } else { &mut books.devices };
+            let Some(entry) = list.get_mut(*id) else { return refuse(StatusCode::NOT_FOUND, "not_found") };
+            entry.as_object_mut().unwrap().remove("unconfirmed");
+            books.revision += 1;
+            axum::Json(json!({})).into_response()
+        }
         ("DELETE", ["account"]) => {
             if let Some(leaving) = &books.leaving {
                 leaving();
@@ -265,6 +379,14 @@ async fn signed(State(service): State<Service>, method: Method, uri: Uri, header
         }
         _ => refuse(StatusCode::NOT_FOUND, "not_found"),
     }
+}
+
+/// A browser opens an address on its own computer: the status, and where it is sent on to.
+pub async fn visit(address: &str) -> Result<(u16, String), reqwest::Error> {
+    let http = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let answer = http.get(address).send().await?;
+    let to = answer.headers().get("location").map(|to| to.to_str().unwrap().to_string()).unwrap_or_default();
+    Ok((answer.status().as_u16(), to))
 }
 
 /// A phone of the account, with the keys it would have.
@@ -334,6 +456,7 @@ impl Service {
             .route("/v1/logins", post(start_login))
             .route("/v1/logins/{id}", axum::routing::delete(cancel_login))
             .route("/v1/logins/{id}/wait", get(wait_login))
+            .route("/v1/logins/{id}/finish", post(finish_login))
             .route("/v1/invites/redeem", post(redeem))
             .route("/v1/{*path}", any(signed))
             .with_state(service.clone());
@@ -341,33 +464,46 @@ impl Service {
         service
     }
 
-    /// The person finishes in the browser: every open sign-in joins `account`.
-    pub fn approve(&self, account: &str) {
-        let mut books = self.books.lock().unwrap();
-        for id in books.logins.keys().cloned().collect::<Vec<_>>() {
-            if books.logins[&id].end.borrow().is_some() {
-                continue;
+    /// The person is done with GitHub, in a browser on the computer that signs in: every open sign-in hears who it was, over its
+    /// socket by link, and else from the browser. Answers with the addresses that one left for.
+    pub async fn approve(&self, account: &str) -> Vec<String> {
+        let mut back = Vec::new();
+        for (id, login) in self.books.lock().unwrap().logins.iter_mut().filter(|(_, login)| login.account.is_none()) {
+            login.account = Some(account.into());
+            match login.port {
+                Some(port) => back.push(format!("http://127.0.0.1:{port}/connect/back?login={id}&code=code-{id}")),
+                None => login.say(json!({ "t": "signed_in", "account": { "id": account, "login": "octo" }, "code": format!("code-{id}") })),
             }
-            let join = books.logins[&id].join.clone();
-            let end = match books.join(account, &join) {
-                Ok(mut joined) => {
-                    joined["t"] = json!("done");
-                    joined
-                }
-                Err(code) => json!({ "t": "failed", "code": code }),
-            };
-            books.logins[&id].end.send_replace(Some(end));
         }
+        for address in &back {
+            let _ = visit(address).await;
+        }
+        back
     }
 
-    /// Whether a daemon holds the socket its newest sign-in ends on.
-    pub fn waited_for(&self) -> bool {
-        self.books.lock().unwrap().logins.values().any(|login| login.end.borrow().is_none() && login.end.receiver_count() > 0)
+    /// Nobody vouched for this entry.
+    pub fn mark_unconfirmed(&self, id: &str) {
+        let mut books = self.books.lock().unwrap();
+        let books = books.accounts.get_mut(ACCOUNT).unwrap();
+        let entry = books.machines.get_mut(id).or_else(|| books.devices.get_mut(id)).unwrap();
+        entry["unconfirmed"] = json!(true);
+        books.revision += 1;
     }
 
+    /// Where the newest sign-in of this computer's own browser ends.
+    pub fn port(&self) -> u64 {
+        self.books.lock().unwrap().logins.values().filter_map(|login| login.port).next_back().unwrap()
+    }
+
+    /// Every sign-in by link is told to ask what was decided.
+    pub fn ring(&self) {
+        self.books.lock().unwrap().logins.values().for_each(|login| login.say(json!({ "t": "decided" })));
+    }
+
+    /// Every sign-in ends with this.
     pub fn fail_logins(&self, code: &str) {
-        for login in self.books.lock().unwrap().logins.values() {
-            login.end.send_replace(Some(json!({ "t": "failed", "code": code })));
+        for login in self.books.lock().unwrap().logins.values_mut() {
+            login.fails = Some(code.into());
         }
     }
 

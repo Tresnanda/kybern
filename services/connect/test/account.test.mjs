@@ -22,6 +22,7 @@ test('a signed call has to come from a key of the account, fresh, and for exactl
   const reuse = (method, path, body) => service.request(method, path, { body, headers: { authorization } })
   assert.equal((await reuse('GET', '/v1/directory?x=1')).code, 'unauthorized')
   assert.equal((await reuse('DELETE', '/v1/account')).code, 'unauthorized')
+  assert.equal(await codeOf({ origin: 'https://another.example' }), 'unauthorized', 'a signature for another service')
   const renaming = mac.authorization('PATCH', '/v1/self', '{"name":"a"}')
   assert.equal((await service.request('PATCH', '/v1/self', { body: '{"name":"b"}', headers: { authorization: renaming } })).code, 'unauthorized')
 
@@ -115,10 +116,9 @@ test('ten machines and thirty-two devices, and the same one may come back', asyn
   const mac = service.machine('one'), two = service.machine('two')
   await mac.signIn()
   await two.redeem(await mac.invite('machine'))
-  const third = await service.machine('three').signIn()
-  assert.deepEqual([third.t, third.code], ['failed', 'too_many_machines'])
-  assert.match(third.page.html, /You already have 2 computers/)
-  assert.equal((await two.signIn()).t, 'done')
+  assert.equal((await service.machine('three').signIn()).code, 'too_many_machines')
+  assert.equal((await service.machine('three').signInByLink()).code, 'too_many_machines')
+  assert.equal((await two.signIn()).status, 200)
   const phone = service.device()
   const invite = await mac.invite()
   await phone.redeem(invite)
@@ -211,13 +211,15 @@ test('deleting the account closes everything and leaves nothing about it stored'
   await service.lab('evict')
   assert.ok(service.storedRows('Account') > 0)
   for (const text of waiting) assert.ok(service.stored().includes(text), `${text} is stored before`)
+  const early = await service.machine('late').byLink()
 
   assert.equal((await phone.call('DELETE', '/v1/account')).status, 200)
   assert.deepEqual([await link.closed, await dialed.closed], [4003, 4003])
   assert.equal((await mac.call('GET', '/v1/directory')).code, 'unauthorized')
   await assert.rejects(mac.link())
-  // The sign-in that added the Mac knows its account until ten minutes are over.
-  await service.ring('login', service.lastLogin)
+  // A sign-in by link knows its account until it is over.
+  assert.equal((await early.finish()).code, 'expired', 'a code from before the account was deleted makes no new one')
+  await service.ring('login', early.login.login_id)
   await service.lab('evict')
   const kept = service.stored()
   for (const text of waiting) assert.equal(kept.includes(text), false, `${text} is gone`)
@@ -226,7 +228,7 @@ test('deleting the account closes everything and leaves nothing about it stored'
 
   // The same person may start again, and what the daemons kept from before counts as older.
   await service.wait(SECOND)
-  const again = await mac.signIn()
+  const { body: again } = await mac.signIn()
   assert.ok(again.directory.revision > link.directory.revision)
   assert.deepEqual(again.directory.devices, [])
 })
@@ -236,7 +238,6 @@ test('deleting works when a room cannot hear it: names and keys go at once, the 
   const mac = service.machine('My very own Mac')
   await mac.signIn()
   const link = await mac.link()
-  await service.ring('login', service.lastLogin)
   await service.set({ deaf: true })
   assert.equal((await mac.call('DELETE', '/v1/account')).status, 200)
   await service.lab('evict')

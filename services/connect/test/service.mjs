@@ -163,25 +163,37 @@ export class Member {
     }
   }
 
-  async startLogin(changes) {
-    const { body } = await this.service.request('POST', '/v1/logins', { body: this.join(changes) })
-    this.service.lastLogin = body.login_id
-    return body
+  /** `way` is the one of the app on the same device unless it says `link`. */
+  async startLogin(way = this.kind === 'machine' ? 'desktop' : 'phone', changes) {
+    const body = { name: this.name, way, ...way === 'desktop' && { port: PORT }, ...changes }
+    return (await this.service.request('POST', '/v1/logins', { body })).body
   }
   waitLogin = ({ login_id, secret }) => this.service.connect(`/v1/logins/${login_id}/wait`, [], { authorization: `Bearer ${secret}` })
-
-  /** The whole way a person takes. Answers with what the one who waits is told, and the last page. */
-  async signIn(user = this.service.github.user) {
-    this.service.github.user = user
-    const login = await this.startLogin()
-    const waiting = await this.waitLogin(login)
-    const browser = new Browser(this.service)
-    await browser.open(login.url)
-    const page = await browser.press()
-    const answer = await waiting.next()
-    if (answer.t === 'done') this.account = answer.account.id
-    return { ...answer, page }
+  async finish({ login_id, secret }, code, changes) {
+    const answer = await this.service.request('POST', `/v1/logins/${login_id}/finish`, {
+      body: { code, join: this.join(changes) }, headers: { authorization: `Bearer ${secret}` },
+    })
+    if (answer.status === 200) this.account = answer.body.account.id
+    return answer
   }
+  cancel = ({ login_id, secret }) => this.service.request('DELETE', `/v1/logins/${login_id}`, { headers: { authorization: `Bearer ${secret}` } })
+
+  /** The whole way a person takes with the app on the same device. */
+  async signIn(user) {
+    const login = await this.startLogin()
+    const { back } = await new Browser(this.service).approve(login.url, user)
+    return this.finish(login, back.searchParams.get('code'))
+  }
+  /** By link as far as GitHub: the code went to whoever started it, and nothing else happened. */
+  async byLink(user) {
+    const login = await this.startLogin('link')
+    const socket = await this.waitLogin(login)
+    const page = await new Browser(this.service).approve(login.url, user)
+    const said = await socket.next()
+    return { login, socket, page, said, finish: changes => this.finish(login, said.code, changes) }
+  }
+  /** By link, and the person said yes at once. */
+  signInByLink = async user => (await this.byLink(user)).finish()
   async redeem(invite, changes) {
     const answer = await this.service.request('POST', '/v1/invites/redeem', { body: { invite, join: this.join(changes) } })
     if (answer.status === 200) this.account = answer.body.account.id
@@ -189,10 +201,10 @@ export class Member {
   }
   invite = async (kind = 'device') => (await this.call('POST', '/v1/invites', { for: kind })).body.invite
 
-  authorization(method, path, text = '', { at = this.service.now, account = this.account, id = this.id } = {}) {
+  authorization(method, path, text = '', { at = this.service.now, account = this.account, id = this.id, origin = this.service.url } = {}) {
     const seconds = Math.floor(at / 1000)
     const hash = createHash('sha256').update(text).digest('hex')
-    const signature = this.sign(`kybern-connect-api-v1\0${method}\n${path}\n${seconds}\n${hash}`).toString('base64url')
+    const signature = this.sign(`kybern-connect-api-v1\0${origin}\n${method}\n${path}\n${seconds}\n${hash}`).toString('base64url')
     return `Kybern1 ${account}.${id}.${seconds}.${signature}`
   }
   call(method, path, body, options) {
@@ -214,7 +226,13 @@ export class Member {
   room = () => `${this.account}/${this.id}`
 }
 
-/** As much of a browser as the sign-in needs: cookies, redirects, and the Origin it adds to a button's request. */
+/** Where the app of a computer would listen. Nothing does here. */
+export const PORT = 49_152
+
+/**
+ * As much of a browser as the sign-in needs: cookies, redirects, and the Origin it adds to a button's request. Where a
+ * sign-in leaves for the app it stops, and `back` is the address the app gets.
+ */
 export class Browser {
   cookies = new Map()
   constructor(service) {
@@ -228,12 +246,21 @@ export class Browser {
       this.cookies.set(name, value)
     }
     const location = response.headers.get('location')
-    if (location) return this.go('GET', new URL(location, url).href)
+    const to = location && new URL(location, url)
+    if (to && /^(\/c|\/connect)\/back$/.test(to.pathname)) return { back: to }
+    if (to) return this.go('GET', to.href)
     return { status: response.status, headers: response.headers, url, html: await response.text() }
   }
+  /** The app's own page, which leads on to one of the service. */
+  visit = url => this.go('GET', url)
   async open(url) {
     this.page = await this.go('GET', url)
     return this.page
+  }
+  async approve(url, user = this.service.github.user) {
+    this.service.github.user = user
+    await this.open(url)
+    return this.press()
   }
   press(headers = { origin: this.service.url, 'sec-fetch-site': 'same-origin' }) {
     const action = this.page.html.match(/<form method="post" action="([^"]+)"/)?.[1]

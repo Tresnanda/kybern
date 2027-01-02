@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::{ConnectError, Ticket, directory};
 use crate::network::MachineKeys;
@@ -75,7 +76,7 @@ fn token(text: String) -> Option<String> {
 pub struct Join {
     kind: &'static str,
     id: String,
-    name: String,
+    pub name: String,
     os: &'static str,
     signing_key: String,
     connect_key: String,
@@ -125,9 +126,61 @@ pub struct Joined {
     pub directory: Value,
 }
 
-pub enum LoginEnd {
-    Done(Joined),
+/// How a sign-in goes on once GitHub knows who is at the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// The browser on this computer brings the code to this port.
+    Desktop { port: u16 },
+    /// The browser may be anywhere, and the code comes over the sign-in's socket.
+    Link,
+}
+
+/// What the socket of a sign-in by link says.
+pub enum Said {
+    /// Nothing is added yet: the code goes back with the yes of the person here.
+    SignedIn {
+        account: Value,
+        code: String,
+    },
+    /// Somebody allowed or refused this computer.
+    Decided,
     Failed(ConnectError),
+}
+
+pub enum Finished {
+    Joined(Joined),
+    /// A computer of the account has to allow this one first.
+    Waiting {
+        code: String,
+        machines: Vec<String>,
+    },
+}
+
+/// The socket of a sign-in by link.
+pub struct LoginSocket(WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>);
+
+impl LoginSocket {
+    /// `offline` once the socket is over.
+    pub async fn next(&mut self) -> Result<Said> {
+        while let Some(Ok(message)) = self.0.next().await {
+            let Message::Text(text) = message else { continue };
+            let Ok(mut value) = serde_json::from_str::<Value>(&text) else { return Err(unexpected("news of a sign-in")) };
+            match value.get("t").and_then(Value::as_str) {
+                Some("signed_in") => {
+                    let code =
+                        value["code"].as_str().and_then(|code| token(code.to_string())).ok_or_else(|| unexpected("a sign-in's code"))?;
+                    return Ok(Said::SignedIn { account: value["account"].take(), code });
+                }
+                Some("decided") => return Ok(Said::Decided),
+                Some("failed") => {
+                    let code = error_code(&json!({ "error": value })).unwrap_or_else(|| "unexpected_answer".into());
+                    return Ok(Said::Failed(ConnectError::new(code)));
+                }
+                _ => {}
+            }
+        }
+        Err(ConnectError::offline())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -222,7 +275,8 @@ impl Api {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
-        let message = [SIGNATURE_DOMAIN, format!("{method}\n{path}\n{seconds}\n{hash}").as_bytes()].concat();
+        let origin = url.origin().ascii_serialization();
+        let message = [SIGNATURE_DOMAIN, format!("{origin}\n{method}\n{path}\n{seconds}\n{hash}").as_bytes()].concat();
         let signature = URL_SAFE_NO_PAD.encode(caller.keys.sign(&message));
         let mut request = self
             .http
@@ -236,7 +290,7 @@ impl Api {
 
     // ---- signing in ----
 
-    pub async fn login(&self, base: &str, join: &Join) -> Result<Login> {
+    pub async fn login(&self, base: &str, name: &str, way: Way) -> Result<Login> {
         #[derive(Deserialize)]
         struct Answer {
             login_id: String,
@@ -245,10 +299,14 @@ impl Api {
             code: String,
             expires_at: DateTime<Utc>,
         }
-        let answer: Answer = read(self.send(self.http.post(format!("{base}/v1/logins")).json(join)).await?)?;
+        let body = match way {
+            Way::Desktop { port } => json!({ "name": name, "way": "desktop", "port": port }),
+            Way::Link => json!({ "name": name, "way": "link" }),
+        };
+        let answer: Answer = read(self.send(self.http.post(format!("{base}/v1/logins")).json(&body)).await?)?;
         let wrong = || unexpected("a sign-in");
         Ok(Login {
-            id: directory::valid_id(&answer.login_id).then_some(answer.login_id).ok_or_else(wrong)?,
+            id: token(answer.login_id).filter(|id| !id.contains(['/', '.', '=', '+', ':'])).ok_or_else(wrong)?,
             secret: token(answer.secret).ok_or_else(wrong)?,
             url: own_url(&answer.url, base, false).ok_or_else(wrong)?,
             code: login_code(&answer.code).then_some(answer.code).ok_or_else(wrong)?,
@@ -256,37 +314,42 @@ impl Api {
         })
     }
 
-    /// Wait on one socket until the browser is done. `offline` when the socket ended before that.
-    pub async fn wait(&self, base: &str, login: &Login) -> Result<LoginEnd> {
+    /// Listen for what happens to a sign-in by link.
+    pub async fn wait(&self, base: &str, login: &Login) -> Result<LoginSocket> {
         let address = format!("{}/v1/logins/{}/wait", base.replacen("http", "ws", 1), login.id);
         let mut request = address.into_client_request().map_err(|_| unexpected("an address that isn't one"))?;
         let bearer = format!("Bearer {}", login.secret).parse().map_err(|_| unexpected("a sign-in"))?;
         request.headers_mut().insert("authorization", bearer);
         let limits = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MAX_ANSWER)).max_frame_size(Some(MAX_ANSWER));
         let connecting = tokio_tungstenite::connect_async_with_config(request, Some(limits), true);
-        let mut socket = match tokio::time::timeout(CALL_TIMEOUT, connecting).await {
-            Ok(Ok((socket, _))) => socket,
+        match tokio::time::timeout(CALL_TIMEOUT, connecting).await {
+            Ok(Ok((socket, _))) => Ok(LoginSocket(socket)),
             Ok(Err(tungstenite::Error::Http(response))) => {
                 let body = response.body().as_deref().and_then(|body| serde_json::from_slice(body).ok()).unwrap_or(Value::Null);
-                return Err(error_code(&body).map(ConnectError::new).unwrap_or_else(ConnectError::offline));
+                Err(error_code(&body).map(ConnectError::new).unwrap_or_else(ConnectError::offline))
             }
-            _ => return Err(ConnectError::offline()),
-        };
-        while let Some(Ok(message)) = socket.next().await {
-            let Message::Text(text) = message else { continue };
-            let Ok(value) = serde_json::from_str::<Value>(&text) else { return Err(unexpected("a sign-in's end")) };
-            let end = match value.get("t").and_then(Value::as_str) {
-                Some("done") => LoginEnd::Done(read(value)?),
-                Some("failed") => {
-                    let code = error_code(&json!({ "error": value })).unwrap_or_else(|| "unexpected_answer".into());
-                    LoginEnd::Failed(ConnectError::new(code))
-                }
-                _ => continue,
-            };
-            let _ = socket.close(None).await;
-            return Ok(end);
+            _ => Err(ConnectError::offline()),
         }
-        Err(ConnectError::offline())
+    }
+
+    /// Join with the code GitHub's answer made. It may be asked again with the same one.
+    pub async fn finish(&self, base: &str, login: &Login, code: &str, join: &Join) -> Result<Finished> {
+        #[derive(Deserialize)]
+        struct Waiting {
+            code: String,
+            machines: Vec<String>,
+        }
+        let request = self.http.post(format!("{base}/v1/logins/{}/finish", login.id)).bearer_auth(&login.secret);
+        let body = self.send(request.json(&json!({ "code": code, "join": join }))).await?;
+        if body.get("waiting") != Some(&json!(true)) {
+            return read(body).map(Finished::Joined);
+        }
+        let Waiting { code, machines } = read(body)?;
+        if code.len() != 4 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(unexpected("a code to compare"));
+        }
+        let machines = machines.iter().take(32).map(|name| directory::clean_name(name, "Computer")).collect();
+        Ok(Finished::Waiting { code, machines })
     }
 
     pub async fn cancel_login(&self, base: &str, login: &Login) -> Result<()> {
@@ -343,6 +406,17 @@ impl Api {
     /// Take a machine (`machines`) or a device (`devices`) off the account.
     pub async fn remove(&self, caller: &Caller<'_>, list: &str, id: &str) -> Result<()> {
         self.signed(caller, Method::DELETE, &format!("/v1/{list}/{id}"), None).await.map(|_| ())
+    }
+
+    /// Answer for a computer that waits to be added.
+    pub async fn decide(&self, caller: &Caller<'_>, id: &str, code: &str, allow: bool) -> Result<()> {
+        let body = json!({ "code": code, "allow": allow });
+        self.signed(caller, Method::POST, &format!("/v1/waiting/{id}"), Some(body)).await.map(|_| ())
+    }
+
+    /// Somebody allowed an entry of `list` here that nobody had vouched for: the other computers needn't ask about it.
+    pub async fn confirm(&self, caller: &Caller<'_>, list: &str, id: &str) -> Result<()> {
+        self.signed(caller, Method::POST, &format!("/v1/{list}/{id}/confirm"), None).await.map(|_| ())
     }
 
     pub async fn delete_account(&self, caller: &Caller<'_>) -> Result<()> {

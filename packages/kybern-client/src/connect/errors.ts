@@ -5,7 +5,7 @@ import type { Problem, ProblemKind } from "../types.ts";
 export type ConnectErrorCode =
   // The service's (docs/design/connect.md, "Service API").
   | "bad_request" | "unauthorized" | "not_found" | "expired" | "used" | "id_taken" | "too_many_machines" | "too_many_devices"
-  | "sign_up_off" | "relay_off" | "person_limit" | "service_limit" | "rate_limited" | "unavailable"
+  | "sign_up_off" | "relay_off" | "person_limit" | "service_limit" | "rate_limited" | "unavailable" | "too_many_waiting"
   // This side's.
   /** The service did not answer, or not in a way that makes sense. */
   | "offline"

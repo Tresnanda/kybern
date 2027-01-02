@@ -410,12 +410,19 @@ export class TestWorld {
     const error = (code, status = 400) => ({ status, body: json({ error: { code } }) });
     const data = body.length ? JSON.parse(body.toString()) : undefined;
     if (request.url === "/v1/logins") {
-      const login = { login_id: `login-${this.next++}`, secret: toHex(randomBytes(8)), url: `${this.base}/login/x`, code: "ABCD-EFGH", expires_at: new Date(this.clock.now() + 600_000).toISOString(), join: data };
-      this.logins.set(login.login_id, { ...login, sockets: new Set() });
-      const { join: _, ...answer } = login;
-      return ok(answer);
+      const login = { login_id: `login-${this.next++}`, secret: toHex(randomBytes(8)), url: `${this.base}/login/x`, code: "ABCD-EFGH", expires_at: new Date(this.clock.now() + 600_000).toISOString() };
+      this.logins.set(login.login_id, { ...login, asked: data });
+      return ok(login);
     }
-    if (request.method === "DELETE" && request.url.startsWith("/v1/logins/")) return ok({});
+    const finishing = /^\/v1\/logins\/([^/]+)\/finish$/.exec(request.url);
+    if (finishing) {
+      const login = this.logins.get(finishing[1]);
+      if (request.headers.authorization !== `Bearer ${login?.secret}`) return error("unauthorized", 401);
+      if (this.refuseLogin) return error(this.refuseLogin, 409);
+      if (!login.made || data.code !== login.made) return error("bad_request");
+      const refused = this.join(data.join);
+      return refused ? error(refused, 409) : ok({ account: this.account.account, directory: this.directory() });
+    }
     if (request.url === "/v1/invites/redeem") {
       if (!this.invites.delete(data.invite)) return error("used", 409);
       const refused = this.join(data.join);
@@ -456,13 +463,14 @@ export class TestWorld {
     const match = /^Kybern1 (\d+)\.(.+)\.(\d+)\.([\w-]+)$/.exec(request.headers.authorization ?? "");
     const device = match && this.account.devices.find((each) => each.id === match[2]);
     if (!device || match[1] !== this.account.account.id || Math.abs(this.clock.now() / 1000 - Number(match[3])) > 60) return undefined;
-    const message = utf8(`kybern-connect-api-v1\0${request.method}\n${request.url}\n${match[3]}\n${createHash("sha256").update(body).digest("hex")}`);
+    const message = utf8(`kybern-connect-api-v1\0${this.base}\n${request.method}\n${request.url}\n${match[3]}\n${createHash("sha256").update(body).digest("hex")}`);
     return crypto.verify(fromBase64Url(match[4]), message, fromBase64(device.signing_key)) ? device.id : undefined;
   }
-  finishLogin(id, answer) {
+  /** The person is done with GitHub: the link the browser opens the app with. */
+  browserBack(id = [...this.logins.keys()].at(-1)) {
     const login = this.logins.get(id);
-    login.done = answer ?? (this.join(login.join) ? { t: "failed", code: "id_taken" } : { t: "done", account: this.account.account, directory: this.directory() });
-    for (const socket of login.sockets) socket.send(json(login.done));
+    login.made ??= `code.${this.next++}`;
+    return `${this.base}/c/back?login=${id}&code=${login.made}`;
   }
   remove(kind, id) {
     const list = kind === "machine" ? "machines" : "devices";
@@ -479,16 +487,6 @@ export class TestWorld {
   }
   upgrade(request, socket) {
     const protocols = (request.headers["sec-websocket-protocol"] ?? "").split(/,\s*/);
-    const wait = /^\/v1\/logins\/([^/]+)\/wait$/.exec(request.url);
-    if (wait) {
-      const login = this.logins.get(wait[1]);
-      if (request.headers.authorization !== `Bearer ${login?.secret}`) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
-      const ws = accept(request, socket, protocols[0]);
-      login.sockets.add(ws);
-      ws.onclose = () => login.sockets.delete(ws);
-      if (login.done) ws.send(json(login.done));
-      return;
-    }
     const ticket = this.tickets.get(protocols[1]?.replace("ticket.", ""));
     if (request.url !== "/v1/relay" || protocols[0] !== "kybern.connect.v1" || !ticket) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     this.tickets.delete(protocols[1].replace("ticket.", ""));

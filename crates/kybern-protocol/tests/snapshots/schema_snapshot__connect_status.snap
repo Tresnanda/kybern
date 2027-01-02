@@ -124,7 +124,7 @@ expression: schema_for!(ConnectStatus)
       ]
     },
     "ConnectSignIn": {
-      "description": "A sign-in that waits for the browser, on this computer or any other.",
+      "description": "A sign-in under way. It waits for the browser; by link, then for `signed_in` to be answered, and then maybe for `allow`.",
       "type": "object",
       "properties": {
         "url": {
@@ -137,12 +137,59 @@ expression: schema_for!(ConnectStatus)
         "expires_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "by_link": {
+          "description": "The browser may be on any computer. Otherwise it has to be on this one.",
+          "type": "boolean"
+        },
+        "signed_in": {
+          "description": "Who signed in, by link. Ask whether that is them and send `connect.sign_in.answer`: anybody can open a link.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectAccount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allow": {
+          "description": "After the yes: a computer that is on the account already has to allow this one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConnectAllow"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "url",
         "code",
         "expires_at"
+      ]
+    },
+    "ConnectAllow": {
+      "description": "What it takes for this computer to be added to an account that has one.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Four digits; the computer that can allow it shows the same.",
+          "type": "string"
+        },
+        "machines": {
+          "description": "What the computers are called that can.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "code",
+        "machines"
       ]
     },
     "ConnectMachine": {
@@ -169,6 +216,10 @@ expression: schema_for!(ConnectStatus)
         },
         "member": {
           "description": "It is a member of this machine's network too.",
+          "type": "boolean"
+        },
+        "unconfirmed": {
+          "description": "It came by link and no computer has allowed it yet: until one does, the others let it wait.",
           "type": "boolean"
         }
       },
@@ -212,9 +263,12 @@ expression: schema_for!(ConnectStatus)
       ]
     },
     "ConnectWaiting": {
-      "description": "A device that waits until someone allows it (`connect.decide`).",
+      "description": "A device or computer that waits until someone allows it (`connect.decide`).",
       "type": "object",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/ConnectWaitingKind"
+        },
         "device_id": {
           "type": "string"
         },
@@ -225,7 +279,7 @@ expression: schema_for!(ConnectStatus)
           "type": "string"
         },
         "code": {
-          "description": "Four digits; the device shows the same.",
+          "description": "Four digits; it shows the same.",
           "type": "string"
         },
         "asked_at": {
@@ -234,11 +288,27 @@ expression: schema_for!(ConnectStatus)
         }
       },
       "required": [
+        "kind",
         "device_id",
         "name",
         "os",
         "code",
         "asked_at"
+      ]
+    },
+    "ConnectWaitingKind": {
+      "description": "What somebody waits for.",
+      "oneOf": [
+        {
+          "description": "A device or computer of the account that wants to use this computer.",
+          "type": "string",
+          "const": "connect"
+        },
+        {
+          "description": "A computer that wants to be added to the account.",
+          "type": "string",
+          "const": "join"
+        }
       ]
     },
     "ConnectJoined": {

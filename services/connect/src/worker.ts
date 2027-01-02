@@ -1,13 +1,13 @@
-import type { Done, Op, Ticket } from './account.ts'
+import { WAITING_FOR, type Done, type Op, type Ticket } from './account.ts'
 import { clock, iso } from './clock.ts'
 import {
-  base64url, decode, isLoginSecret, loginSecret, mintInvite, mintLogin, random, readInvite, readJoin, readLogin, seal, sha256url,
-  signedText, unseal,
+  base64url, decode, isLoginSecret, loginCode, loginSecret, mintInvite, mintLogin, random, readInvite, readJoin, readLogin, seal,
+  sha256url, signedText, type SignIn, unseal,
 } from './crypto.ts'
 import { accountOf, type Env, limits, loginOf, relayOn, roomOf, signInReady, signUpOn } from './env.ts'
 import { authorizeUrl, githubOrigin, whoIs } from './github.ts'
-import { addedPage, appPage, cancelledPage, confirmPage, finishedPage, githubPage, problemPage } from './pages.ts'
-import { answer, cleanName, close, isId, Refusal, refuse, type Kind } from './wire.ts'
+import { answerPage, appPage, backPage, cancelledPage, confirmPage, donePage, finishedPage, githubPage, problemPage } from './pages.ts'
+import { answer, cleanName, close, isCode, isId, Refusal, refuse } from './wire.ts'
 
 export { Account } from './account.ts'
 export { Login } from './login.ts'
@@ -17,11 +17,14 @@ export { Room } from './room.ts'
 const SIGN_IN_FOR = 10 * 60_000
 const INVITE_FOR = 5 * 60_000
 const TICKET_FOR = 60_000
+/** Where the browser leaves for the app, on the service for a phone and on loopback for a computer. */
+const PHONE_BACK = '/c/back'
+const DESKTOP_BACK = '/connect/back'
 const SKEW = 60_000
 const LONGEST_BODY = 8_192
 const PROTOCOL = 'kybern.connect.v1'
 const COOKIE = '__Host-kybern-sign-in'
-/** Lets Android open `/c` in the app at once: the app and the certificate its releases are signed with. */
+/** Lets Android open `/c` and `/c/back` in the app at once: the app and the certificate its releases are signed with. */
 const ANDROID_APP = [{
   relation: ['delegate_permission/common.handle_all_urls'],
   target: {
@@ -33,7 +36,9 @@ const ANDROID_APP = [{
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url)
-    if (request.method === 'GET' && pathname === '/c') return appPage(/iPhone|iPad|iPod/.test(request.headers.get('user-agent') ?? ''))
+    const agent = request.headers.get('user-agent') ?? ''
+    if (request.method === 'GET' && pathname === '/c') return appPage(/iPhone|iPad|iPod/.test(agent))
+    if (request.method === 'GET' && pathname === PHONE_BACK) return phoneBack(new URL(request.url), env, /Android/.test(agent))
     if (request.method === 'GET' && pathname === '/.well-known/assetlinks.json') return Response.json(ANDROID_APP)
     const pages = pathname.startsWith('/login/')
     try {
@@ -59,8 +64,8 @@ async function api(request: Request, env: Env): Promise<Response> {
   await limit(env.RATE_ADDRESS, address(request))
 
   if (call === 'POST /v1/logins') return startLogin(request, env, url.origin)
-  const login = url.pathname.match(/^\/v1\/logins\/([\w-]+)(\/wait)?$/)
-  if (login) return waitOrCancel(request, env, login[1]!, !!login[2])
+  const [, login, what] = url.pathname.match(/^\/v1\/logins\/([\w-]+)(\/wait|\/finish)?$/) ?? []
+  if (login) return startersCall(`${request.method} ${what ?? ''}`, request, env, login)
   if (call === 'POST /v1/invites/redeem') return redeem(request, env)
   return signed(request, env, url)
 }
@@ -76,34 +81,52 @@ function meta(env: Env): Response {
 async function startLogin(request: Request, env: Env, origin: string): Promise<Response> {
   if (!signInReady(env)) throw new Refusal('sign_up_off')
   await limit(env.RATE_SIGN_IN, address(request))
-  const join = await readJoin(await json(request))
-  if (!join) throw new Refusal('bad_request')
+  const { name: given, way, port = 0 } = await json(request)
+  const name = cleanName(given)
+  if (!name || (way !== 'phone' && way !== 'desktop' && way !== 'link')) throw new Refusal('bad_request')
+  // The address to return to is made here from the port alone.
+  if (way === 'desktop' ? !Number.isInteger(port) || (port as number) < 1024 || (port as number) > 65_535 : port !== 0) throw new Refusal('bad_request')
   const expires = clock.now() + SIGN_IN_FOR
-  const id = await mintLogin(env.TICKET_KEY!, expires)
-  const code = compareCode()
-  await loginOf(env, id).start(join, code, expires)
+  const id = await mintLogin(env.TICKET_KEY!, { way, name, port: port as number, expires })
   return answer({
-    login_id: id, secret: await loginSecret(env.TICKET_KEY!, id), url: `${origin}/login/${id}`, code, expires_at: iso(expires),
+    login_id: id, secret: await loginSecret(env.TICKET_KEY!, id), url: `${origin}/login/${id}`, code: await loginCode(env.TICKET_KEY!, id),
+    expires_at: iso(expires),
   })
 }
 
-/** Forty random bits, without letters that look alike. */
-function compareCode(): string {
-  const letters = [...random(8)].map(byte => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[byte % 32])
-  return `${letters.slice(0, 4).join('')}-${letters.slice(4).join('')}`
-}
+/** Made when GitHub answered: who signed in, for the sign-in `l`. Worth nothing without that one's secret. */
+type Code = { l: string; a: string; n: string; at: number; e: number }
 
-async function waitOrCancel(request: Request, env: Env, id: string, wait: boolean): Promise<Response> {
-  if (request.method !== (wait ? 'GET' : 'DELETE')) throw new Refusal('not_found')
+/** What whoever started a sign-in may ask of it. */
+async function startersCall(call: string, request: Request, env: Env, id: string): Promise<Response> {
   const secret = request.headers.get('authorization')?.match(/^Bearer ([\w-]+)$/)?.[1] ?? protocol(request, 'secret')
   if (!env.TICKET_KEY || !secret || !await isLoginSecret(env.TICKET_KEY, id, secret)) throw new Refusal('unauthorized')
-  if (!await liveLogin(env, id)) throw new Refusal('expired')
-  if (!wait) {
-    await loginOf(env, id).cancel()
-    return answer({})
+  const login = await readLogin(env.TICKET_KEY, id)
+  const link = login?.way === 'link'
+  if (!login || lastsUntil(login) <= clock.now()) throw new Refusal('expired')
+  switch (call) {
+    case 'GET /wait':
+      if (!link) throw new Refusal('bad_request')
+      needSocket(request)
+      return agreed(request, await loginOf(env, id).fetch(request))
+    case 'DELETE ':
+      if (link) await loginOf(env, id).cancel()
+      return answer({})
+    case 'POST /finish': {
+      const body = await json(request)
+      const code = typeof body.code === 'string' ? await unseal<Code>(env.TICKET_KEY, 'code', body.code) : undefined
+      if (code === 'expired') throw new Refusal('expired')
+      const join = await readJoin(body.join)
+      // What joins is what the page showed.
+      if (code?.l !== login.nonce || join?.kind !== login.kind || join.name !== login.name) throw new Refusal('bad_request')
+      const by = {
+        nonce: login.nonce, login: loginOf(env, id).id.toString(), link, at: code.at, until: code.e, fresh: login.expires > clock.now(),
+      }
+      const finished = ok(await accountOf(env, code.a).finish({ id: code.a, login: code.n }, by, join, signUpOn(env)))
+      return answer(finished, 'waiting' in finished ? 202 : 200)
+    }
   }
-  needSocket(request)
-  return agreed(request, await loginOf(env, id).fetch(request))
+  throw new Refusal('not_found')
 }
 
 async function redeem(request: Request, env: Env): Promise<Response> {
@@ -170,11 +193,16 @@ async function operation(
       }
     }
   }
-  const [, kind, id] = call.match(/^DELETE \/v1\/(machine|device)s\/([^/]+)$/) ?? []
-  if (!kind || !id) throw new Refusal('not_found')
+  const [, method, list, id, confirm] = call.match(/^(DELETE|POST) \/v1\/(machines|devices|waiting)\/([^/]+)(\/confirm)?$/) ?? []
+  if (!id || (list === 'waiting' ? method !== 'POST' || confirm : (method === 'POST') !== !!confirm)) throw new Refusal('not_found')
   const member = part(id)
   if (!isId(member)) throw new Refusal('bad_request')
-  return { op: { do: 'remove', kind: kind as Kind, id: member } }
+  if (list === 'waiting') {
+    const { allow, code } = parse(body)
+    if (typeof allow !== 'boolean' || typeof code !== 'string') throw new Refusal('bad_request')
+    return { op: { do: 'decide', id: member, allow, code } }
+  }
+  return { op: { do: confirm ? 'confirm' : 'remove', kind: list === 'machines' ? 'machine' : 'device', id: member } }
 }
 
 // --- The relay
@@ -209,13 +237,15 @@ async function browser(request: Request, env: Env): Promise<Response> {
   await limit(env.RATE_ADDRESS, address(request))
   if (!signInReady(env)) throw new Refusal('unavailable')
   if (request.method === 'GET' && id === 'callback') return returned(url, request, env)
+  if (request.method === 'GET' && id === 'done') {
+    const problem = url.searchParams.get('problem')
+    return problem === null ? donePage() : problemPage(isCode(problem) ? problem : 'unavailable', env, 'machine')
+  }
   if (!/^[\w-]+$/.test(id)) throw new Refusal('not_found')
-  if (!await liveLogin(env, id)) throw new Refusal('expired')
+  const login = await liveLogin(env, id)
 
   if (request.method === 'GET') {
-    const shown = await loginOf(env, id).page()
-    if (!shown) throw new Refusal('expired')
-    return shown === 'finished' ? finishedPage() : confirmPage(id, shown, githubOrigin(env))
+    return confirmPage(id, login, await loginCode(env.TICKET_KEY!, id), [githubOrigin(env), ...login.way === 'desktop' ? [loopback(login)] : []])
   }
   if (request.method !== 'POST') throw new Refusal('not_found')
 
@@ -243,20 +273,41 @@ async function returned(url: URL, request: Request, env: Env): Promise<Response>
   if (state === 'expired') throw new Refusal('expired')
   const verifier = request.headers.get('cookie')?.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]{43})(?:;|$)`))?.[1]
   if (!state || !verifier || await sha256url(verifier) !== state.c) throw new Refusal('bad_request')
-  if (!await liveLogin(env, state.l)) throw new Refusal('expired')
+  const login = await liveLogin(env, state.l)
   if (url.searchParams.has('error')) return cancelledPage(state.l)
   const code = url.searchParams.get('code')
   const person = code && await whoIs(env, `${url.origin}/login/callback`, code, verifier)
   if (!person) return githubPage(state.l)
-  const finished = await loginOf(env, state.l).finish(person)
-  return 'error' in finished ? problemPage(finished.error, env, finished.kind) : addedPage(finished.name, finished.kind)
+
+  // From here on GitHub is done, and nothing is added. The code goes to where the sign-in was started, and nowhere else.
+  const now = clock.now()
+  const made: Code = { l: login.nonce, a: person.id, n: person.login, at: now, e: lastsUntil(login) }
+  const sealed = await seal(env.TICKET_KEY!, 'code', made)
+  if (login.way === 'link') {
+    return await loginOf(env, state.l).signedIn(person, sealed, made.e) ? answerPage(login.name) : finishedPage('machine')
+  }
+  const back = new URL(login.way === 'desktop' ? `${loopback(login)}${DESKTOP_BACK}` : `${url.origin}${PHONE_BACK}`)
+  back.search = new URLSearchParams({ login: state.l, code: sealed }).toString()
+  return new Response(null, { status: 303, headers: { location: back.href, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } })
 }
 
 // --- Small things
 
-const liveLogin = async (env: Env, id: string): Promise<boolean> => {
+/** The page where the app didn't open by itself. Only what the service wrote into the address goes on to the app. */
+function phoneBack({ origin, searchParams }: URL, env: Env, android: boolean): Promise<Response> {
+  const login = searchParams.get('login') ?? '', code = searchParams.get('code') ?? ''
+  if (!/^[\w-]+$/.test(login) || !/^[\w-]+\.[\w-]+$/.test(code)) return problemPage('bad_request', env)
+  return backPage(`${origin}${PHONE_BACK}?login=${login}&code=${code}`, android)
+}
+
+const loopback = ({ port }: SignIn): string => `http://127.0.0.1:${port}`
+/** By link, a computer of the account may have to allow it after the ten minutes for the browser. */
+const lastsUntil = ({ way, expires }: SignIn): number => expires + (way === 'link' ? WAITING_FOR : 0)
+
+const liveLogin = async (env: Env, id: string): Promise<SignIn> => {
   const login = await readLogin(env.TICKET_KEY!, id)
-  return !!login && login.expires > clock.now()
+  if (!login || login.expires <= clock.now()) throw new Refusal('expired')
+  return login
 }
 
 const ok = <T extends object>(result: T): Exclude<T, { error: unknown }> => {

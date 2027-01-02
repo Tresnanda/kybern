@@ -1,11 +1,28 @@
 import { DurableObject } from 'cloudflare:workers'
 import { clock, iso, today } from './clock.ts'
-import { bytes, verify } from './crypto.ts'
-import { type Env, limits, meterOf, roomOf } from './env.ts'
-import { close, type Account as Person, type Code, type Device, type Directory, type Join, type Joined, type Kind, type Machine } from './wire.ts'
+import { bytes, fourDigits, verify } from './crypto.ts'
+import { type Env, limits, loginAt, meterOf, roomOf } from './env.ts'
+import { close, type Account as Person, type Code, type Device, type Directory, type Join, type Joined, type Kind, type Machine, type Waiting } from './wire.ts'
 
-type Member = Omit<Join, 'kind'> & { added: number }
-type Book = { id: string; login: string; revision: number; machines: Record<string, Member>; devices: Record<string, Member> }
+/** `unconfirmed`: it came by link and no computer allowed it, or one like that brought it. The others let it wait. */
+type Member = Omit<Join, 'kind'> & { added: number; unconfirmed?: true }
+/** A computer that came by link, and the answer of a computer of the account once there is one. `login`: its sign-in's object. */
+type Asking = Omit<Join, 'kind'> & { login: string; code: string; asked: number; until: number; answer?: { allow: boolean; unconfirmed: boolean } }
+type Book = {
+  id: string; login: string; revision: number; machines: Record<string, Member>; devices: Record<string, Member>
+  waiting: Record<string, Asking>
+  /** The sign-ins that were finished, each until its code has run out. */
+  used: Record<string, number>
+}
+
+/** A sign-in that is being finished: its code and its secret were right. */
+export type Finish = {
+  nonce: string; login: string; link: boolean
+  /** When GitHub answered, and when the code runs out. */
+  at: number; until: number
+  /** Its ten minutes aren't over. Later it can only hear what was decided. */
+  fresh: boolean
+}
 
 /** What changes with every connection, apart from the book so that a write stays small. */
 type Live = {
@@ -24,8 +41,11 @@ type Live = {
   invites: Record<string, { kind: Kind; by: string; until: number }>
 }
 
-/** What is left of a deleted account until its day is over, so that deleting it doesn't start the day anew. */
-type Spent = Pick<Live, 'day' | 'used' | 'opened'>
+/**
+ * What is left of a deleted account until its day is over, so that deleting it doesn't start the day anew. `deleted`: codes
+ * made before that are worth nothing.
+ */
+type Spent = Pick<Live, 'day' | 'used' | 'opened'> & { deleted: number }
 
 /** Rooms that haven't heard about a change yet, each with the revision it has to hear. */
 type Outbox = { account: string; rooms: Record<string, number>; tries: number }
@@ -38,16 +58,25 @@ export type Left = { role: 'link' | 'peer'; host: string; id: string; seq: numbe
 export type Op =
   | { do: 'directory' | 'delete_account' }
   | { do: 'rename'; name: string }
-  | { do: 'remove'; kind: Kind; id: string }
+  | { do: 'remove' | 'confirm'; kind: Kind; id: string }
+  | { do: 'decide'; id: string; code: string; allow: boolean }
   | { do: 'invite'; nonce: string; kind: Kind; until: number }
   | { do: 'ticket'; host?: string }
 export type Done = { caller: { kind: Kind; key: string }; directory?: Directory }
 type Failed = { error: Code }
+/** It is not on the account yet: a computer that is has to allow it. */
+export type Asked = { waiting: true; code: string; machines: string[]; expires_at: string }
 
 const KEEP_TELLING = 10
 const KEEP_INVITES = 32
+/** Computers that can wait to be allowed at a time, and for how long. */
+const KEEP_WAITING = 4
+export const WAITING_FOR = 10 * 60_000
 /** How long a link may be new before a peer that finds no link proves that it was lost without a word. */
 const SETTLED = 60_000
+
+/** Nobody answered yet, and somebody still may. */
+const undecided = ({ answer, until }: Asking): boolean => !answer && until > clock.now()
 
 const keysOf = (book: Book | undefined) => ({ machines: book?.machines ?? {}, devices: book?.devices ?? {} })
 
@@ -66,9 +95,9 @@ export class Account extends DurableObject<Env> {
 
     switch (op.do) {
       case 'directory':
-        return { ...done, directory: this.directory(book) }
+        return { ...done, directory: this.directory(book, me.kind === 'machine') }
       case 'ticket': {
-        if (op.host === undefined) return me.kind === 'machine' ? this.spare() ?? { ...done, directory: this.directory(book) } : { error: 'bad_request' }
+        if (op.host === undefined) return me.kind === 'machine' ? this.spare() ?? { ...done, directory: this.directory(book, true) } : { error: 'bad_request' }
         if (op.host === caller.id) return { error: 'bad_request' }
         if (!Object.hasOwn(book.machines, op.host)) return { error: 'not_found' }
         return this.spare() ?? done
@@ -99,6 +128,28 @@ export class Account extends DurableObject<Env> {
         await this.changed(book, op.kind === 'machine' ? [op.id] : [])
         return done
       }
+      case 'decide': {
+        if (me.kind !== 'machine') return { error: 'unauthorized' }
+        const asking = Object.hasOwn(book.waiting, op.id) ? book.waiting[op.id] : undefined
+        if (!asking || !undecided(asking) || asking.code !== op.code) return { error: 'not_found' }
+        asking.answer = { allow: op.allow, unconfirmed: !!me.member.unconfirmed }
+        await this.changed(book, [], false)
+        // If this gets lost, it asks by itself when its socket opens again.
+        await loginAt(this.env, asking.login).decided().catch(() => {})
+        return done
+      }
+      case 'confirm': {
+        if (me.kind !== 'machine') return { error: 'unauthorized' }
+        const known = this.member(book, op.id)
+        if (known?.kind !== op.kind) return { error: 'not_found' }
+        // Whoever isn't confirmed can't vouch for anybody, itself included.
+        if (me.member.unconfirmed) return { error: 'bad_request' }
+        if (known.member.unconfirmed) {
+          delete known.member.unconfirmed
+          await this.changed(book)
+        }
+        return done
+      }
       case 'delete_account': {
         const rooms = this.outbox()?.rooms ?? {}
         for (const host of Object.keys(book.machines)) rooms[host] = book.revision + 1
@@ -109,19 +160,73 @@ export class Account extends DurableObject<Env> {
     }
   }
 
-  /** Somebody proved to GitHub who they are. */
-  async join(person: Person, join: Join, signUp: boolean): Promise<Joined | Failed> {
+  /**
+   * Somebody proved to GitHub who they are, and whoever started the sign-in holds the proof. This is the only way in
+   * besides an invite. It can be asked again with the same code: for an answer that got lost, and for what was decided.
+   */
+  async finish(person: Person, by: Finish, join: Join, signUp: boolean): Promise<Joined | Asked | Failed> {
+    if (by.at <= (this.ctx.storage.kv.get<Spent>('spent')?.deleted ?? -1)) return { error: 'expired' }
     let book = this.book()
     if (!book) {
       if (!signUp) return { error: 'sign_up_off' }
       // Directories of a deleted account may still be on their way to its rooms; the new ones have to count as newer.
       const last = Math.max(0, ...Object.values(this.outbox()?.rooms ?? {}))
-      book = { ...person, revision: last, machines: {}, devices: {} }
+      book = { ...person, revision: last, machines: {}, devices: {}, waiting: {}, used: {} }
     }
+    const now = clock.now()
+    const refused = this.refused(book, join)
+    const asking = Object.hasOwn(book.waiting, join.id) ? book.waiting[join.id] : undefined
+
+    if ((book.used[by.nonce] ?? 0) > now) {
+      if (asking?.login !== by.login || asking.signing_key !== join.signing_key || asking.connect_key !== join.connect_key) {
+        return this.member(book, join.id)?.member.connect_key === join.connect_key && !refused ? this.joined(book) : { error: 'used' }
+      }
+      if (!asking.answer) return undecided(asking) ? this.asked(book, asking) : { error: 'expired' }
+      if (!asking.answer.allow) return { error: 'refused' }
+      if (refused) return refused
+      delete book.waiting[join.id]
+      return this.add(book, join, asking.answer.unconfirmed)
+    }
+
+    if (!by.fresh) return { error: 'expired' }
+    if (refused) return refused
     const renamed = book.login !== person.login
     book.login = person.login
-    return this.add(book, join, renamed)
+    book.used = Object.fromEntries(Object.entries(book.used).filter(([, until]) => until > now))
+    book.used[by.nonce] = by.until
+    // One that is on the account already proved that it has the key it was added with.
+    if (!by.link || this.member(book, join.id) || !Object.keys(book.machines).length) return this.add(book, join, by.link, renamed)
+
+    book.waiting = Object.fromEntries(Object.entries(book.waiting).filter(([, { until }]) => until > now))
+    const others = Object.entries(book.waiting).filter(([id, other]) => id !== join.id && undecided(other))
+    if (asking && undecided(asking) && asking.signing_key !== join.signing_key) return { error: 'id_taken' }
+    if (others.length >= KEEP_WAITING) return { error: 'too_many_waiting' }
+    const { kind: _, ...keys } = join
+    const taken = new Set(others.map(([, { code }]) => code))
+    let code
+    do code = fourDigits()
+    while (taken.has(code))
+    const waits: Asking = { ...keys, login: by.login, code, asked: now, until: now + WAITING_FOR }
+    book.waiting[join.id] = waits
+    await this.changed(book, [], false)
+    return this.asked(book, waits)
   }
+
+  /** Whoever started a sign-in by link gave up. */
+  async withdraw(login: string): Promise<void> {
+    const book = this.book()
+    const [id, asking] = Object.entries(book?.waiting ?? {}).find(([, asking]) => asking.login === login) ?? []
+    if (!book || !id || !asking) return
+    const shown = undecided(asking)
+    delete book.waiting[id]
+    if (shown) await this.changed(book, [], false)
+    else this.ctx.storage.kv.put('book', book)
+  }
+
+  private joined = (book: Book): Joined => ({ account: { id: book.id, login: book.login }, directory: this.directory(book) })
+  /** All that somebody who waits hears about the account: who can allow it. */
+  private asked = (book: Book, { code, until }: Asking): Asked =>
+    ({ waiting: true, code, machines: Object.values(book.machines).map(({ name }) => name), expires_at: iso(until) })
 
   async redeem(nonce: string, join: Join): Promise<Joined | Failed> {
     const book = this.book()
@@ -134,13 +239,7 @@ export class Account extends DurableObject<Env> {
     if (refused) return refused
     delete live.invites[nonce]
     this.save(live)
-    return this.add(book, join)
-  }
-
-  /** What a finished sign-in hands over, looked up again for a client that lost the first answer. */
-  joined(id: string): Joined | null {
-    const book = this.book()
-    return book && this.member(book, id) ? { account: { id: book.id, login: book.login }, directory: this.directory(book) } : null
+    return this.add(book, join, !!book.machines[invite.by]?.unconfirmed)
   }
 
   private refused(book: Book, join: Join): Failed | undefined {
@@ -152,38 +251,44 @@ export class Account extends DurableObject<Env> {
     return undefined
   }
 
-  private async add(book: Book, { kind, ...join }: Join, renamed = false): Promise<Joined | Failed> {
-    const refused = this.refused(book, { kind, ...join })
-    if (refused) return refused
+  /** Puts it on the account. `unconfirmed`: nobody vouches for it, which takes nothing from one that is confirmed already. */
+  private async add(book: Book, { kind, ...join }: Join, unconfirmed: boolean, renamed = false): Promise<Joined> {
     const into = kind === 'machine' ? book.machines : book.devices
     const before = Object.hasOwn(into, join.id) ? into[join.id] : undefined
-    const member: Member = { ...join, added: before?.added ?? clock.now() }
-    if (renamed || JSON.stringify(member) !== JSON.stringify(before)) {
-      into[join.id] = member
-      await this.changed(book)
-    }
-    return { account: { id: book.id, login: book.login }, directory: this.directory(book) }
+    const member: Member = { ...join, added: before?.added ?? clock.now(), ...unconfirmed && (!before || before.unconfirmed) && { unconfirmed: true } }
+    into[join.id] = member
+    if (renamed || JSON.stringify(member) !== JSON.stringify(before)) await this.changed(book)
+    // That the sign-in was used has to be kept also when nothing else is new.
+    else this.ctx.storage.kv.put('book', book)
+    return this.joined(book)
   }
 
   // --- Telling the rooms
 
-  /** Writes a changed book and tells every room. The note of who has to hear it is kept until they did. */
-  private async changed(book: Book, gone: string[] = []): Promise<void> {
+  /**
+   * Writes a changed book and tells every room. The note of who has to hear it is kept until they did; without `surely` it
+   * is only made for a room that failed, which saves four rows where a loss does no harm.
+   */
+  private async changed(book: Book, gone: string[] = [], surely = true): Promise<void> {
     book.revision = Math.max(book.revision + 1, clock.now())
     this.ctx.storage.kv.put('book', book)
     const rooms = this.outbox()?.rooms ?? {}
     for (const host of [...Object.keys(book.machines), ...gone]) rooms[host] = book.revision
-    await this.tell({ account: book.id, rooms, tries: 0 })
+    await this.tell({ account: book.id, rooms, tries: 0 }, surely)
   }
 
-  private async tell(outbox: Outbox): Promise<void> {
+  private async tell(outbox: Outbox, surely = true): Promise<void> {
     const rooms = Object.entries(outbox.rooms)
     if (!rooms.length) return
-    this.ctx.storage.kv.put('outbox', outbox)
-    await this.ctx.storage.setAlarm(Date.now() + 30_000 * 2 ** outbox.tries)
+    const noted = surely || !!this.outbox()
+    const note = async (outbox: Outbox) => {
+      this.ctx.storage.kv.put('outbox', outbox)
+      await this.ctx.storage.setAlarm(Date.now() + 30_000 * 2 ** outbox.tries)
+    }
+    if (noted) await note(outbox)
     const book = this.book()
     const directory: Directory = book
-      ? this.directory(book)
+      ? this.directory(book, true)
       : { revision: Math.max(...Object.values(outbox.rooms)), account: { id: outbox.account, login: '' }, machines: [], devices: [] }
     const heard = await Promise.all(rooms.map(async ([host]) => {
       try {
@@ -193,14 +298,18 @@ export class Account extends DurableObject<Env> {
       }
     }))
 
-    const left = this.outbox()
+    // A note made meanwhile names every room with something newer.
+    const left = this.outbox() ?? (noted ? undefined : outbox)
     if (!left) return
     for (const room of heard) {
       if (room && (left.rooms[room.host] ?? Infinity) <= directory.revision) delete left.rooms[room.host]
       if (room && !room.linked) this.unlinked(room.host)
     }
     if (Object.keys(left.rooms).length) {
-      this.ctx.storage.kv.put('outbox', left)
+      if (left === outbox) await note(left)
+      else this.ctx.storage.kv.put('outbox', left)
+    } else if (left === outbox) {
+      // Everybody heard it, and there is no note to take away.
     } else if (this.book()) {
       this.ctx.storage.kv.delete('outbox')
       await this.ctx.storage.deleteAlarm()
@@ -218,14 +327,17 @@ export class Account extends DurableObject<Env> {
     else await this.wipe()
   }
 
-  /** Deletes everything but the day's two counts, and those at midnight. */
+  /** Deletes everything but the day's two counts and the time, and those at midnight, or later if a code may still be out. */
   private async wipe(): Promise<void> {
     const { day, used, opened } = this.live()
+    const now = clock.now()
+    const deleted = this.book() ? now : this.ctx.storage.kv.get<Spent>('spent')?.deleted ?? now
+    const until = Math.max(used || opened ? (day + 1) * 86_400_000 : 0, deleted + 2 * WAITING_FOR)
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
-    if (!used && !opened) return
-    this.ctx.storage.kv.put<Spent>('spent', { day, used, opened })
-    await this.ctx.storage.setAlarm(Date.now() + (day + 1) * 86_400_000 - clock.now())
+    if (until <= now) return
+    this.ctx.storage.kv.put<Spent>('spent', { day, used, opened, deleted })
+    await this.ctx.storage.setAlarm(Date.now() + until - now)
   }
 
   // --- Connections. Only rooms call these.
@@ -250,7 +362,7 @@ export class Account extends DurableObject<Env> {
     if (ticket.r === 'link') live.links[ticket.h] = { seq, at: now }
     else if (!linked && now - (live.links[ticket.h]?.at ?? now) > SETTLED) delete live.links[ticket.h]
     this.save(live)
-    return { seq, revision: book.revision, ...ticket.r === 'link' && { directory: this.directory(book) } }
+    return { seq, revision: book.revision, ...ticket.r === 'link' && { directory: this.directory(book, true) } }
   }
 
   /**
@@ -337,16 +449,23 @@ export class Account extends DurableObject<Env> {
     return machine ? { kind: 'machine', member: machine } : device && { kind: 'device', member: device }
   }
 
-  private directory(book: Book): Directory {
+  /** `waiting` is for computers, which can allow somebody. */
+  private directory(book: Book, forMachine = false): Directory {
     const { links, seen } = this.live()
-    const known = ({ id, name, os, signing_key, connect_key, added }: Member): Device => ({
+    const known = ({ id, name, os, signing_key, connect_key, added, unconfirmed }: Member): Device => ({
       id, name, os, signing_key, connect_key, added_at: iso(added), last_active_at: iso(links[id] ? clock.now() : seen[id] ?? added),
+      ...unconfirmed && { unconfirmed },
     })
+    const waiting = forMachine ? Object.values(book.waiting).filter(undecided) : []
     return {
       revision: book.revision,
       account: { id: book.id, login: book.login },
       machines: Object.values(book.machines).map((machine): Machine => ({ ...known(machine), cert: machine.cert ?? '', online: !!links[machine.id] })),
       devices: Object.values(book.devices).map(known),
+      ...waiting.length && {
+        waiting: waiting.map(({ id, name, os, signing_key, connect_key, code, asked, until }): Waiting =>
+          ({ id, name, os, signing_key, connect_key, code, asked_at: iso(asked), expires_at: iso(until) })),
+      },
     }
   }
 }

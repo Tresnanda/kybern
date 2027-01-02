@@ -61,6 +61,32 @@ pub struct Entry {
     /// A machine listed with a key that isn't the one it is known by, or with a Connect key that it didn't sign.
     #[serde(default)]
     pub key_changed: bool,
+    /// It came by link and no computer of the account allowed it yet, or one like that brought it.
+    #[serde(default)]
+    pub unconfirmed: bool,
+}
+
+/// A computer that waits to be added to the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    pub code: String,
+    pub asked_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    signing_key: [u8; 32],
+    connect_key: [u8; 32],
+}
+
+impl Asking {
+    /// Whether `entry` has the keys that somebody said yes to, and not others under the same id.
+    pub fn is(&self, entry: &Entry) -> bool {
+        entry.kind == PeerKind::Machine
+            && entry.id == self.id
+            && key(&entry.signing_key) == Some(self.signing_key)
+            && entry.connect_key() == Some(self.connect_key)
+    }
 }
 
 impl Entry {
@@ -152,6 +178,40 @@ struct Listed {
     last_active_at: DateTime<Utc>,
     #[serde(default)]
     online: bool,
+    #[serde(default)]
+    unconfirmed: bool,
+}
+
+/// The computers that wait to be added, from the same answer. One that can't be read is left out.
+pub fn waiting(raw: &Value, now: DateTime<Utc>) -> Vec<Asking> {
+    #[derive(Deserialize)]
+    struct Listed {
+        id: String,
+        name: String,
+        os: String,
+        signing_key: String,
+        connect_key: String,
+        code: String,
+        asked_at: DateTime<Utc>,
+        expires_at: DateTime<Utc>,
+    }
+    let listed = raw.get("waiting").and_then(Value::as_array).into_iter().flatten().take(MAX_ENTRIES);
+    let read = |listed: Listed| {
+        let fine = valid_id(&listed.id) && listed.code.len() == 4 && listed.code.bytes().all(|byte| byte.is_ascii_digit());
+        fine.then_some(())?;
+        Some(Asking {
+            name: clean_name(&listed.name, "Computer"),
+            os: clean_name(&listed.os, ""),
+            signing_key: key(&listed.signing_key)?,
+            connect_key: key(&listed.connect_key)?,
+            asked_at: listed.asked_at,
+            // By this computer's clock, which may be another.
+            expires_at: now + (listed.expires_at - listed.asked_at).clamp(chrono::Duration::zero(), chrono::Duration::minutes(10)),
+            code: listed.code,
+            id: listed.id,
+        })
+    };
+    listed.filter_map(|raw| Listed::deserialize(raw).ok().and_then(read)).collect()
 }
 
 /// Read and check a directory. `known_key` is the signing key this machine knows a machine by, if any: the network's,
@@ -206,6 +266,7 @@ fn check(kind: PeerKind, listed: Listed, known_key: &impl Fn(&str) -> Option<Str
         added_at: listed.added_at,
         last_active_at: listed.last_active_at,
         online: listed.online,
+        unconfirmed: listed.unconfirmed,
         key_changed,
         id: listed.id,
     })

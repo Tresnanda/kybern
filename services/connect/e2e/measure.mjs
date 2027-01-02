@@ -15,8 +15,8 @@ try {
   await mac.signIn()
   await runtime.boot()
   const signIn = await runtime.phoneConnect().signIn(world.url)
-  await world.approveInBrowser(signIn.url)
-  await signIn.done
+  const { back } = await world.approveInBrowser(signIn.url)
+  await runtime.phoneConnect().returned(back.href)
   await until('the app to open', () => runtime.getState().status === 'open', look => runtime.subscribeApp(look))
   const count = async (name, open) => {
     await wait(2)

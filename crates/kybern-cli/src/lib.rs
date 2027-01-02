@@ -487,6 +487,9 @@ enum Cmd {
     },
     /// Reach this computer from anywhere: sign in with GitHub, in a browser on any computer.
     Connect {
+        /// Your GitHub name, which answers beforehand whether it is you that signed in. Needed without a terminal.
+        #[arg(long = "as", value_name = "GITHUB_NAME")]
+        name: Option<String>,
         #[command(subcommand)]
         cmd: Option<connect::ConnectCmd>,
     },
@@ -2448,7 +2451,7 @@ pub async fn run() -> Result<()> {
         },
         Cmd::Spaces { cmd } => spaces::run(&client, cmd, json).await?,
         Cmd::Machines { cmd } => machines::run(&client, cmd, json).await?,
-        Cmd::Connect { cmd } => connect::run(&client, cmd, json).await?,
+        Cmd::Connect { cmd, name } => connect::run(&client, cmd, name, json).await?,
         Cmd::Fork(args) => fork::run(&client, args, json).await?,
         Cmd::Continue(args) => continue_on::run(&client, args, json).await?,
         Cmd::ContinueAbandon(args) => continue_on::abandon(&client, args, json).await?,

@@ -42,7 +42,7 @@ const SIGN_IN = { url: 'https://connect.usekybern.dev/c#K7QM-2XRD', code: 'K7QM-
 const account = { id: '1', login: LONG ? 'a-login-as-long-as-github-allows-it-xx' : 'octocat' }
 const empty: ConnectStatus = { state: 'signed_out', machines: [], devices: [], waiting: [], joined: [], require_approval: false, allowed: true }
 const online: ConnectStatus = { ...empty, state: 'online', account, machines: machines(), devices }
-const waiting = { device_id: 'd-new', name: 'Galaxy S24', os: 'android', code: '4821', asked_at: ago(0) }
+const waiting = { kind: 'connect' as const, device_id: 'd-new', name: 'Galaxy S24', os: 'android', code: '4821', asked_at: ago(0) }
 const STATUS: Record<string, ConnectStatus> = {
   'signed-out': empty,
   'signing-in': { ...empty, state: 'signing_in', sign_in: SIGN_IN },

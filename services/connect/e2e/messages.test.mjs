@@ -25,8 +25,8 @@ test('a thread costs messages while it is on the screen, and a phone in a pocket
   })
   await runtime.boot()
   const signIn = await runtime.phoneConnect().signIn(world.url)
-  await world.approveInBrowser(signIn.url)
-  await signIn.done
+  const { back } = await world.approveInBrowser(signIn.url)
+  await runtime.phoneConnect().returned(back.href)
   const phone = runtime.phoneConnect().deviceId
   const app = (what, read) => until(what, read, look => {
     const offs = [runtime.subscribeApp(look), runtime.machineHub().set.onChange(look)]

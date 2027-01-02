@@ -8,7 +8,7 @@ can't read. The contract is [`docs/design/connect.md`](../../docs/design/connect
 | `src/worker.ts` | Every route. Refuses what it can before an object is touched. |
 | `src/room.ts` | One per host: forwards between the host's link and its peers. |
 | `src/account.ts` | One per person: machines, devices, invites, the person's day. |
-| `src/login.ts` | One per sign-in, gone after ten minutes. |
+| `src/login.ts` | One per sign-in by link, from GitHub's answer on, gone after twenty minutes. |
 | `src/meter.ts` | One: the whole service's day. |
 | `local/` | The service on this computer, on the real runtime, and a pretend GitHub. |
 | `e2e/` | Everything between a phone and an agent, with real `kybernd` processes. |
@@ -30,13 +30,14 @@ set the clock (`POST /lab/set {"now": ms}`) and limits (`{"vars": {…}}`).
 ## From end to end
 
 ```sh
-cargo build -p kybern --bin kybernd      # or name one: KYBERND=/path/to/kybernd
+cargo build -p kybern                    # or name a kybernd with its kybern beside it: KYBERND=/path/to/kybernd
 pnpm test:e2e                            # under half a minute
 node e2e/measure.mjs                     # messages a minute of the phone app, idle and at work
 ```
 
 `e2e/connect.test.mjs` plays what a person does through the shared client's machine set: signing in, a scanned link, a
-network, coming home and leaving, removal, approval, a changed key and every limit. `e2e/messages.test.mjs` runs the phone
+network, coming home and leaving, removal, approval, a changed key and every limit. `e2e/strangers.test.mjs` is about who a
+sign-in lets in: the attacks that once worked, and `kybern connect` in a terminal. `e2e/messages.test.mjs` runs the phone
 app's own runtime and holds a budget for what it costs. Only GitHub, Tailscale and the agent (`e2e/agent.mjs`) are pretended.
 A tap in front of the service records all that reaches it. It needs Linux, where `127.x.0.n` are addresses of this computer.
 `E2E_KEEP=1` keeps the folder with the daemons' logs, `E2E_LOG=kybern=debug` makes them say more.
