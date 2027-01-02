@@ -1,6 +1,6 @@
-// The last scene (SPEC §5): "Make it yours." Appearance and window material on the left, the default permission mode on the right,
-// Back and Start building under them. Every control writes live (theme, window material, permission mode), so Start building only
-// ends the flow. Two columns from 880 px of window width, one under it, and then the scene scrolls when the window is short.
+// The scene before the last, or the last where Kybern Connect can't be offered (SPEC §5): "Make it yours." Appearance and window material on the left, the default permission mode on the right,
+// Back and the way on under them. Every control writes live (theme, window material, permission mode), so the button only
+// moves on or ends the flow. Two columns from 880 px of window width, one under it, and then the scene scrolls when the window is short.
 import { useWindowSize } from '@gpuix/react'
 import { Button } from '../kit/Button.tsx'
 import { TITLEBAR } from '../nav/TitleBar.tsx'
@@ -9,7 +9,7 @@ import { Label, useTheme } from '../ui.tsx'
 import { AppearancePicker } from './AppearancePicker.tsx'
 import { Cta } from './Cta.tsx'
 import { getImportSummary } from './projectsStore.ts'
-import { finishFlow, goFrom } from './flow.ts'
+import { finishFlow, goFrom, useFlow } from './flow.ts'
 import { windowMaterialAvailable } from './model.ts'
 import { In, Words } from './motion.tsx'
 import { PermissionList } from './PermissionList.tsx'
@@ -33,8 +33,10 @@ export function PreferencesScene() {
   const height = size?.height ?? 900
   const L = prefsLayout(width)
   const heading = width < 560 ? 36 : 44
+  const more = useFlow((s) => s.connect)
   const done = () => {
-    finishFlow('built', getImportSummary().recentProjectId)
+    if (more) goFrom('prefs', 'connect')
+    else finishFlow('built', getImportSummary().recentProjectId)
   }
   useScenePrimary('prefs', done)
   return (
@@ -69,7 +71,7 @@ export function PreferencesScene() {
           <div style={{ height: 28 }} />
           <In delay={0.66} y={10} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: L.width }}>
             <Button testId="onboarding-prefs-back" variant="ghost" size="lg" icon="arrowLeft" onClick={() => goFrom('prefs', 'projects')}>Back</Button>
-            <Cta testId="onboarding-done" onClick={done}>Start building</Cta>
+            <Cta testId="onboarding-done" onClick={done}>{more ? 'Continue' : 'Start building'}</Cta>
           </In>
         </div>
       </div>

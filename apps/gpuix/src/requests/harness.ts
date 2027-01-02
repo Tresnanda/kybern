@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { INTRO_FILE } from '../machines/intro.ts'
+import { CHOICE_FILE } from '../connect/choice.ts'
 
 /** A GPUIX launch must never resolve the user's real `~/.kybern`: startup restarts a
  * daemon whose binary looks newer, which killed every running agent once. Aborts
@@ -30,10 +30,10 @@ export async function launchFixture(entry: string, env: Record<string, string>, 
   // Without a client config dir GPUIX would read the desktop's saved environments and write its own prefs under ~/Library.
   const clientDir = process.env.KYBERN_CLIENT_CONFIG_DIR ?? path.join(path.resolve(({ ...process.env, ...env }).KYBERN_DATA_DIR!), 'client-config')
   const childEnv: Record<string, string | undefined> & { KYBERN_CLIENT_CONFIG_DIR: string } = { KYBERN_CLIENT_CONFIG_DIR: clientDir, ...process.env, ...env }
-  // The machine network's one-time intro would cover whatever a check drives: answer it "Not now" unless the launch asks for it.
-  const intro = path.join(childEnv.KYBERN_CLIENT_CONFIG_DIR, INTRO_FILE)
-  if (!childEnv.KYBERN_NETWORK_INTRO && !existsSync(intro)) {
-    try { mkdirSync(path.dirname(intro), { recursive: true }); writeFileSync(intro, JSON.stringify({ choice: 'later' })) } catch {}
+  // The one offer of Kybern Connect would cover whatever a check drives: answer it "Not now" unless the launch asks for it.
+  const offer = path.join(childEnv.KYBERN_CLIENT_CONFIG_DIR, CHOICE_FILE)
+  if (!existsSync(offer)) {
+    try { mkdirSync(path.dirname(offer), { recursive: true }); writeFileSync(offer, JSON.stringify({ choice: 'later' })) } catch {}
   }
   const child = spawn('bun', [entry], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] })
   let stderr = ''

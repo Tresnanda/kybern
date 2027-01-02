@@ -1,10 +1,9 @@
 // Evidence captures of the machine network's intro: `SHOT_THEMES=dark,light bun src/machines/intro.shots.ts [mode…]`.
-// Writes `<out>/<mode>-<theme>.png`, and `auto-<theme>.png`: the intro as it opens by itself.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+// Writes `<out>/<mode>-<theme>.png`.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { launchFixture } from '../requests/harness.ts'
-import { INTRO_FILE } from './intro.ts'
 
 const out = process.env.SHOT_OUT ?? '/Users/mymac/projects/ade/.kybern-artifacts/ade-86/intro'
 const themes = (process.env.SHOT_THEMES ?? 'dark').split(',')
@@ -13,8 +12,6 @@ const modes = process.argv.slice(2).length ? process.argv.slice(2) : ALL
 mkdirSync(out, { recursive: true })
 for (const theme of themes) {
   const scratch = mkdtempSync(path.join(tmpdir(), 'gpuix-intro-shots-'))
-  // The launcher answers the intro "Not now" where nothing is recorded; an empty record leaves it to open by itself.
-  writeFileSync(path.join(scratch, INTRO_FILE), '{}')
   const fixture = await launchFixture(path.join(import.meta.dir, 'intro.fixture.tsx'), {
     GPUIX_BACKGROUND: '1', KYBERN_APPEARANCE: theme, KYBERN_DATA_DIR: scratch, KYBERN_CLIENT_CONFIG_DIR: scratch, KYBERN_GPUIX_CREDENTIALS_DIR: scratch,
     KYBERN_URL: '', KYBERN_TOKEN: '', KYBERN_GPUIX_ENVIRONMENT: 'local', KYBERN_OPAQUE: '1',
@@ -29,13 +26,6 @@ for (const theme of themes) {
   }
   try {
     await app.getByTestId('fixture-ready').waitFor({ timeoutMs: 60000 })
-    // The intro opens by itself: the scratch config has no answer and the fixture's network is off.
-    await app.getByTestId('network-intro-on').waitFor({ timeoutMs: 15000 })
-    await settle(1200)
-    await app.screenshot({ path: `${out}/auto-${theme}.png` })
-    console.log('shot', 'auto', theme)
-    await click('network-intro-later')
-    await settle(800)
     for (const mode of modes) { try {
       await click(`fixture-${mode}`)
       await settle(1600)

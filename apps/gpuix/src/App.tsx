@@ -86,6 +86,9 @@ import { HarnessUpdatesFollower } from './harnessUpdates/store.ts'
 import { UpdateAllFollower } from './updateAll/store.ts'
 import { UpdateAllDialog } from './updateAll/Dialog.tsx'
 import { NetworkIntroSurface } from './machines/NetworkIntro.tsx'
+import { ConnectNotices } from './connect/Notices.tsx'
+import { ConnectSheet } from './connect/Sheet.tsx'
+import { startConnect } from './connect/store.ts'
 import { AccountOffersSurface } from './accounts/OfferCard.tsx'
 import { TranscriptReleased } from './platform/TranscriptReleased.tsx'
 import { installWindowSurface, useTranscriptReleased } from './platform/surface.ts'
@@ -184,6 +187,7 @@ function Workspace() {
   useEffect(() => {
     startLive()
     startSandboxes()
+    startConnect()
     startAgentToasts()
     startSurfacedRequests()
     startRequestProgress()
@@ -299,6 +303,8 @@ function Workspace() {
       <UpdateAllFollower />
       <UpdateAllDialog />
       <NetworkIntroSurface />
+      <ConnectSheet />
+      <ConnectNotices />
       <AccountOffersSurface />
       <SidebarDragLayer />
       <ResizeCaptureLayer />

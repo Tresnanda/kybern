@@ -246,6 +246,8 @@ export const PROBLEM_ACTIONS: Readonly<Record<string, ProblemActionHandler>> = {
   retry,
   choose_model: chooseModel,
   update,
+  connect_sign_in: { available: () => true, run: () => { void import('../connect/store.ts').then(({ openConnectSheet }) => openConnectSheet('sign-in')).catch(() => {}) } },
+  connect_settings: { available: () => true, run: () => { void import('../connect/Notices.tsx').then(({ openConnectSettings }) => openConnectSettings()).catch(() => {}) } },
   // `describeProblem` names it `copy_detail`; the issue and the daemon's wire spelling is `copy_details`.
   copy_detail: copyDetails,
   copy_details: copyDetails,

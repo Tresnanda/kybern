@@ -1,4 +1,7 @@
 import { PairedDevices } from './PairedDevices.tsx'
+import { ConnectSection } from './Connect.tsx'
+import { askToRemove } from '../connect/Notices.tsx'
+import { removeFromConnect, useConnect } from '../connect/store.ts'
 import { AddMachineSheet, closeAddMachine, openAddMachine, useAddMachine } from './AddMachine.tsx'
 import { useUpdateRun, retryMachineUpdate } from '../machines/network.ts'
 import { isUpdating, type UpdateRow } from '../../../../packages/kybern-client/src/updateRun.ts'
@@ -66,12 +69,17 @@ export function Machines() {
   const layer = useContext(SettingsLayer)
   useEffect(() => closeAddMachine, [])
   const status = net.status
+  const connect = useConnect()
+  const account = connect?.allowed ? connect.machines : undefined
   // Each connected machine says what it has; the page asks once per machine each time it connects (one that could not
   // answer before is asked again when it comes back).
   const online = machines.filter((machine) => !machine.offline).map((machine) => machine.machineId).join(',')
   useEffect(() => { for (const id of online.split(',').filter(Boolean)) if (!net.infos[id]) void loadMachineInfo(id) }, [online])
   const behind = useBehind()
-  const cards = useMemo(() => buildCards({ rows: machines, members: status?.members ?? [], infos: net.infos, behind }).map(card => updateRun[card.machineId]?.phase === 'restarting' ? { ...card, status: 'Restarting…', tone: 'warn' as const, row: { ...card.row, offline: false } } : card), [machines, status, net.infos, behind, updateRun])
+  const cards = useMemo(() => buildCards({ rows: machines, members: status?.members ?? [], infos: net.infos, behind, ...(account ? { account } : {}), ...(status?.self_machine ? { selfName: status.self_machine.name } : {}) }).map(card => updateRun[card.machineId]?.phase === 'restarting' ? { ...card, status: 'Restarting…', tone: 'warn' as const, row: { ...card.row, offline: false } } : card), [machines, status, net.infos, behind, account, updateRun])
+  // A machine that is only on the account leaves it; anything else leaves the network, or this device.
+  const remove = (card: MachineCardModel) => (card.row.connect && !card.member ? askToRemove({ kind: 'machine', id: card.machineId, name: card.name }) : setRemoving(card))
+  const removeDialog = removing && <RemoveDialog card={removing} onAccount={!!account?.some((machine) => machine.id === removing.machineId)} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />
   // A machine the daemon reports online and this app has not reached: open the page, and it is dialed now instead of
   // after its backoff, once per visit (ADE-124).
   const reaching = cards.filter((card) => card.reaching && !card.row.connecting).map((card) => card.machineId).join(',')
@@ -84,26 +92,28 @@ export function Machines() {
     }
   }, [reaching])
   const found = (status?.found ?? []).filter((item) => !item.machine_id || !machines.some((machine) => machine.machineId === item.machine_id))
-  // Off (the default): say what it is and offer to turn it on, instead of an empty list. Saved machines still show.
-  if (status && !status.enabled && !net.unavailable) return <>
-    <NetworkOff tailscale={status.tailscale} busy={net.busy === 'enabled'} />
-    {cards.length > 1 && <Section title="Saved machines">
-      {cards.filter((card) => !card.row.isLocal).map((card) => <MachineCardRow key={card.machineId} card={card} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
-    </Section>}
+  // The network is off by default: the page says what it is and offers it, after what people need first.
+  const off = !!status && !status.enabled && !net.unavailable
+  const list = <Section>
+    {cards.map((card) => <MachineCardRow key={card.machineId} card={card} run={updateRun[card.machineId]} busy={net.busy === card.machineId} onRemove={() => remove(card)} />)}
+  </Section>
+  if (off) return <>
+    {cards.length > 1 && list}
+    <ConnectSection />
     <PairedDevices />
+    <NetworkOff tailscale={status.tailscale} busy={net.busy === 'enabled'} />
     {net.error && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
-    {removing && <RemoveDialog card={removing} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />}
+    {removeDialog}
   </>
   return <>
     <NameYourMachines cards={cards} />
-    <Section>
-      {cards.map((card) => <MachineCardRow key={card.machineId} card={card} run={updateRun[card.machineId]} busy={net.busy === card.machineId} onRemove={() => setRemoving(card)} />)}
-    </Section>
+    {list}
+    <ConnectSection />
     {!net.unavailable && <TailnetSection found={found} tailscale={status?.tailscale} busy={net.busy} />}
     {!net.unavailable && <Outbox items={net.outbox} machines={cards} />}
     <PairedDevices />
     {net.unavailable && <Section title="Your network"><Row title="Update this machine's daemon" description="It is older than your network features, so other machines can't be found from here yet. Update Kybern, then come back." /></Section>}
-    {!net.unavailable && status && <Section title="Your network" accessory={<Button testId="machines-intro" size="sm" variant="ghost" onClick={() => openIntro(true)}>What is this?</Button>}>
+    {!net.unavailable && status && <Section title="Your network" accessory={<Button testId="machines-intro" size="sm" variant="ghost" onClick={() => openIntro()}>What is this?</Button>}>
       <Row title="Let your machines find each other" description="Machines on the same Tailscale account join without a code."><Switch aria-label="Use your network" testId="machines-enabled" checked={status.enabled} disabled={net.busy === 'enabled'} onCheckedChange={(enabled) => void setNetworkEnabled(enabled).catch((e) => toastProblem(e, { action: 'change the network' }))} /></Row>
       {reachableRow(status.keep_reachable) && <KeepReachable status={status.keep_reachable} busy={net.busy === 'reachable'} />}
       {machines.length > 1 && <ClipboardAuto machineId={machines.find((machine) => machine.isLocal)?.machineId} />}
@@ -116,16 +126,27 @@ export function Machines() {
       {net.doctor && <DoctorResults report={net.doctor} names={new Map(cards.map((card) => [card.machineId, card.name]))} />}
     </Section>}
     {net.error && !net.unavailable && <Section title="Something went wrong"><Row title="" description={<ErrorText>{net.error}</ErrorText>} /></Section>}
-    {removing && <RemoveDialog card={removing} others={cards.filter((card) => card.machineId !== removing.machineId && card.member)} onClose={() => setRemoving(null)} />}
+    {removeDialog}
     {adding && (layer ? createPortal(<AddMachineSheet />, layer) : <AddMachineSheet />)}
   </>
 }
 
 /** The network is off: the intro's one line, Turn on, and the way back to the intro. */
+/** Below Kybern Connect, which reaches every computer: what the network adds to that, and its switch. */
 function NetworkOff({ tailscale, busy }: { tailscale: { installed: boolean; running: boolean }; busy: boolean }) {
   const t = useTheme()
   const note = tailscaleNote(tailscale)
-  const turnOn = () => void setNetworkEnabled(true).then(() => openIntro(true, 'on'), (e) => toastProblem(e, { action: 'turn on the network' }))
+  const turnOn = () => void setNetworkEnabled(true).then(() => openIntro('on'), (e) => toastProblem(e, { action: 'turn on the network' }))
+  const missing = note === 'missing'
+  const needs = missing ? 'Needs Tailscale, which isn’t installed on this computer.' : 'Needs Tailscale, which isn’t running on this computer.'
+  if (useConnect()?.allowed) return <Section title="Your network">
+    <Row testId="machines-off" title="Join your computers over Tailscale" description={note === 'running' ? 'Threads and files can then move between them.' : needs}>
+      {missing ? <Button testId="machines-tailscale" iconAfter={S.externalLink} onClick={() => openUrl(TAILSCALE_DOWNLOAD)}>Get Tailscale</Button> : <>
+        <Button testId="machines-intro" variant="ghost" onClick={() => openIntro()}>What is this?</Button>
+        <Button testId="machines-turn-on" busy={busy} onClick={turnOn}>Turn on</Button>
+      </>}
+    </Row>
+  </Section>
   return <Section title="Your network">
     <div testId="machines-off" style={{ display: 'flex', alignItems: 'flex-start', gap: 16, paddingLeft: 16, paddingRight: 16, paddingTop: 18, paddingBottom: 18 }}>
       <BadgeStack />
@@ -134,11 +155,11 @@ function NetworkOff({ tailscale, busy }: { tailscale: { installed: boolean; runn
         <RowDetail>Join your computers into one private network over Tailscale: one sidebar, and agents, terminals and previews on any of them.</RowDetail>
         {note !== 'running' && <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingTop: 4 }}>
           <StatusDot tone="warn" />
-          <RowDetail>{note === 'missing' ? 'Needs Tailscale, which isn’t installed on this computer.' : 'Needs Tailscale, which isn’t running on this computer.'}</RowDetail>
+          <RowDetail>{needs}</RowDetail>
         </div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
           <Button testId="machines-turn-on" variant="primary" size="sm" busy={busy} onClick={turnOn}>Turn on</Button>
-          <Button testId="machines-intro" variant="ghost" size="sm" onClick={() => openIntro(true)}>What is this?</Button>
+          <Button testId="machines-intro" variant="ghost" size="sm" onClick={() => openIntro()}>What is this?</Button>
           {note === 'missing' && <Button testId="machines-tailscale" variant="ghost" size="sm" iconAfter={S.externalLink} onClick={() => openUrl(TAILSCALE_DOWNLOAD)}>Get Tailscale</Button>}
         </div>
       </div>
@@ -240,7 +261,7 @@ export function MachineCardRow({ card, run, busy, onRemove }: { card: MachineCar
   const canUpdate = !updating && !row.offline && (card.behind || failed)
   const update = () => void retryMachineUpdate(card.machineId).catch((e) => toastProblem(e, { action: `update ${card.name}`, machine: card.name }))
   const line = (text: string, color = t.textTertiary) => <RowDetail color={color}>{text}</RowDetail>
-  return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12, opacity: row.offline && !row.paused ? 0.78 : 1 }}>
+  return <div testId={`machine-${card.machineId}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, paddingLeft: 16, paddingRight: 12, paddingTop: 12, paddingBottom: 12, opacity: row.offline && !row.paused && card.tone !== 'warn' ? 0.78 : 1 }}>
     <div style={{ display: 'flex', flexShrink: 0 }}><MachineBadge glyph={row.glyph} size={20} /></div>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -256,7 +277,7 @@ export function MachineCardRow({ card, run, busy, onRemove }: { card: MachineCar
       {hardware && line(hardware)}
       {signedOut.length > 0 && line(`Signed out of ${signedOut.join(', ')}`, t.warning)}
       {card.harnessesKnown && card.harnesses.length === 0 && line('No agents installed')}
-      {!card.member && line('Saved on this device, not in your network.')}
+      {!card.member && !row.isLocal && !row.connect && line('Saved on this device, not in your network.')}
     </div>
     {ready.length > 0 && <div testId={`machine-harnesses-${card.machineId}`} style={{ display: 'flex', alignItems: 'center', gap: 8, height: 28, flexShrink: 0 }}>
       {ready.map((harness) => <Tip key={harness.kind} label={harness.label} size={14}><div aria-label={harness.label} style={{ display: 'flex' }}><ProviderMark kind={harness.kind} size={14} quiet /></div></Tip>)}
@@ -310,7 +331,7 @@ function Outbox({ items, machines }: { items: OutboxItem[]; machines: MachineCar
   </Section>
 }
 
-function RemoveDialog({ card, others, onClose }: { card: MachineCardModel; others: MachineCardModel[]; onClose: () => void }) {
+function RemoveDialog({ card, others, onAccount, onClose }: { card: MachineCardModel; others: MachineCardModel[]; /** On the Kybern Connect account too: it leaves both, or it would still be reached. */ onAccount: boolean; onClose: () => void }) {
   const t = useTheme()
   const [stolen, setStolen] = useState(false)
   const [also, setAlso] = useState<Record<string, boolean>>({})
@@ -319,6 +340,7 @@ function RemoveDialog({ card, others, onClose }: { card: MachineCardModel; other
   const remove = async () => {
     setBusy(true); setError('')
     try {
+      if (card.member && onAccount) await removeFromConnect('machine', card.machineId)
       if (card.member) await removeFromNetwork({ machine_id: card.machineId, stolen, also_remove: others.filter((other) => also[other.machineId]).map((other) => other.machineId) })
       else {
         const profile = machineHub().set.connection(card.machineId)?.record.legacyProfileId

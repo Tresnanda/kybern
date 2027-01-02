@@ -21,10 +21,26 @@ export function problemLook(kind: ProblemKind): { tone: ProblemTone; icon: IconN
     case 'mcp_missing_variable':
     case 'mcp_upstream_redirect': return { tone: 'warning', icon: 'alert' }
     case 'machine_offline':
+    case 'connect_offline':
     case 'offline': return { tone: 'neutral', icon: 'offline' }
+    // A limit or a pause ends by itself: nothing is broken.
+    case 'connect_person_limit':
+    case 'connect_service_limit':
+    case 'connect_relay_off':
+    case 'sign_in_expired':
+    case 'waiting_for_approval': return { tone: 'neutral', icon: 'clock' }
+    case 'connect_too_many_machines':
+    case 'file_too_big':
+    case 'machine_key_changed':
+    case 'connect_removed': return { tone: 'warning', icon: 'alert' }
     case 'not_found': return { tone: 'neutral', icon: 'alert' }
     default: return { tone: 'danger', icon: 'alert' }
   }
+}
+
+/** Kybern Connect waits after a problem, for a limit until the next day: "Try again" asks it now, and then the surface tries its own thing. */
+function connectAgain(retry: (() => void) | undefined) {
+  void import('../connect/store.ts').then(({ tryConnectAgain }) => tryConnectAgain()).catch(() => {}).finally(() => retry?.())
 }
 
 /** Copy is already behind the details disclosure, so a "Copy details" action beside it would say the same thing twice. */
@@ -35,7 +51,7 @@ const isCopy = (id: string | undefined) => id === 'copy_detail' || id === 'copy_
  * run with `context` (an action it cannot run is left out, and the second one then leads).
  */
 export function problemProps(view: ProblemView, context: ActionContext = {}, testId?: string): ProblemProps {
-  const withDetail = { detail: view.detail, ...context }
+  const withDetail = { detail: view.detail, ...context, ...(view.kind.startsWith('connect_') ? { retry: () => connectAgain(context.retry) } : {}) }
   const buttons = [view.action, view.secondary]
     .filter((action) => !(view.detail && isCopy(action?.id)))
     .map((action) => resolveAction(action, withDetail))

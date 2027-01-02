@@ -131,7 +131,7 @@ const server: Bun.Server<{ id: Id }> = Bun.serve<{ id: Id }>({ port: 0, hostname
 
 writeMachineRecords(config, ids.map((id) => ({ machineId: id, name: NAMES[id], member: true, routes: [route(id)], signingKey: signingKey(id), legacyProfileId: id === 'laptop' ? 'local' : id })))
 for (const id of ids) await writeCredential(`machine:${id}`, 'fixture')
-writeFileSync(path.join(config, 'network-intro.json'), JSON.stringify({ choice: 'later' }))
+writeFileSync(path.join(config, 'connect-offer.json'), JSON.stringify({ choice: 'later' }))
 writeFileSync(path.join(config, 'ssh-config'), '')
 writeFileSync(path.join(config, 'control-url'), `http://127.0.0.1:${server.port}/control`)
 Object.assign(process.env, {
