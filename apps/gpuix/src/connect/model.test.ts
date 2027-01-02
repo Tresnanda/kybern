@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { ConnectDevice, ConnectStatus } from '../../../../packages/kybern-client/src/types.ts'
 import { CHOICE_FILE, offerChoice, recordOffer } from './choice.ts'
-import { deviceDetail, joinedNames, offerConnect, renewIn, stepOf, type FlowInput } from './model.ts'
+import { joinedNames, offerConnect, renewIn, stepOf, type FlowInput } from './model.ts'
 
 const status = (over: Partial<ConnectStatus> = {}): ConnectStatus => ({ state: 'signed_out', machines: [], devices: [], waiting: [], require_approval: false, allowed: true, ...over })
 const account = { id: '1', login: 'octocat' }
@@ -66,10 +66,6 @@ test('the code is replaced before it runs out, and at once after the computer sl
   expect(renewIn(link, Date.parse('2027-01-01T13:00:00Z'))).toBe(0)
 })
 
-test('a device says what it is and when it was there', () => {
-  const now = Date.parse('2027-01-01T12:01:00Z')
-  expect(deviceDetail(device('p'), now)).toBe('Android · active now')
-  expect(deviceDetail({ os: 'ios', last_active_at: '2027-01-01T10:01:00Z' }, now)).toBe('iOS · last seen 2h ago')
-  expect(deviceDetail({ os: '', last_active_at: '2027-01-01T12:00:00Z' }, now)).toBe('Active now')
+test('who joined is named, and many are counted', () => {
   expect([joinedNames(['A']), joinedNames(['A', 'B']), joinedNames(['A', 'B', 'C'])]).toEqual(['A', 'A and B', 'A and 2 others'])
 })

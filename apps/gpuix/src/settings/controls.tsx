@@ -21,6 +21,8 @@ import { SearchField } from '../kit/SearchField.tsx'
 import { SharedMark, SharedWaiting } from './Mixed.tsx'
 import { GroupTitle, RowDetail, RowTitle, RowValue } from './type.tsx'
 import { Chevron } from '../motion/Chevron.tsx'
+import { Icon } from '../icons.tsx'
+import { N } from '../nav/glyphs.ts'
 import { SelectTrigger } from '../kit/SelectTrigger.tsx'
 import { EASE } from '../motion/tokens.ts'
 import { land, revealHeader, RowPlace, SettingsList, useAimedAtOneOf, useLanding, type SettingsSectionId } from './anchor.ts'
@@ -206,6 +208,27 @@ export function More({ title, value, holds = [], testId, children }: { title: st
       <Chevron open={open} size={14} color={t.iconTertiary} />
     </div>
     {open && Children.toArray(children).filter((row) => row !== '').map((row, i) => <SubRow key={isValidElement(row) && row.key != null ? row.key : i} inset={16}>{row}</SubRow>)}
+  </div>
+}
+
+/** A row that opens a sheet with everything else about it. `children` stand before the chevron and keep their own presses. */
+export function OpenRow({ title, aside, lead, detail, label, testId, onOpen, children }: { title: string; /** Said beside the title, quieter: "This computer". */ aside?: string; lead?: ReactNode; detail?: ReactNode; /** What the row is for a screen reader, its state included. */ label?: string; testId?: string; onOpen: () => void; children?: ReactNode }) {
+  const t = useTheme()
+  useRowLanding(title)
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 12, borderRadius: 12, hover: { backgroundColor: t.hover } }}>
+    <div testId={testId} role="button" tabIndex={0} aria-label={label ?? title} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'enter' || e.key === 'space') onOpen() }}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, minHeight: 48, paddingLeft: 16, paddingTop: 10, paddingBottom: 10, borderRadius: 12, cursor: 'pointer', ...(children ? {} : { paddingRight: 16 }), focusVisible: { outlineWidth: 2, outlineColor: t.v('--ring'), outlineOffset: -2 } }}>
+      {lead && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 20, flexShrink: 0 }}>{lead}</div>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+          <RowTitle truncate style={{ flexShrink: 1, minWidth: 0 }}>{title}</RowTitle>
+          {aside && <RowDetail style={{ flexShrink: 0 }}>{aside}</RowDetail>}
+        </div>
+        {detail}
+      </div>
+      {!children && <Icon source={N.chevronRight} size={14} color={t.iconTertiary} />}
+    </div>
+    {children && <>{children}<div onClick={onOpen} style={{ display: 'flex', alignItems: 'center', alignSelf: 'stretch', paddingRight: 16, cursor: 'pointer' }}><Icon source={N.chevronRight} size={14} color={t.iconTertiary} /></div></>}
   </div>
 }
 

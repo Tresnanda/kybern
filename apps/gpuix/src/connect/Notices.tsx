@@ -11,6 +11,7 @@ import { useFlow } from '../onboarding/flow.ts'
 import { createStore } from '../onboarding/store.ts'
 import { problemLine } from '../problems/describe.ts'
 import { toastProblem } from '../problems/toast.ts'
+import { revokeLeft } from '../settings/access.ts'
 import { useSettingsModal } from '../settings/controls.tsx'
 import { toast } from '../shell/toasts.tsx'
 import { Label, useTheme } from '../ui.tsx'
@@ -42,16 +43,15 @@ function Joined() {
     const one = joined.length === 1 ? joined[0]! : null
     toast.info(`${joinedNames(joined.map((item) => item.name))} signed in`, {
       id: 'connect-joined', duration: Infinity,
-      action: one ? { label: 'Remove', onClick: () => askToRemove(one) } : { label: 'Show', onClick: openConnectSettings },
+      action: one ? { label: 'Remove', onClick: () => askToRemove(one) } : { label: 'Show', onClick: () => openMachines(joined.some((item) => item.kind === 'device') ? 'Phones and tablets' : 'Computers') },
     })
     void setConnect({ seen: joined.map((item) => item.id) }).catch(() => {})
   }, [joined, visible, scanning])
   return null
 }
 
-export function openConnectSettings() {
-  void import('../settings/SettingsScreen.tsx').then(({ openSettings }) => openSettings({ tab: 'machines', section: 'Kybern Connect' })).catch(() => {})
-}
+const openMachines = (section: string) => { void import('../settings/SettingsScreen.tsx').then(({ openSettings }) => openSettings({ tab: 'machines', section })).catch(() => {}) }
+export const openConnectSettings = () => openMachines('Kybern Connect')
 
 // ---- a device that waits ----
 
@@ -86,24 +86,27 @@ export function Decide({ device }: { device: ConnectWaiting }) {
 
 // ---- removing one ----
 
-interface Target { kind: ConnectKind; id: string; name: string }
+interface Target { /** `pairing`: a phone that isn't on the account; its access is its tokens. */ kind: ConnectKind | 'pairing'; id: string; name: string; /** Pairings of this phone that go with it. */ tokens?: readonly string[] }
 const removal = createStore<{ target: Target | null }>({ target: null })
-export const askToRemove = ({ kind, id, name }: Target) => removal.set({ target: { kind, id, name } })
+export const askToRemove = ({ kind, id, name, tokens }: Target) => removal.set({ target: { kind, id, name, ...(tokens ? { tokens } : {}) } })
 
-function RemoveDialog({ kind, id, name }: Target) {
+function RemoveDialog({ kind, id, name, tokens = [] }: Target) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useSettingsModal(true)
   const close = () => removal.set({ target: null })
   const remove = async () => {
     setBusy(true); setError('')
-    try { await removeFromConnect(kind, id); toast.dismiss('connect-joined'); close() }
-    catch (e) { setError(problemLine(e, { action: `remove ${name}` })); setBusy(false) }
+    try {
+      if (tokens.length) await revokeLeft(tokens)
+      if (kind !== 'pairing') await removeFromConnect(kind, id)
+      toast.dismiss('connect-joined'); close()
+    } catch (e) { setError(problemLine(e, { action: `remove ${name}` })); setBusy(false) }
   }
   return <Dialog onClose={close} width={440} busy={busy} testId="connect-remove-dialog">
-    <DialogHeader title={`Remove ${name}?`} description={kind === 'device'
-      ? `${name} loses access to all your computers, on every network.`
-      : `${name} leaves your account, and your devices can’t reach it through Kybern Connect. Its threads stay on it.`} onClose={close} />
+    <DialogHeader title={`Remove ${name}?`} description={kind === 'machine'
+      ? 'Your phones and other computers can’t reach it any more. Its projects and threads stay on it.'
+      : 'It can’t reach your computers any more.'} onClose={close} />
     {error && <DialogBody><ErrorText testId="connect-remove-error">{error}</ErrorText></DialogBody>}
     <DialogFooter><Button size="lg" onClick={close}>Cancel</Button><Button size="lg" variant="destructive" testId="connect-remove-confirm" busy={busy} onClick={() => void remove()}>Remove</Button></DialogFooter>
   </Dialog>

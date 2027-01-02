@@ -36,6 +36,9 @@ export const pendingSection = () => target
 /** Whether the page is being opened at one of these rows, which then have to be shown (`More`). */
 export const useAimedAtOneOf = (titles: readonly string[]) => useSyncExternalStore(subscribe, () => target !== null && titles.includes(target))
 
+/** The section or row the page is being opened at, while nothing has landed on it: a page whose row is in a sheet opens the sheet. */
+export const useAimed = () => useSyncExternalStore(subscribe, pendingSection)
+
 /** Where a row sits: the block of the list to scroll to, and the card's own tint. `Section` provides it for each of its rows. */
 export const RowPlace = createContext<{ reveal: () => void; light: (on: boolean) => void } | null>(null)
 

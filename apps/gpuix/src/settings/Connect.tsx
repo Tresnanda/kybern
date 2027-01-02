@@ -1,11 +1,9 @@
-// Settings › Machines › Kybern Connect: the account, the phones on it and the one switch. Its computers are no second list: they stand with
-// the other machines above (`Machines.tsx`), where one that is only on the account looks like any other.
+// Settings → Machines, the account: one row with its name, or the way to sign in, and its sheet. What is on it stands in the lists above,
+// where a computer or phone of the account looks like any other.
 import { useState } from 'react'
-import { GithubIcon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
+import { GithubIcon } from '@hugeicons/core-free-icons'
 import { CONNECT_SETTINGS_ACTION, CONNECT_SIGN_IN_ACTION } from '../../../../packages/kybern-client/src/problems.ts'
 import type { ConnectStatus } from '../../../../packages/kybern-client/src/types.ts'
-import { deviceDetail } from '../connect/model.ts'
-import { askToRemove } from '../connect/Notices.tsx'
 import { deleteConnectAccount, openConnectSheet, setConnect, signOutOfConnect, useConnect, useFreshConnect } from '../connect/store.ts'
 import { glyph, Icon } from '../icons.tsx'
 import { Button } from '../kit/Button.tsx'
@@ -14,70 +12,65 @@ import { IconButton } from '../kit/IconButton.tsx'
 import { ProblemRow } from '../kit/Problem.tsx'
 import { Switch } from '../kit/Switch.tsx'
 import { N } from '../nav/glyphs.ts'
-import { Dialog, Menu, MenuItem, MenuSeparator } from '../nav/overlay.tsx'
+import { Dialog, Menu, MenuItem } from '../nav/overlay.tsx'
 import { describe, problemLine } from '../problems/describe.ts'
 import { problemProps } from '../problems/props.ts'
 import { toastProblem } from '../problems/toast.ts'
+import { SheetRows } from '../kit/SheetRows.tsx'
+import { OpenRow, Row, Section, useSettingsModal } from './controls.tsx'
+import { closeMachinesSheet, openMachinesSheet } from './machinesSheet.ts'
+import { RowDetail } from './type.tsx'
 import { useTheme } from '../ui.tsx'
-import { Row, Section, useSettingsModal } from './controls.tsx'
 
 const GITHUB = glyph(GithubIcon)
-const PHONE = glyph(SmartPhone01Icon)
-
-export function ConnectSection() {
-  const status = useConnect()
-  useFreshConnect()
-  const [leaving, setLeaving] = useState<Leaving | null>(null)
-  if (!status) return null
-  return <>
-    {!status.allowed
-      ? <Section title="Kybern Connect"><Row title="Off on this computer"><Button testId="connect-allow-here" onClick={() => void allowHere(true)}>Turn on</Button></Row></Section>
-      : status.account ? <SignedIn status={status} onLeave={setLeaving} /> : <SignedOut status={status} />}
-    {leaving && <LeaveDialog leaving={leaving} login={status.account?.login ?? ''} onClose={() => setLeaving(null)} />}
-  </>
-}
-
 const allowHere = (allowed: boolean) => setConnect({ allowed }).catch((error) => toastProblem(error, { action: `turn ${allowed ? 'on' : 'off'} Kybern Connect` }))
 
-function SignedOut({ status }: { status: ConnectStatus }) {
+/** `first`: nothing else reaches this computer yet, so signing in is what this page is for. */
+export function AccountSection({ first }: { first: boolean }) {
+  const t = useTheme()
+  const status = useConnect()
+  useFreshConnect()
+  if (!status) return null
+  const open = () => openMachinesSheet({ kind: 'account' })
   return <Section title="Kybern Connect">
-    {status.problem && <StatusProblem key="problem" status={status} />}
-    <Row key="sign-in" title="Reach this computer from anywhere" description="Only your devices can read what’s sent.">
-      {status.sign_in
-        ? <Button testId="connect-show-code" onClick={() => openConnectSheet('sign-in')}>Show code</Button>
-        : <Button testId="connect-sign-in" variant="primary" icon={GITHUB} onClick={() => openConnectSheet('sign-in')}>Continue with GitHub</Button>}
-      <Menu testId="connect-more" align="end" minWidth={200} trigger={() => <IconButton label="More for Kybern Connect" icon={N.ellipsis} />}>
-        <MenuItem id="off" testId="connect-turn-off" label="Turn off on this computer" onSelect={() => void allowHere(false)} />
-      </Menu>
-    </Row>
+    {status.problem && status.allowed && <StatusProblem key="problem" status={status} />}
+    {!status.allowed ? <OpenRow key="off" testId="connect-account" title="Off on this computer" onOpen={open} />
+      : status.account ? <OpenRow key="account" testId="connect-account" title={status.account.login} lead={<Icon source={GITHUB} size={18} color={t.text} />} {...(status.state === 'connecting' && !status.problem ? { detail: <RowDetail>Connecting…</RowDetail> } : {})} onOpen={open} />
+        : <Row key="sign-in" title="Reach your computers from anywhere" description="Only your devices can read what’s sent.">
+          {status.sign_in
+            ? <Button testId="connect-show-code" onClick={() => openConnectSheet('sign-in')}>Show code</Button>
+            : <Button testId="connect-sign-in" variant={first ? 'primary' : 'secondary'} icon={GITHUB} onClick={() => openConnectSheet('sign-in')}>Continue with GitHub</Button>}
+          <Menu testId="connect-more" align="end" minWidth={200} trigger={() => <IconButton label="More for Kybern Connect" icon={N.ellipsis} />}>
+            <MenuItem id="off" testId="connect-turn-off" label="Turn off on this computer" onSelect={() => void allowHere(false)} />
+          </Menu>
+        </Row>}
   </Section>
 }
 
-function SignedIn({ status, onLeave }: { status: ConnectStatus; onLeave: (leaving: Leaving) => void }) {
-  const t = useTheme()
+export function AccountSheet({ status }: { status: ConnectStatus }) {
+  useSettingsModal(true)
+  const [leaving, setLeaving] = useState<Leaving | null>(null)
   const [busy, setBusy] = useState(false)
   const approve = (require_approval: boolean) => {
     setBusy(true)
     void setConnect({ require_approval }).catch((error) => toastProblem(error, { action: 'change who needs approval' })).finally(() => setBusy(false))
   }
-  const phone = <Icon source={PHONE} size={18} color={t.iconTertiary} />
-  return <Section title="Kybern Connect">
-    {status.problem && <StatusProblem key="problem" status={status} />}
-    <Row key="account" testId="connect-account" title={status.account!.login} lead={<Icon source={GITHUB} size={18} color={t.text} />} {...(status.state === 'connecting' && !status.problem ? { status: 'Connecting…' } : {})}>
-      <Button testId="connect-add-phone" icon={N.plus} onClick={() => openConnectSheet('phone')}>Add a phone</Button>
-      <Menu testId="connect-more" align="end" minWidth={200} trigger={() => <IconButton label="More for Kybern Connect" icon={N.ellipsis} />}>
-        <MenuItem id="off" testId="connect-turn-off" label="Turn off on this computer" onSelect={() => void allowHere(false)} />
-        <MenuItem id="out" testId="connect-sign-out" label="Sign out…" onSelect={() => onLeave('sign-out')} />
-        <MenuSeparator />
-        <MenuItem id="delete" testId="connect-delete" label="Delete account…" destructive onSelect={() => onLeave('delete')} />
-      </Menu>
-    </Row>
-    {/* One that waits is asked about in its card (`Notices.tsx`). */}
-    {status.devices.filter((device) => !status.waiting.some((other) => other.device_id === device.id)).map((device) => <Row key={device.id} testId={`connect-device-${device.id}`} lead={phone} title={device.name} description={deviceDetail(device)}>
-      <Button testId={`connect-remove-${device.id}`} size="sm" variant="ghost" label={`Remove ${device.name}`} onClick={() => askToRemove({ kind: 'device', id: device.id, name: device.name })}>Remove</Button>
-    </Row>)}
-    <Row key="approval" title="Require approval for new devices"><Switch aria-label="Require approval for new devices" testId="connect-approval" checked={status.require_approval} disabled={busy} onCheckedChange={approve} /></Row>
-  </Section>
+  const signedIn = status.allowed && !!status.account
+  if (leaving) return <LeaveDialog leaving={leaving} login={status.account?.login ?? ''} onClose={closeMachinesSheet} />
+  return <Dialog onClose={closeMachinesSheet} width={480} testId="account-sheet">
+    <DialogHeader title="Kybern Connect" {...(status.account ? { description: `${status.account.login} on GitHub` } : {})} onClose={closeMachinesSheet} />
+    <DialogBody footer={signedIn}>
+      <SheetRows>
+        {signedIn && <Row key="approval" title="Require approval for new devices"><Switch aria-label="Require approval for new devices" testId="connect-approval" checked={status.require_approval} disabled={busy} onCheckedChange={approve} /></Row>}
+        <Row key="here" title="Use on this computer"><Switch aria-label="Use on this computer" testId="connect-allow-here" checked={status.allowed} onCheckedChange={(allowed) => void allowHere(allowed)} /></Row>
+      </SheetRows>
+    </DialogBody>
+    {signedIn && <DialogFooter>
+      <Button size="lg" variant="ghost" danger testId="connect-delete" onClick={() => setLeaving('delete')}>Delete account…</Button>
+      <div style={{ flexGrow: 1 }} />
+      <Button size="lg" testId="connect-sign-out" onClick={() => setLeaving('sign-out')}>Sign out…</Button>
+    </DialogFooter>}
+  </Dialog>
 }
 
 /** What keeps Connect from working, with the button that helps, unless the page has it already: this is Settings, and signed out the row below signs in. */

@@ -18,7 +18,7 @@ const SETUP = { KYBERN_ONBOARDING: '1', KYBERN_ONBOARDING_SCENE: 'connect' }
 const settings = async ({ app, click }: Tools) => {
   await click('rail-settings')
   // The page slides in, so the first press on a tab may fall beside it.
-  for (const end = Date.now() + 10_000; !(await app.getByTestId('paired-devices-open').count());) {
+  for (const end = Date.now() + 10_000; !(await app.getByTestId('machines-add-open').count());) {
     if (Date.now() > end) throw new Error('Settings → Machines did not open')
     await click('settings-tab-machines')
     await Bun.sleep(300)
@@ -46,28 +46,67 @@ const SHOTS: Record<string, Shot> = {
   notice: { env: { CONNECT_NOTICE: '1' }, steps: ({ seen }) => seen('connect-sheet') },
   'notice-small': { env: { ...SMALL, CONNECT_NOTICE: '1' }, steps: ({ seen }) => seen('connect-sheet') },
   'sheet-browser': { env: {}, steps: async (tools) => { await settings(tools); await tools.click('connect-sign-in'); await tools.seen('connect-open') } },
-  'sheet-phone': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('connect-add-phone'); await tools.seen('connect-qr') } },
-  'settings-signed-out': { env: {}, steps: settings },
-  'settings-signed-out-problem': { env: { CONNECT_PROBLEM: 'connect_removed' }, steps: settings },
-  'settings-on': { env: { CONNECT_STATUS: 'online' }, steps: settings },
-  'settings-first': { env: { CONNECT_STATUS: 'first' }, steps: settings },
-  'settings-network': { env: { CONNECT_STATUS: 'online', CONNECT_MEMBER: '1' }, steps: settings },
-  'settings-ten': { env: { CONNECT_STATUS: 'online', CONNECT_MACHINES: '10', KYBERN_WINDOW_SIZE: '1280x1200' }, steps: settings },
-  'settings-long': { env: { CONNECT_STATUS: 'online', CONNECT_LONG: '1', KYBERN_WINDOW_SIZE: '900x820' }, steps: settings },
-  'settings-off': { env: { CONNECT_STATUS: 'off' }, steps: settings },
-  'settings-approval': { env: { CONNECT_STATUS: 'approval' }, steps: settings },
-  'settings-allow-me': { env: { CONNECT_STATUS: 'online', CONNECT_ALLOW_ME: '1' }, steps: settings },
-  'settings-limit': { env: { CONNECT_STATUS: 'online', CONNECT_PROBLEM: 'connect_person_limit' }, steps: settings },
-  'settings-missing': { env: { CONNECT_MISSING: '1' }, steps: settings },
-  'settings-menu': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('connect-more'); await tools.seen('connect-delete') } },
-  'settings-sign-out': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('connect-more'); await tools.click('connect-sign-out'); await tools.seen('connect-leave-dialog') } },
-  'settings-delete': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('connect-more'); await tools.click('connect-delete'); await tools.seen('connect-leave-dialog') } },
-  'settings-remove': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('connect-remove-d-pixel'); await tools.seen('connect-remove-dialog') } },
+  'sheet-phone': { env: { CONNECT_STATUS: 'online' }, steps: async (tools) => { await settings(tools); await tools.click('phone-add'); await tools.seen('connect-qr') } },
   'card-waiting': { env: { CONNECT_STATUS: 'approval' }, steps: ({ seen }) => seen('connect-waiting') },
   'toast-joined': { env: { CONNECT_STATUS: 'joined' }, steps: () => Bun.sleep(1500) },
   'toast-joined-many': { env: { CONNECT_STATUS: 'joined-many' }, steps: () => Bun.sleep(1500) },
   'app-two-machines': { env: { CONNECT_STATUS: 'online', CONNECT_MACHINES: '3' }, steps: () => Bun.sleep(1500) },
 }
+
+// Settings → Machines: the page in the cases it has to hold for, and its sheets.
+const ON = { CONNECT_STATUS: 'online' }
+const TAILNET = { CONNECT_MEMBER: '1', CONNECT_WITH: 'paired,exposed' }
+const then = (...ids: string[]) => async (tools: Tools) => { await settings(tools); for (const id of ids) await tools.click(id) }
+const search = (text: string) => async ({ app, click, seen }: Tools) => { await click('rail-settings'); await seen('settings-search'); await app.getByTestId('settings-search').fill(text); await app.call('keystrokes', { keys: 'enter' }); await Bun.sleep(300) }
+Object.assign(SHOTS, {
+  'page-new': { env: {}, steps: settings },
+  'page-two': { env: { ...ON, CONNECT_STATUS: 'second' }, steps: settings },
+  'page-connect': { env: { ...ON, CONNECT_MACHINES: '4' }, steps: settings },
+  'page-tailscale': { env: { ...TAILNET, CONNECT_MACHINES: '4' }, steps: settings },
+  'page-both': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1', CONNECT_WITH: 'paired,left,exposed' }, steps: settings },
+  'page-ten': { env: { ...ON, CONNECT_MACHINES: '10', CONNECT_PHONES: '6', CONNECT_LONG: '1', KYBERN_WINDOW_SIZE: '1280x1360' }, steps: settings },
+  'page-updates': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1', CONNECT_WITH: 'behind,failed-update' }, steps: settings },
+  'page-trouble': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1', CONNECT_TAILSCALE: 'stopped', CONNECT_WITH: 'same-name,outbox', KYBERN_WINDOW_SIZE: '1280x1100' }, steps: settings },
+  'page-made-up-name': { env: { ...ON, CONNECT_MACHINES: '3', CONNECT_MEMBER: '1', CONNECT_WITH: 'made-up' }, steps: settings },
+  'page-problem': { env: { CONNECT_PROBLEM: 'connect_removed' }, steps: settings },
+  'page-limit': { env: { ...ON, CONNECT_PROBLEM: 'connect_person_limit' }, steps: settings },
+  'page-off': { env: { CONNECT_STATUS: 'off' }, steps: settings },
+  'page-waiting': { env: { CONNECT_STATUS: 'approval' }, steps: settings },
+  'page-allow-me': { env: { ...ON, CONNECT_ALLOW_ME: '1' }, steps: settings },
+  'page-no-connect': { env: { CONNECT_MISSING: '1' }, steps: settings },
+  'page-small': { env: { ...ON, ...SMALL, CONNECT_LONG: '1', CONNECT_WITH: 'behind' }, steps: settings },
+  'page-reduced': { env: { ...ON, KYBERN_REDUCED_MOTION: '1' }, steps: settings },
+  'computer-this': { env: { ...ON, CONNECT_MEMBER: '1' }, steps: then('machine-fixture-laptop') },
+  'computer-other': { env: { ...ON, CONNECT_MEMBER: '1', CONNECT_WITH: 'behind' }, steps: then('machine-fixture-0') },
+  'computer-connect': { env: ON, steps: then('machine-fixture-0') },
+  'computer-away': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1', CONNECT_WITH: 'outbox' }, steps: then('machine-fixture-2') },
+  'computer-remove': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1' }, steps: then('machine-fixture-0', 'computer-remove') },
+  'computer-long': { env: { ...ON, ...SMALL, CONNECT_LONG: '1' }, steps: then('machine-fixture-0') },
+  phone: { env: ON, steps: then('phone-d-pixel') },
+  'phone-remove': { env: ON, steps: then('phone-d-pixel', 'phone-remove') },
+  account: { env: ON, steps: then('connect-account') },
+  'account-off': { env: { CONNECT_STATUS: 'off' }, steps: then('connect-account') },
+  'account-sign-out': { env: ON, steps: then('connect-account', 'connect-sign-out') },
+  'account-delete': { env: ON, steps: then('connect-account', 'connect-delete') },
+  'network-new': { env: {}, steps: then('machines-network') },
+  'network-missing': { env: { CONNECT_TAILSCALE: 'missing' }, steps: then('machines-network') },
+  'network-on': { env: { ...ON, CONNECT_MACHINES: '4', CONNECT_MEMBER: '1', CONNECT_WITH: 'left,exposed' }, steps: then('machines-network', 'machines-doctor') },
+  'add-computer': { env: ON, steps: then('machines-add-open') },
+  'add-computer-more': { env: { ...ON, CONNECT_MEMBER: '1' }, steps: then('machines-add-open', 'machines-other-ways') },
+  'add-computer-signed-out': { env: {}, steps: then('machines-add-open') },
+  'add-computer-tailscale': { env: { ...TAILNET, CONNECT_WITH: 'found' }, steps: then('machines-add-open') },
+  'add-computer-code': { env: { ...ON, CONNECT_MEMBER: '1' }, steps: then('machines-add-open', 'machines-other-ways', 'machines-with-code') },
+  'add-computer-no-connect': { env: { CONNECT_MISSING: '1' }, steps: then('machines-add-open') },
+  'add-phone': { env: ON, steps: async (tools) => { await then('phone-add')(tools); await tools.seen('connect-qr') } },
+  'add-phone-signed-out': { env: {}, steps: then('phone-add') },
+  'add-phone-code': { env: { ...ON, CONNECT_WITH: 'exposed' }, steps: then('phone-add', 'connect-use-code') },
+  'add-phone-code-unreachable': { env: ON, steps: then('phone-add', 'connect-use-code') },
+  'add-phone-tailscale': { env: { ...TAILNET }, steps: then('phone-add') },
+  'search-clipboard': { env: { ...ON, CONNECT_MEMBER: '1' }, steps: search('clipboard') },
+  'search-approval': { env: ON, steps: search('approval') },
+  'search-same-version': { env: { ...ON, CONNECT_MEMBER: '1' }, steps: search('same version') },
+  'search-qr': { env: ON, steps: search('qr') },
+} satisfies Record<string, Shot>)
 
 const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(SHOTS)
 const jobs = names.flatMap((name) => themes.map((theme) => ({ name, theme })))

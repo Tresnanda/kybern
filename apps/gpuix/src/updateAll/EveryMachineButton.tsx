@@ -1,16 +1,17 @@
-// The one button for every machine on Settings › Machines and Settings › Agents. It is there whenever there is more than one
-// machine: "Update all" when something is behind, "Check for updates" when nothing is.
+// The one button for every machine on Settings › Machines and Settings › Agents, when there is more than one: "Update all" when
+// something is behind, and on Agents "Check for updates" when nothing is (a computer's own sheet has that for Kybern).
 import { Button } from '../kit/Button.tsx'
 import { Tip } from '../nav/overlay.tsx'
 import { agentLines } from './plan.ts'
 import { isSettled } from './run.ts'
 import { checkEveryMachine, openUpdateAll, startUpdateAll, useUpdateAll, useUpdatePlan } from './store.ts'
 
-export function EveryMachineButton({ scope, size = 'sm' }: { scope: 'kybern' | 'agents'; size?: 'sm' | 'md' }) {
+export function EveryMachineButton({ scope, size = 'sm', whenBehind = false }: { scope: 'kybern' | 'agents'; size?: 'sm' | 'md'; /** Only while something is behind or updating: the page has another place to look for updates. */ whenBehind?: boolean }) {
   const plan = useUpdatePlan(scope)
   const updating = useUpdateAll((s) => s.run !== null && !isSettled(s.run))
   const checking = useUpdateAll((s) => !!s.checking[scope])
   const some = plan.machines.length > 0
+  if (whenBehind && !some && !updating) return null
   // Kybern restarts, so it asks first; agents do not.
   const act = () => (!some ? void checkEveryMachine(scope) : scope === 'kybern' ? openUpdateAll(scope) : startUpdateAll(plan, scope))
   const name = updating ? 'Updating…' : checking ? 'Checking…' : some ? 'Update all' : 'Check for updates'
