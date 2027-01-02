@@ -18,38 +18,84 @@ const settled = (promise) => {
 };
 
 describe("the account", { concurrency: 8 }, () => {
-test("sign in with a link, in a browser that takes the app's place meanwhile", async (t) => {
+test("sign in in the browser, which brings the code back to this app", async (t) => {
   const w = await world(t);
   w.machine("studio");
   const { connect, files } = await w.phone({ joined: false });
   const signIn = await connect.signIn(w.base);
   assert.equal(signIn.code, "ABCD-EFGH");
+  assert.deepEqual([...w.logins.values()][0].asked, { name: "Pixel", way: "phone" });
   const state = settled(signIn.done);
-  const login = [...w.logins.values()][0];
-  await w.until(() => login.sockets.size === 1);
-  // The phone drops the socket in the background; the answer waits for it.
   connect.suspend();
-  for (const socket of login.sockets) socket.cut();
-  w.finishLogin(login.login_id);
+  const link = w.browserBack();
+  await w.settle();
+  assert.deepEqual([state.done, w.account.devices], [undefined, []], "GitHub's answer alone adds nothing");
   connect.resume();
-  await w.until(() => state.done, "the sign-in");
+  assert.equal(await connect.returned(link), "signed_in");
+  await signIn.done;
   assert.equal(connect.account.login, "ada");
   assert.deepEqual(connect.machines().map((machine) => machine.id), ["studio"]);
-  assert.ok(!files.account.includes(JSON.parse(files.keys).signing), "the secrets are only in the secure store");
+  const keys = JSON.parse(files.keys);
+  assert.ok(!files.account.includes(keys.signing), "the secrets are only in the secure store");
+  assert.equal(keys.login, undefined, "and that of the sign-in is gone");
+  assert.equal(await connect.returned(link), "not_mine", "a link works once");
 });
 
-test("a failed, expired or cancelled sign-in says which", async (t) => {
+test("a link for a sign-in this phone did not start is ignored, and nobody is told", async (t) => {
+  const w = await world(t);
+  const mine = await w.phone({ joined: false });
+  const stranger = await w.phone({ id: "phone-2", joined: false });
+  const theirs = settled((await stranger.connect.signIn(w.base)).done);
+  const link = w.browserBack();
+  const before = w.calls.length;
+  assert.equal(await mine.connect.returned(link), "not_mine");
+  // Also while this phone signs in itself.
+  const own = await mine.connect.signIn(w.base);
+  assert.equal(await mine.connect.returned(link), "not_mine");
+  const back = w.browserBack();
+  for (const odd of ["", "kybern://thread/1", back.replace(w.base, "https://evil.example"), `${back}#x`, back.replace("login=", "login=x"), `${w.base}/c#1,a,b`])
+    assert.equal(await mine.connect.returned(odd), "not_mine", odd);
+  assert.deepEqual(w.calls.slice(before), ["POST /v1/logins"]);
+  assert.deepEqual([theirs.done, w.account.devices], [undefined, []]);
+  assert.equal(await mine.connect.returned(back), "signed_in");
+  await own.done;
+  assert.deepEqual(w.account.devices.map(({ id }) => id), ["phone-1"]);
+});
+
+test("the sign-in goes on when Android ended the app behind the browser", async (t) => {
+  const w = await world(t);
+  const { connect, files } = await w.phone({ joined: false });
+  await connect.signIn(w.base);
+  const link = w.browserBack();
+  const again = new ConnectClient({ storage: { readKeys: async () => files.keys, writeKeys: async (text) => void (files.keys = text), readAccount: async () => null, writeAccount: async () => {} }, crypto: nodeCrypto, clock: w.clock, device: { id: () => "other", name: "Pixel", os: "android" }, socket: () => assert.fail() });
+  // The same link twice, as a system may hand it over at the start and again to a listener.
+  assert.deepEqual(await Promise.all([again.returned(link), again.returned(link)]), ["signed_in", "not_mine"]);
+  assert.equal(again.account.login, "ada");
+  assert.equal(again.deviceId, "phone-1");
+  again.dispose();
+});
+
+test("a failed, expired or cancelled sign-in says which, and a lost connection can be tried again", async (t) => {
   const w = await world(t);
   const { connect } = await w.phone({ joined: false });
-  const failed = settled((await connect.signIn(w.base)).done);
-  w.finishLogin([...w.logins.keys()].at(-1), { t: "failed", code: "too_many_devices" });
-  await w.until(() => failed.error);
-  const expired = settled((await connect.signIn(w.base)).done);
+  const start = async () => settled((await connect.signIn(w.base)).done);
+  const failed = await start();
+  w.refuseLogin = "unavailable";
+  await assert.rejects(connect.returned(w.browserBack()), { code: "unavailable" });
+  assert.equal(failed.error, undefined, "it goes on");
+  w.refuseLogin = undefined;
+  await assert.rejects(connect.returned(w.browserBack().replace("code.", "code.0")), { code: "bad_request" });
+  w.refuseLogin = "too_many_devices";
+  await assert.rejects(connect.returned(w.browserBack()), { code: "too_many_devices" });
+  w.refuseLogin = undefined;
+  assert.equal(await connect.returned(w.browserBack()), "not_mine");
+  const expired = await start();
   await w.pass(11 * 60_000);
+  assert.equal(await connect.returned(w.browserBack()), "not_mine");
   const signIn = await connect.signIn(w.base);
   const cancelled = settled(signIn.done);
   signIn.cancel();
-  await w.until(() => cancelled.error && w.calls.some((call) => call.startsWith("DELETE /v1/logins/")));
+  assert.equal(await connect.returned(w.browserBack()), "not_mine");
   assert.deepEqual([failed.error, expired.error, cancelled.error], ["too_many_devices", "expired", "cancelled"]);
   assert.equal(connect.account, undefined);
 });

@@ -69,7 +69,7 @@ export interface ServiceOptions {
 
 const CODES: ReadonlySet<string> = new Set<ConnectErrorCode>([
   "bad_request", "unauthorized", "not_found", "expired", "used", "id_taken", "too_many_machines", "too_many_devices",
-  "sign_up_off", "relay_off", "person_limit", "service_limit", "rate_limited", "unavailable",
+  "sign_up_off", "relay_off", "person_limit", "service_limit", "rate_limited", "unavailable", "refused", "too_many_waiting",
 ]);
 
 /** 00:00 UTC after `now`: when the daily allowances start again. */
@@ -147,35 +147,21 @@ export class ConnectService {
     return (await this.request("GET", "/v1/meta")) as { version: number; relay: boolean; sign_up: boolean };
   }
 
+  /** Starts a sign-in that ends in this app: the browser of this phone brings the code back (`parseReturnLink`). */
   async startLogin(me: ConnectIdentity): Promise<Login> {
-    const login = (await this.request("POST", "/v1/logins", joinOf(this.options.crypto, me))) as Login;
-    if (!isObject(login) || !isText(login.login_id) || !/^[A-Za-z0-9._~-]{1,512}$/.test(String(login.secret)) || !isText(login.url, 2000) || !isText(login.code) || !isText(login.expires_at)) throw new ConnectError("offline", "The service sent an unexpected answer");
+    const login = (await this.request("POST", "/v1/logins", { name: me.name, way: "phone" })) as Login;
+    if (!isObject(login) || !/^[\w-]{1,600}$/.test(String(login.login_id)) || !/^[A-Za-z0-9._~-]{1,512}$/.test(String(login.secret)) || !isText(login.url, 2000) || !isText(login.code) || !isText(login.expires_at)) throw new ConnectError("offline", "The service sent an unexpected answer");
     // The page is opened in the person's browser: it has to be the service's own.
     if (!login.url.startsWith(`${new URL(this.base).origin}/`)) throw new ConnectError("offline", "The service named a page that is not its own");
     return login;
   }
 
-  /** The socket that says when the sign-in is done. */
-  loginSocket(login: Login): WebSocket {
-    return this.options.socket(`${this.base.replace(/^http/, "ws")}/v1/logins/${encodeURIComponent(login.login_id)}/wait`, [RELAY_PROTOCOL, `secret.${login.secret}`], {
-      Authorization: `Bearer ${login.secret}`,
-    });
-  }
-  /** What a login socket sent: the account, or the error it failed with. Anything else is ignored. */
-  loginResult(text: unknown): Joined | ConnectError | undefined {
-    let message: unknown;
-    try {
-      message = JSON.parse(String(text));
-    } catch {
-      return undefined;
-    }
-    if (!isObject(message)) return undefined;
-    if (message.t === "failed") return serviceError(message.code, this.options.clock.now());
-    if (message.t !== "done") return undefined;
-    return parseJoined(message) ?? new ConnectError("offline", "The service sent an unexpected answer");
-  }
-  async cancelLogin(login: Login): Promise<void> {
-    await this.request("DELETE", `/v1/logins/${encodeURIComponent(login.login_id)}`, undefined, { Authorization: `Bearer ${login.secret}` });
+  /** Joins with the code the browser brought. GitHub's answer alone adds nothing: it takes the secret of this sign-in too. */
+  async finishLogin(login: Pick<Login, "login_id" | "secret">, code: string, me: ConnectIdentity): Promise<Joined> {
+    const body = { code, join: joinOf(this.options.crypto, me) };
+    const joined = parseJoined(await this.request("POST", `/v1/logins/${login.login_id}/finish`, body, { Authorization: `Bearer ${login.secret}` }));
+    if (!joined) throw new ConnectError("offline", "The service sent an unexpected answer");
+    return joined;
   }
 
   async redeem(invite: string, me: ConnectIdentity): Promise<Joined> {
@@ -215,7 +201,7 @@ export class ConnectService {
   authorization(me: ConnectIdentity, account: string, method: string, path: string, body: Uint8Array): string {
     const { crypto, clock } = this.options;
     const seconds = Math.floor(clock.now() / 1000);
-    const message = concat(utf8("kybern-connect-api-v1\0"), utf8(`${method}\n${path}\n${seconds}\n${toHex(crypto.sha256(body))}`));
+    const message = concat(utf8("kybern-connect-api-v1\0"), utf8(`${new URL(this.base).origin}\n${method}\n${path}\n${seconds}\n${toHex(crypto.sha256(body))}`));
     return `Kybern1 ${account}.${me.id}.${seconds}.${toBase64Url(crypto.sign(message, me.signing.secret))}`;
   }
 

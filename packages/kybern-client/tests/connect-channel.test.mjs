@@ -342,7 +342,7 @@ test("a signed call covers the method, the path, the time and the body", () => {
   assert.equal(Number(match[1]), seconds);
   const hash = toHex(crypto.sha256(utf8('{"host":"a"}')));
   const signature = Uint8Array.from(Buffer.from(match[2], "base64url"));
-  assert.ok(crypto.verify(signature, utf8(`kybern-connect-api-v1\0POST\n/v1/tickets\n${seconds}\n${hash}`), signing.publicKey));
+  assert.ok(crypto.verify(signature, utf8(`kybern-connect-api-v1\0${new URL(service.base).origin}\nPOST\n/v1/tickets\n${seconds}\n${hash}`), signing.publicKey));
 });
 
 test("the day ends at 00:00 UTC", () => {

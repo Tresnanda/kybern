@@ -59,6 +59,14 @@ export function parseConnectLink(value: string): ConnectLink | null {
   return { service, invite: invite!, secret: secret!, machineId, name: name.trim(), signingKey: toBase64(keyBytes) };
 }
 
+/** Where the browser leaves for the app at the end of this phone's sign-in: `<service>/c/back?login=…&code=…`. */
+export function parseReturnLink(value: string): { service: string; login: string; code: string } | null {
+  const text = value.trim();
+  const match = text.length <= 4096 && /^([^?#]*)\/c\/back\?login=([\w-]{1,600})&code=([\w.-]{1,2048})$/.exec(text);
+  const service = match ? serviceBase(match[1]) : undefined;
+  return match && service ? { service, login: match[2]!, code: match[3]! } : null;
+}
+
 /** The link `connect.invite` answers with. The phone never makes one; the tests do. */
 export function connectLink(link: ConnectLink): string {
   const key = toBase64Url(fromBase64(link.signingKey) ?? new Uint8Array());

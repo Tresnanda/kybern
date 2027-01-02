@@ -56,6 +56,8 @@ test("the daemon words what has no kind of its own", () => {
   const view = show({ kind: "conflict", title: "Too many tries in a short time", hint: "Wait a minute, then try again.", retryable: true });
   assert.deepEqual([view.title, view.body, view.action.id], ["Too many tries in a short time", "Wait a minute, then try again.", "retry"]);
   assert.equal(show({ kind: "signed_out", title: "Sign in to Kybern Connect first" }).action.id, "connect_sign_in");
+  const late = show({ kind: "permission", title: "Nobody allowed this computer in time", hint: "Nothing was added.", action: { id: "connect_sign_in", label: "Sign in again" } });
+  assert.deepEqual([late.title, late.action], ["Nobody allowed this computer in time", { id: "connect_sign_in", label: "Sign in again" }]);
   assert.equal(show({ kind: "internal" }).title, "Couldn't sign in");
 });
 

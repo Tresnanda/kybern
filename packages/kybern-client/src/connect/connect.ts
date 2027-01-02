@@ -11,11 +11,14 @@ import { channelFetch } from "./http.ts";
 import { keyPair } from "./noise.ts";
 import { Room, type RoomContext } from "./room.ts";
 import { parseConnectUrl, type ConnectChange, type ConnectMachine, type ConnectOpened, type ConnectRoutes, type ConnectSession } from "./route.ts";
-import { isConnectId, serviceBase, type ConnectLink } from "./link.ts";
+import { isConnectId, parseReturnLink, serviceBase, type ConnectLink } from "./link.ts";
 import { ConnectService, parseDirectory, type ConnectAccount, type ConnectIdentity, type ConnectSocketFactory, type Directory, type Joined, type Login } from "./service.ts";
 import { ConnectSocket, asWebSocket } from "./socket.ts";
 
-/** Where this device's part is kept. Both values are text this module writes; the keys belong in the secure store. */
+/**
+ * Where this device's part is kept. Both values are text this module writes; the keys belong in the secure store, and so
+ * does the sign-in that is under way, which is kept with them.
+ */
 export interface ConnectStorage {
   readKeys(): Promise<string | null | undefined>;
   writeKeys(text: string): Promise<void>;
@@ -39,13 +42,21 @@ export interface ConnectClientOptions {
 }
 
 export interface SignIn {
-  /** The page to open in the browser, and the code it shows. */
+  /** The page to open in a browser on this phone, and the code it shows. The browser comes back with a link for `returned`. */
   url: string;
   code: string;
   expiresAt: number;
   /** Resolves when the account is this device's; rejects with a `ConnectError`. */
   done: Promise<void>;
   cancel(): void;
+}
+
+/** A sign-in whose browser may still come back. Only its secret makes the code in the link worth something. */
+interface PendingLogin {
+  service: string;
+  id: string;
+  secret: string;
+  until: number;
 }
 
 interface SavedAccount {
@@ -61,7 +72,6 @@ interface SavedAccount {
 
 /** A scanned link's secret lets this device in for five minutes. */
 const LINK_MS = 5 * 60_000;
-const LOGIN_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 /** The directory is read again when the app comes back, at most this often. */
 const DIRECTORY_EVERY_MS = 10 * 60_000;
 
@@ -89,7 +99,11 @@ export class ConnectClient implements ConnectRoutes {
   private suspended = false;
   private directoryAt = 0;
   private refreshing: Promise<void> | undefined;
-  private login: { resume(): void; cancel(): void } | undefined;
+  /** The sign-in on screen. `pending` outlives it when the app is ended behind the browser. */
+  private signingIn: { id: string; end(error?: ConnectError): void } | undefined;
+  private pending: PendingLogin | undefined;
+  /** One link at a time: a second look at the same one must not find the sign-in gone. */
+  private returning: Promise<unknown> = Promise.resolve();
   private readonly context: RoomContext;
 
   constructor(options: ConnectClientOptions) {
@@ -133,9 +147,13 @@ export class ConnectClient implements ConnectRoutes {
       const text = await this.options.storage.readAccount().catch(() => null);
       const saved = parseAccount(text);
       if (saved) {
-        const me = parseKeys(await this.options.storage.readKeys().catch(() => null), this.crypto, this.options.device);
+        const keys = await this.options.storage.readKeys().catch(() => null);
+        const me = parseKeys(keys, this.crypto, this.options.device);
         // Without its keys this device is not on the account any more, whatever the file says.
-        if (me) this.use(me, saved);
+        if (me) {
+          this.use(me, saved);
+          this.pending = parsePending(keys);
+        }
       }
       this.isLoaded = true;
       this.emit({ kind: "account" });
@@ -161,16 +179,74 @@ export class ConnectClient implements ConnectRoutes {
     return this.gate && { code: this.gate.code, ...(this.gate.until !== undefined ? { until: this.gate.until } : {}) };
   }
 
-  /** Sign in at `service` with GitHub: open `url` in the browser; `done` follows when the person finished there. */
+  /** Sign in at `service` with GitHub: open `url` in the browser of this phone, and give the link it comes back with to `returned`. */
   async signIn(service: string): Promise<SignIn> {
     await this.load();
     const api = this.api(service);
     const me = await this.identity();
-    this.login?.cancel();
+    this.signingIn?.end(new ConnectError("cancelled"));
     const login = await api.startLogin(me);
     const expiresAt = Date.parse(login.expires_at) || this.clock.now() + 10 * 60_000;
-    const { done, cancel } = this.awaitLogin(api, login, expiresAt, me);
-    return { url: login.url, code: login.code, expiresAt, done, cancel };
+    // Kept before the browser opens: Android may end the app behind it.
+    await this.remember({ service: api.base, id: login.login_id, secret: login.secret, until: expiresAt });
+    let resolve!: () => void;
+    let reject!: (error: ConnectError) => void;
+    const done = new Promise<void>((ok, no) => {
+      resolve = ok;
+      reject = no;
+    });
+    done.catch(() => {});
+    const signingIn = {
+      id: login.login_id,
+      end: (error?: ConnectError) => {
+        if (this.signingIn !== signingIn) return;
+        this.signingIn = undefined;
+        this.clock.clearTimeout(expiry);
+        if (!error) return resolve();
+        reject(error);
+        if (this.pending?.id === login.login_id) void this.remember(undefined).catch(() => {});
+      },
+    };
+    const expiry = this.clock.setTimeout(() => signingIn.end(new ConnectError("expired")), Math.max(0, expiresAt - this.clock.now()));
+    this.signingIn = signingIn;
+    return { url: login.url, code: login.code, expiresAt, done, cancel: () => signingIn.end(new ConnectError("cancelled")) };
+  }
+
+  /**
+   * A link the system opened the app with. `not_mine`: it is not the end of a sign-in this phone started, which may be somebody
+   * else's, so nothing is done and nobody is told. Rejects with a `ConnectError`; after `offline` the same link works again.
+   */
+  returned(link: string): Promise<"signed_in" | "not_mine"> {
+    const answer = this.returning.then(() => this.finishLogin(link));
+    this.returning = answer.catch(() => {});
+    return answer;
+  }
+
+  private async finishLogin(link: string): Promise<"signed_in" | "not_mine"> {
+    const back = parseReturnLink(link);
+    if (!back) return "not_mine";
+    await this.load();
+    const me = await this.identity();
+    const { pending } = this;
+    if (!pending || back.login !== pending.id || back.service !== pending.service) return "not_mine";
+    const signingIn = this.signingIn?.id === pending.id ? this.signingIn : undefined;
+    const api = this.api(pending.service);
+    try {
+      if (pending.until <= this.clock.now()) throw new ConnectError("expired");
+      const joined = await api.finishLogin({ login_id: pending.id, secret: pending.secret }, back.code, me);
+      await this.remember(undefined);
+      await this.joined(api, me, joined);
+    } catch (error) {
+      const failed = error instanceof ConnectError ? error : new ConnectError("offline", "The account could not be saved");
+      // A wrong code says nothing about the right one, and a lost connection comes back.
+      if (!["offline", "unavailable", "rate_limited", "bad_request"].includes(failed.code)) {
+        await this.remember(undefined).catch(() => {});
+        signingIn?.end(failed);
+      }
+      throw failed;
+    }
+    signingIn?.end();
+    return "signed_in";
   }
 
   /** Join through the link in a machine's QR code: no browser, and that machine lets this device in at once. */
@@ -319,7 +395,6 @@ export class ConnectClient implements ConnectRoutes {
   resume(): void {
     const was = this.suspended;
     this.suspended = false;
-    this.login?.resume();
     if (!was) return;
     for (const room of this.rooms.values()) room.redial();
     if (this.saved && !this.gate && this.clock.now() - this.directoryAt > DIRECTORY_EVERY_MS) void this.refresh().catch(() => {});
@@ -337,7 +412,7 @@ export class ConnectClient implements ConnectRoutes {
   /** Close everything. The account stays. */
   dispose(): void {
     this.suspended = true;
-    this.login?.cancel();
+    this.signingIn?.end(new ConnectError("cancelled"));
     this.clock.clearTimeout(this.gateTimer);
     for (const room of this.rooms.values()) {
       room.release();
@@ -364,14 +439,24 @@ export class ConnectClient implements ConnectRoutes {
     if (this.me) return this.me;
     const text = await this.options.storage.readKeys();
     const known = parseKeys(text, this.crypto, this.options.device);
-    if (known) return (this.me = known);
+    if (known) {
+      this.pending = parsePending(text);
+      return (this.me = known);
+    }
     const id = this.options.device.id();
     if (!isConnectId(id)) throw new ConnectError("bad_request", "This device's id is not valid");
     const signing = randomSecret(this.crypto);
     const connect = randomSecret(this.crypto);
-    await this.options.storage.writeKeys(JSON.stringify({ v: 1, id, signing: toBase64(signing), connect: toBase64(connect) }));
     const { name, os } = this.options.device;
-    return (this.me = { id, name, os, signing: { secret: signing, publicKey: this.crypto.ed25519PublicKey(signing) }, connect: keyPair(this.crypto, connect) });
+    const me = { id, name, os, signing: { secret: signing, publicKey: this.crypto.ed25519PublicKey(signing) }, connect: keyPair(this.crypto, connect) };
+    await this.options.storage.writeKeys(keysText(me));
+    return (this.me = me);
+  }
+
+  /** Keeps the sign-in under way beside the keys, or forgets it. */
+  private async remember(pending: PendingLogin | undefined) {
+    this.pending = pending;
+    if (this.me) await this.options.storage.writeKeys(keysText(this.me, pending));
   }
 
   private use(me: ConnectIdentity, saved: SavedAccount) {
@@ -431,70 +516,6 @@ export class ConnectClient implements ConnectRoutes {
     this.openGate();
     await this.options.storage.writeAccount(null);
     this.emit({ kind: "account" });
-  }
-
-  private awaitLogin(api: ConnectService, login: Login, expiresAt: number, me: ConnectIdentity): Pick<SignIn, "done" | "cancel"> {
-    let socket: WebSocket | undefined;
-    let timer: unknown;
-    let tries = 0;
-    let over = false;
-    let resolve!: () => void;
-    let reject!: (error: ConnectError) => void;
-    const done = new Promise<void>((ok, no) => {
-      resolve = ok;
-      reject = no;
-    });
-    const drop = () => {
-      this.clock.clearTimeout(timer);
-      const old = socket;
-      socket = undefined;
-      if (!old) return;
-      old.onmessage = old.onclose = null;
-      old.close();
-    };
-    const finish = (error?: ConnectError) => {
-      if (over) return;
-      over = true;
-      this.clock.clearTimeout(expiry);
-      drop();
-      if (this.login === entry) this.login = undefined;
-      if (error) reject(error);
-      else resolve();
-    };
-    const listen = () => {
-      drop();
-      if (over) return;
-      const opened = (socket = api.loginSocket(login));
-      opened.onerror = () => {};
-      opened.onmessage = (event) => {
-        const result = api.loginResult(event.data);
-        if (!result || over) return;
-        if (result instanceof ConnectError) finish(result);
-        else void this.joined(api, me, result).then(() => finish(), () => finish(new ConnectError("offline", "The account could not be saved")));
-      };
-      // Signing in happens in the browser, so the phone nearly always drops this socket on the way.
-      opened.onclose = () => {
-        if (socket !== opened) return;
-        socket = undefined;
-        timer = this.clock.setTimeout(listen, LOGIN_RETRY_MS[Math.min(tries++, LOGIN_RETRY_MS.length - 1)]!);
-      };
-    };
-    const expiry = this.clock.setTimeout(() => finish(new ConnectError("expired")), Math.max(0, expiresAt - this.clock.now()));
-    const entry = {
-      resume: () => {
-        tries = 0;
-        listen();
-      },
-      cancel: () => {
-        if (over) return;
-        void api.cancelLogin(login).catch(() => {});
-        finish(new ConnectError("cancelled"));
-      },
-    };
-    this.login = entry;
-    done.catch(() => {});
-    listen();
-    return { done, cancel: entry.cancel };
   }
 
   /** The machine's answer about this device's token, now or after someone decided. */
@@ -587,6 +608,15 @@ function parseAccount(text: string | null | undefined): SavedAccount | undefined
   } catch {
     return undefined;
   }
+}
+
+const keysText = (me: ConnectIdentity, login?: PendingLogin): string =>
+  JSON.stringify({ v: 1, id: me.id, signing: toBase64(me.signing.secret), connect: toBase64(me.connect.secret), ...(login ? { login } : {}) });
+
+function parsePending(text: string | null | undefined): PendingLogin | undefined {
+  const login = (JSON.parse(text ?? "{}") as { login?: Partial<PendingLogin> }).login;
+  if (typeof login?.service !== "string" || typeof login.id !== "string" || typeof login.secret !== "string" || typeof login.until !== "number") return undefined;
+  return login as PendingLogin;
 }
 
 function parseKeys(text: string | null | undefined, crypto: ConnectCrypto, device: ConnectClientOptions["device"]): ConnectIdentity | undefined {
